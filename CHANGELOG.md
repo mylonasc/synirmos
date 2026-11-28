@@ -20,7 +20,9 @@ available on PyPI.
   document observed events; see the D5 notebook and `docs/RUNTIME_COMPOSITION.md`.
 - Ontology releases persist as versioned graph data with horizon-enforced active
   reads and retired supersessions; `compile_schema` emits the closed vocabulary;
-  see the Slice 1 notebook and `docs/ONTOLOGY_PERSISTENCE.md`. Full worker/job
+  see the Slice 1 notebook and `docs/ONTOLOGY_PERSISTENCE.md`.
+- Guided extraction stages compiled-schema proposals with byte-verified evidence;
+  see the Slice 5 notebook and `docs/GUIDED_EXTRACTION.md`. Full worker/job
   versioning remains active, not silent debt.
 - Python 3.11–3.13 CI with linting, formatting, coverage, complexity and
   maintainability reports, package builds, and installed-wheel checks.
