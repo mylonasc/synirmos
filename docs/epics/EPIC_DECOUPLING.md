@@ -20,10 +20,29 @@ Follow `AGENTS.md` for checkpoint, push and technical-debt tracking rules.
   and scale review, and characterization script. At that baseline no D-slice
   implementation was complete; 359 tests/92.03% coverage passed.
 - **Current stage:** D1/#12 implementation started on `onto-kg-feature`.
-  First increment (pure profile composition/validation/migration, no sink
-  changes) is implemented and locally verified; push follows full-gate
-  confirmation. D0/#11 remains open pending review in PR #21. D2–D6 and actual
-  sources/parsers/storage/readers/providers/agents are not implemented.
+  Profile composition/validation/migration checkpoint `25e50c7` is pushed.
+  Backend/mapping/default separation and explicit index-readiness checks are
+  implemented/verified; full gates pass with 470 tests and 93.34% coverage.
+  This extraction checkpoint is ready for commit/push (not yet merged).
+  D0/#11 remains open pending review in PR #21. D1 is incomplete; neutral batch
+  publication and actual D2–D6 source/parser/reader/provider/agent integrations
+  remain unimplemented.
+- **D1 backend extraction:** `storage/backends/gestaltdb.py` owns persistence
+  without source imports or repository defaults. `storage/graph.py` composes it
+  as a compatibility facade; records, repository mappings and defaults have
+  separate homes. Pre-extraction Git/GitHub mapping hashes and a persisted
+  graph-v1 version ID remain unchanged. Generic reads fail on stale/missing
+  indexes; `prepare_reads()` is an explicit writer-owned barrier. Legacy facade
+  rebuild-on-read behavior remains isolated there. Source-free fresh-process
+  imports, no-read-repair tests, initialization-failure cleanup and standalone
+  document-vocabulary/reopen tests pass. [Migration notes](../STORAGE_PROFILES.md)
+  distinguish legacy/native property codecs and per-record publication from the
+  neutral JSON-only/transactional path. Supported tagged temporal values retain
+  their types; Python datetime/bytes still fail native default JSON rather than
+  being silently stringified. No new deferred technical debt is introduced.
+  Both moved mapping functions have identical ASTs to `25e50c7`. Full gates
+  passed: lint/format, 470 library tests/93.34% coverage, repository regression,
+  three notebook checks, metrics, build and expanded installed-wheel smoke.
 - **Graph/scope increment implemented/verified:** neutral graph values/profiles/write intents,
   deeply immutable JSON properties, finite trusted grants intersected with
   requests, explicit snapshot pins and separate logical/physical read budgets.
@@ -55,14 +74,15 @@ Follow `AGENTS.md` for checkpoint, push and technical-debt tracking rules.
   recursive and fresh-process import boundaries; contract/migration specs and
   an automated informative notebook. Real adapter enforcement is D1/D3, not a
   consequence of constructing/deserializing a trusted grant or evidence value.
-- **Final D0 verification:** full gates pass with 449 tests, 93.14% coverage,
+- **Final D0 verification:** full gates pass with 450 tests, 93.14% coverage,
   repository example regression, three ONTO-KG notebook checks, metrics, build
   and expanded installed-wheel smoke. New contract modules have complete test
-  coverage; validators are split by responsibility. All 84 new contract tests
+  coverage; validators are split by responsibility. All 85 new contract tests
   also pass in an isolated Pydantic 2.8.2 environment. `git diff --check` passes.
   No legacy IDs, existing public APIs or dependency floors change.
-- **Next implementation:** D1/#12 generic storage/profile extraction and native
-  batch/publication adapters, consuming the reviewed D0 contracts. D2/#13 can
+- **Next implementation:** complete D1 profile conflict/migration coverage, then
+  neutral bounded native batch publication, policy/write-context checks and LMDB
+  history/current rollback/replay tests; extend the D1 notebook. D2/#13 can
   follow independently after D0; no additional broad planning phase is needed.
 - **Remaining:** review/merge D0, then D1/D2 → D3; complete #2 before dependent feature sign-off;
   #3/#4 → D4/#5 → #6; D5 and #7 → D6 → final #8, honoring the exact prerequisites

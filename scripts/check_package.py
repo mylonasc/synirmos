@@ -38,6 +38,9 @@ from synirmos.core.context import ContextResult, ExposureSet
 from synirmos.core.extraction import ExtractionOperation
 from synirmos.core.ports.knowledge import ReadSession
 from synirmos.core.ports.extraction import Extractor
+from synirmos.storage.backends.gestaltdb import GestaltGraphStore
+from synirmos.storage.graph import GraphSink
+from synirmos.storage.records import EntityWrite
 from synirmos.sources.git import GitHistory
 assert version("synirmos") == EXPECTED_VERSION
 assert "site-packages" in synirmos.__file__
@@ -50,6 +53,16 @@ properties = Properties({"nested": {"values": [1, True, None]}})
 assert Properties.model_validate_json(properties.model_dump_json()) == properties
 properties.to_dict()["nested"]["values"].append("changed copy")
 assert len(properties.to_dict()["nested"]["values"]) == 3
+from synirmos.core.models import GraphSettings
+with GestaltGraphStore.create(
+    GraphSettings(path="documents"), run_id="wheel", node_indexes=("title",)
+) as store:
+    store.prepare_reads()
+    assert store.label_counts(("Document",)) == {"Document": 0}
+assert store.is_closed
+from synirmos.storage.graph import EntityWrite as CompatibilityEntityWrite
+assert CompatibilityEntityWrite is EntityWrite
+assert GraphSink.__module__ == "synirmos.storage.graph"
 assert all(value.__module__.startswith("synirmos.core.") for value in (
     DocumentRevision, ContentReader, DocumentSource, ReadPoint, ScopeGrant,
     ContextResult, ExposureSet, ExtractionOperation, ReadSession, Extractor,

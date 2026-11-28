@@ -39,6 +39,10 @@ available on PyPI.
   conflict rejection, fail-closed record validation against declared
   vocabulary/required/reserved keys, backend capability checks, and reviewed
   migration plans that refuse silent drops. No existing sink behavior changes.
+- D1 source-independent GestaltDB backend, separated repository mappings/records/
+  defaults, compatibility facade and pre-extraction identity goldens. Generic
+  reads require explicit index readiness; only the legacy facade repairs deferred
+  indexes on reads. Legacy property types and per-record publication stay intact.
 
 ### Changed
 
