@@ -16,9 +16,9 @@ from datetime import datetime
 
 from ...core.ids import IdFactory
 from ...core.models import CoverageGap, FrozenModel, ensure_utc
-from ...processing.content import ContentIndex
 from ...processing.labeling import TopicAssignment
 from ...processing.linking import LinkRecord
+from ...processing.repository.content import ContentIndex
 from ...processing.repository.linking import RepositoryLinkVocabulary
 from ...sources.git import GitIndex
 from ...sources.github import GitHubDiscovery

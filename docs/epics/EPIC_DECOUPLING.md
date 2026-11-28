@@ -31,32 +31,28 @@ Follow `AGENTS.md` for checkpoint, push and technical-debt tracking rules.
   review, corrections/replay and regression gates are never deferred for speed.
   Slice completion/DAG remain unchanged unless an explicit reviewed scope change
   is recorded; a first PoC is not full D0–D6 acceptance or scale certification.
-- **Active stage D2/#13:** begin bounded explicit bytes/text/file capture with
-  caller-owned immutable timing/identity and frozen in-memory selection, then
-  extract existing pure parsing for standalone/repository reuse and evaluate
-  `langchain-text-splitters` with exact source maps. No new parser/framework
-  implementation or broad source/config rewrite. PR #22 remains under user
-  review/merge; synchronize once upstream records the merge, preserving work.
+- **Active stage D2/#13:** capture/chunk checkpoint `6353b09` is pushed. Shared
+  parsing plus lexical projection are now implemented/verified locally, pending
+  commit/push. No new parser/framework implementation or broad source/config
+  rewrite.
 - **D1 merge reconciliation:** the user merged PR #22 as `919d405` on
   2026-11-28. The feature branch fast-forwarded to that merge, preserving D2
   changes and user reference/swap files. D1 code is now merged with its recorded
   full-gate evidence; #12 is reconciled/closed, not parent #10, broader #20 or
   any later acceptance. D3 is unblocked.
-- **D2 capture/chunker increment implemented:** explicit immutable bytes/text/
-  root-confined regular-file capture; no-follow descriptor-relative file reads,
-  frozen bounded manifest pages, bound cursors and handle-local verified content
-  reads. Capture accepts observation-time availability only. Pure UTF-8 decoding
-  retains CRLF/whitespace and maps a skipped BOM to original byte coordinates.
-  Evaluated/reused `langchain-text-splitters` 1.2.0 (`>=1.2,<1.3`): recursive exact
-  partitions plus explicit bounded prefix overlap, never library substring-search
-  metadata. Version/config/source-map behavior fingerprints chunk artifacts.
-  Full gates now pass: **565 library tests/94.04% coverage**, including 32 focused
-  capture/chunk tests and complete coverage of the new modules; three repository
-  example checks, five notebook checks, lint/format, metrics/build and expanded
-  installed-wheel capture/chunk smoke pass. The D2 notebook has three code cells
-  and reports source/chunk bytes (no embeddings yet). No repository/domain identities,
-  model, database or new generic engine are needed. Shared structural parsing
-  and repository convergence remain D2 acceptance, not deferred debt.
+- **D2 lexical PoC implemented/verified (2026-11-28, PoC due 2026-11-29):**
+  Shared `TextParser` plus `DocumentParser` port and minimal lexical
+  `DocumentMapper` are implemented. Markdown structure is shared
+  (`parsing/markdown.py` reused by `processing/repository/content.py`);
+  repository snapshot/code coordination is now explicitly specialized without
+  duplicating Markdown. Standalone capture→parse→chunk→neutral-write→read runs
+  offline on a disposable store in the D2 notebook (five code cells). Full
+  gates pass: **586 library tests/94.38% coverage**, three repository example
+  checks, five notebook checks, lint/format, metrics/build and installed-wheel
+  smoke. No GitHub IDs, models, network or second engine. Ontology-guided
+  extraction/resolution/staging, scoped context readers, embeddings/retrieval
+  and full format coverage stay in #3–#7/D3–D6, not PoC prerequisites and not
+  silent debt. Provenance, isolation, bounds, replay and gates are never deferred.
 
 - **Merged baseline:** PR #18 merged to `main` as `830b7c4`: ontology scaffold,
   document-first architecture, GestaltDB 0.17 dependency/API migration, capability

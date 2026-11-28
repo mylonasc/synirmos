@@ -12,6 +12,7 @@ from ..documents import (
     DocumentLimits,
     DocumentRevision,
 )
+from ..parsing import ParsedDocument
 
 
 @runtime_checkable
@@ -54,3 +55,10 @@ class DocumentChunker(Protocol):
     """Pure bounded chunking of already captured bytes; no source acquisition."""
 
     def chunk(self, revision: DocumentRevision, data: bytes) -> Iterator[ChunkOccurrence]: ...
+
+
+@runtime_checkable
+class DocumentParser(Protocol):
+    """Pure structure extraction; acquisition, context and agents are separate."""
+
+    def parse(self, revision: DocumentRevision, data: bytes) -> ParsedDocument: ...

@@ -1,4 +1,4 @@
-"""Bounded Markdown and source-code extraction without executing content.
+"""Repository snapshot content coordination without executing captured content.
 
 Parsing is keyed by blob object ID and detected media type so identical content
 is read and parsed once, while every tree snapshot keeps its own provenance.
@@ -11,24 +11,22 @@ from __future__ import annotations
 
 import ast
 import hashlib
-import re
-from bisect import bisect_right
 from collections.abc import Callable
 from pathlib import PurePosixPath
 from typing import Literal
 
-from markdown_it import MarkdownIt
 from pydantic import Field
 
-from ..core.budgets import BudgetLedger
-from ..core.ids import IdFactory, stable_id
-from ..core.models import (
+from ...core.budgets import BudgetLedger
+from ...core.ids import IdFactory, stable_id
+from ...core.models import (
     ContentSettings,
     CoverageGap,
     CoverageStatus,
     FrozenModel,
 )
-from ..sources.git import GitHistory, GitIndex, TreeEntryRecord
+from ...parsing.markdown import MarkdownDocument, MarkdownParser
+from ...sources.git import GitHistory, GitIndex, TreeEntryRecord
 
 ParseStatus = Literal[
     "parsed",
@@ -40,9 +38,8 @@ ParseStatus = Literal[
     "unavailable",
 ]
 MediaType = Literal["markdown", "python", "code", "text", "binary", "unknown"]
-LinkKind = Literal["link", "image"]
 
-PARSER_VERSION = "content-v1"
+PARSER_VERSION = "repository-content-v2"
 
 EXTENSION_LANGUAGES: dict[str, str] = {
     ".md": "markdown",
@@ -172,56 +169,6 @@ SHEBANG_LANGUAGES: tuple[tuple[str, str], ...] = (
 
 _MAX_DOCSTRING_CHARS = 1_000
 _MAX_SYMBOL_TEXT_CHARS = 200
-
-
-class MarkdownHeading(FrozenModel):
-    level: int
-    text: str
-    slug: str
-    line: int
-    end_line: int
-    offset: int
-    end_offset: int
-
-
-class MarkdownLink(FrozenModel):
-    kind: LinkKind
-    text: str
-    target: str
-    line: int
-    offset: int
-    end_offset: int
-    title: str | None = None
-
-
-class MarkdownCodeBlock(FrozenModel):
-    language: str | None
-    info: str
-    content: str
-    line: int
-    end_line: int
-    offset: int
-    end_offset: int
-    content_sha256: str
-
-
-class MarkdownSection(FrozenModel):
-    ordinal: int
-    level: int
-    heading: str | None
-    slug: str | None
-    start_line: int
-    end_line: int
-    start_offset: int
-    end_offset: int
-
-
-class MarkdownDocument(FrozenModel):
-    headings: tuple[MarkdownHeading, ...] = ()
-    links: tuple[MarkdownLink, ...] = ()
-    code_blocks: tuple[MarkdownCodeBlock, ...] = ()
-    sections: tuple[MarkdownSection, ...] = ()
-    sections_truncated: bool = False
 
 
 class ImportRecord(FrozenModel):
@@ -397,7 +344,7 @@ class ContentExtractor:
         self._read_blob = read_blob
         self.ids = ids
         self.settings = settings or ContentSettings()
-        self._markdown = MarkdownIt("commonmark")
+        self._markdown = MarkdownParser(max_sections=self.settings.max_sections)
         self._raw: dict[str, bytes | None] = {}
         self._parsed: dict[tuple[str, str], ParsedContent] = {}
 
@@ -684,7 +631,7 @@ class ContentExtractor:
                 update={
                     "text_bytes": len(data),
                     "line_count": _line_count(text),
-                    "markdown": self._parse_markdown(text),
+                    "markdown": self._markdown.parse(text),
                 }
             )
         elif media_type in {"python", "code"}:
@@ -706,197 +653,6 @@ class ContentExtractor:
 
         self._parsed[key] = parsed
         return parsed
-
-    # ------------------------------------------------------------------ markdown
-    def _parse_markdown(self, text: str) -> MarkdownDocument:
-        line_starts = _line_starts(text)
-        tokens = self._markdown.parse(text)
-        headings: list[MarkdownHeading] = []
-        links: list[MarkdownLink] = []
-        code_blocks: list[MarkdownCodeBlock] = []
-        seen_slugs: dict[str, int] = {}
-
-        for position, token in enumerate(tokens):
-            if token.type == "heading_open" and token.map is not None:
-                inline = tokens[position + 1] if position + 1 < len(tokens) else None
-                heading_text = _plain_inline(inline)
-                start_line, end_line = token.map
-                start_offset = line_starts[start_line]
-                end_offset = _line_end_offset(line_starts, text, end_line)
-                slug = _unique_slug(heading_text, seen_slugs)
-                headings.append(
-                    MarkdownHeading(
-                        level=int(token.tag[1:]),
-                        text=heading_text,
-                        slug=slug,
-                        line=start_line + 1,
-                        end_line=max(start_line + 1, end_line),
-                        offset=start_offset,
-                        end_offset=end_offset,
-                    )
-                )
-            elif token.type == "fence" and token.map is not None:
-                start_line, end_line = token.map
-                start_offset = line_starts[start_line]
-                end_offset = _line_end_offset(line_starts, text, end_line)
-                info = (token.info or "").strip()
-                language = info.split()[0] if info else None
-                code_blocks.append(
-                    MarkdownCodeBlock(
-                        language=language,
-                        info=info,
-                        content=token.content,
-                        line=start_line + 1,
-                        end_line=max(start_line + 1, end_line),
-                        offset=start_offset,
-                        end_offset=end_offset,
-                        content_sha256=hashlib.sha256(token.content.encode("utf-8")).hexdigest(),
-                    )
-                )
-            elif token.type == "code_block" and token.map is not None:
-                start_line, end_line = token.map
-                start_offset = line_starts[start_line]
-                end_offset = _line_end_offset(line_starts, text, end_line)
-                code_blocks.append(
-                    MarkdownCodeBlock(
-                        language=None,
-                        info="",
-                        content=token.content,
-                        line=start_line + 1,
-                        end_line=max(start_line + 1, end_line),
-                        offset=start_offset,
-                        end_offset=end_offset,
-                        content_sha256=hashlib.sha256(token.content.encode("utf-8")).hexdigest(),
-                    )
-                )
-            elif token.type == "inline" and token.map is not None:
-                links.extend(
-                    self._inline_links(
-                        token,
-                        text,
-                        line_starts,
-                        block_start=line_starts[token.map[0]],
-                        block_end=_line_end_offset(line_starts, text, token.map[1]),
-                    )
-                )
-
-        kept_headings = headings[: self.settings.max_sections]
-        # Build every section first so a truncated tail still ends where the
-        # next heading begins rather than at the end of the document.
-        sections = _markdown_sections(text, line_starts, headings)
-        return MarkdownDocument(
-            headings=tuple(kept_headings),
-            links=tuple(links),
-            code_blocks=tuple(code_blocks),
-            sections=tuple(sections[: self.settings.max_sections]),
-            sections_truncated=(
-                len(headings) > self.settings.max_sections
-                or len(sections) > self.settings.max_sections
-            ),
-        )
-
-    def _inline_links(
-        self,
-        token: object,
-        text: str,
-        line_starts: list[int],
-        *,
-        block_start: int,
-        block_end: int,
-    ) -> list[MarkdownLink]:
-        children = getattr(token, "children", None) or []
-        block_text = text[block_start:block_end]
-        cursor = 0
-        links: list[MarkdownLink] = []
-        index = 0
-        while index < len(children):
-            child = children[index]
-            if child.type == "link_open":
-                label_parts: list[str] = []
-                close = index + 1
-                while close < len(children) and children[close].type != "link_close":
-                    if children[close].type in {"text", "code_inline"}:
-                        label_parts.append(children[close].content)
-                    elif children[close].type == "image":
-                        label_parts.append(children[close].content)
-                    close += 1
-                label = "".join(label_parts).strip()
-                target = (child.attrs or {}).get("href", "")
-                title = (child.attrs or {}).get("title")
-                link, cursor = self._locate_link(
-                    "link",
-                    label,
-                    target,
-                    title,
-                    block_text,
-                    block_start,
-                    line_starts,
-                    cursor,
-                )
-                links.append(link)
-                index = close + 1
-                continue
-            if child.type == "image":
-                label = (child.content or "").strip()
-                target = (child.attrs or {}).get("src", "")
-                title = (child.attrs or {}).get("title")
-                link, cursor = self._locate_link(
-                    "image",
-                    label,
-                    target,
-                    title,
-                    block_text,
-                    block_start,
-                    line_starts,
-                    cursor,
-                )
-                links.append(link)
-            index += 1
-        return links
-
-    @staticmethod
-    def _locate_link(
-        kind: LinkKind,
-        label: str,
-        target: str,
-        title: str | None,
-        block_text: str,
-        block_start: int,
-        line_starts: list[int],
-        cursor: int,
-    ) -> tuple[MarkdownLink, int]:
-        candidates: list[str] = []
-        if label:
-            prefix = "![" if kind == "image" else "["
-            candidates.append(f"{prefix}{label}]")
-        if target:
-            candidates.append(target)
-        if label:
-            candidates.append(label)
-
-        relative = -1
-        needle = ""
-        for candidate in candidates:
-            found = block_text.find(candidate, cursor)
-            if found >= 0:
-                relative, needle = found, candidate
-                break
-        if relative < 0:
-            relative = min(cursor, max(len(block_text) - 1, 0))
-            needle = block_text[relative : relative + 1]
-        offset = block_start + relative
-        return (
-            MarkdownLink(
-                kind=kind,
-                text=label,
-                target=target,
-                line=_line_of(line_starts, offset),
-                offset=offset,
-                end_offset=offset + len(needle),
-                title=title,
-            ),
-            relative + max(len(needle), 1),
-        )
 
     # ------------------------------------------------------------------ code
     def _parse_code(self, oid: str, text: str, language: str) -> CodeDocument:
@@ -1068,23 +824,6 @@ def summarize_content(index: ContentIndex) -> dict[str, object]:
 
 
 # ---------------------------------------------------------------------- helpers
-def _line_starts(text: str) -> list[int]:
-    starts = [0]
-    for match in re.finditer("\n", text):
-        starts.append(match.end())
-    return starts
-
-
-def _line_of(line_starts: list[int], offset: int) -> int:
-    return max(1, bisect_right(line_starts, offset))
-
-
-def _line_end_offset(line_starts: list[int], text: str, end_line: int) -> int:
-    if end_line < len(line_starts):
-        return line_starts[end_line]
-    return len(text)
-
-
 def _line_count(text: str) -> int:
     if not text:
         return 0
@@ -1103,82 +842,6 @@ def _shebang(text: str) -> str | None:
         return None
     first_line = text.split("\n", 1)[0].strip()
     return _truncate(first_line, _MAX_SYMBOL_TEXT_CHARS)
-
-
-def _plain_inline(token: object | None) -> str:
-    if token is None:
-        return ""
-    children = getattr(token, "children", None) or []
-    parts: list[str] = []
-    for child in children:
-        if child.type in {"text", "code_inline"}:
-            parts.append(child.content)
-        elif child.type == "image":
-            parts.append(child.content)
-        elif child.type in {"softbreak", "hardbreak"}:
-            parts.append(" ")
-    value = "".join(parts).strip()
-    if not value:
-        value = (getattr(token, "content", "") or "").strip()
-    return value
-
-
-def _unique_slug(text: str, seen: dict[str, int]) -> str:
-    base = re.sub(r"[^\w\s-]", "", text.strip().lower(), flags=re.UNICODE)
-    base = re.sub(r"[\s_]+", "-", base).strip("-") or "section"
-    count = seen.get(base, 0)
-    seen[base] = count + 1
-    return base if count == 0 else f"{base}-{count}"
-
-
-def _markdown_sections(
-    text: str, line_starts: list[int], headings: list[MarkdownHeading]
-) -> list[MarkdownSection]:
-    sections: list[MarkdownSection] = []
-    if not headings:
-        if text.strip():
-            sections.append(
-                MarkdownSection(
-                    ordinal=0,
-                    level=0,
-                    heading=None,
-                    slug=None,
-                    start_line=1,
-                    end_line=_line_of(line_starts, max(len(text) - 1, 0)),
-                    start_offset=0,
-                    end_offset=len(text),
-                )
-            )
-        return sections
-    if headings[0].offset > 0 and text[: headings[0].offset].strip():
-        end = headings[0].offset
-        sections.append(
-            MarkdownSection(
-                ordinal=0,
-                level=0,
-                heading=None,
-                slug=None,
-                start_line=1,
-                end_line=_line_of(line_starts, max(0, end - 1)),
-                start_offset=0,
-                end_offset=end,
-            )
-        )
-    for position, heading in enumerate(headings):
-        end = headings[position + 1].offset if position + 1 < len(headings) else len(text)
-        sections.append(
-            MarkdownSection(
-                ordinal=len(sections),
-                level=heading.level,
-                heading=heading.text,
-                slug=heading.slug,
-                start_line=heading.line,
-                end_line=_line_of(line_starts, max(heading.offset, end - 1)),
-                start_offset=heading.offset,
-                end_offset=end,
-            )
-        )
-    return sections
 
 
 def _truncate(value: str | None, limit: int) -> str | None:

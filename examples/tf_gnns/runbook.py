@@ -13,13 +13,13 @@ from pathlib import Path
 
 from synirmos.core.config import load_config
 from synirmos.core.ids import IdFactory
-from synirmos.processing.content import ContentExtractor
 from synirmos.processing.labeling import (
     DeterministicLabeler,
     extract_snapshot_features,
     extract_work_item_features,
     seed_registry,
 )
+from synirmos.processing.repository.content import ContentExtractor
 from synirmos.processing.repository.linking import (
     infer_topical_links,
     resolve_provider_links,
