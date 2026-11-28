@@ -7,6 +7,12 @@ available on PyPI.
 
 ### Added
 
+- Initial D2 explicit bytes/text/root-confined file captures, frozen bounded
+  source pages/read handles and UTF-8 original-byte maps. A narrowly scoped
+  LangChain recursive-split adapter fingerprints library/config/source-map
+  behavior, preserving repeated-text/Unicode/CRLF/BOM provenance without guessed
+  offsets. Structural-parser/repository convergence remains active; see the D2
+  notebook and `docs/TEXT_PIPELINE.md`, not yet end-to-end PoC acceptance.
 - Python 3.11–3.13 CI with linting, formatting, coverage, complexity and
   maintainability reports, package builds, and installed-wheel checks.
 - PyPI trusted publishing through `publish-pypi.yml`, gated on passing CI and

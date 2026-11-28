@@ -1,7 +1,7 @@
 # EPIC: Decouple sources, graph storage, and context for document-first ONTO-KG
 
 Status: D0's neutral contract layer is reviewed/accepted and merged to `main`;
-D1 has merged checkpoints, with repository convergence/removal still in progress.
+D1 convergence is merged in PR #22; D2 implementation is active.
 The remaining architecture/slices are targets, not implemented behavior.
 Audit date: 2026-11-28. Implementation branch: `onto-kg-feature` for shared
 ONTO-KG foundations; JERE-agent changes remain on `jere-feature` under #9.
@@ -16,11 +16,53 @@ Last updated: 2026-11-28. This section is the live progress record; historical
 audit tables below retain their original date and are not current issue status.
 Follow `AGENTS.md` for checkpoint, push and technical-debt tracking rules.
 
+- **PoC priority revision (2026-11-28):** the user needs the first decoupled
+  ONTO-KG PoC by **2026-11-29**. Absolute priority is removal of Git/GitHub
+  assumptions from the shared path, with existing capabilities, quality,
+  maintainability and reuse preserved. Deliver the smallest complete vertical
+  path: explicit text capture → shared pure parsing/chunking → scoped context →
+  ontology-constrained grounded proposals → validation/staging/review → neutral
+  atomic persistence/replay → cited scoped retrieval. Use a small synthetic
+  offline corpus first; do not claim final #8 or real-model quality from fakes.
+  Avoid speculative registries/backends/options. Optional provider transports,
+  governance UI, richer reasoning/export and large-corpus acceleration are not
+  PoC prerequisites; track concrete newly deferred work with evidence in techdebt
+  issues, not untracked TODOs. Provenance, isolation, bounded inputs, grounding,
+  review, corrections/replay and regression gates are never deferred for speed.
+  Slice completion/DAG remain unchanged unless an explicit reviewed scope change
+  is recorded; a first PoC is not full D0–D6 acceptance or scale certification.
+- **Active stage D2/#13:** begin bounded explicit bytes/text/file capture with
+  caller-owned immutable timing/identity and frozen in-memory selection, then
+  extract existing pure parsing for standalone/repository reuse and evaluate
+  `langchain-text-splitters` with exact source maps. No new parser/framework
+  implementation or broad source/config rewrite. PR #22 remains under user
+  review/merge; synchronize once upstream records the merge, preserving work.
+- **D1 merge reconciliation:** the user merged PR #22 as `919d405` on
+  2026-11-28. The feature branch fast-forwarded to that merge, preserving D2
+  changes and user reference/swap files. D1 code is now merged with its recorded
+  full-gate evidence; #12 is reconciled/closed, not parent #10, broader #20 or
+  any later acceptance. D3 is unblocked.
+- **D2 capture/chunker increment implemented:** explicit immutable bytes/text/
+  root-confined regular-file capture; no-follow descriptor-relative file reads,
+  frozen bounded manifest pages, bound cursors and handle-local verified content
+  reads. Capture accepts observation-time availability only. Pure UTF-8 decoding
+  retains CRLF/whitespace and maps a skipped BOM to original byte coordinates.
+  Evaluated/reused `langchain-text-splitters` 1.2.0 (`>=1.2,<1.3`): recursive exact
+  partitions plus explicit bounded prefix overlap, never library substring-search
+  metadata. Version/config/source-map behavior fingerprints chunk artifacts.
+  Full gates now pass: **565 library tests/94.04% coverage**, including 32 focused
+  capture/chunk tests and complete coverage of the new modules; three repository
+  example checks, five notebook checks, lint/format, metrics/build and expanded
+  installed-wheel capture/chunk smoke pass. The D2 notebook has three code cells
+  and reports source/chunk bytes (no embeddings yet). No repository/domain identities,
+  model, database or new generic engine are needed. Shared structural parsing
+  and repository convergence remain D2 acceptance, not deferred debt.
+
 - **Merged baseline:** PR #18 merged to `main` as `830b7c4`: ontology scaffold,
   document-first architecture, GestaltDB 0.17 dependency/API migration, capability
   and scale review, and characterization script. At that baseline no D-slice
   implementation was complete; 359 tests/92.03% coverage passed.
-- **Current stage:** D1/#12 implementation started on `onto-kg-feature`.
+- **D1 checkpoint history:** implementation started on `onto-kg-feature`.
   Profile composition/validation/migration checkpoint `25e50c7` is pushed.
   Backend/mapping/default separation and explicit index-readiness checks are
   implemented/verified; extraction checkpoint `0bc5ddd` is merged via PR #21.
@@ -29,10 +71,10 @@ Follow `AGENTS.md` for checkpoint, push and technical-debt tracking rules.
   and verified: 46 focused writer tests; full gates pass with 530 library tests
   and 93.65% coverage at checkpoint `e1d5048`. The user reviewed/accepted D0 and
   merged PR #21 as `4732614` on 2026-11-28, including those D1 checkpoints.
-  **D0/#11 is now closed; D1/#12 and parent #10 stay open.** The active branch
+  **D0/#11 was closed; D1/#12 and parent #10 stayed open at that checkpoint.** The active branch
   fast-forwarded to that merge with all in-progress/user changes preserved.
   Repository mapper/consumer convergence, bounded packing and superseded-write
-  removal are implemented/verified and pushed as `92e8ac2` in PR #22, not merged. Actual
+  removal were implemented/verified and pushed as `92e8ac2`, now merged in PR #22. Actual
   D2–D6 integrations remain; D2 can proceed independently now that D0 is accepted.
 - **D1 convergence checkpoint implemented/verified:** `RepositoryMapper` streams
   neutral Git/GitHub/link intents into the same atomic writer used by standalone
@@ -59,17 +101,17 @@ Follow `AGENTS.md` for checkpoint, push and technical-debt tracking rules.
   the same roles. No general-name compatibility aliases or universal edge enum
   remain. Other DTO/identity/parser consumers in #20/D2/D5 are still unfinished;
   this does not implement ontology-guided document resolution (#6).
-- **Current verification/delivery:** checkpoint `92e8ac2` is committed/pushed;
-  [PR #22](https://github.com/mylonasc/synirmos/pull/22) targets `main`, pending
-  review/merge. Full gates pass with **533 library
+- **D1 verification/delivery:** checkpoint `92e8ac2` is committed/pushed;
+  [PR #22](https://github.com/mylonasc/synirmos/pull/22) merged as `919d405`.
+  Full gates pass with **533 library
   tests/93.83% coverage**, three repository example checks, four notebook checks,
   lint/format, metrics/build and installed-wheel smoke. Focused migration/link/
   inspection/architecture/example checks: 90 pass. Custom predicates survive
   real native publication; isolated imports prove neutral linking loads no
   repository/source/storage adapters. The D1 notebook has seven executable code
   cells including synthetic repository projection and configurable vocabulary.
-  #12/#20 tracking is reconciled; keep both open for their remaining review/
-  broader acceptance. No acceptance is inferred merely from a PR or local gates.
+  #12/#20 tracking is reconciled; broader #20 stays open. D1 acceptance does not
+  establish any later slice; no acceptance is inferred merely from a PR or local gates.
 - **D1 neutral writer implemented/verified:** a borrowed
   `GestaltGraphWriter` validates finite trusted source/collection/approval/release
   policy, profile/mapping/write context and both caller/writer record/byte caps.
@@ -180,11 +222,11 @@ Follow `AGENTS.md` for checkpoint, push and technical-debt tracking rules.
   coverage; validators are split by responsibility. All 85 new contract tests
   also pass in an isolated Pydantic 2.8.2 environment. `git diff --check` passes.
   No legacy IDs, existing public APIs or dependency floors change.
-- **Next concrete action:** review D1 acceptance in PR #22 rather than auto-closing
-  #12 or auto-merging (PR #21 is already merged). D2/#13
-  can proceed independently after accepted D0; D3 follows accepted D1. No extra
+- **Next concrete action:** validate/commit/push the D2 capture/chunk increment,
+  then extract/reuse structural parsing and migrate repository consumers. D2/#13
+  proceeds after accepted D0; D3 is now unblocked by merged D1. No extra
   broad planning phase or parallel v1 compatibility implementation is needed.
-- **Remaining:** review/merge D1, then D1/D2 → D3; complete #2 before dependent feature sign-off;
+- **Remaining:** D2 and D3; complete #2 before dependent feature sign-off;
   #3/#4 → D4/#5 → #6; D5 and #7 → D6 → final #8, honoring the exact prerequisites
   in section 9 rather than adding a whole-epic dependency.
 - **Tracking reconciled:** #2 was reopened on 2026-11-28 after PR #18's accidental

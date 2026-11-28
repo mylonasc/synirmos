@@ -45,6 +45,8 @@ from synirmos.core.ports.extraction import Extractor
 from synirmos.storage.backends.gestaltdb import GestaltGraphStore
 from synirmos.storage.write_policy import WritePolicy
 from synirmos.sources.git import GitHistory
+from synirmos.sources.text_document import capture_text
+from synirmos.parsing.chunking import LangChainChunker
 assert version("synirmos") == EXPECTED_VERSION
 assert "site-packages" in synirmos.__file__
 assert find_spec("repo_history") is None
@@ -74,6 +76,11 @@ with GestaltGraphStore.create(
         source_instances=("wheel:smoke",), collection_ids=("wheel:collection",),
     )
     now = datetime(2026, 11, 28, tzinfo=UTC)
+    captured = capture_text("Installed standalone text", document=document,
+        timing=RevisionTiming(valid=ValidInterval(start=now), observed_at=now, info_horizon=now))
+    chunk = next(LangChainChunker().chunk(captured.revision, captured.data))
+    assert chunk.span.extract(captured.data) == captured.data
+    assert find_spec("synirmos.storage.graph") is None
     write = EntityWrite(
         entity_id=document.document_id, labels=("Document",),
         properties=Properties({"title": "Installed neutral batch"}),
