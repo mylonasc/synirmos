@@ -67,6 +67,8 @@ Follow `AGENTS.md` for checkpoint, push and technical-debt tracking rules.
 
 - **Slice 5 guided extraction delivered in PR #23 (merge-assumed, debt #30):** compiled schemas guide deterministic grounded proposals with identical standalone/repository APIs; violations become explicit gaps and all proposals stage without graph publication. Full gates pass: 625 tests/94.44% coverage (new extraction/staging modules 100%), ten notebook checks. #5 closed merge-assumed; PR stays open and debt closes on actual merge.
 
+- **Slice 7 retrieval delivered in PR #23 (merge-assumed, debt #32):** lexical top-k chunks, MENTIONS hop and contextualizing-tagged bounded traversal over pinned scopes; tag updates change behavior without code changes. Vectors/ANN deferred to #29. Full gates pass: 630 tests/94.48% coverage, 12 notebook checks. #7 closed merge-assumed; PR stays open and debt closes on actual merge.
+
 - **D5 journal checkpoint verified (no close yet):** `EventJournal` uses validated single-writer append state with prefix-integrity checks and reopen recovery; no per-append full reread. Document `DOCUMENT_OBSERVED` events preserve revision identity/horizons without repository fabrication. Full gates pass: 615 tests/94.41% coverage. Document run composition/envelopes remain active; #16 stays open with no review debt yet.
 
 - **Merged baseline:** PR #18 merged to `main` as `830b7c4`: ontology scaffold,

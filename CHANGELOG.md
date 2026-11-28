@@ -26,6 +26,8 @@ available on PyPI.
   versioning remains active, not silent debt.
 - Conservative resolution with alias-preserving merge/unmerge and operation-bound
   idempotent writes; see the Slice 4 notebook and `docs/RESOLUTION.md`.
+- Tag-driven retrieval with lexical entry, MENTIONS hop and contextualizing
+  traversal; vectors deferred to #29; see the Slice 7 notebook and `docs/RETRIEVAL.md`.
 - Python 3.11–3.13 CI with linting, formatting, coverage, complexity and
   maintainability reports, package builds, and installed-wheel checks.
 - PyPI trusted publishing through `publish-pypi.yml`, gated on passing CI and

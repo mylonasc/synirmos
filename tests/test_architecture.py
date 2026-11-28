@@ -57,6 +57,7 @@ MODULES = {
     "compiler": "processing.ontology",
     "store": "staging",
     "resolved": "storage.mappings",
+    "retriever": "retrieval",
     "orchestration": "runtime",
     "worker": "runtime",
     "repository.inspection": "reporting",
