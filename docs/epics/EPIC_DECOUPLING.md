@@ -1,9 +1,9 @@
 # EPIC: Decouple sources, graph storage, and context for document-first ONTO-KG
 
-Status: D0/D1 merged; D2–D5 checkpoints plus Slices 1/4/5 delivered in un-merged
-PR #23 and treated as merge-assumed (#13–#15 and #3/#5/#6 closed with debts
-#24/#25/#27/#28/#30/#31 open); D5 remainder, D6 and remaining slices are active.
-The remaining architecture/slices are targets, not implemented behavior.
+Status: D0/D1 merged; D2–D6 plus Slices 0/1/4/5/7/8 delivered in un-merged PR #23
+and treated as merge-assumed (#13–#17 and #2/#3/#5–#8 closed with review debts
+#24/#25/#27/#28/#30–#35/#37 open); remaining: D5 docstrings (#36), #4 embeddings
+(#29, #4 open), #1/#10 parents. The PR is left un-merged for user review.
 Audit date: 2026-11-28. Implementation branch: `onto-kg-feature` for shared
 ONTO-KG foundations; JERE-agent changes remain on `jere-feature` under #9.
 Backend baseline: released GestaltDB **0.17.0**. See the
