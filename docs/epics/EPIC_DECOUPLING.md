@@ -69,6 +69,8 @@ Follow `AGENTS.md` for checkpoint, push and technical-debt tracking rules.
 
 - **Slice 7 retrieval delivered in PR #23 (merge-assumed, debt #32):** lexical top-k chunks, MENTIONS hop and contextualizing-tagged bounded traversal over pinned scopes; tag updates change behavior without code changes. Vectors/ANN deferred to #29. Full gates pass: 630 tests/94.48% coverage, 12 notebook checks. #7 closed merge-assumed; PR stays open and debt closes on actual merge.
 
+- **Slice 8 final demo delivered in PR #23 (merge-assumed, debt #35):** reproducible CC0 corpus with pinned hashes runs offline through capture, parsing, chunking, compiled-schema extraction, resolution, writes and tag-driven retrieval with cited evidence and policy flip. Full gates pass: 637 tests/94.34% coverage, 14 notebook checks. #8 closed merge-assumed; PR stays open and debt closes on actual merge.
+
 - **D6 integration gate delivered in PR #23 (merge-assumed, debt #33):** synthetic corpus passes indexing, resolution, replay and scoped retrieval with pinned horizons and cited evidence; characterization-only benchmarks report work without SLO claims. Full gates pass: 632 tests/94.48% coverage, 13 notebook checks. #17 closed merge-assumed; PR stays open and debt closes on actual merge.
 
 - **Slice 0 completion delivered in PR #23 (merge-assumed, debt #34):** TOML/JSON release artifacts with fingerprint verification, alias-preserving merges and comprehensive consistency validation. Full gates pass: 636 tests/94.34% coverage, 13 notebook checks. #2 closed merge-assumed; PR stays open and debt closes on actual merge.

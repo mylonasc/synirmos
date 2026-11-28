@@ -28,6 +28,8 @@ available on PyPI.
   idempotent writes; see the Slice 4 notebook and `docs/RESOLUTION.md`.
 - Tag-driven retrieval with lexical entry, MENTIONS hop and contextualizing
   traversal; vectors deferred to #29; see the Slice 7 notebook and `docs/RETRIEVAL.md`.
+- Reproducible CC0 final demo with pinned corpus, cited answers and policy flip;
+  see the Slice 8 notebook and `docs/FINAL_DEMO.md`.
 - Ontology artifact I/O, merges and consistency validation; see Slice 0 notebook.
 - Synthetic integration gate with indexed/resolved/replayed/scoped retrieval and
   characterization-only benchmarks; see the D6 notebook and `docs/INTEGRATION_GATE.md`.
