@@ -1,12 +1,175 @@
 # EPIC: Decouple sources, graph storage, and context for document-first ONTO-KG
 
-Status: target architecture and phased implementation plan, not implemented behavior.
+Status: D0's neutral contract layer is implemented/verified on `onto-kg-feature`,
+pending PR review; the remaining architecture/slices are targets, not implemented behavior.
 Audit date: 2026-11-28. Implementation branch: `onto-kg-feature` for shared
 ONTO-KG foundations; JERE-agent changes remain on `jere-feature` under #9.
 Backend baseline: released GestaltDB **0.17.0**. See the
 [capability/scale review](../GESTALTDB_SCALE_REVIEW.md) for tagged evidence,
 reproducible probes, and the distinction between native features and planned
 synirmos integration. Performance recommendations below are not measured SLOs.
+
+## Execution status — update during delivery
+
+Last updated: 2026-11-28. This section is the live progress record; historical
+audit tables below retain their original date and are not current issue status.
+Follow `AGENTS.md` for checkpoint, push and technical-debt tracking rules.
+
+- **Merged baseline:** PR #18 merged to `main` as `830b7c4`: ontology scaffold,
+  document-first architecture, GestaltDB 0.17 dependency/API migration, capability
+  and scale review, and characterization script. At that baseline no D-slice
+  implementation was complete; 359 tests/92.03% coverage passed.
+- **Current stage:** D1/#12 implementation started on `onto-kg-feature`.
+  Profile composition/validation/migration checkpoint `25e50c7` is pushed.
+  Backend/mapping/default separation and explicit index-readiness checks are
+  implemented/verified; extraction checkpoint `0bc5ddd` is pushed (not merged).
+  Profile hardening/notebook checkpoint `45d2025` is pushed (484 tests/93.38%
+  coverage at that checkpoint). Neutral batch publication is now implemented
+  and verified: 46 focused writer tests; full gates pass with 530 library tests
+  and 93.65% coverage. Delivery/review is tracked in PR #21/#12; nothing is
+  merged automatically. D0/#11 remains open pending review. D1 is incomplete:
+  repository consumer convergence
+  and superseded-write removal remain, as do actual D2–D6 integrations.
+- **D1 neutral writer implemented/verified:** a borrowed
+  `GestaltGraphWriter` validates finite trusted source/collection/approval/release
+  policy, profile/mapping/write context and both caller/writer record/byte caps.
+  One native LMDB transaction publishes a mixed `commit_versions` batch plus
+  current projections; exception/cancellation after history and node writes rolls
+  back every layer and retries successfully. Global retry-key UUIDs reject
+  changed kind/payload/provenance; exact retries across runs/reopen skip writes
+  and cannot rewind newer projections. Per-record source times stay intact.
+  Authenticated native metadata retains complete audit payloads, including
+  retractions; existing destination history and referenced endpoints must also
+  fit authority. Unmanaged data is rejected, not silently migrated. Native node
+  deletion cascades to edges, so node retractions use label-free tombstones to
+  avoid mutating unrelated assertions; edge retractions remove only that edge.
+  Historical audit admission has cumulative version/JSON-byte caps and per-batch
+  decode reuse, not a false hard bound on native materialization/authentication
+  work, RSS or time. Index checks run in the same transaction as admission, with
+  no implicit repair. For 32 versions, batch sizes 1/8/32 produce 32/4/1 visible
+  native commits; reversed replay adds zero commits. Exception/cancellation
+  recovery also passes after closing/reopening the handle. The D1 notebook now
+  runs six neutral-path code cells; installed-wheel smoke publishes and retries
+  a real neutral batch. Full gates pass: 530 tests/93.65% coverage, lint/format,
+  repository regression, four notebook checks, metrics/build and wheel smoke;
+  the native writer has 99% coverage. No second temporal/idempotence engine is
+  introduced, no new dependency or deferred technical debt is added.
+- **User scope revision (2026-11-28):** a cleaner, more general and at least as
+  capable replacement takes priority over Git/GitHub v1 implementation/API
+  compatibility. Old support may be removed; it is not an acceptance goal to
+  keep both paths alive. Existing repository behavior is a capability baseline
+  (capture/evidence, parsing, corrections/history, budgets and replay), not a
+  frozen output/import/ID shape. Stop compatibility-only hardening. D1 will
+  converge repository mappings/consumers onto the neutral writer and remove
+  superseded write paths once capability parity is verified; D2 reuses/replaces
+  parsing behind the neutral seam, without duplicate Git/document parsers.
+  Breaking APIs/serialization/identity choices must be explicit; never silently
+  reinterpret or destructively convert existing user stores. The already-pushed
+  facade/goldens record an intermediate extraction, not required permanent
+  support. D0's delivered additive contracts remain unchanged. This amends
+  D1/D2/D5/D6 compatibility acceptance below and #12/#13/#20 tracking; it adds
+  no providers, source transport rewrite or dependency edges.
+- **D1 backend extraction:** `storage/backends/gestaltdb.py` owns persistence
+  without source imports or repository defaults. `storage/graph.py` composes it
+  as a compatibility facade; records, repository mappings and defaults have
+  separate homes. Pre-extraction Git/GitHub mapping hashes and a persisted
+  graph-v1 version ID remain unchanged. Generic reads fail on stale/missing
+  indexes; `prepare_reads()` is an explicit writer-owned barrier. Legacy facade
+  rebuild-on-read behavior remains isolated there. Source-free fresh-process
+  imports, no-read-repair tests, initialization-failure cleanup and standalone
+  document-vocabulary/reopen tests pass. [Migration notes](../STORAGE_PROFILES.md)
+  distinguish legacy/native property codecs and per-record publication from the
+  neutral JSON-only/transactional path. Supported tagged temporal values retain
+  their types; Python datetime/bytes still fail native default JSON rather than
+  being silently stringified. No new deferred technical debt is introduced.
+  Both moved mapping functions have identical ASTs to `25e50c7`. Full gates
+  passed: lint/format, 470 library tests/93.34% coverage, repository regression,
+  three notebook checks, metrics, build and expanded installed-wheel smoke.
+- **D1 profile hardening implemented:** standalone/cross-profile required versus
+  reserved conflicts fail, including the entire managed `prov_` namespace;
+  unlabelled entities cannot bypass vocabulary validation. Stored values and
+  write intents share validation. Composition now binds exact constituent
+  fingerprints to the effective mapper config (versioned composition-v1), so
+  changed mapper/version lineage cannot vanish behind identical vocabulary.
+  This corrects the unshipped first increment; experimental composed descriptors
+  must be recomputed, not persisted IDs/history rewritten. Migration diffs now
+  cover required/reserved properties, capabilities, mapper/profile identity and
+  version changes. All plans remain descriptive and require review. The D1
+  initial notebook at `45d2025` executed five code cells over composition,
+  rejection, migration and standalone storage/readiness, before the neutral
+  writer existed. The current extension now exercises neutral batches. Focused
+  checks at that checkpoint: 24 profile tests and
+  four offline notebook checks pass. Full gates also pass: 484 library tests/
+  93.38% coverage, lint/format, repository regression, notebook execution,
+  metrics/build and installed-wheel smoke. `git diff --check` passes.
+- **Graph/scope increment implemented/verified:** neutral graph values/profiles/write intents,
+  deeply immutable JSON properties, finite trusted grants intersected with
+  requests, explicit snapshot pins and separate logical/physical read budgets.
+  Empty selection means no access, never an implicit wildcard. Native adapters,
+  real authorization and durable publication remain D1/D3 responsibilities.
+  Graph/scope commit `7a410fb` is pushed. Context/exposure/read-session and
+  extraction value/port commit `1581738` is pushed. Their specifications are
+  [graph/context contracts](../GRAPH_CONTEXT_CONTRACTS.md) and
+  [extraction contracts](../EXTRACTION_CONTRACTS.md).
+- **Implemented/verified first increment:** `core/{contracts,documents,temporal}.py`
+  and `core/ports/documents.py`: immutable versioned values, framed qualified
+  identity, conservative byte-count limits, original-byte span integrity, and
+  independent source-valid/capture/justified-knowledge times. Existing repository
+  APIs/IDs are unchanged. See [the contract specification](../DOCUMENT_CONTRACTS.md).
+  Core boundary checks now recurse into ports and test fresh-process imports.
+- **Checkpoint delivery:** contract implementation/test commit `6350c5b` is pushed.
+  `examples/onto_kg/notebooks/D0_contracts.ipynb` now demonstrates source-qualified
+  identity, collection independence, capture retries, time eligibility, byte spans,
+  chunk occurrences and page limits with assertions. The full gate executes it
+  and notebook 00 in fresh processes (nine and six code cells respectively)
+  without Jupyter. The final extension demonstrates scope, exposure/shared
+  budgets and unapproved retry-stable extraction/support values; installed-wheel
+  smoke exercises the new core models, immutable properties and nested ports.
+- **D0 acceptance evidence:** qualified identity/collision and multi-origin/
+  multi-collection tests; UTC/source/knowledge/DB-time distinction; frozen values
+  and JSON round-trips; finite grant/request intersection; complete scoped
+  records/exposure/version conflicts; shared budget/capability outcomes; explicit
+  session-lifetime conformance doubles; candidate/assertion/review/retry identity;
+  recursive and fresh-process import boundaries; contract/migration specs and
+  an automated informative notebook. Real adapter enforcement is D1/D3, not a
+  consequence of constructing/deserializing a trusted grant or evidence value.
+- **Final D0 verification:** full gates pass with 450 tests, 93.14% coverage,
+  repository example regression, three ONTO-KG notebook checks, metrics, build
+  and expanded installed-wheel smoke. New contract modules have complete test
+  coverage; validators are split by responsibility. All 85 new contract tests
+  also pass in an isolated Pydantic 2.8.2 environment. `git diff --check` passes.
+  No legacy IDs, existing public APIs or dependency floors change.
+- **Next implementation:** replace graph-v1 repository mappers/writes with neutral
+  values and bounded batch assembly, move link-to-write mapping out of processing,
+  and migrate repository evaluation/reporting consumers. Supply explicit capture
+  observations, source-qualified visibility and approval; preserve justified
+  source horizons, not guessed historical knowledge from mutable GitHub fields.
+  Out-of-scope/missing endpoints need explicit gaps rather than fabricated nodes
+  or bypassing writer policy. Remove the temporary facade/records/per-record
+  writer once repository capability parity passes. These are D1 acceptance, not
+  deferred debt; no v1 emulation is required. D2/#13 can
+  follow independently after D0; no additional broad planning phase is needed.
+- **Remaining:** review/merge D0, then D1/D2 → D3; complete #2 before dependent feature sign-off;
+  #3/#4 → D4/#5 → #6; D5 and #7 → D6 → final #8, honoring the exact prerequisites
+  in section 9 rather than adding a whole-epic dependency.
+- **Tracking reconciled:** #2 was reopened on 2026-11-28 after PR #18's accidental
+  closure. Artifact I/O, merge/supersession and comprehensive release consistency
+  acceptance remain unfinished there; the delivered scaffold is preserved.
+- **Decisions still to measure:** deployment workload/SLO targets and eventual
+  ANN/backend selection. These do not block D0; no scale certification is claimed.
+- **Parsing/chunking direction:** evaluate reusable deterministic LangChain
+  parser/splitter adapters in D2, preserving neutral contracts, byte-span/source
+  maps, explicit capture and bounded dependencies; no new dependency is added by
+  these D0 value/protocol checkpoints. Actual source/parsing adapters remain D2.
+- **Deferred technical debt (not new whole-epic blockers):**
+  - [#19](https://github.com/mylonasc/synirmos/issues/19): separate remote-authoritative
+    Git capture/owned cache policy from local immutable-object reading; the full
+    transport/authority migration remains outside document projection delivery.
+  - [#20](https://github.com/mylonasc/synirmos/issues/20): migrate remaining legacy
+    repository consumers to provider-neutral identities/records, with explicit
+    persisted-ID/event/job format decisions. Old v1 support is no longer
+    required; capability parity and safe version handling remain required in
+    D0–D6, not deferred here.
 
 ## 1. Purpose and relationship to existing plans
 
@@ -29,7 +192,8 @@ Read alongside:
   its absence on this branch does not mean that code has merged or disappeared.
 - [../REFACTORING_PLAN.md](../REFACTORING_PLAN.md): provider-neutral domain
   contracts, independent parsing, storage-owned mappings, remote-authoritative
-  Git plans, and compatibility requirements remain applicable.
+  Git plans remain applicable. Old compatibility requirements are superseded by
+  the user priority revision in execution status: capability parity, not v1 emulation.
 - [../../PROJECT_SPEC.md](../../PROJECT_SPEC.md): current guarantees, safety,
   packaging, provenance, temporal semantics, and quality gates remain in force.
 - `ref_ontokg_files/`: user-supplied inspiration, currently untracked. Do not
@@ -51,7 +215,7 @@ Branches were inspected separately without treating their contents as one releas
 | `jere-feature` at `6b34635` | `processing/agentic/` prototype, `ParsingContext`, shared helpers, `enrichment.py` delegation, 8 JERE tests and epic | Source-neutral identity, dynamic ontology vocabulary, enforced scoped context, canonical resolution, complete framework wiring |
 | GitHub #1–#9 | All issues open at audit; no PRs found | A pushed branch commit is not a merged release or a reason to close its whole tracker |
 
-In particular, #2 remains open legitimately: the implemented scaffold is useful,
+At that audit, #2 remained open legitimately: the implemented scaffold is useful,
 but its original acceptance text includes work absent from the branch. Do not
 mark merge semantics or artifact round-trips complete based on the prior summary.
 
@@ -158,7 +322,7 @@ processing/
   ontology/                    # registry, release loading, native compiler adapter
   agentic/                     # JERE, model adapters, tool formatting/dispatch
 storage/
-  graph.py                     # compatibility facade, not repository implementation
+  graph.py                     # public graph entry point; temporary v1 facade during convergence
   backends/gestaltdb.py         # generic temporal persistence
   profiles/                    # evidence, lexical, repository specifications
   mappings/                    # Git, GitHub, documents, ontology, assertions
@@ -218,8 +382,9 @@ entity, assertion, and extraction run. Define versioned derivation rules in D0.
 - Retry operation keys exclude incidental run IDs. Keep run lineage separately
   so replay/re-delivery does not duplicate assertions; distinguish a deliberate
   new analysis version from a retry.
-- Existing repository IDs remain readable and unchanged during extraction of
-  generic storage. Do not silently reinterpret persisted hashes.
+- Repository IDs may change through an explicit versioned replacement; retaining
+  old v1 readers/APIs is not required. Do not silently reinterpret persisted hashes
+  or destructively migrate user stores. Preserve source identity and evidence.
 
 ### 4.3 Parsing, spans, and projections
 
@@ -227,6 +392,15 @@ Use neutral byte inputs with media/path hints. Extract Markdown behavior first,
 add plain-text fallback, and retain a Git adapter for `ContentIndex` consumers.
 Use half-open byte spans into immutable original content with explicit decoded
 text/source maps. Test Unicode, CRLF, BOM, empty content, and normalized text.
+
+Reuse suitable non-LLM LangChain parser/splitter capabilities behind concrete
+adapters rather than rewriting standard chunking algorithms; evaluate the
+separate `langchain-text-splitters` package when implementing D2. Core records and
+ports remain framework-neutral. Framework document metadata/character offsets
+are not authoritative byte spans or identities: preserve whitespace/heading/
+overlap mappings, handle repeated text, and fingerprint adapter/library/config
+versions. Keep source acquisition separate from loaders with hidden I/O. Existing
+  parser capability parity and evidence accuracy take precedence over forced reuse.
 
 PR descriptions, commit messages, repository documentation, and docstrings are
 document views with an `OriginReference` to their source entity/field/version.
@@ -403,7 +577,7 @@ original issue bodies for auditability.
 | #7 retrieval | Ontology-governed bounded expansion and citations, notebook | Scoped indexed readers enforce horizon/access before ranking; reuse pinned sessions, measure work behind limits. Approved release/policy changes only; explicitly admit native inferred queries/sampling if needed, never assume automatic integration |
 | #8 final demo | Public corpus selection, licensing, full run and polished notebooks | Remains the only final demo issue; compare standalone and composed contexts and refine this plan with measured results |
 | #9 JERE | LangChain agent implementation, prompt/tools/consolidation/evaluation stages | Shared context contract replaces ad hoc context implementations; no repository identity fabrication or automatic name-based canonicalization. Agent stages remain owned by #9, not duplicated here |
-| Older refactoring P1/P4/P5 | Neutral domain values, storage mappings, pure parsers, compatibility | Deliver the document-relevant subset without waiting for full GitHub/Git transport refactoring. Do not declare P1–P8 complete or widen to more providers |
+| Older refactoring P1/P4/P5 | Neutral domain values, storage mappings, pure parsers, capability parity | Deliver the document-relevant subset without waiting for full GitHub/Git transport refactoring. Old v1 support may be removed; do not declare P1–P8 complete or widen to more providers |
 | ONTO-KG epic Phase 6 | Useful future evolution/governance direction | Not the same as GitHub Slice 6 (#8), which is the final demo. A production reviewer UI, calibrated auto-publication, and broad migration engine remain separately scoped follow-ups |
 
 The registry's application-level closed-vocabulary checks are not equivalent to
@@ -458,12 +632,14 @@ logical output caps from physical work/byte/deadline budgets.
 ### D1 — Generic graph store and composable profiles (P0)
 
 Depends on: D0. Extract backend, neutral writes, repository/GitHub mappings and
-counts/defaults from `storage/graph.py`; retain re-exports and existing IDs.
+counts/defaults from `storage/graph.py`; converge consumers onto one neutral path.
 Add deterministic profile composition, capability checks, explicit migration
-plans, reserved-property validation, and write context. Do not alter existing
-index/version ID behavior without a versioned compatibility decision.
+plans, reserved-property validation, and write context. Old APIs/implementations
+may be removed once replaced by at least equivalent capabilities. Index/version
+ID changes need explicit version/breaking-change decisions, not v1 emulation.
 
-Acceptance: repository goldens and temporal/idempotence/correction tests unchanged;
+Acceptance: repository capability parity (including temporal/idempotence/correction
+behavior) on the new neutral path, without freezing old APIs or output shapes;
 arbitrary document/entity profile works without repository configuration; profile
 conflicts rejected; no source imports in generic backend; interrupted-batch replay
 and conflicting-provenance tests. Notebook `D1_graph_profiles.ipynb`.
@@ -478,9 +654,12 @@ neutral parser contracts, Markdown extraction, plain text and deterministic
 chunking. Preserve original content and source maps. Existing Git processing
 uses an adapter; no duplicated parser. Source/parse/chunk flow works without DB,
 ontology, repository configuration, or LLM.
+Evaluate existing parser reuse and deterministic LangChain splitting behind
+neutral adapters; add only required compatible dependencies and lock updates.
 
 Acceptance: explicit file boundary/symlink/byte-limit/decoding cases; revision
-identity, Unicode/CRLF/BOM spans; existing Markdown parsing goldens; deterministic
+identity, Unicode/CRLF/BOM spans; Markdown parsing capability parity with the
+existing implementation (old API/output shapes need not survive); deterministic
 chunking and cache invalidation on configuration changes; no code execution or
 hidden I/O. Notebook `D2_text_sources.ipynb`.
 Exercise bounded streaming batches and report text/embedding/evidence byte growth.
@@ -529,8 +708,9 @@ Do not implement GitLab transport just to demonstrate normalized MR text.
 Acceptance: in-memory extraction without DB; standalone indexed run with DB;
 combined document/repository run preserves original PR/commit identities and
 horizons; source mapping for docstrings; no hidden fetch; process restart and
-duplicate delivery preserve budgets/results. Existing repository config/jobs
-remain supported; new envelope versions do not silently reinterpret old jobs.
+duplicate delivery preserve budgets/results. The new supported config/job/replay
+path covers repository workloads; old v1 formats may be retired with clear
+breaking-change notes. New envelope versions never silently reinterpret old jobs.
 Notebook `D5_standalone_and_composed.ipynb`.
 Replace full-journal rereads on every `EventJournal.append()` with validated
 single-writer append state/checkpoint recovery; test prefix integrity after
@@ -545,7 +725,8 @@ remaining gaps. This is a synthetic integration gate, **not** a duplicate final
 public-corpus demonstration. It unlocks #8.
 
 Acceptance: one synthetic corpus passes ontology-guided indexing, resolution,
-replay and scoped retrieval; repository example regressions unchanged; no staged
+replay and scoped retrieval; migrated repository examples verify capability
+parity without old implementation/API support; no staged
 or future knowledge leakage; installed-wheel imports; notebook execution tests
 are in CI; APIs and migration notes match behavior. Notebook `D6_integration.ipynb`.
 Include reproducible cold/warm workload benchmarks with commit/version growth,
@@ -613,8 +794,9 @@ API verification on 2026-11-28 confirmed #1 has eight native sub-issues
 and #1/#9/#10 have no whole-tracker blockers. Original issue-body prefixes and
 labels were preserved; amendments are explicitly marked. New labels are `epic`,
 `area:architecture`, `priority:p0`, `priority:p1`, and `design:scope-refined`.
-All #1–#17 remain open. These remote tracking updates do not imply this local
-Markdown plan has been committed, pushed, or implemented.
+At that pre-merge verification, all #1–#17 were open. PR #18 subsequently merged
+the baseline/plan and auto-closed incomplete #2; consult the execution-status
+section for current progress and reconciliation, not these historical snapshots.
 
 ```text
 D0 -> D1 -> D3 ----+
@@ -646,8 +828,10 @@ and dependency edges, rather than many order labels, define execution order.
   explicitly reconcile branch-specific AGENTS notes when branches meet. No force
   checkout/reset or unrelated work removal. This planning change does not merge,
   commit, or push implementation branches by implication.
-- Maintain focused compatibility imports for `storage.graph` and old context
-  entry points, with deprecation/removal criteria. No indefinite divergent paths.
+- Prefer migrating in-tree consumers and removing old `storage.graph`/parser
+  paths once neutral replacements meet capability parity. Old public APIs need
+  not be retained. Any temporary bridge needs a concrete consumer migration and
+  removal criterion; do not maintain a parallel v1 implementation for compatibility.
 - Version source envelopes, parse/chunk artifacts, extraction schemas, identities,
   graph profiles, ontology releases and policies separately. Inventory persisted
   fixtures before changing keys, event kinds or version-selection rules.
