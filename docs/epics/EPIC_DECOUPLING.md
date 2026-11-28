@@ -1,7 +1,7 @@
 # EPIC: Decouple sources, graph storage, and context for document-first ONTO-KG
 
 Status: D0/D1 merged; D2–D4 delivered in un-merged PR #23 and treated as
-merge-assumed (#13–#15 closed after verification, review debts #24/#25/#26 open);
+merge-assumed (#13–#15 closed after verification, review debts #24/#25/#27 open);
 D5 is active. The remaining architecture/slices are targets, not implemented behavior.
 Audit date: 2026-11-28. Implementation branch: `onto-kg-feature` for shared
 ONTO-KG foundations; JERE-agent changes remain on `jere-feature` under #9.
@@ -57,6 +57,8 @@ Follow `AGENTS.md` for checkpoint, push and technical-debt tracking rules.
   bounds, replay and gates are never deferred.
 
 - **D3 scoped context delivered in PR #23 (merge-assumed, debt #25):** empty/in-memory/graph providers share selection; Gestalt reader enforces one scope over pinned through_commit versions with future-invisible/older-wins/retraction-hides semantics and no hidden repair. Full gates pass: 604 tests/94.31% coverage, six notebook checks, lint/format, metrics (max 30 pre-existing), build/wheel smoke. #14 closed merge-assumed; PR stays open and debt #25 closes on actual merge.
+
+- **D4 extraction boundary delivered in PR #23 (merge-assumed, debt #27):** neutral schema plus deterministic grounded proposals with identical standalone/repository APIs, byte-verified evidence and retry-stable identity. Full gates pass: 612 tests/94.39% coverage (new extraction modules 100%), seven notebook checks, lint/format, metrics (max 30 pre-existing), build/wheel smoke. #15 closed merge-assumed; PR stays open and debt #27 closes on actual merge.
 
 - **Merged baseline:** PR #18 merged to `main` as `830b7c4`: ontology scaffold,
   document-first architecture, GestaltDB 0.17 dependency/API migration, capability
