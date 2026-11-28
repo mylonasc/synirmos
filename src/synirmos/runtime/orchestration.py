@@ -37,6 +37,7 @@ from typing import Any
 from pydantic import Field, field_validator
 
 from ..core.budgets import BudgetLedger
+from ..core.documents import DocumentRevision
 from ..core.events import EventKind, IngestEvent, now_utc
 from ..core.ids import IdFactory, stable_id
 from ..core.models import (
@@ -65,6 +66,7 @@ __all__ = [
     "ReplayResult",
     "StageRunner",
     "TemporalCoordinator",
+    "document_revision_events",
     "git_selection_events",
     "software_version",
 ]
@@ -467,6 +469,49 @@ def git_selection_events(
                 info_horizon=commit.committed_at,
                 payload=payload,
                 dependencies=dependencies,
+            )
+        )
+    return tuple(sorted(events, key=lambda event: event.order_key))
+
+
+def document_revision_events(
+    revisions: Iterable[DocumentRevision],
+    *,
+    source: str = "document",
+) -> tuple[IngestEvent, ...]:
+    """Emit one observed event per immutable captured revision, never a Git identity.
+
+    Retries reuse the same revision (hence the same event ID); a new observation
+    is a new revision. Source horizons come from the revision timing, never a DB
+    clock. Use with a document-native journal identity, not a repository manifest.
+    """
+
+    events: list[IngestEvent] = []
+    for revision in revisions:
+        timing = revision.timing
+        events.append(
+            IngestEvent(
+                event_id=revision.revision_id,
+                kind=EventKind.DOCUMENT_OBSERVED,
+                source=source,
+                source_id=revision.document.key.native_key,
+                event_time=timing.valid.start,
+                observed_at=timing.observed_at,
+                info_horizon=timing.info_horizon,
+                payload={
+                    "revision_id": revision.revision_id,
+                    "document_id": revision.document.document_id,
+                    "source_instance": revision.document.key.source_instance,
+                    "native_key": revision.document.key.native_key,
+                    "title": revision.document.title,
+                    "kind": revision.document.kind,
+                    "media_type": revision.media_type,
+                    "encoding": revision.encoding,
+                    "content_digest": revision.content.digest,
+                    "byte_length": revision.content.byte_length,
+                    "native_revision": revision.native_revision,
+                    "evidence_ids": list(revision.evidence_ids),
+                },
             )
         )
     return tuple(sorted(events, key=lambda event: event.order_key))

@@ -204,6 +204,41 @@ def test_git_selection_events_are_deterministic():
     assert [item.source_id for item in first] == sorted(item.source_id for item in first)
 
 
+def test_document_revision_events_use_revision_identity_and_horizons():
+    from synirmos.core.contracts import SourceKey
+    from synirmos.core.documents import TextDocument
+    from synirmos.core.events import EventKind
+    from synirmos.core.temporal import RevisionTiming, ValidInterval
+    from synirmos.runtime.orchestration import document_revision_events
+    from synirmos.sources.text_document import capture_text
+
+    timing = RevisionTiming(valid=ValidInterval(start=DAY_ONE), observed_at=NOW, info_horizon=NOW)
+    first = capture_text(
+        "one",
+        document=TextDocument(key=SourceKey(source_instance="docs:test", native_key="a")),
+        timing=timing,
+    )
+    second = capture_text(
+        "two",
+        document=TextDocument(key=SourceKey(source_instance="docs:test", native_key="b")),
+        timing=timing,
+    )
+    events = document_revision_events([first.revision, second.revision])
+    assert [e.kind for e in events] == [EventKind.DOCUMENT_OBSERVED] * 2
+    assert [e.source_id for e in events] == ["a", "b"]
+    assert [e.event_id for e in events] == [first.revision.revision_id, second.revision.revision_id]
+    assert all(e.source == "document" and "repo" not in e.event_id for e in events)
+    assert all(
+        e.event_time == DAY_ONE and e.observed_at == NOW and e.info_horizon == NOW for e in events
+    )
+    # Retries reuse the same revision and event identity.
+    assert document_revision_events([first.revision]) == document_revision_events([first.revision])
+    assert (
+        document_revision_events([first.revision])[0].payload["content_digest"]
+        == first.revision.content.digest
+    )
+
+
 # ---------------------------------------------------------------------------
 # Journal durability
 # ---------------------------------------------------------------------------

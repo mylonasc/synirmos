@@ -33,8 +33,9 @@ Follow `AGENTS.md` for checkpoint, push and technical-debt tracking rules.
   is recorded; a first PoC is not full D0–D6 acceptance or scale certification.
 - **Active stage D5/#16 (D2–D4 merge-assumed):** PR #23 is open/un-merged and now
   covers D2–D4; per user instruction treat it as merged-as-is. D5 journal
-  single-writer append state is implemented/verified; document run composition
-  remains active. No broad rewrite; runtime stays the composition root.
+  single-writer append state plus document `DOCUMENT_OBSERVED` events are
+  implemented/verified; document run composition remains active. No broad
+  rewrite; runtime stays the composition root.
 - **D1 merge reconciliation:** the user merged PR #22 as `919d405` on
   2026-11-28. The feature branch fast-forwarded to that merge, preserving D2
   changes and user reference/swap files. D1 code is now merged with its recorded
@@ -60,7 +61,7 @@ Follow `AGENTS.md` for checkpoint, push and technical-debt tracking rules.
 
 - **D4 extraction boundary delivered in PR #23 (merge-assumed, debt #27):** neutral schema plus deterministic grounded proposals with identical standalone/repository APIs, byte-verified evidence and retry-stable identity. Full gates pass: 612 tests/94.39% coverage (new extraction modules 100%), seven notebook checks, lint/format, metrics (max 30 pre-existing), build/wheel smoke. #15 closed merge-assumed; PR stays open and debt #27 closes on actual merge.
 
-- **D5 journal checkpoint verified (no close yet):** `EventJournal` uses validated single-writer append state with prefix-integrity checks and reopen recovery; no per-append full reread. Full gates pass: 614 tests/94.41% coverage. Document run composition/envelopes remain active; #16 stays open with no review debt yet.
+- **D5 journal checkpoint verified (no close yet):** `EventJournal` uses validated single-writer append state with prefix-integrity checks and reopen recovery; no per-append full reread. Document `DOCUMENT_OBSERVED` events preserve revision identity/horizons without repository fabrication. Full gates pass: 615 tests/94.41% coverage. Document run composition/envelopes remain active; #16 stays open with no review debt yet.
 
 - **Merged baseline:** PR #18 merged to `main` as `830b7c4`: ontology scaffold,
   document-first architecture, GestaltDB 0.17 dependency/API migration, capability
