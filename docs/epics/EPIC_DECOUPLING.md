@@ -1,8 +1,9 @@
 # EPIC: Decouple sources, graph storage, and context for document-first ONTO-KG
 
-Status: D0/D1 merged; D2–D4 delivered in un-merged PR #23 and treated as
-merge-assumed (#13–#15 closed after verification, review debts #24/#25/#27 open);
-D5 implementation is active. The remaining architecture/slices are targets, not implemented behavior.
+Status: D0/D1 merged; D2–D5 checkpoints plus Slices 1/4/5 delivered in un-merged
+PR #23 and treated as merge-assumed (#13–#15 and #3/#5/#6 closed with debts
+#24/#25/#27/#28/#30/#31 open); D5 remainder, D6 and remaining slices are active.
+The remaining architecture/slices are targets, not implemented behavior.
 Audit date: 2026-11-28. Implementation branch: `onto-kg-feature` for shared
 ONTO-KG foundations; JERE-agent changes remain on `jere-feature` under #9.
 Backend baseline: released GestaltDB **0.17.0**. See the
@@ -60,7 +61,9 @@ Follow `AGENTS.md` for checkpoint, push and technical-debt tracking rules.
 
 - **D4 extraction boundary delivered in PR #23 (merge-assumed, debt #27):** neutral schema plus deterministic grounded proposals with identical standalone/repository APIs, byte-verified evidence and retry-stable identity. Full gates pass: 612 tests/94.39% coverage (new extraction modules 100%), seven notebook checks, lint/format, metrics (max 30 pre-existing), build/wheel smoke. #15 closed merge-assumed; PR stays open and debt #27 closes on actual merge.
 
-- **Slice 1 ontology persistence delivered in PR #23 (merge-assumed, debt #28):** releases persist as `OntologyClass`/`OntologyProperty`/`OntologyRelease` nodes with hierarchy edges through the neutral writer; horizon reads load the active release with future-invisible/older-wins semantics and retired supersessions for removals. `compile_schema` emits only `ACTIVE` vocabularies with alternative domain/range. Full gates pass: 622 tests/94.42% coverage, nine notebook checks. #3 closed merge-assumed; PR stays open and debt #28 closes on actual merge.
+- Slice 1 ontology persistence delivered in PR #23 (merge-assumed, debt #28): releases persist as `OntologyClass`/`OntologyProperty`/`OntologyRelease` nodes with hierarchy edges through the neutral writer; horizon reads load the active release with future-invisible/older-wins semantics and retired supersessions for removals. `compile_schema` emits only `ACTIVE` vocabularies with alternative domain/range. Full gates pass: 622 tests/94.42% coverage, nine notebook checks. #3 closed merge-assumed; PR stays open and debt #28 closes on actual merge.
+
+- **Slice 4 resolution delivered in PR #23 (merge-assumed, debt #31):** exact canonical keys first, normalized names second, reviewed alias-preserving merges with reversible unmerges; operation-bound entity/mention intents make retries idempotent and new analyses additive. Full gates pass: 628 tests/94.46% coverage, 11 notebook checks. #6 closed merge-assumed; PR stays open and debt closes on actual merge.
 
 - **Slice 5 guided extraction delivered in PR #23 (merge-assumed, debt #30):** compiled schemas guide deterministic grounded proposals with identical standalone/repository APIs; violations become explicit gaps and all proposals stage without graph publication. Full gates pass: 625 tests/94.44% coverage (new extraction/staging modules 100%), ten notebook checks. #5 closed merge-assumed; PR stays open and debt closes on actual merge.
 
