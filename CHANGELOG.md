@@ -28,6 +28,8 @@ available on PyPI.
   idempotent writes; see the Slice 4 notebook and `docs/RESOLUTION.md`.
 - Tag-driven retrieval with lexical entry, MENTIONS hop and contextualizing
   traversal; vectors deferred to #29; see the Slice 7 notebook and `docs/RETRIEVAL.md`.
+- Synthetic integration gate with indexed/resolved/replayed/scoped retrieval and
+  characterization-only benchmarks; see the D6 notebook and `docs/INTEGRATION_GATE.md`.
 - Python 3.11–3.13 CI with linting, formatting, coverage, complexity and
   maintainability reports, package builds, and installed-wheel checks.
 - PyPI trusted publishing through `publish-pypi.yml`, gated on passing CI and
