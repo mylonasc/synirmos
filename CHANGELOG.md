@@ -11,8 +11,10 @@ available on PyPI.
   source pages/read handles, shared Markdown/plain-text parsing with original-
   byte spans and a narrowly scoped LangChain recursive-split adapter. A minimal
   lexical Document→Section→Chunk projection reuses the neutral writer; see the
-  D2 notebook and `docs/TEXT_PIPELINE.md`. Full format coverage, repository
-  migration and ontology-guided layers remain later slices, not PoC prerequisites.
+  D2 notebook and `docs/TEXT_PIPELINE.md`.
+- Scoped empty/in-memory/graph context providers with pinned history prefixes;
+  see the D3 notebook and `docs/CONTEXT_READERS.md`. Full format coverage and
+  ontology-guided layers remain later slices, not PoC prerequisites.
 - Python 3.11–3.13 CI with linting, formatting, coverage, complexity and
   maintainability reports, package builds, and installed-wheel checks.
 - PyPI trusted publishing through `publish-pypi.yml`, gated on passing CI and

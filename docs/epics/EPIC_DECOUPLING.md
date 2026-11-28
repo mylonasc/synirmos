@@ -1,7 +1,7 @@
 # EPIC: Decouple sources, graph storage, and context for document-first ONTO-KG
 
 Status: D0/D1 merged; D2 delivered in un-merged PR #23 and treated as
-merge-assumed per user instruction (#13 closed, review debt #24 open); D3 is active.
+merge-assumed (#13 closed, review debt #24 open); D3 implementation is active.
 The remaining architecture/slices are targets, not implemented behavior.
 Audit date: 2026-11-28. Implementation branch: `onto-kg-feature` for shared
 ONTO-KG foundations; JERE-agent changes remain on `jere-feature` under #9.
@@ -31,10 +31,11 @@ Follow `AGENTS.md` for checkpoint, push and technical-debt tracking rules.
   review, corrections/replay and regression gates are never deferred for speed.
   Slice completion/DAG remain unchanged unless an explicit reviewed scope change
   is recorded; a first PoC is not full D0–D6 acceptance or scale certification.
-- **Active stage D3/#14 (D2 merge-assumed):** PR #23 is open/un-merged at
-  `dcfd048`; per user instruction treat it as merged-as-is. #13 is closed on
-  that basis; review debt stays open in #24 until actual merge. D3 scoped
-  readers/context work proceeds without waiting for the merge. No broad rewrite.
+- **Active stage D3/#14 (D2 merge-assumed):** PR #23 is open/un-merged (head
+  `7eeef74` plus local D2/D3 changes); per user instruction treat it as merged-as-is.
+  Empty/in-memory/graph providers plus pinned Gestalt sessions are implemented
+  and full-gate verified locally, pending commit/push. No broad rewrite; context
+  stays outside storage/agents.
 - **D1 merge reconciliation:** the user merged PR #22 as `919d405` on
   2026-11-28. The feature branch fast-forwarded to that merge, preserving D2
   changes and user reference/swap files. D1 code is now merged with its recorded

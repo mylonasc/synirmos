@@ -19,6 +19,7 @@ def test_expected_notebooks_exist():
         "D0_contracts.ipynb",
         "D1_graph_profiles.ipynb",
         "D2_text_sources.ipynb",
+        "D3_context_providers.ipynb",
     } <= {path.name for path in NOTEBOOKS}
 
 
