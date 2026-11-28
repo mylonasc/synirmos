@@ -12,13 +12,18 @@ import json
 import uuid
 from collections.abc import Iterable, Sequence
 from datetime import datetime
-from typing import Any, Self
+from typing import TYPE_CHECKING, Any, Self
 
 from gestaltdb.graphdb import Edge, GraphDB, IndexMaintenanceMode, Node, TemporalVersionError
 
 from ...core.models import GraphSettings, ensure_utc
 from ..errors import GraphClosedError, GraphError, IndexNotReadyError
 from ..records import EntityWrite, RelationshipWrite, VersionRecord, WriteReport
+
+if TYPE_CHECKING:
+    from ...core.graph import GraphProfile, WriteLimits
+    from ..write_policy import WriteHistoryLimits, WritePolicy
+    from .gestaltdb_writes import GestaltGraphWriter
 
 _VERSION_NAMESPACE = uuid.NAMESPACE_URL
 
@@ -182,6 +187,21 @@ class GestaltGraphStore:
         if self.stale_indexes():
             self.rebuild_deferred()
         self.check_ready()
+
+    def writer(
+        self,
+        *,
+        profile: GraphProfile,
+        policy: WritePolicy,
+        limits: WriteLimits | None = None,
+        history_limits: WriteHistoryLimits | None = None,
+    ) -> GestaltGraphWriter:
+        """Borrow policy-bound neutral publication; the store retains ownership."""
+        from .gestaltdb_writes import GestaltGraphWriter
+
+        return GestaltGraphWriter(
+            self, profile=profile, policy=policy, limits=limits, history_limits=history_limits
+        )
 
     def write_entities(
         self,
@@ -362,14 +382,14 @@ class GestaltGraphStore:
     def node_history(self, logical_id: str) -> tuple[VersionRecord, ...]:
         self.check_ready()
         return tuple(
-            self._version_record(version, version.node.properties)
+            self._version_record(version, {} if version.node is None else version.node.properties)
             for version in self._db.temporal.iter_node_versions(logical_id)
         )
 
     def edge_history(self, edge_id: str) -> tuple[VersionRecord, ...]:
         self.check_ready()
         return tuple(
-            self._version_record(version, version.edge.properties)
+            self._version_record(version, {} if version.edge is None else version.edge.properties)
             for version in self._db.temporal.iter_edge_versions(edge_id)
         )
 

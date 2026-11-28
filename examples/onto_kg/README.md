@@ -30,9 +30,10 @@ and `docs/epics/EPIC_DECOUPLING.md` for verified progress and later slice owners
 
 `notebooks/D1_graph_profiles.ipynb` walks through the implemented D1/#12
 checkpoints: lineage-bound profile composition, validation/conflicts, reviewed
-migration plans, source-independent storage and explicit index readiness. It
-deliberately distinguishes legacy per-record writes from the neutral atomic batch
-adapter still to come. The notebook does **not** establish full D1 acceptance.
+migration plans, source-independent storage, finite trusted write policy, neutral
+atomic batches, retry/correction/reopen behavior, explicit index readiness and
+borrowed writer lifetime. Repository consumer convergence/removal is still pending;
+the notebook does **not** establish full D1 or scoped D3 reader acceptance.
 
 ## Running
 

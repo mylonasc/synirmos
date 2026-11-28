@@ -45,8 +45,13 @@ available on PyPI.
   indexes on reads. Legacy property types and per-record publication stay intact.
 - D1 profile hardening: required/reserved conflicts (including all `prov_` keys),
   unlabelled-entity rejection, constituent mapping/version-bound composition
-  fingerprints and fuller migration diffs. An offline D1 notebook demonstrates
-  implemented seams while explicitly excluding still-pending atomic batches.
+  fingerprints and fuller migration diffs, with an offline D1 notebook explaining
+  profile composition and migration/readiness boundaries.
+- D1 neutral writer: finite trusted policy/profile/context admission; bounded
+  mixed native temporal batches and LMDB history/current atomicity; authenticated
+  retraction audits, non-cascading node tombstones, cross-run retry conflicts and
+  replay that cannot rewind projections. Notebook/wheel checks now exercise the
+  neutral path. Repository consumer convergence and v1 write removal remain.
 
 ### Changed
 

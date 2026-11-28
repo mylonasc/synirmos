@@ -50,6 +50,7 @@ class BlockSources(importlib.abc.MetaPathFinder):
             raise AssertionError(f"generic persistence imported {fullname}")
 sys.meta_path.insert(0, BlockSources())
 from synirmos.storage.backends.gestaltdb import GestaltGraphStore
+from synirmos.storage.backends.gestaltdb_writes import GestaltGraphWriter
 from synirmos.storage.profiles import compose_profiles
 assert "synirmos.storage.graph" not in sys.modules
 assert "synirmos.storage.repository" not in sys.modules

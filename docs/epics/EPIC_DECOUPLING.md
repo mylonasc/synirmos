@@ -23,12 +23,37 @@ Follow `AGENTS.md` for checkpoint, push and technical-debt tracking rules.
   Profile composition/validation/migration checkpoint `25e50c7` is pushed.
   Backend/mapping/default separation and explicit index-readiness checks are
   implemented/verified; extraction checkpoint `0bc5ddd` is pushed (not merged).
-  Profile hardening and an incremental D1 notebook are implemented/verified;
-  full gates pass with 484 tests and 93.38% coverage. Checkpoint delivery/review
-  is tracked in PR #21 and #12; nothing is merged automatically.
-  D0/#11 remains open pending review in PR #21. D1 is incomplete; neutral batch
-  publication and actual D2–D6 source/parser/reader/provider/agent integrations
-  remain unimplemented.
+  Profile hardening/notebook checkpoint `45d2025` is pushed (484 tests/93.38%
+  coverage at that checkpoint). Neutral batch publication is now implemented
+  and verified: 46 focused writer tests; full gates pass with 530 library tests
+  and 93.65% coverage. Delivery/review is tracked in PR #21/#12; nothing is
+  merged automatically. D0/#11 remains open pending review. D1 is incomplete:
+  repository consumer convergence
+  and superseded-write removal remain, as do actual D2–D6 integrations.
+- **D1 neutral writer implemented/verified:** a borrowed
+  `GestaltGraphWriter` validates finite trusted source/collection/approval/release
+  policy, profile/mapping/write context and both caller/writer record/byte caps.
+  One native LMDB transaction publishes a mixed `commit_versions` batch plus
+  current projections; exception/cancellation after history and node writes rolls
+  back every layer and retries successfully. Global retry-key UUIDs reject
+  changed kind/payload/provenance; exact retries across runs/reopen skip writes
+  and cannot rewind newer projections. Per-record source times stay intact.
+  Authenticated native metadata retains complete audit payloads, including
+  retractions; existing destination history and referenced endpoints must also
+  fit authority. Unmanaged data is rejected, not silently migrated. Native node
+  deletion cascades to edges, so node retractions use label-free tombstones to
+  avoid mutating unrelated assertions; edge retractions remove only that edge.
+  Historical audit admission has cumulative version/JSON-byte caps and per-batch
+  decode reuse, not a false hard bound on native materialization/authentication
+  work, RSS or time. Index checks run in the same transaction as admission, with
+  no implicit repair. For 32 versions, batch sizes 1/8/32 produce 32/4/1 visible
+  native commits; reversed replay adds zero commits. Exception/cancellation
+  recovery also passes after closing/reopening the handle. The D1 notebook now
+  runs six neutral-path code cells; installed-wheel smoke publishes and retries
+  a real neutral batch. Full gates pass: 530 tests/93.65% coverage, lint/format,
+  repository regression, four notebook checks, metrics/build and wheel smoke;
+  the native writer has 99% coverage. No second temporal/idempotence engine is
+  introduced, no new dependency or deferred technical debt is added.
 - **User scope revision (2026-11-28):** a cleaner, more general and at least as
   capable replacement takes priority over Git/GitHub v1 implementation/API
   compatibility. Old support may be removed; it is not an acceptance goal to
@@ -70,9 +95,10 @@ Follow `AGENTS.md` for checkpoint, push and technical-debt tracking rules.
   must be recomputed, not persisted IDs/history rewritten. Migration diffs now
   cover required/reserved properties, capabilities, mapper/profile identity and
   version changes. All plans remain descriptive and require review. The D1
-  notebook executes five code cells over composition, rejection, migration and
-  standalone generic storage/readiness; it explicitly disclaims neutral atomic
-  batch/policy guarantees still to come. Focused checks: 24 profile tests and
+  initial notebook at `45d2025` executed five code cells over composition,
+  rejection, migration and standalone storage/readiness, before the neutral
+  writer existed. The current extension now exercises neutral batches. Focused
+  checks at that checkpoint: 24 profile tests and
   four offline notebook checks pass. Full gates also pass: 484 library tests/
   93.38% coverage, lint/format, repository regression, notebook execution,
   metrics/build and installed-wheel smoke. `git diff --check` passes.
@@ -113,16 +139,15 @@ Follow `AGENTS.md` for checkpoint, push and technical-debt tracking rules.
   coverage; validators are split by responsibility. All 85 new contract tests
   also pass in an isolated Pydantic 2.8.2 environment. `git diff --check` passes.
   No legacy IDs, existing public APIs or dependency floors change.
-- **Next implementation:** neutral bounded native batch publication,
-  policy/write-context checks and LMDB history/current rollback/replay tests;
-  migrate in-tree repository write consumers onto it and remove the temporary
-  facade/superseded writes once parity passes, rather than polish v1 support.
-  Extend the D1 notebook with actual batch acceptance. Retractions need their
-  explicit audit payload in native authenticated metadata (native retractions
-  cannot carry entity payloads); retry comparisons must exclude incidental run
-  lineage without allowing old replay to overwrite a newer projection. Write
-  authority must cover existing destinations as well as incoming visibility.
-  These are D1 acceptance, not deferred debt. D2/#13 can
+- **Next implementation:** replace graph-v1 repository mappers/writes with neutral
+  values and bounded batch assembly, move link-to-write mapping out of processing,
+  and migrate repository evaluation/reporting consumers. Supply explicit capture
+  observations, source-qualified visibility and approval; preserve justified
+  source horizons, not guessed historical knowledge from mutable GitHub fields.
+  Out-of-scope/missing endpoints need explicit gaps rather than fabricated nodes
+  or bypassing writer policy. Remove the temporary facade/records/per-record
+  writer once repository capability parity passes. These are D1 acceptance, not
+  deferred debt; no v1 emulation is required. D2/#13 can
   follow independently after D0; no additional broad planning phase is needed.
 - **Remaining:** review/merge D0, then D1/D2 → D3; complete #2 before dependent feature sign-off;
   #3/#4 → D4/#5 → #6; D5 and #7 → D6 → final #8, honoring the exact prerequisites
@@ -142,7 +167,7 @@ Follow `AGENTS.md` for checkpoint, push and technical-debt tracking rules.
     transport/authority migration remains outside document projection delivery.
   - [#20](https://github.com/mylonasc/synirmos/issues/20): migrate remaining legacy
     repository consumers to provider-neutral identities/records, with explicit
-    explicit persisted-ID/event/job format decisions. Old v1 support is no longer
+    persisted-ID/event/job format decisions. Old v1 support is no longer
     required; capability parity and safe version handling remain required in
     D0–D6, not deferred here.
 
