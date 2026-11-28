@@ -32,7 +32,7 @@ Follow `AGENTS.md` for checkpoint, push and technical-debt tracking rules.
   **D0/#11 is now closed; D1/#12 and parent #10 stay open.** The active branch
   fast-forwarded to that merge with all in-progress/user changes preserved.
   Repository mapper/consumer convergence, bounded packing and superseded-write
-  removal are now implemented/verified locally, not yet committed/pushed. Actual
+  removal are implemented/verified and pushed as `92e8ac2` in PR #22, not merged. Actual
   D2–D6 integrations remain; D2 can proceed independently now that D0 is accepted.
 - **D1 convergence checkpoint implemented/verified:** `RepositoryMapper` streams
   neutral Git/GitHub/link intents into the same atomic writer used by standalone
@@ -59,14 +59,17 @@ Follow `AGENTS.md` for checkpoint, push and technical-debt tracking rules.
   the same roles. No general-name compatibility aliases or universal edge enum
   remain. Other DTO/identity/parser consumers in #20/D2/D5 are still unfinished;
   this does not implement ontology-guided document resolution (#6).
-- **Current verification/delivery:** full gates pass locally with **533 library
+- **Current verification/delivery:** checkpoint `92e8ac2` is committed/pushed;
+  [PR #22](https://github.com/mylonasc/synirmos/pull/22) targets `main`, pending
+  review/merge. Full gates pass with **533 library
   tests/93.83% coverage**, three repository example checks, four notebook checks,
   lint/format, metrics/build and installed-wheel smoke. Focused migration/link/
   inspection/architecture/example checks: 90 pass. Custom predicates survive
   real native publication; isolated imports prove neutral linking loads no
   repository/source/storage adapters. The D1 notebook has seven executable code
-  cells including synthetic repository projection. Delivery/review is still
-  pending: keep #12 open; no acceptance is inferred from these local gates.
+  cells including synthetic repository projection and configurable vocabulary.
+  #12/#20 tracking is reconciled; keep both open for their remaining review/
+  broader acceptance. No acceptance is inferred merely from a PR or local gates.
 - **D1 neutral writer implemented/verified:** a borrowed
   `GestaltGraphWriter` validates finite trusted source/collection/approval/release
   policy, profile/mapping/write context and both caller/writer record/byte caps.
@@ -177,9 +180,8 @@ Follow `AGENTS.md` for checkpoint, push and technical-debt tracking rules.
   coverage; validators are split by responsibility. All 85 new contract tests
   also pass in an isolated Pydantic 2.8.2 environment. `git diff --check` passes.
   No legacy IDs, existing public APIs or dependency floors change.
-- **Next concrete action:** commit/push the validated D1 convergence checkpoint
-  with migration notes, update #12/#20, and open a new PR against `main` (PR #21
-  is already merged). Review D1 acceptance rather than auto-closing it. D2/#13
+- **Next concrete action:** review D1 acceptance in PR #22 rather than auto-closing
+  #12 or auto-merging (PR #21 is already merged). D2/#13
   can proceed independently after accepted D0; D3 follows accepted D1. No extra
   broad planning phase or parallel v1 compatibility implementation is needed.
 - **Remaining:** review/merge D1, then D1/D2 → D3; complete #2 before dependent feature sign-off;
