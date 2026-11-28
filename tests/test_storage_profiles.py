@@ -11,10 +11,12 @@ import pytest
 from synirmos.core.contracts import ArtifactSpec, json_fingerprint
 from synirmos.core.graph import (
     EntityRecord,
+    EntityWrite,
     GraphProfile,
     IndexRequirement,
     Properties,
     RelationshipRecord,
+    VersionIntent,
     Visibility,
 )
 from synirmos.core.temporal import RevisionTiming, ValidInterval
@@ -27,6 +29,7 @@ from synirmos.storage.profiles import (
     missing_capabilities,
     plan_migration,
     require_capabilities,
+    validate_profile,
     validate_record,
 )
 
@@ -140,6 +143,18 @@ def test_composition_rejects_conflicting_definitions():
 
 def test_identical_duplicates_compose_cleanly():
     assert composed(profile("doc"), profile("doc")).labels == ("Document",)
+    assert (
+        composed(profile("doc"), profile("doc")).fingerprint == composed(profile("doc")).fingerprint
+    )
+    # Versioned composition-v1 mapping/descriptor golden; change only with an
+    # explicit composition identity migration, not an incidental refactor.
+    result = composed(profile("doc"))
+    assert result.mapping.config_fingerprint == (
+        "sha256:2b53e1e1151c82aaad31d8a6712c409bb2a9cd8f965207d617a63d2afc62c46b"
+    )
+    assert result.fingerprint == (
+        "sha256:8cf613618c9eb5409374d089a4fcfb2b2360e555b091a0c14849f733da06118c"
+    )
 
 
 def test_capability_requirements_fail_closed():
@@ -231,8 +246,124 @@ def test_generic_backend_module_has_no_source_or_storage_imports():
     for node in ast.walk(ast.parse(source)):
         if isinstance(node, ast.ImportFrom):
             module = node.module or ""
-            assert not module.startswith("synirmos.sources"), module
-            assert module != "synirmos.storage.graph", module
+            if node.level:
+                assert node.level == 2 and module.startswith("core."), module
+            else:
+                assert module in {"__future__", "collections.abc"}, module
         elif isinstance(node, ast.Import):
             for alias in node.names:
-                assert not alias.name.startswith("synirmos.sources"), alias.name
+                assert alias.name in {"collections"}, alias.name
+
+
+@pytest.mark.parametrize("name", ["type", "prov_run_id", "prov_future_key", "internal"])
+def test_cross_profile_required_reserved_conflicts_fail_in_both_orders(name):
+    required = profile("required", required_properties=(name,))
+    reserved = profile("reserved", reserved_properties=(name,))
+    for parts in ((required, reserved), (reserved, required)):
+        with pytest.raises(ProfileConflictError, match="requires reserved"):
+            composed(*parts)
+
+
+def test_single_profile_validation_is_not_bypassed_by_direct_use():
+    invalid = profile(
+        "invalid", required_properties=("internal",), reserved_properties=("internal",)
+    )
+    for validate in (
+        lambda: validate_profile(invalid),
+        lambda: composed(invalid),
+        lambda: validate_record(entity(), invalid),
+        lambda: require_capabilities(invalid, ()),
+        lambda: plan_migration(invalid, profile("ok")),
+        lambda: plan_migration(profile("ok"), invalid),
+    ):
+        with pytest.raises(ProfileConflictError, match="requires reserved"):
+            validate()
+
+
+@pytest.mark.parametrize("labels", [(), ("Document",)])
+def test_unlabelled_entities_cannot_bypass_empty_or_nonempty_vocabulary(labels):
+    descriptor = profile("test", labels=labels)
+    with pytest.raises(ProfileViolationError, match="at least one declared label"):
+        validate_record(entity(labels=()), descriptor)
+
+
+def test_neutral_intents_and_future_provenance_namespace_use_same_validation():
+    write = EntityWrite(
+        entity_id="entity:one",
+        labels=("Document",),
+        properties=Properties({"title": "Notes"}),
+        visibility=visibility(),
+        intent=VersionIntent(version_key="write:one"),
+    )
+    validate_record(write, profile("docs"))
+    for record in (write, entity(), relationship()):
+        reserved = record.model_copy(update={"properties": Properties({"prov_future_key": "x"})})
+        with pytest.raises(ProfileViolationError, match="reserved"):
+            validate_record(reserved, profile("docs"))
+
+
+def test_migration_describes_property_capability_and_descriptor_changes():
+    old = profile(
+        "docs",
+        required_properties=("old",),
+        reserved_properties=("retired",),
+        required_capabilities=("old-feature",),
+    )
+    new = profile(
+        "docs",
+        version="2",
+        required_properties=("title",),
+        reserved_properties=("internal",),
+        required_capabilities=("transaction",),
+    )
+    plan = plan_migration(old, new)
+    assert plan.added_required_properties == ("title",)
+    assert plan.removed_required_properties == ("old",)
+    assert plan.added_reserved_properties == ("internal",)
+    assert plan.removed_reserved_properties == ("retired",)
+    assert plan.added_required_capabilities == ("transaction",)
+    assert plan.removed_required_capabilities == ("old-feature",)
+    assert plan.version_changed
+    assert not plan.mapping_changed
+    assert not plan.profile_id_changed
+    assert plan.requires_approval
+    assert type(plan).model_validate_json(plan.model_dump_json()) == plan
+    assert plan_migration(new, new).from_fingerprint == plan_migration(new, new).to_fingerprint
+
+
+def test_profile_identity_changes_are_never_silent():
+    old = profile("docs")
+    new = profile("docs", profile_id="new")
+    with pytest.raises(MigrationError, match="identity"):
+        plan_migration(old, new)
+    described = plan_migration(old, new, allow_drops=True)
+    assert described.mapping_changed == (old.mapping != new.mapping)
+    assert described.profile_id_changed == (old.profile_id != new.profile_id)
+    assert described.requires_approval  # allow_drops describes; it never grants authority.
+
+
+def test_mapping_changes_are_described_and_require_review_even_without_drops():
+    old = profile("docs")
+    new = profile("docs", mapping=mapping("changed"))
+    plan = plan_migration(old, new)
+    assert plan.mapping_changed
+    assert plan.requires_approval
+    assert plan.removed_labels == ()
+
+
+@pytest.mark.parametrize(
+    "updates",
+    [
+        {"version": "2"},
+        {"mapping": mapping("changed")},
+        {"profile_id": "profile:renamed"},
+    ],
+)
+def test_composed_fingerprint_binds_constituent_identity_and_mapping_lineage(updates):
+    before = composed(profile("docs"))
+    after = composed(profile("docs", **updates))
+    assert before.labels == after.labels
+    assert before.predicates == after.predicates
+    assert before.mapping != after.mapping
+    assert before.fingerprint != after.fingerprint
+    assert plan_migration(before, after).mapping_changed

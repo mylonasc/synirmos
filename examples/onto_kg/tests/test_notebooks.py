@@ -14,7 +14,9 @@ NOTEBOOKS = sorted((ROOT / "examples/onto_kg/notebooks").glob("*.ipynb"))
 
 
 def test_expected_notebooks_exist():
-    assert {"00_ontology_registry.ipynb", "D0_contracts.ipynb"} <= {path.name for path in NOTEBOOKS}
+    assert {"00_ontology_registry.ipynb", "D0_contracts.ipynb", "D1_graph_profiles.ipynb"} <= {
+        path.name for path in NOTEBOOKS
+    }
 
 
 @pytest.mark.parametrize("notebook", NOTEBOOKS, ids=lambda path: path.stem)

@@ -1,7 +1,17 @@
 # D1 storage/profile migration
 
 Status: incremental implementation under #12, not full D1 acceptance. Neutral
-transactional batches and the complete D1 notebook remain to be delivered.
+transactional batches remain to be delivered. The incremental
+`examples/onto_kg/notebooks/D1_graph_profiles.ipynb` executes the implemented
+profile/readiness seam and explicitly identifies the missing batch guarantees.
+
+**User priority revision (2026-11-28):** the v1 API/implementation may be dropped
+in favor of a cleaner, more general replacement that is at least as capable.
+The facade described below is the currently shipped intermediate checkpoint,
+not promised ongoing compatibility. Next, repository consumers converge onto
+the neutral writer; superseded write paths are removed after capability parity
+is verified. Breaking formats/identities are documented, never silently applied
+to existing user stores. This supersedes earlier compatibility/removal promises.
 
 ## Existing repository consumers
 
@@ -21,9 +31,42 @@ Implementation homes now separate responsibilities:
 - `storage/graph.py`: compatibility composition/re-exports.
 - `storage/profiles.py`: pure composition, validation, capability/migration plans.
 
-Re-exports stay supported throughout D1–D6 and the provider-neutral consumer
-migration (#20). Removal needs an explicit public API/version migration; moving
-an implementation is not permission to change persisted keys.
+Re-exports may be removed as consumers migrate (#12/#20). No v1 compatibility
+layer is required by acceptance. Explain public API/version changes; moving an
+implementation alone is not permission to silently reinterpret persisted keys.
+
+## Profile validation, composition and review
+
+`validate_profile()` rejects required/reserved-property contradictions, both
+within one descriptor and across composition. Global adapter-owned keys include
+`type` and the entire `prov_` namespace, not just today's known keys. v1
+`required_properties` applies globally to both entities and relationships.
+`validate_record()` accepts neutral values, stored records and write intents;
+unlabelled entities cannot bypass an empty or nonempty vocabulary.
+
+The `mapping` supplied to `compose_profiles()` identifies the **composer**
+implementation/version/configuration. The returned mapping retains that
+implementation/version, with a config fingerprint binding
+`synirmos-profile-composition-v1`, the supplied composer descriptor and sorted
+unique constituent profile fingerprints. Thus changes to a constituent mapper,
+version or identity change the result even when vocabulary is unchanged. Order
+and exact duplicates do not. Consumers must use the **returned** `profile.mapping`
+and `profile.fingerprint` when constructing `WriteContext`, not the original
+composer descriptor. Neutral contracts and legacy graph-v1 IDs are unchanged.
+
+This corrects the unshipped first D1 checkpoint's composition identity; recompute
+any experimental composed descriptors created with `25e50c7`/`0bc5ddd` before
+using them in a new neutral write context. Do not reinterpret already persisted
+identities or rewrite legacy history. No neutral writer had shipped at those
+checkpoints.
+
+Migration plans now describe required/reserved-property and capability changes,
+mapping changes, profile-ID changes and version changes as well as labels,
+predicates, indexes and identity schemes. Mapping/constraint changes always
+require review, even if no declaration is dropped. Removed labels/predicates/
+indexes and changed profile/identity-scheme IDs additionally require
+`allow_drops=True` to **describe** the change. This flag never approves or applies
+anything; all returned plans retain `requires_approval=True`.
 
 ## Explicit generic index lifecycle
 

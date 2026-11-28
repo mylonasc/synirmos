@@ -4,6 +4,15 @@ Status: proposed architecture and staged migration, with initial platform-port
 scaffolding implemented. This is not a claim that the pipeline is already
 provider-neutral, remote-authoritative, or multi-language.
 
+**User priority revision (2026-11-28):** old Git/GitHub v1 API/implementation
+support may be dropped. Prefer one cleaner, more general replacement with at
+least the existing capabilities, rather than legacy shims or parallel parsers/
+writers. This supersedes preservation/deprecation requirements below where
+they would retain the old implementation solely for compatibility. Tests must
+establish capability parity, provenance, temporal/correction behavior, budgets,
+replay and safe explicit version handling; no silent/destructive user-data
+conversion is authorized. Keep unrelated provider/transport work separately scoped.
+
 The [document/graph/context decoupling epic](epics/EPIC_DECOUPLING.md) adds a
 document-first implementation track for ONTO-KG and JERE. It delivers selected
 neutral-contract, storage-mapping, and pure-parser seams from P1/P4/P5 without

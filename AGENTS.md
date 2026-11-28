@@ -14,13 +14,22 @@
 - Keep responsibilities separate: sources capture; parsers describe; context
   providers read/select; agents propose; validation/resolution/approval decide;
   storage persists; runtime composes. No monolithic universal context object.
+- **User priority revision (2026-11-28):** prefer a cleaner, more general and
+  capable replacement over preserving the old Git/GitHub v1 implementation or
+  APIs. Breaking/removing old support is authorized once the replacement is at
+  least as capable. Do not build/maintain parallel legacy implementations or add
+  compatibility-only work. Migrate in-tree consumers to the neutral path and
+  remove superseded code; retain tests for capabilities, not frozen old shapes.
+  Evidence, source horizons, isolation, bounded work, corrections and replay
+  remain required. Document breaking/version decisions; this does not authorize
+  destructive conversion of existing user data or broaden provider scope.
 
 ### Implementation order
 
 | Order | Delivery | Required outcome |
 | --- | --- | --- |
 | 1 | D0 / #11 | Neutral document/graph/context/extraction contracts, identity/time rules, resource lifetimes, budgets, serialization and import-boundary tests |
-| 2 | D1 / #12 | Generic storage with repository mappings separated, composable profiles, bounded native batches, history/current transactions, explicit index readiness, legacy compatibility |
+| 2 | D1 / #12 | Generic storage with repository mappings separated, composable profiles, bounded native batches, history/current transactions, explicit index readiness, repository capability parity on the neutral path |
 | 3 | D2 / #13 | Explicit text/bytes/file capture, pure Markdown/plain-text parsing, source spans, deterministic reusable chunking without Git/DB/LLM |
 | 4 | D3 / #14 | Scope-enforcing pinned readers; interchangeable empty, in-memory and graph-backed contexts; independent conformance tests |
 | 5 | Complete #2; #3 and #4 | Finish ontology artifact/consistency/merge acceptance; persist exact release membership and native compilation; lexical graph and embedding/search ports |
@@ -43,7 +52,8 @@
   domain/range axioms. Native scoped equality never approves physical merges.
 - Reuse GestaltDB 0.17 transactions, temporal/history readers, indexes and selected
   ontology/reasoning capabilities behind neutral ports. Do not build a parallel
-  generic engine. Preserve source horizons, existing IDs and repository behavior.
+  generic engine. Preserve source horizons and repository capabilities; API/ID
+  changes need explicit version/breaking-change notes, not legacy emulation.
 - Scope before ranking/traversal; reuse bounded pinned sessions; never silently
   fall back to current data or repair indexes from a scoped reader. Output caps
   are not physical-work/RSS/time guarantees. Define workload/SLO targets before

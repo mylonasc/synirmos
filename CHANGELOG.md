@@ -43,6 +43,10 @@ available on PyPI.
   defaults, compatibility facade and pre-extraction identity goldens. Generic
   reads require explicit index readiness; only the legacy facade repairs deferred
   indexes on reads. Legacy property types and per-record publication stay intact.
+- D1 profile hardening: required/reserved conflicts (including all `prov_` keys),
+  unlabelled-entity rejection, constituent mapping/version-bound composition
+  fingerprints and fuller migration diffs. An offline D1 notebook demonstrates
+  implemented seams while explicitly excluding still-pending atomic batches.
 
 ### Changed
 
