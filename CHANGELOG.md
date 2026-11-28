@@ -16,8 +16,9 @@ available on PyPI.
   see the D3 notebook and `docs/CONTEXT_READERS.md`.
 - Neutral extraction schema plus deterministic grounded proposals with identical
   standalone/repository APIs; see the D4 notebook and `docs/EXTRACTION_BOUNDARY.md`.
-- Thin standalone/combined run composition with single-writer journals and
-  document observed events; see the D5 notebook and `docs/RUNTIME_COMPOSITION.md`.
+- Thin standalone/combined run composition with single-writer journals,
+  document observed events and versioned job envelopes; docstring projection
+  deferred to #36; see the D5 notebook and `docs/RUNTIME_COMPOSITION.md`.
 - Ontology releases persist as versioned graph data with horizon-enforced active
   reads and retired supersessions; `compile_schema` emits the closed vocabulary;
   see the Slice 1 notebook and `docs/ONTOLOGY_PERSISTENCE.md`.

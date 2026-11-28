@@ -60,6 +60,7 @@ MODULES = {
     "resolved": "storage.mappings",
     "retriever": "retrieval",
     "orchestration": "runtime",
+    "document_jobs": "runtime",
     "worker": "runtime",
     "repository.inspection": "reporting",
     "viz": "reporting",

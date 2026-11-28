@@ -75,7 +75,7 @@ Follow `AGENTS.md` for checkpoint, push and technical-debt tracking rules.
 
 - **Slice 0 completion delivered in PR #23 (merge-assumed, debt #34):** TOML/JSON release artifacts with fingerprint verification, alias-preserving merges and comprehensive consistency validation. Full gates pass: 636 tests/94.34% coverage, 13 notebook checks. #2 closed merge-assumed; PR stays open and debt closes on actual merge.
 
-- **D5 journal checkpoint verified (no close yet):** `EventJournal` uses validated single-writer append state with prefix-integrity checks and reopen recovery; no per-append full reread. Document `DOCUMENT_OBSERVED` events preserve revision identity/horizons without repository fabrication. Full gates pass: 615 tests/94.41% coverage. Document run composition/envelopes remain active; #16 stays open with no review debt yet.
+- **D5 run composition delivered in PR #23 (merge-assumed, debt #37):** single-writer journals, document events, thin standalone/combined runs with frozen replay and versioned job envelopes. Docstring projection deferred to #36. Full gates pass: 639 tests/94.37% coverage, 14 notebooks. #16 closed merge-assumed; PR stays open and debt closes on actual merge.
 
 - **Merged baseline:** PR #18 merged to `main` as `830b7c4`: ontology scaffold,
   document-first architecture, GestaltDB 0.17 dependency/API migration, capability
