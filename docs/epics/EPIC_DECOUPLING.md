@@ -1,7 +1,7 @@
 # EPIC: Decouple sources, graph storage, and context for document-first ONTO-KG
 
-Status: D0's neutral contract layer is reviewed/accepted and merged to `main`;
-D1 convergence is merged in PR #22; D2 implementation is active.
+Status: D0/D1 merged; D2 delivered in un-merged PR #23 and treated as
+merge-assumed per user instruction (#13 closed, review debt #24 open); D3 is active.
 The remaining architecture/slices are targets, not implemented behavior.
 Audit date: 2026-11-28. Implementation branch: `onto-kg-feature` for shared
 ONTO-KG foundations; JERE-agent changes remain on `jere-feature` under #9.
@@ -31,16 +31,16 @@ Follow `AGENTS.md` for checkpoint, push and technical-debt tracking rules.
   review, corrections/replay and regression gates are never deferred for speed.
   Slice completion/DAG remain unchanged unless an explicit reviewed scope change
   is recorded; a first PoC is not full D0–D6 acceptance or scale certification.
-- **Active stage D2/#13:** capture/chunk checkpoint `6353b09` is pushed. Shared
-  parsing plus lexical projection are now implemented/verified locally, pending
-  commit/push. No new parser/framework implementation or broad source/config
-  rewrite.
+- **Active stage D3/#14 (D2 merge-assumed):** PR #23 is open/un-merged at
+  `dcfd048`; per user instruction treat it as merged-as-is. #13 is closed on
+  that basis; review debt stays open in #24 until actual merge. D3 scoped
+  readers/context work proceeds without waiting for the merge. No broad rewrite.
 - **D1 merge reconciliation:** the user merged PR #22 as `919d405` on
   2026-11-28. The feature branch fast-forwarded to that merge, preserving D2
   changes and user reference/swap files. D1 code is now merged with its recorded
   full-gate evidence; #12 is reconciled/closed, not parent #10, broader #20 or
   any later acceptance. D3 is unblocked.
-- **D2 lexical PoC implemented/verified (2026-11-28, PoC due 2026-11-29):**
+- **D2 lexical PoC delivered as PR #23 (2026-11-28, PoC due 2026-11-29):**
   Shared `TextParser` plus `DocumentParser` port and minimal lexical
   `DocumentMapper` are implemented. Markdown structure is shared
   (`parsing/markdown.py` reused by `processing/repository/content.py`);
@@ -49,10 +49,12 @@ Follow `AGENTS.md` for checkpoint, push and technical-debt tracking rules.
   offline on a disposable store in the D2 notebook (five code cells). Full
   gates pass: **586 library tests/94.38% coverage**, three repository example
   checks, five notebook checks, lint/format, metrics/build and installed-wheel
-  smoke. No GitHub IDs, models, network or second engine. Ontology-guided
-  extraction/resolution/staging, scoped context readers, embeddings/retrieval
-  and full format coverage stay in #3–#7/D3–D6, not PoC prerequisites and not
-  silent debt. Provenance, isolation, bounds, replay and gates are never deferred.
+  smoke. #13 is closed under the merge-assumption instruction; PR #23 is left
+  un-merged and review debt is tracked in #24. No GitHub IDs, models, network
+  or second engine. Ontology-guided extraction/resolution/staging, scoped
+  context readers, embeddings/retrieval and full format coverage stay in
+  #3–#7/D3–D6, not PoC prerequisites and not silent debt. Provenance, isolation,
+  bounds, replay and gates are never deferred.
 
 - **Merged baseline:** PR #18 merged to `main` as `830b7c4`: ontology scaffold,
   document-first architecture, GestaltDB 0.17 dependency/API migration, capability
