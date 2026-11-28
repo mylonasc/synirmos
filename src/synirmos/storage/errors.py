@@ -7,7 +7,7 @@ class GraphError(RuntimeError):
 
 class GraphClosedError(GraphError):
     def __init__(self, operation: str) -> None:
-        super().__init__(f"GraphSink is closed; cannot {operation}")
+        super().__init__(f"Graph store is closed; cannot {operation}")
         self.operation = operation
 
 

@@ -55,6 +55,14 @@ selected public repository evidence to that provider.
 `config.toml`. Checkout, cache, and output paths are command-line inputs, never
 hardcoded workspace paths.
 
+The graph stage uses the shared neutral writer in `graph-neutral-v2`, not the
+superseded `graph` store. It persists two bounded, fingerprinted
+`*-projection-v2.json` captures (16 MiB serialized each). After interruption it
+replays that frozen evidence without re-reading mutable branches or API values;
+committed prefixes are idempotent. Preserve incomplete/uncheckpointed captures
+and start a fresh output directory when requested—nothing is silently converted
+or overwritten. See [migration notes](../../docs/STORAGE_PROFILES.md).
+
 ## Historical artifacts
 
 [`artifacts/`](artifacts/) contains the original report, SVG, evaluation, and

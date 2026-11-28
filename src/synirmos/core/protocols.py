@@ -58,15 +58,6 @@ class RelationshipResolver(Protocol):
 
 
 @runtime_checkable
-class GraphSink(Protocol):
-    def write_entities(self, entities: Iterable[Any], *, analysis_run_id: str) -> Any: ...
-
-    def write_relationships(self, relationships: Iterable[Any], *, analysis_run_id: str) -> Any: ...
-
-    def close(self) -> None: ...
-
-
-@runtime_checkable
 class Clock(Protocol):
     def now(self) -> datetime: ...
 

@@ -15,10 +15,10 @@ from synirmos import (
     TimeWindow,
     load_config,
 )
+from synirmos.core.ports.graph import GraphWriter
 from synirmos.core.protocols import (
     CodeParser,
     DocumentParser,
-    GraphSink,
     Labeler,
     RelationshipResolver,
     RepositorySource,
@@ -52,13 +52,12 @@ def test_protocols_are_runtime_checkable_and_small():
         CodeParser,
         Labeler,
         RelationshipResolver,
-        GraphSink,
+        GraphWriter,
     ):
         assert hasattr(protocol, "_is_runtime_protocol")
-    assert list(inspect.signature(GraphSink.write_entities).parameters) == [
+    assert list(inspect.signature(GraphWriter.write).parameters) == [
         "self",
-        "entities",
-        "analysis_run_id",
+        "batch",
     ]
 
 

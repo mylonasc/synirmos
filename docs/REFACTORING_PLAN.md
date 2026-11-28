@@ -65,9 +65,9 @@ mutating upstream work items, or creating a distributed plugin marketplace.
 | `core/ids.py:IdFactory` | Work items are repository-scoped integers; repository identity is URL-derived | Versioned external identities and explicit association/migration rules |
 | `processing/content.py` | Fetching snapshots, language detection, Markdown parsing, Python AST traversal, and assembly are combined | Pure parser plugins plus a snapshot/content coordinator |
 | `processing/labeling.py` | Accepts `GitHubWorkItem` and embeds `github` in provider-label results | Consume normalized work items and provider-qualified labels |
-| `processing/linking.py` | GitHub URLs, PR fields, numeric references, and graph-write types leak into inference | Integration-specific reference codecs; neutral inference; storage-owned mapping |
-| `storage/graph.py` | `GitHubDiscovery`, GitHub IDs, and PR semantics are hardcoded | Map neutral records, retaining native provider provenance |
-| `reporting/inspection.py` | Public queries expose `GitHubDiscovery` and GitHub-only lookup forms | Provider-neutral projections and explicit external references |
+| `processing/repository/linking.py` | Explicit Git/GitHub reference/PR specialization; neutral values/scoring now live in `processing/linking.py` | Configurable repository role predicates implemented in D1; general document resolution remains #6 |
+| `storage/mappings/repository.py` | Repository DTO mapping remains source-specific, outside neutral backend | D1 neutral mapper/writer convergence implemented; old `storage/graph.py` removed |
+| `reporting/repository/inspection.py` | Explicit repository questions still consume `GitHubDiscovery` | Parameterized role vocabulary implemented; shared provider-neutral projections/external references remain #20 |
 | `runtime/worker.py` | Replayable jobs must survive any new result/schema shapes | Versioned job inputs, parser/config fingerprints, and migration tests |
 
 The existing six responsibility-based packages are a first step, not the end

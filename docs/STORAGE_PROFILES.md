@@ -1,42 +1,83 @@
 # D1 storage/profile migration
 
-Status: incremental implementation under #12, not full D1 acceptance. Neutral
-transactional publication is implemented; repository consumer convergence and
-superseded-write removal remain. The incremental
+Status: D1/#12 repository convergence is implemented/verified, pending delivery
+and review. Neutral transactional publication is the only Synirmos graph write
+path. The
 `examples/onto_kg/notebooks/D1_graph_profiles.ipynb` executes the implemented
-profile, policy, batch, retry/correction, readiness and borrowed-lifetime seams.
+profile, policy, batch, retry/correction, readiness, borrowed-lifetime and
+synthetic repository projection seams.
 
 **User priority revision (2026-11-28):** the v1 API/implementation may be dropped
 in favor of a cleaner, more general replacement that is at least as capable.
-The facade described below is the currently shipped intermediate checkpoint,
-not promised ongoing compatibility. Next, repository consumers converge onto
-the neutral writer; superseded write paths are removed after capability parity
-is verified. Breaking formats/identities are documented, never silently applied
-to existing user stores. This supersedes earlier compatibility/removal promises.
+The intermediate facade is now removed. Breaking formats/identities below are
+explicit, never silently applied to existing user stores. This supersedes earlier
+compatibility/removal promises.
 
-## Existing repository consumers
+## Breaking API and repository migration
 
-Existing consumers still import `GraphSink`, graph-v1 writes, mappings/reports and
-repository constants from `synirmos.storage.graph`; migration is next. The
-facade composes one backend; it does not duplicate persistence. Existing
-graph-v1 IDs, property/provenance encoding, per-record commits, corrections,
-duplicate handling, repository count defaults and index names are retained.
-Pre-extraction mapping hashes and a persisted version-ID golden guard this seam.
+`storage.graph.GraphSink`, `storage.records`, `core.protocols.GraphSink`,
+`map_git_index`, `map_discovery`, per-record writes/correction helpers and
+processing-owned `link_edge_writes` are removed. Consumers use neutral writes,
+explicit profiles/policy and `VersionIntent` for retries/corrections/retractions.
+Repository logical IDs remain source-qualified v1 IDs; mapper/profile version 2
+and complete neutral payloads determine new intent keys, not incidental run IDs.
+Do not append these values to graph-v1 stores: use a separately selected new
+store and explicitly recapture/reproject evidence. No old user data is converted.
+History convenience methods now return native `NodeVersion`/`EdgeVersion` values
+(e.g. `version.node.properties`), not the removed graph-v1 record wrappers.
 
 Implementation homes now separate responsibilities:
 
-- `storage/records.py`: existing graph-v1 values (not the new neutral contracts).
-- `storage/mappings/repository.py`: pure captured Git/GitHub evidence mappings.
-- `storage/repository.py`: repository vocabulary and compatibility defaults.
+- `core/graph.py`: shared immutable neutral values and write contracts.
+- `storage/mappings/repository.py`: streaming `RepositoryMapper` specialization.
+- `storage/repository.py`: pure repository profile/vocabulary/explicit indexes.
+- `storage/batches.py`: bounded streaming neutral intent packing.
 - `storage/backends/gestaltdb.py`: source-independent persistence mechanics.
 - `storage/backends/gestaltdb_writes.py`: neutral bounded transactional writer.
 - `storage/write_policy.py`: finite trusted policy and audited-history limits.
-- `storage/graph.py`: compatibility composition/re-exports.
 - `storage/profiles.py`: pure composition, validation, capability/migration plans.
 
-Re-exports may be removed as consumers migrate (#12/#20). No v1 compatibility
-layer is required by acceptance. Explain public API/version changes; moving an
-implementation alone is not permission to silently reinterpret persisted keys.
+`processing/linking.py` contains only neutral link/abstention values and exact
+triple scoring. `LinkRecord.relation` is a string predicate identity, not a fixed
+enum; there is no `.relation.value`. GitHub reference syntax, PR/branch rules and
+repository-scoped topic association live in `processing/repository/linking.py`.
+All three entry points accept `RepositoryLinkVocabulary`; pass its `predicates`
+to `repository_profile(link_predicates=...)`, then inject that profile into the
+mapper. Predicate choices participate in mapping/profile/intent identity. The
+repository inspector moved to `reporting/repository/inspection.py` and accepts
+the same vocabulary. No aliases under the former general module are retained.
+This is not a claim that document canonical resolution is implemented (#6), or
+that other repository consumers are fully neutral (#20).
+
+### Source clocks, endpoints and bounded recovery
+
+`mapper.git(index, captured_at=...)` uses commit time for validity and capture
+time for default knowledge. Historical availability requires explicit
+evidence-bearing `RevisionTiming` input matching capture and source validity;
+a commit hash/timestamp alone is not availability proof. Branches are capture
+observations. Mutable GitHub payloads use observation-time validity/knowledge,
+not issue creation time; label assignments cannot erase richer catalog metadata.
+Merge validity may use merge time but knowledge remains observation time.
+Missing parents, snapshots, branch tips, work items or merge commits produce
+explicit `CoverageGap` values; no placeholder nodes/dangling edges are published.
+
+Feed the ordered mapping stream to `iter_write_batches`, supplying
+`payload_size=writer.encoded_payload_bytes` for actual native preflight. It
+retains one bounded batch plus a lookahead record; record/wire/native byte caps
+all apply. Same-destination updates/retries split into separate ordered batches.
+An indivisible oversized record fails explicitly rather than clipping evidence.
+The captured source inputs themselves must already be bounded: this packer is
+not a hard process-memory/time bound and does not make a capture one transaction.
+
+The evaluation CLI writes to `graph-neutral-v2`, never the old `graph` directory.
+Its two frozen `*-projection-v2.json` inputs have a 16 MiB serialized ceiling
+each, integrity fingerprints and repository/config/persisted-journal identity.
+Graph-prefix recovery replays those inputs without re-observing branches/API
+values. Fingerprints detect corruption; they are not an adversarial signature.
+Missing/inconsistent or uncheckpointed captures fail safely; preserve the old
+output and explicitly start a fresh directory. The external JSONL checkpoint
+and graph are not one transaction. D5 still owns the general runtime/recovery
+composition, not a new generic capture engine introduced by this example.
 
 ## Profile validation, composition and review
 
@@ -55,7 +96,7 @@ unique constituent profile fingerprints. Thus changes to a constituent mapper,
 version or identity change the result even when vocabulary is unchanged. Order
 and exact duplicates do not. Consumers must use the **returned** `profile.mapping`
 and `profile.fingerprint` when constructing `WriteContext`, not the original
-composer descriptor. Neutral contracts and legacy graph-v1 IDs are unchanged.
+composer descriptor. Neutral contracts are unchanged.
 
 This corrects the unshipped first D1 checkpoint's composition identity; recompute
 any experimental composed descriptors created with `25e50c7`/`0bc5ddd` before
@@ -83,8 +124,7 @@ declares missing required indexes, rebuilds deferred indexes, then verifies
 historical/indexed/traversal/count reads fail with `IndexNotReadyError` instead
 of repairing indexes. An undeclared exact-match property also fails explicitly,
 since native unindexed lookup can otherwise return a misleading empty result.
-The legacy facade alone retains read-time deferred-index repair and the old
-unindexed lookup behavior. Neither interface is a scoped knowledge reader:
+The old read-repair facade is removed. This backend is not a scoped knowledge reader:
 collection/horizon/approval enforcement and pinned read sessions belong to D3.
 
 ```python
@@ -167,7 +207,7 @@ intent first, publish it, then record the receipt; recover interruption or a los
 receipt by exact idempotent replay. Native sequence reservations/gaps are not
 proof of a visible application batch. No destructive conversion of user stores
 is performed; rebuild into a separately selected neutral store with explicit
-mapping/version decisions when repository migration lands.
+mapping/version decisions as described above.
 
 ### Limits and measured commit growth
 
@@ -193,16 +233,11 @@ recovery behavior, not deployment capacity or latency SLOs.
 
 ## Property codecs and temporal boundaries
 
-Neutral `core.graph.Properties` is immutable and JSON-only. Legacy graph-v1
-values retain their existing property types and identity codec. Default native
-JSON does **not** serialize Python `datetime` or `bytes`; those continue to fail
-explicitly. Native tagged temporal values are supported and retain their types.
-No legacy/native payload is silently converted into neutral JSON strings during
-this extraction. A future codec conversion needs an explicit versioned mapping.
-
-Legacy history/current writes remain per-record until consumers migrate; do not
-infer neutral `GraphWriter` guarantees from that superseded API. The neutral
-writer above is the transactional path and replaces it, not a new v1 support
-layer. An external journal/outbox still recovers by idempotent replay.
+Neutral `core.graph.Properties` is immutable and JSON-only. Python datetime,
+bytes and native tagged values are not silently coerced into neutral properties.
+Source-specialization mappings serialize known clocks explicitly under their
+versioned contract. Old native payloads require explicit reviewed conversion or
+recapture, never automatic re-interpretation. The per-record writer is removed;
+an external journal/outbox still recovers by idempotent replay.
 Source observation/information horizons remain stored provenance, distinct from
 the database commit clock. No deployment scale/SLO claim follows from this split.
