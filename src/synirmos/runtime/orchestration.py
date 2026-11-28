@@ -141,6 +141,8 @@ class EventJournal:
 
     def __init__(self, path: str | Path) -> None:
         self._path = Path(path)
+        self._known: set[tuple[str, str]] | None = None
+        self._expected_size: int | None = None
 
     @property
     def path(self) -> Path:
@@ -155,6 +157,8 @@ class EventJournal:
             )
         journal._path.parent.mkdir(parents=True, exist_ok=True)
         journal._write_line({"record": "manifest", "manifest": manifest.model_dump(mode="json")})
+        journal._known = set()
+        journal._expected_size = journal._path.stat().st_size
         return journal
 
     @classmethod
@@ -177,6 +181,8 @@ class EventJournal:
             raise JournalMismatch(
                 f"Journal {journal._path} was written with a different configuration"
             )
+        journal._known = {journal._digest(event) for event in snapshot.events}
+        journal._expected_size = journal._path.stat().st_size
         return journal
 
     def append(
@@ -184,9 +190,21 @@ class EventJournal:
         events: Iterable[IngestEvent],
         gaps: Iterable[CoverageGap] = (),
     ) -> dict[str, int]:
-        """Append events and gaps; byte-identical duplicates are skipped."""
+        """Append events and gaps; byte-identical duplicates are skipped.
 
-        known = {self._digest(event) for event in self.read().events}
+        Single-writer append state avoids rereading the full journal per call.
+        The expected file prefix is validated; external truncation/rewrites fail
+        instead of silently duplicating or losing events.
+        """
+
+        if self._known is None or self._expected_size is None:
+            snapshot = self.read()
+            self._known = {self._digest(event) for event in snapshot.events}
+            self._expected_size = self._path.stat().st_size
+        actual_size = self._path.stat().st_size
+        if actual_size != self._expected_size:
+            raise JournalMismatch(f"Journal {self._path} changed unexpectedly; refusing to append")
+        known = self._known
         appended_events = 0
         appended_gaps = 0
         with self._path.open("a", encoding="utf-8") as handle:
@@ -205,6 +223,7 @@ class EventJournal:
                 )
                 appended_gaps += 1
             handle.flush()
+        self._expected_size = self._path.stat().st_size
         return {"events": appended_events, "gaps": appended_gaps}
 
     def read(self) -> JournalSnapshot:

@@ -267,6 +267,56 @@ def test_journal_without_manifest_is_corrupt(tmp_path):
         EventJournal(path).read()
 
 
+def test_journal_append_uses_single_writer_state_without_rereading(tmp_path, monkeypatch):
+    journal = EventJournal.create(tmp_path / "events.jsonl", manifest())
+    journal.append([event("a")])
+    reads = []
+    original_read = EventJournal.read
+
+    def counted(self):
+        reads.append(True)
+        return original_read(self)
+
+    monkeypatch.setattr(EventJournal, "read", counted)
+    assert journal.append([event("b")]) == {"events": 1, "gaps": 0}
+    assert journal.append([event("b")]) == {"events": 0, "gaps": 0}
+    assert reads == []
+    assert [e.source_id for e in original_read(journal).events] == ["a", "b"]
+
+
+def test_journal_append_rejects_external_writes_and_recovers_on_reopen(tmp_path):
+    journal = EventJournal.create(tmp_path / "events.jsonl", manifest())
+    journal.append([event("a")])
+    outsider = EventJournal(tmp_path / "events.jsonl")
+    outsider._known = None
+    outsider._expected_size = None
+    # Simulate an external writer bypassing the single-writer state.
+    with journal.path.open("a", encoding="utf-8") as handle:
+        from synirmos.runtime.orchestration import _canonical
+
+        handle.write(
+            _canonical(
+                {
+                    "record": "gap",
+                    "gap": {
+                        "code": "x",
+                        "status": "partial",
+                        "message": "outside",
+                        "source": "test",
+                    },
+                }
+            )
+            + "\n"
+        )
+    with pytest.raises(JournalMismatch):
+        journal.append([event("b")])
+    reopened = EventJournal.open_existing(
+        journal.path, repository_id="repo:abc123", config_fingerprint="f" * 64
+    )
+    assert reopened.append([event("b")]) == {"events": 1, "gaps": 0}
+    assert [e.source_id for e in reopened.read().events] == ["a", "b"]
+
+
 # ---------------------------------------------------------------------------
 # Checkpoints and budget continuity
 # ---------------------------------------------------------------------------

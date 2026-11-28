@@ -2,7 +2,7 @@
 
 Status: D0/D1 merged; D2–D4 delivered in un-merged PR #23 and treated as
 merge-assumed (#13–#15 closed after verification, review debts #24/#25/#27 open);
-D5 is active. The remaining architecture/slices are targets, not implemented behavior.
+D5 implementation is active. The remaining architecture/slices are targets, not implemented behavior.
 Audit date: 2026-11-28. Implementation branch: `onto-kg-feature` for shared
 ONTO-KG foundations; JERE-agent changes remain on `jere-feature` under #9.
 Backend baseline: released GestaltDB **0.17.0**. See the
@@ -31,10 +31,10 @@ Follow `AGENTS.md` for checkpoint, push and technical-debt tracking rules.
   review, corrections/replay and regression gates are never deferred for speed.
   Slice completion/DAG remain unchanged unless an explicit reviewed scope change
   is recorded; a first PoC is not full D0–D6 acceptance or scale certification.
-- **Active stage D4/#15 (D2/D3 merge-assumed):** PR #23 is open/un-merged and now
-  covers D2+D3 (head `ef66188` plus tracking); per user instruction treat it as
-  merged-as-is. D4 extraction boundary work proceeds without waiting for merge.
-  No broad rewrite; extraction stays outside agents/storage ownership.
+- **Active stage D5/#16 (D2–D4 merge-assumed):** PR #23 is open/un-merged and now
+  covers D2–D4; per user instruction treat it as merged-as-is. D5 journal
+  single-writer append state is implemented/verified; document run composition
+  remains active. No broad rewrite; runtime stays the composition root.
 - **D1 merge reconciliation:** the user merged PR #22 as `919d405` on
   2026-11-28. The feature branch fast-forwarded to that merge, preserving D2
   changes and user reference/swap files. D1 code is now merged with its recorded
@@ -59,6 +59,8 @@ Follow `AGENTS.md` for checkpoint, push and technical-debt tracking rules.
 - **D3 scoped context delivered in PR #23 (merge-assumed, debt #25):** empty/in-memory/graph providers share selection; Gestalt reader enforces one scope over pinned through_commit versions with future-invisible/older-wins/retraction-hides semantics and no hidden repair. Full gates pass: 604 tests/94.31% coverage, six notebook checks, lint/format, metrics (max 30 pre-existing), build/wheel smoke. #14 closed merge-assumed; PR stays open and debt #25 closes on actual merge.
 
 - **D4 extraction boundary delivered in PR #23 (merge-assumed, debt #27):** neutral schema plus deterministic grounded proposals with identical standalone/repository APIs, byte-verified evidence and retry-stable identity. Full gates pass: 612 tests/94.39% coverage (new extraction modules 100%), seven notebook checks, lint/format, metrics (max 30 pre-existing), build/wheel smoke. #15 closed merge-assumed; PR stays open and debt #27 closes on actual merge.
+
+- **D5 journal checkpoint verified (no close yet):** `EventJournal` uses validated single-writer append state with prefix-integrity checks and reopen recovery; no per-append full reread. Full gates pass: 614 tests/94.41% coverage. Document run composition/envelopes remain active; #16 stays open with no review debt yet.
 
 - **Merged baseline:** PR #18 merged to `main` as `830b7c4`: ontology scaffold,
   document-first architecture, GestaltDB 0.17 dependency/API migration, capability
