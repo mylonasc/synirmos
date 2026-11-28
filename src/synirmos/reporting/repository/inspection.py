@@ -1,4 +1,4 @@
-"""Python inspection API answering the six user-visible questions.
+"""Repository inspection API answering the six repository-specific questions.
 
 The :class:`Inspector` works from adapter outputs (no database, no network),
 so every answer is deterministic and replayable.  Each answer carries its
@@ -14,13 +14,14 @@ from collections import deque
 from collections.abc import Sequence
 from datetime import datetime
 
-from ..core.ids import IdFactory
-from ..core.models import CoverageGap, FrozenModel, ensure_utc
-from ..processing.content import ContentIndex
-from ..processing.labeling import TopicAssignment
-from ..processing.linking import LinkRecord, LinkRelation
-from ..sources.git import GitIndex
-from ..sources.github import GitHubDiscovery
+from ...core.ids import IdFactory
+from ...core.models import CoverageGap, FrozenModel, ensure_utc
+from ...processing.content import ContentIndex
+from ...processing.labeling import TopicAssignment
+from ...processing.linking import LinkRecord
+from ...processing.repository.linking import RepositoryLinkVocabulary
+from ...sources.git import GitIndex
+from ...sources.github import GitHubDiscovery
 
 __all__ = [
     "AssignmentExplanation",
@@ -129,11 +130,13 @@ class Inspector:
         info_horizon: datetime,
         run_id: str = "",
         repository_url: str = "",
+        vocabulary: RepositoryLinkVocabulary | None = None,
     ) -> None:
         self._index = index
         self._discovery = discovery
         self._content = content
         self._links = tuple(links)
+        self._vocabulary = vocabulary or RepositoryLinkVocabulary()
         self._assignments = tuple(assignments)
         self._horizon = ensure_utc(info_horizon)
         self._run_id = run_id
@@ -243,7 +246,7 @@ class Inspector:
         wanted = set(shas)
         commit_ids = {self._ids.commit(sha) for sha in wanted} if self._ids is not None else set()
         for link in self._links:
-            if link.relation is LinkRelation.CLOSED_BY and link.target_id in commit_ids:
+            if link.relation == self._vocabulary.closed_by and link.target_id in commit_ids:
                 number = self._number_of(link.source_id)
                 item = self._items.get(number, None) if number is not None else None
                 if item is None:
@@ -254,13 +257,13 @@ class Inspector:
                         work_item_number=item.number,
                         work_item_kind=item.kind,
                         title=item.title,
-                        relation=link.relation.value,
+                        relation=link.relation,
                         rationale=link.rationale,
                         evidence_urls=tuple(ref.url for ref in link.evidence if ref.url),
                         info_horizon=min(self._horizon, link.info_horizon),
                     )
                 )
-            elif link.relation in (LinkRelation.MENTIONS, LinkRelation.INTENDS_TO_RESOLVE):
+            elif link.relation in (self._vocabulary.mentions, self._vocabulary.intends_to_resolve):
                 if link.source_id in commit_ids:
                     number = self._number_of(link.target_id)
                 elif link.target_id in commit_ids:
@@ -278,7 +281,7 @@ class Inspector:
                         work_item_number=item.number,
                         work_item_kind=item.kind,
                         title=item.title,
-                        relation=link.relation.value,
+                        relation=link.relation,
                         rationale=link.rationale,
                         evidence_urls=tuple(ref.url for ref in link.evidence if ref.url),
                         info_horizon=min(self._horizon, link.info_horizon),
@@ -365,7 +368,7 @@ class Inspector:
                 continue
             if link.info_horizon > moment:
                 continue
-            if link.relation not in (LinkRelation.MENTIONS, LinkRelation.RELATED_TO):
+            if link.relation not in (self._vocabulary.mentions, self._vocabulary.related_to):
                 continue
             path = self._path_of(link.target_id)
             if path is None:
@@ -374,7 +377,7 @@ class Inspector:
             related.append(
                 RelatedFile(
                     path=path,
-                    relation=link.relation.value,
+                    relation=link.relation,
                     confidence=link.confidence,
                     sections=tuple(sections),
                     info_horizon=min(moment, link.info_horizon),
@@ -441,7 +444,7 @@ class Inspector:
             explanations.append(
                 AssignmentExplanation(
                     subject_id=entity_id,
-                    kind=f"link:{link.relation.value}",
+                    kind=f"link:{link.relation}",
                     summary=link.target_id,
                     rationale=link.rationale,
                     method=link.method,

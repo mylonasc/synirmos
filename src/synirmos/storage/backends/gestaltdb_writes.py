@@ -336,7 +336,7 @@ class GestaltGraphWriter:
                     raise WritePolicyError("Relationship endpoint is missing or retracted")
 
     @staticmethod
-    def _publish(db: GraphDB, fresh: list[StoredWrite], metadata: dict, byte_limit: int) -> None:
+    def _encoded_bytes(db: GraphDB, fresh: list[StoredWrite], metadata: dict) -> int:
         payload_bytes = len(canonical_json(metadata).encode("utf-8"))
         for audit in fresh:
             retract = audit.write.intent.operation == WriteOperation.RETRACT
@@ -344,7 +344,35 @@ class GestaltGraphWriter:
             serialize = db.serialize_node_value if audit.kind == "node" else db.serialize_edge_value
             # History and current payload copies, except payload-free retractions.
             payload_bytes += len(serialize(entity)) * (1 if retract else 2)
-        if payload_bytes > byte_limit:
+        return payload_bytes
+
+    def _metadata(self, writes: list[StoredWrite], context: WriteContext) -> dict:
+        return {
+            "synirmos_graph": {
+                "format": FORMAT,
+                "intents": {a.version_id: a.model_dump_json() for a in writes},
+            },
+            "principal_id": self.policy.principal_id,
+            "authorization_fingerprint": self.policy.authorization_fingerprint,
+            "run_id": context.run_id,
+        }
+
+    def encoded_payload_bytes(self, batch: GraphWriteBatch) -> int:
+        """Exact conservative application-byte admission used by the packer.
+
+        Assume every intent is fresh; no database reads, writes or index repair.
+        Native envelope/index amplification remains outside this serialization cap.
+        """
+        self._owner._ensure_open("size a neutral batch")
+        writes = [
+            StoredWrite(context=batch.context, write=w)
+            for w in (*batch.entities, *batch.relationships)
+        ]
+        return self._encoded_bytes(self._owner._db, writes, self._metadata(writes, batch.context))
+
+    @staticmethod
+    def _publish(db: GraphDB, fresh: list[StoredWrite], metadata: dict, byte_limit: int) -> None:
+        if GestaltGraphWriter._encoded_bytes(db, fresh, metadata) > byte_limit:
             raise WriteLimitError("Encoded native payload/metadata exceeds max_payload_bytes")
         db.temporal.commit_versions([audit.native() for audit in fresh], metadata=metadata)
         for audit in fresh:
@@ -382,15 +410,7 @@ class GestaltGraphWriter:
                 fresh = self._fresh(writes, admission)
                 self._endpoints(fresh, admission)
                 if fresh:
-                    metadata = {
-                        "synirmos_graph": {
-                            "format": FORMAT,
-                            "intents": {a.version_id: a.model_dump_json() for a in fresh},
-                        },
-                        "principal_id": self.policy.principal_id,
-                        "authorization_fingerprint": self.policy.authorization_fingerprint,
-                        "run_id": batch.context.run_id,
-                    }
+                    metadata = self._metadata(fresh, batch.context)
                     self._publish(
                         db,
                         fresh,

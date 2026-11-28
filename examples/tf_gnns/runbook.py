@@ -20,12 +20,12 @@ from synirmos.processing.labeling import (
     extract_work_item_features,
     seed_registry,
 )
-from synirmos.processing.linking import (
+from synirmos.processing.repository.linking import (
     infer_topical_links,
     resolve_provider_links,
     resolve_textual_links,
 )
-from synirmos.reporting.inspection import Inspector
+from synirmos.reporting.repository.inspection import Inspector
 from synirmos.reporting.viz import render_slice_svg
 from synirmos.sources.git import GitHistory
 from synirmos.sources.github import EvidenceCache, GitHubCredentials, GitHubDiscoverer
@@ -291,13 +291,13 @@ def main() -> None:
     }
     svg_links = []
     for record in links:
-        if record.relation.value in ("MEMBER_OF", "OF_FILE", "HAS_LABEL", "CHILD_OF", "TIP_OF"):
+        if record.relation in ("MEMBER_OF", "OF_FILE", "HAS_LABEL", "CHILD_OF", "TIP_OF"):
             continue
         svg_links.append(
             {
                 "source": record.source_id,
                 "target": record.target_id,
-                "relation": record.relation.value,
+                "relation": record.relation,
                 "inferred": record.method == "link-inference",
             }
         )

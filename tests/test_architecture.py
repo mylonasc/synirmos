@@ -26,11 +26,11 @@ MODULES = {
     "enrichment": "processing",
     "labeling": "processing",
     "linking": "processing",
-    "graph": "storage",
+    "backends.gestaltdb": "storage",
     "capabilities": "storage",
     "orchestration": "runtime",
     "worker": "runtime",
-    "inspection": "reporting",
+    "repository.inspection": "reporting",
     "viz": "reporting",
     "evaluate": "reporting",
 }
@@ -88,6 +88,20 @@ def test_core_does_not_import_outer_layers():
     for path in (ROOT / "src/synirmos/core").rglob("*.py"):
         package = ".".join(path.parent.relative_to(ROOT / "src").parts)
         _assert_core_imports(path.read_text(), package)
+
+
+def test_processing_does_not_construct_concrete_storage_writes():
+    for path in (ROOT / "src/synirmos/processing").rglob("*.py"):
+        package = ".".join(path.parent.relative_to(ROOT / "src").parts)
+        for node in ast.walk(ast.parse(path.read_text())):
+            if isinstance(node, ast.ImportFrom):
+                module = node.module or ""
+                names = [resolve_name("." * node.level + module, package) if node.level else module]
+            elif isinstance(node, ast.Import):
+                names = [alias.name for alias in node.names]
+            else:
+                continue
+            assert not any(name.startswith("synirmos.storage") for name in names), path
 
 
 @pytest.mark.parametrize(

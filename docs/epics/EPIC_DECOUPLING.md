@@ -1,7 +1,8 @@
 # EPIC: Decouple sources, graph storage, and context for document-first ONTO-KG
 
-Status: D0's neutral contract layer is implemented/verified on `onto-kg-feature`,
-pending PR review; the remaining architecture/slices are targets, not implemented behavior.
+Status: D0's neutral contract layer is reviewed/accepted and merged to `main`;
+D1 has merged checkpoints, with repository convergence/removal still in progress.
+The remaining architecture/slices are targets, not implemented behavior.
 Audit date: 2026-11-28. Implementation branch: `onto-kg-feature` for shared
 ONTO-KG foundations; JERE-agent changes remain on `jere-feature` under #9.
 Backend baseline: released GestaltDB **0.17.0**. See the
@@ -22,14 +23,53 @@ Follow `AGENTS.md` for checkpoint, push and technical-debt tracking rules.
 - **Current stage:** D1/#12 implementation started on `onto-kg-feature`.
   Profile composition/validation/migration checkpoint `25e50c7` is pushed.
   Backend/mapping/default separation and explicit index-readiness checks are
-  implemented/verified; extraction checkpoint `0bc5ddd` is pushed (not merged).
+  implemented/verified; extraction checkpoint `0bc5ddd` is merged via PR #21.
   Profile hardening/notebook checkpoint `45d2025` is pushed (484 tests/93.38%
   coverage at that checkpoint). Neutral batch publication is now implemented
   and verified: 46 focused writer tests; full gates pass with 530 library tests
-  and 93.65% coverage. Delivery/review is tracked in PR #21/#12; nothing is
-  merged automatically. D0/#11 remains open pending review. D1 is incomplete:
-  repository consumer convergence
-  and superseded-write removal remain, as do actual D2–D6 integrations.
+  and 93.65% coverage at checkpoint `e1d5048`. The user reviewed/accepted D0 and
+  merged PR #21 as `4732614` on 2026-11-28, including those D1 checkpoints.
+  **D0/#11 is now closed; D1/#12 and parent #10 stay open.** The active branch
+  fast-forwarded to that merge with all in-progress/user changes preserved.
+  Repository mapper/consumer convergence, bounded packing and superseded-write
+  removal are implemented/verified and pushed as `92e8ac2` in PR #22, not merged. Actual
+  D2–D6 integrations remain; D2 can proceed independently now that D0 is accepted.
+- **D1 convergence checkpoint implemented/verified:** `RepositoryMapper` streams
+  neutral Git/GitHub/link intents into the same atomic writer used by standalone
+  profiles; `iter_write_batches` enforces records, wire bytes and injected actual
+  native sizing with one bounded batch/lookahead. Oversized whole records fail;
+  missing endpoints become explicit gaps. Removed the intermediate `storage.graph`
+  facade, graph-v1 records, protocol and per-record writer/correction helpers;
+  in-tree tests/examples use the neutral path. Logical repository IDs stay v1;
+  mapper/profile/intent identities are explicitly v2 with no silent old-store
+  conversion. Commit validity is source time, default Git knowledge is capture
+  time; historical availability needs explicit evidence-bearing timing. Mutable
+  GitHub observations are not backdated and assignments preserve label metadata.
+  Evaluation writes a separate `graph-neutral-v2` store and resumes committed
+  prefixes from bounded frozen captures even after branch drift, without Git/API
+  recapture. This example is not general D5 runtime/recovery completion.
+- **User naming/boundary correction (2026-11-28):** general module names must
+  expose general behavior; Git/GitHub is a specialization, not the intended domain
+  target. `processing/linking.py` now contains neutral values/scoring with arbitrary
+  string predicate IDs and no Git/storage imports. Reference/PR/branch/topic rules
+  moved to `processing/repository/linking.py`, parameterized by
+  `RepositoryLinkVocabulary` across all entry points. Predicate configuration is
+  bound into repository profile/mapping identity and preserved by storage.
+  Repository inspection moved to `reporting/repository/inspection.py` and accepts
+  the same roles. No general-name compatibility aliases or universal edge enum
+  remain. Other DTO/identity/parser consumers in #20/D2/D5 are still unfinished;
+  this does not implement ontology-guided document resolution (#6).
+- **Current verification/delivery:** checkpoint `92e8ac2` is committed/pushed;
+  [PR #22](https://github.com/mylonasc/synirmos/pull/22) targets `main`, pending
+  review/merge. Full gates pass with **533 library
+  tests/93.83% coverage**, three repository example checks, four notebook checks,
+  lint/format, metrics/build and installed-wheel smoke. Focused migration/link/
+  inspection/architecture/example checks: 90 pass. Custom predicates survive
+  real native publication; isolated imports prove neutral linking loads no
+  repository/source/storage adapters. The D1 notebook has seven executable code
+  cells including synthetic repository projection and configurable vocabulary.
+  #12/#20 tracking is reconciled; keep both open for their remaining review/
+  broader acceptance. No acceptance is inferred merely from a PR or local gates.
 - **D1 neutral writer implemented/verified:** a borrowed
   `GestaltGraphWriter` validates finite trusted source/collection/approval/release
   policy, profile/mapping/write context and both caller/writer record/byte caps.
@@ -69,7 +109,8 @@ Follow `AGENTS.md` for checkpoint, push and technical-debt tracking rules.
   support. D0's delivered additive contracts remain unchanged. This amends
   D1/D2/D5/D6 compatibility acceptance below and #12/#13/#20 tracking; it adds
   no providers, source transport rewrite or dependency edges.
-- **D1 backend extraction:** `storage/backends/gestaltdb.py` owns persistence
+- **Historical D1 backend extraction checkpoint (superseded by convergence above):**
+  `storage/backends/gestaltdb.py` owns persistence
   without source imports or repository defaults. `storage/graph.py` composes it
   as a compatibility facade; records, repository mappings and defaults have
   separate homes. Pre-extraction Git/GitHub mapping hashes and a persisted
@@ -139,17 +180,11 @@ Follow `AGENTS.md` for checkpoint, push and technical-debt tracking rules.
   coverage; validators are split by responsibility. All 85 new contract tests
   also pass in an isolated Pydantic 2.8.2 environment. `git diff --check` passes.
   No legacy IDs, existing public APIs or dependency floors change.
-- **Next implementation:** replace graph-v1 repository mappers/writes with neutral
-  values and bounded batch assembly, move link-to-write mapping out of processing,
-  and migrate repository evaluation/reporting consumers. Supply explicit capture
-  observations, source-qualified visibility and approval; preserve justified
-  source horizons, not guessed historical knowledge from mutable GitHub fields.
-  Out-of-scope/missing endpoints need explicit gaps rather than fabricated nodes
-  or bypassing writer policy. Remove the temporary facade/records/per-record
-  writer once repository capability parity passes. These are D1 acceptance, not
-  deferred debt; no v1 emulation is required. D2/#13 can
-  follow independently after D0; no additional broad planning phase is needed.
-- **Remaining:** review/merge D0, then D1/D2 → D3; complete #2 before dependent feature sign-off;
+- **Next concrete action:** review D1 acceptance in PR #22 rather than auto-closing
+  #12 or auto-merging (PR #21 is already merged). D2/#13
+  can proceed independently after accepted D0; D3 follows accepted D1. No extra
+  broad planning phase or parallel v1 compatibility implementation is needed.
+- **Remaining:** review/merge D1, then D1/D2 → D3; complete #2 before dependent feature sign-off;
   #3/#4 → D4/#5 → #6; D5 and #7 → D6 → final #8, honoring the exact prerequisites
   in section 9 rather than adding a whole-epic dependency.
 - **Tracking reconciled:** #2 was reopened on 2026-11-28 after PR #18's accidental
@@ -637,6 +672,9 @@ Add deterministic profile composition, capability checks, explicit migration
 plans, reserved-property validation, and write context. Old APIs/implementations
 may be removed once replaced by at least equivalent capabilities. Index/version
 ID changes need explicit version/breaking-change decisions, not v1 emulation.
+Keep general link values/scoring separate from explicit repository reference/PR/
+branch specializations, with configurable role predicates shared by profile and
+reporting consumers. A moved module alone is not a general document resolver.
 
 Acceptance: repository capability parity (including temporal/idempotence/correction
 behavior) on the new neutral path, without freezing old APIs or output shapes;
