@@ -18,7 +18,10 @@ available on PyPI.
   standalone/repository APIs; see the D4 notebook and `docs/EXTRACTION_BOUNDARY.md`.
 - Thin standalone/combined run composition with single-writer journals and
   document observed events; see the D5 notebook and `docs/RUNTIME_COMPOSITION.md`.
-  Full worker/job versioning remains active, not silent debt.
+- Ontology releases persist as versioned graph data with horizon-enforced active
+  reads and retired supersessions; `compile_schema` emits the closed vocabulary;
+  see the Slice 1 notebook and `docs/ONTOLOGY_PERSISTENCE.md`. Full worker/job
+  versioning remains active, not silent debt.
 - Python 3.11–3.13 CI with linting, formatting, coverage, complexity and
   maintainability reports, package builds, and installed-wheel checks.
 - PyPI trusted publishing through `publish-pypi.yml`, gated on passing CI and

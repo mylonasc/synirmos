@@ -60,6 +60,8 @@ Follow `AGENTS.md` for checkpoint, push and technical-debt tracking rules.
 
 - **D4 extraction boundary delivered in PR #23 (merge-assumed, debt #27):** neutral schema plus deterministic grounded proposals with identical standalone/repository APIs, byte-verified evidence and retry-stable identity. Full gates pass: 612 tests/94.39% coverage (new extraction modules 100%), seven notebook checks, lint/format, metrics (max 30 pre-existing), build/wheel smoke. #15 closed merge-assumed; PR stays open and debt #27 closes on actual merge.
 
+- **Slice 1 ontology persistence delivered in PR #23 (merge-assumed, debt #28):** releases persist as `OntologyClass`/`OntologyProperty`/`OntologyRelease` nodes with hierarchy edges through the neutral writer; horizon reads load the active release with future-invisible/older-wins semantics and retired supersessions for removals. `compile_schema` emits only `ACTIVE` vocabularies with alternative domain/range. Full gates pass: 622 tests/94.42% coverage, nine notebook checks. #3 closed merge-assumed; PR stays open and debt #28 closes on actual merge.
+
 - **D5 journal checkpoint verified (no close yet):** `EventJournal` uses validated single-writer append state with prefix-integrity checks and reopen recovery; no per-append full reread. Document `DOCUMENT_OBSERVED` events preserve revision identity/horizons without repository fabrication. Full gates pass: 615 tests/94.41% coverage. Document run composition/envelopes remain active; #16 stays open with no review debt yet.
 
 - **Merged baseline:** PR #18 merged to `main` as `830b7c4`: ontology scaffold,
