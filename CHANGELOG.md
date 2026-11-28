@@ -13,8 +13,10 @@ available on PyPI.
   lexical Document→Section→Chunk projection reuses the neutral writer; see the
   D2 notebook and `docs/TEXT_PIPELINE.md`.
 - Scoped empty/in-memory/graph context providers with pinned history prefixes;
-  see the D3 notebook and `docs/CONTEXT_READERS.md`. Full format coverage and
-  ontology-guided layers remain later slices, not PoC prerequisites.
+  see the D3 notebook and `docs/CONTEXT_READERS.md`.
+- Neutral extraction schema plus deterministic grounded proposals with identical
+  standalone/repository APIs; see the D4 notebook and `docs/EXTRACTION_BOUNDARY.md`.
+  Full format coverage and ontology-guided layers remain later slices, not PoC prerequisites.
 - Python 3.11–3.13 CI with linting, formatting, coverage, complexity and
   maintainability reports, package builds, and installed-wheel checks.
 - PyPI trusted publishing through `publish-pypi.yml`, gated on passing CI and

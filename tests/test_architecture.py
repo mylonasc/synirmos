@@ -38,6 +38,8 @@ MODULES = {
     "markdown": "parsing",
     "text": "parsing",
     "providers": "context",
+    "deterministic": "extraction",
+    "schema": "extraction",
     "repository.content": "processing",
     "enrichment": "processing",
     "labeling": "processing",
