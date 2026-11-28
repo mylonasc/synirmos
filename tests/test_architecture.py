@@ -59,6 +59,8 @@ MODULES = {
     "store": "staging",
     "resolved": "storage.mappings",
     "retriever": "retrieval",
+    "hash": "embeddings",
+    "index": "embeddings",
     "orchestration": "runtime",
     "document_jobs": "runtime",
     "worker": "runtime",

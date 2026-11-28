@@ -77,6 +77,8 @@ Follow `AGENTS.md` for checkpoint, push and technical-debt tracking rules.
 
 - **D5 run composition delivered in PR #23 (merge-assumed, debt #37):** single-writer journals, document events, thin standalone/combined runs with frozen replay and versioned job envelopes. Docstring projection deferred to #36. Full gates pass: 639 tests/94.37% coverage, 14 notebooks. #16 closed merge-assumed; PR stays open and debt closes on actual merge.
 
+- **Slice 2 embeddings delivered in PR #23 (merge-assumed, debt #38):** co-located hash embeddings with bounded brute-force recall and byte accounting; ANN/scale remains in #29. Full gates pass: 644 tests/94.40% coverage, 15 notebooks. #4 closed merge-assumed; PR stays open and debt closes on actual merge.
+
 - **Merged baseline:** PR #18 merged to `main` as `830b7c4`: ontology scaffold,
   document-first architecture, GestaltDB 0.17 dependency/API migration, capability
   and scale review, and characterization script. At that baseline no D-slice

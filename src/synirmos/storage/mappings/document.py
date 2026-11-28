@@ -55,8 +55,9 @@ class DocumentMapper:
         parsed: ParsedDocument,
         chunks: Sequence[ChunkOccurrence],
         data: bytes,
+        embeddings: dict[str, tuple[float, ...]] | None = None,
     ) -> Iterator[MappingItem]:
-        items = list(self._project(revision, parsed, tuple(chunks), data))
+        items = list(self._project(revision, parsed, tuple(chunks), data, embeddings or {}))
         return iter(items)
 
     def _project(
@@ -65,6 +66,7 @@ class DocumentMapper:
         parsed: ParsedDocument,
         chunks: tuple[ChunkOccurrence, ...],
         data: bytes,
+        embeddings: dict[str, tuple[float, ...]],
     ) -> Iterator[MappingItem]:
         if revision.revision_id != parsed.revision_id or revision.content != parsed.content:
             raise ValueError("Parsed document must bind this exact revision")
@@ -128,20 +130,22 @@ class DocumentMapper:
             )
         for chunk in chunks:
             text = chunk.span.extract(data).decode("utf-8")
+            properties = {
+                "chunk_id": chunk.chunk.chunk_id,
+                "revision_id": revision.revision_id,
+                "span_start": chunk.span.start,
+                "span_end": chunk.span.end,
+                "text": text,
+            }
+            if chunk.occurrence_id in embeddings:
+                properties["embedding"] = list(embeddings[chunk.occurrence_id])
+                properties["embedding_model"] = "hash-v1"
             entities.append(
                 self._write(
                     EntityValue(
                         entity_id=chunk.occurrence_id,
                         labels=("Chunk",),
-                        properties=Properties(
-                            {
-                                "chunk_id": chunk.chunk.chunk_id,
-                                "revision_id": revision.revision_id,
-                                "span_start": chunk.span.start,
-                                "span_end": chunk.span.end,
-                                "text": text,
-                            }
-                        ),
+                        properties=Properties(properties),
                         visibility=visibility,
                         evidence_ids=revision.evidence_ids,
                     )

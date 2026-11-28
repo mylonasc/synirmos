@@ -29,6 +29,8 @@ available on PyPI.
   idempotent writes; see the Slice 4 notebook and `docs/RESOLUTION.md`.
 - Tag-driven retrieval with lexical entry, MENTIONS hop and contextualizing
   traversal; vectors deferred to #29; see the Slice 7 notebook and `docs/RETRIEVAL.md`.
+- Lexical chunk layer with co-located hash embeddings and bounded brute-force
+  index; ANN/scale deferred; see the Slice 4 notebook and `docs/LEXICAL_EMBEDDINGS.md`.
 - Reproducible CC0 final demo with pinned corpus, cited answers and policy flip;
   see the Slice 8 notebook and `docs/FINAL_DEMO.md`.
 - Ontology artifact I/O, merges and consistency validation; see Slice 0 notebook.
