@@ -55,6 +55,7 @@ MODULES = {
     "ontology": "storage",
     "mappings.ontology": "storage",
     "compiler": "processing.ontology",
+    "artifacts": "processing.ontology",
     "store": "staging",
     "resolved": "storage.mappings",
     "retriever": "retrieval",

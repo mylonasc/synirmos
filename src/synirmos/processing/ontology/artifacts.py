@@ -1,0 +1,118 @@
+"""Immutable release artifact I/O; fingerprint verified on read, never trusted."""
+
+from __future__ import annotations
+
+import hashlib
+import json
+from pathlib import Path
+
+from .models import OntologyRelease
+
+
+def write_release_artifact(release: OntologyRelease, path: str | Path) -> Path:
+    suffix = Path(path).suffix.lower()
+    payload = release.model_dump(mode="json")
+    if suffix == ".json":
+        Path(path).write_text(
+            json.dumps(payload, indent=2, sort_keys=True) + "\n", encoding="utf-8"
+        )
+    elif suffix == ".toml":
+        import tomli_w
+
+        Path(path).write_bytes(tomli_w.dumps(_toml_safe(payload)).encode("utf-8"))
+    else:
+        raise ValueError("artifact path must end in .json or .toml")
+    return Path(path)
+
+
+def read_release_artifact(path: str | Path) -> OntologyRelease:
+    import tomllib
+
+    suffix = Path(path).suffix.lower()
+    if suffix == ".json":
+        payload = json.loads(Path(path).read_text(encoding="utf-8"))
+    elif suffix == ".toml":
+        with Path(path).open("rb") as handle:
+            payload = tomllib.load(handle)
+    else:
+        raise ValueError("artifact path must end in .json or .toml")
+    release = OntologyRelease.model_validate(payload)
+    validate_release(release)
+    return release
+
+
+def _toml_safe(value):
+    if value is None:
+        return None
+    if isinstance(value, (str, int, float, bool)):
+        return value
+    if isinstance(value, dict):
+        return {str(k): _toml_safe(v) for k, v in value.items() if v is not None}
+    if isinstance(value, (list, tuple)):
+        return [_toml_safe(v) for v in value if v is not None]
+    return str(value)
+
+
+def _expected_fingerprint(release: OntologyRelease) -> str:
+    payload = {
+        "version": release.version,
+        "classes": sorted(
+            json.dumps(c.model_dump(mode="json"), sort_keys=True) for c in release.classes
+        ),
+        "properties": sorted(
+            json.dumps(p.model_dump(mode="json"), sort_keys=True) for p in release.properties
+        ),
+    }
+    return hashlib.sha256(
+        json.dumps(payload, sort_keys=True, separators=(",", ":")).encode()
+    ).hexdigest()
+
+
+def validate_release(release: OntologyRelease) -> None:
+    """Fail closed on duplicates, dangling references and alias collisions."""
+    _check_unique(release)
+    _check_references(release)
+    _check_aliases(release)
+    if release.fingerprint != _expected_fingerprint(release):
+        raise ValueError("release fingerprint does not match content")
+
+
+def _check_unique(release: OntologyRelease) -> None:
+    class_ids = [c.class_id for c in release.classes]
+    if len(set(class_ids)) != len(class_ids):
+        raise ValueError("duplicate ontology class IDs")
+    prop_ids = [p.property_id for p in release.properties]
+    if len(set(prop_ids)) != len(prop_ids):
+        raise ValueError("duplicate ontology property IDs")
+
+
+def _check_references(release: OntologyRelease) -> None:
+    known = {c.class_id for c in release.classes}
+    prop_ids = {p.property_id for p in release.properties}
+    for cls in release.classes:
+        for parent in cls.parent_ids:
+            if parent not in known:
+                raise ValueError(f"unknown parent class {parent!r}")
+    for prop in release.properties:
+        for parent in prop.parent_ids:
+            if parent not in prop_ids:
+                raise ValueError(f"unknown parent property {parent!r}")
+        for side in (*prop.domains, *prop.ranges):
+            if side not in known:
+                raise ValueError(f"unknown domain/range class {side!r}")
+
+
+def _check_aliases(release: OntologyRelease) -> None:
+    seen: dict[str, str] = {}
+    for cls in release.classes:
+        for alias in (cls.class_id, cls.name, *cls.aliases):
+            key = alias.strip().lower()
+            if key in seen and seen[key] != cls.class_id:
+                raise ValueError(f"alias collision on {alias!r}")
+            seen[key] = cls.class_id
+    for prop in release.properties:
+        for alias in (prop.property_id, prop.name, *prop.aliases):
+            key = alias.strip().lower()
+            if key in seen:
+                raise ValueError(f"alias collision on {alias!r}")
+            seen[key] = prop.property_id

@@ -164,6 +164,56 @@ class OntologyRegistry(FrozenModel):
 
         return self._with_status("properties", property_id, OntologyStatus.DEPRECATED, at)
 
+    def merge_classes(
+        self, class_ids: Sequence[str], name: str, *, at: datetime
+    ) -> tuple[OntologyRegistry, OntologyClass]:
+        """Fold duplicate classes into one canonical class; absorbed IDs stay resolvable.
+
+        Absorbed classes become RETIRED with their names preserved as aliases on
+        the survivor. Collisions, unknown IDs and already-retired members fail.
+        """
+
+        clean = name.strip()
+        if not clean:
+            raise ValueError("Ontology class names must not be blank")
+        if self.lookup_class(clean) is not None:
+            raise ValueError(f"Ontology class {clean!r} already exists; use an alias")
+        members = []
+        for class_id in dict.fromkeys(class_ids):
+            member = next((c for c in self.classes if c.class_id == class_id), None)
+            if member is None:
+                raise ValueError(f"Unknown ontology class {class_id!r}")
+            if member.status is not OntologyStatus.ACTIVE:
+                raise ValueError(f"Merge references non-active class {class_id!r}")
+            members.append(member)
+        if len(members) < 2:
+            raise ValueError("Merging requires at least two distinct active classes")
+        from .models import class_id_for
+
+        survivor = OntologyClass(
+            class_id=class_id_for(clean),
+            name=clean,
+            definition="; ".join(d for d in (m.definition for m in members) if d),
+            parent_ids=tuple(sorted({p for m in members for p in m.parent_ids})),
+            aliases=tuple(sorted({a for m in members for a in (*m.aliases, m.name, m.class_id)})),
+        )
+        classes = []
+        for item in self.classes:
+            if item.class_id in {m.class_id for m in members}:
+                item = item.model_copy(update={"status": OntologyStatus.RETIRED})
+            classes.append(item)
+        classes.append(survivor)
+        return (
+            self.model_copy(
+                update={
+                    "version": self.version + 1,
+                    "classes": tuple(classes),
+                    "updated_at": ensure_utc(at),
+                }
+            ),
+            survivor,
+        )
+
     def subclasses_of(self, class_id: str) -> tuple[str, ...]:
         """Return ``class_id`` plus all transitive subclasses (active only)."""
 

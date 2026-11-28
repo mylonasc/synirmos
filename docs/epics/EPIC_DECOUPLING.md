@@ -71,6 +71,8 @@ Follow `AGENTS.md` for checkpoint, push and technical-debt tracking rules.
 
 - **D6 integration gate delivered in PR #23 (merge-assumed, debt #33):** synthetic corpus passes indexing, resolution, replay and scoped retrieval with pinned horizons and cited evidence; characterization-only benchmarks report work without SLO claims. Full gates pass: 632 tests/94.48% coverage, 13 notebook checks. #17 closed merge-assumed; PR stays open and debt closes on actual merge.
 
+- **Slice 0 completion delivered in PR #23 (merge-assumed, debt #34):** TOML/JSON release artifacts with fingerprint verification, alias-preserving merges and comprehensive consistency validation. Full gates pass: 636 tests/94.34% coverage, 13 notebook checks. #2 closed merge-assumed; PR stays open and debt closes on actual merge.
+
 - **D5 journal checkpoint verified (no close yet):** `EventJournal` uses validated single-writer append state with prefix-integrity checks and reopen recovery; no per-append full reread. Document `DOCUMENT_OBSERVED` events preserve revision identity/horizons without repository fabrication. Full gates pass: 615 tests/94.41% coverage. Document run composition/envelopes remain active; #16 stays open with no review debt yet.
 
 - **Merged baseline:** PR #18 merged to `main` as `830b7c4`: ontology scaffold,
