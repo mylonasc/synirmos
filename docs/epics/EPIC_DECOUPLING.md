@@ -32,10 +32,9 @@ Follow `AGENTS.md` for checkpoint, push and technical-debt tracking rules.
   Slice completion/DAG remain unchanged unless an explicit reviewed scope change
   is recorded; a first PoC is not full D0–D6 acceptance or scale certification.
 - **Active stage D5/#16 (D2–D4 merge-assumed):** PR #23 is open/un-merged and now
-  covers D2–D4; per user instruction treat it as merged-as-is. D5 journal
-  single-writer append state plus document `DOCUMENT_OBSERVED` events are
-  implemented/verified; document run composition remains active. No broad
-  rewrite; runtime stays the composition root.
+  covers D2–D4 plus D5 checkpoints (journal, events, run composition); per user
+  instruction treat it as merged-as-is. Thin standalone/combined runs are
+  implemented/verified; envelopes/job versioning remain active. No broad rewrite.
 - **D1 merge reconciliation:** the user merged PR #22 as `919d405` on
   2026-11-28. The feature branch fast-forwarded to that merge, preserving D2
   changes and user reference/swap files. D1 code is now merged with its recorded
