@@ -221,6 +221,9 @@ the relation's source byte span. Projected metadata includes `record_type`
 record types before ranking. Prior graph-sidecar generations must be rebuilt
 to include the new projection field. The example's extractor is rule-based;
 the automated smoke test uses Ollama HTTP fixture responses, not live inference.
+Open the generated `rag-neighborhood.html` to see the relation hit and its
+one-hop graph neighborhood from the same approved snapshot. Set
+`--graph-output PATH` to write the standalone HTML elsewhere.
 
 Tests use real LanceDB and fixture embeddings, and construct both provider SDKs
 without network calls. No live model inference, semantic quality benchmark, or

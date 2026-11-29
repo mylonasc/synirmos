@@ -8,9 +8,10 @@ from pathlib import Path
 from tempfile import TemporaryDirectory
 
 import httpx
+from gestaltdb.viz.api import VizOptions, visualize_nodes_edges
 
 from synirmos.core.budgets import BudgetLedger
-from synirmos.core.context import ExposureSet
+from synirmos.core.context import ContextRequest, ExposureSet, ResultStatus
 from synirmos.core.contracts import ArtifactSpec, SourceKey, json_fingerprint
 from synirmos.core.documents import SourceSpan, TextDocument
 from synirmos.core.extraction import (
@@ -23,7 +24,9 @@ from synirmos.core.extraction import (
 )
 from synirmos.core.graph import (
     ApprovalStatus,
+    GraphScope,
     GraphWriteBatch,
+    RelationshipRecord,
     ScopeGrant,
     ScopeRequest,
     Visibility,
@@ -261,7 +264,62 @@ def ingest(graph, root, captured, now):
     return scoped_view()
 
 
-def run_demo(indexer: GraphHybridIndexer) -> None:
+def render_neighborhood(
+    graph: GestaltGraphStore, scope: GraphScope, hit: RelationshipRecord, quote: str, output: Path
+) -> None:
+    """Render the hit and the edges one hop from either endpoint, under the search pin."""
+    with GestaltReadSessionFactory(graph).open(scope) as session:
+        context = session.reader.read(ContextRequest(subject_id=hit.relationship_id, scope=scope))
+    if context.status != ResultStatus.COMPLETE or context.gaps or hit not in context.relationships:
+        raise ValueError("Cannot render the result from a complete, matching graph snapshot")
+
+    seeds = {hit.source_id, hit.target_id}
+    neighbors = [
+        edge
+        for edge in context.relationships
+        if seeds.intersection((edge.source_id, edge.target_id))
+    ]
+    node_ids = {key for edge in neighbors for key in (edge.source_id, edge.target_id)}
+    nodes = []
+    for node in context.entities:
+        if node.entity_id not in node_ids:
+            continue
+        props = node.properties.to_dict()
+        label = props.get("name") or node.entity_id
+        if "Chunk" in node.labels:
+            label = f"Chunk: {props['text'].strip()[:70]}"
+        nodes.append(
+            {"id": node.entity_id, "labels": list(node.labels), "properties": {"name": label}}
+        )
+    edges = [
+        {
+            "id": edge.relationship_id,
+            "source": edge.source_id,
+            "target": edge.target_id,
+            "properties": {"type": edge.predicate_id}
+            | (
+                {"label": f"{edge.predicate_id} (search hit)", "evidence": quote}
+                if edge == hit
+                else {"label": edge.predicate_id}
+            ),
+        }
+        for edge in neighbors
+    ]
+    figure = visualize_nodes_edges(
+        nodes,
+        edges,
+        options=VizOptions(
+            title="Wikipedia hybrid search: one-hop neighborhood",
+            node_label_property="name",
+            edge_label_property="label",
+            edge_labels="all",
+        ),
+    )
+    output.write_text(figure.as_html(), encoding="utf-8")
+    print(f"Neighborhood graph ({len(nodes)} nodes, {len(edges)} edges): {output.resolve()}")
+
+
+def run_demo(indexer: GraphHybridIndexer, graph_output: Path) -> None:
     asset = ASSET.read_bytes()
     assert sha256(asset).hexdigest() == ASSET_SHA256
     now = datetime.now(UTC)
@@ -341,6 +399,8 @@ def run_demo(indexer: GraphHybridIndexer) -> None:
             assert claim.reference in {hit.reference for hit in mixed}
             assert any(hit.reference == entity_hits[0].reference for hit in mixed)
             print(f"Mixed entity/relation hits: {len(mixed)}")
+            assert isinstance(claim.record, RelationshipRecord)
+            render_neighborhood(graph, scope, claim.record, quote, graph_output)
 
 
 def main() -> None:
@@ -352,10 +412,16 @@ def main() -> None:
     parser.add_argument(
         "--dimension", default=512, type=int, help="Requested embedding output dimension"
     )
+    parser.add_argument(
+        "--graph-output",
+        type=Path,
+        default=Path("rag-neighborhood.html"),
+        help="Where to write the neighborhood HTML (overwrites an existing file)",
+    )
     args = parser.parse_args()
     indexer = ollama_indexer(args.base_url, args.model, args.dimension)
     print(f"Ollama embeddings: {indexer.config.model} ({indexer.config.dimension} dimensions)")
-    run_demo(indexer)
+    run_demo(indexer, args.graph_output)
 
 
 if __name__ == "__main__":

@@ -36,6 +36,11 @@ index with real Ollama embeddings and BM25, searches chunks, entities, and
 relations, and verifies the relation's evidence byte span. `record_type`
 filters can select entities, relations, or both before ranking.
 
+Open `rag-neighborhood.html` in a browser to inspect the relation hit, its
+endpoints, and their immediate neighbors (including the source chunk). The
+standalone HTML uses the same approved snapshot as the search. Use
+`--graph-output PATH` to change the output location.
+
 The demo needs a running Ollama server and defaults to the installed
 `qwen3-embedding:latest` model at `http://127.0.0.1:11434`, using CPU and
 512 dimensions. If missing, run `ollama pull qwen3-embedding`. Use `--model`,

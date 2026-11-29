@@ -70,3 +70,10 @@ def test_wikipedia_document_to_hybrid_search(tmp_path):
     assert "Relation hit: demo:enables" in run.stdout
     assert "Evidence: Wikipedia revision 1388271822, bytes [0:86]" in run.stdout
     assert "Mixed entity/relation hits:" in run.stdout
+    assert "Neighborhood graph (3 nodes, 3 edges):" in run.stdout
+    html = (tmp_path / "rag-neighborhood.html").read_text(encoding="utf-8")
+    assert "one-hop neighborhood" in html
+    assert "demo:enables (search hit)" in html
+    assert "MENTIONS" in html
+    assert "Chunk: Retrieval-augmented generation" in html
+    assert "large language models" in html
