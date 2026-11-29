@@ -4,6 +4,7 @@ import argparse
 import re
 from datetime import UTC, datetime
 from hashlib import sha256
+from html import escape
 from pathlib import Path
 from tempfile import TemporaryDirectory
 
@@ -254,10 +255,10 @@ def ingest(graph, root, captured, now):
     return scoped_view()
 
 
-def render_neighborhood(
+def render_graphs(
     graph: GestaltGraphStore, scope: GraphScope, hit: RelationshipRecord, quote: str, output: Path
 ) -> None:
-    """Render the hit and the edges one hop from either endpoint, under the search pin."""
+    """Compare the full scoped snapshot and the hit's one-hop selection."""
     with GestaltReadSessionFactory(graph).open(scope) as session:
         context = session.reader.read(ContextRequest(subject_id=hit.relationship_id, scope=scope))
     if context.status != ResultStatus.COMPLETE or context.gaps or hit not in context.relationships:
@@ -270,19 +271,16 @@ def render_neighborhood(
         if seeds.intersection((edge.source_id, edge.target_id))
     ]
     node_ids = {key for edge in neighbors for key in (edge.source_id, edge.target_id)}
-    nodes = []
-    for node in context.entities:
-        if node.entity_id not in node_ids:
-            continue
+
+    def display_node(node):
         props = node.properties.to_dict()
-        label = props.get("name") or node.entity_id
+        label = props.get("name") or props.get("title") or props.get("heading") or node.entity_id
         if "Chunk" in node.labels:
             label = f"Chunk: {props['text'].strip()[:70]}"
-        nodes.append(
-            {"id": node.entity_id, "labels": list(node.labels), "properties": {"name": label}}
-        )
-    edges = [
-        {
+        return {"id": node.entity_id, "labels": list(node.labels), "properties": {"name": label}}
+
+    def display_edge(edge):
+        return {
             "id": edge.relationship_id,
             "source": edge.source_id,
             "target": edge.target_id,
@@ -293,20 +291,46 @@ def render_neighborhood(
                 else {"label": edge.predicate_id}
             ),
         }
-        for edge in neighbors
-    ]
-    figure = visualize_nodes_edges(
-        nodes,
-        edges,
-        options=VizOptions(
-            title="Wikipedia hybrid search: one-hop neighborhood",
-            node_label_property="name",
-            edge_label_property="label",
-            edge_labels="all",
+
+    views = (
+        ("Full graph", context.entities, context.relationships),
+        (
+            "Selection graph: one-hop neighborhood",
+            [n for n in context.entities if n.entity_id in node_ids],
+            neighbors,
         ),
     )
-    output.write_text(figure.as_html(), encoding="utf-8")
-    print(f"Neighborhood graph ({len(nodes)} nodes, {len(edges)} edges): {output.resolve()}")
+    sections = []
+    for title, nodes, edges in views:
+        figure = visualize_nodes_edges(
+            [display_node(node) for node in nodes],
+            [display_edge(edge) for edge in edges],
+            options=VizOptions(
+                title=title,
+                node_label_property="name",
+                edge_label_property="label",
+                edge_labels="all",
+            ),
+        )
+        # Each self-contained viewer gets its own DOM without a second output file.
+        sections.append(
+            f"<section><h2>{title}</h2><p>{len(nodes)} nodes, {len(edges)} edges</p>"
+            f'<iframe title="{title}" sandbox="allow-scripts" '
+            f'srcdoc="{escape(figure.as_html(), quote=True)}"></iframe></section>'
+        )
+    output.write_text(
+        '<!doctype html><html lang="en"><meta charset="utf-8">'
+        '<meta name="viewport" content="width=device-width, initial-scale=1">'
+        "<title>Wikipedia hybrid search graphs</title>"
+        "<style>body{font:1rem system-ui;margin:1rem}main{display:grid;gap:1rem;"
+        "grid-template-columns:repeat(auto-fit,minmax(min(100%,32rem),1fr))}"
+        "iframe{width:100%;height:680px;border:0}</style>"
+        "<h1>Wikipedia hybrid search graphs</h1>"
+        "<p>Both views use the same approved snapshot as the search.</p>"
+        f"<main>{''.join(sections)}</main></html>",
+        encoding="utf-8",
+    )
+    print(f"Full graph and selection graph: {output.resolve()}")
 
 
 def run_demo(indexer: GraphHybridIndexer, graph_output: Path) -> None:
@@ -390,7 +414,7 @@ def run_demo(indexer: GraphHybridIndexer, graph_output: Path) -> None:
             assert any(hit.reference == entity_hits[0].reference for hit in mixed)
             print(f"Mixed entity/relation hits: {len(mixed)}")
             assert isinstance(claim.record, RelationshipRecord)
-            render_neighborhood(graph, scope, claim.record, quote, graph_output)
+            render_graphs(graph, scope, claim.record, quote, graph_output)
 
 
 def main() -> None:
@@ -406,7 +430,7 @@ def main() -> None:
         "--graph-output",
         type=Path,
         default=Path("rag-neighborhood.html"),
-        help="Where to write the neighborhood HTML (overwrites an existing file)",
+        help="Where to write both graph views as HTML (overwrites an existing file)",
     )
     args = parser.parse_args()
     indexer = ollama_indexer(args.base_url, args.model, args.dimension)

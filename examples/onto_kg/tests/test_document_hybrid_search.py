@@ -3,6 +3,7 @@
 import json
 import subprocess
 import sys
+from html.parser import HTMLParser
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 from threading import Thread
@@ -70,10 +71,26 @@ def test_wikipedia_document_to_hybrid_search(tmp_path):
     assert "Relation hit: demo:enables" in run.stdout
     assert "Evidence: Wikipedia revision 1388271822, bytes [0:86]" in run.stdout
     assert "Mixed entity/relation hits:" in run.stdout
-    assert "Neighborhood graph (3 nodes, 3 edges):" in run.stdout
+    assert "Full graph and selection graph:" in run.stdout
     html = (tmp_path / "rag-neighborhood.html").read_text(encoding="utf-8")
-    assert "one-hop neighborhood" in html
-    assert "demo:enables (search hit)" in html
-    assert "MENTIONS" in html
-    assert "Chunk: Retrieval-augmented generation" in html
-    assert "large language models" in html
+
+    class GraphPanels(HTMLParser):
+        panels = {}
+
+        def handle_starttag(self, tag, attrs):
+            if tag == "iframe":
+                attributes = dict(attrs)
+                self.panels[attributes["title"]] = attributes["srcdoc"]
+
+    page = GraphPanels()
+    page.feed(html)
+    assert set(page.panels) == {"Full graph", "Selection graph: one-hop neighborhood"}
+    full = page.panels["Full graph"]
+    selection = page.panels["Selection graph: one-hop neighborhood"]
+    assert "NEXT_CHUNK" in full and "NEXT_CHUNK" not in selection
+    assert "3 nodes, 3 edges" in html
+    for graph in (full, selection):
+        assert "demo:enables (search hit)" in graph
+        assert "MENTIONS" in graph
+        assert "Chunk: Retrieval-augmented generation" in graph
+        assert "large language models" in graph

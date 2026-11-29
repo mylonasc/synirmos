@@ -58,8 +58,9 @@ The [Wikipedia hybrid walk-through](../../examples/onto_kg/document_hybrid_searc
 exercises capture, chunking, reviewed rule-based extraction, and scoped hybrid
 search against real GestaltDB and LanceDB with Ollama embeddings. `record_type`
 prefilters cover entities and relations; the smoke test uses an HTTP fixture.
-The walk-through exports a one-hop neighborhood of the relation hit using
-the same approved graph snapshot as search, not the graph head.
+The walk-through exports the full scoped graph and the relation hit's one-hop
+selection in one HTML page, both using the same approved graph snapshot as
+search, not the graph head.
 It uses the Ollama integration for both installed-model digest discovery and
 embedding construction; the HTTP fixture exercises both calls.
 This is a focused smoke example, not #8's final demonstration or evaluation.
