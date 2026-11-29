@@ -30,6 +30,10 @@ Issues = "https://github.com/mylonasc/synirmos/issues"
 
 [project.optional-dependencies]
 openai = ["langchain-openai>=0.2,<2"]
+# Local GLiNER2.5 NER/JERE proposer backend. Heavy (PyTorch); kept optional so
+# the core package and tests stay lean. PyPI torch defaults to CUDA on Linux;
+# CPU-only wheels: see docs/EXTRACTION_GLINER.md.
+gliner = ["gliner2[local]>=2.2,<3"]
 ollama = ["langchain-ollama>=1,<2"]
 rag = ["lancedb>=0.29,<0.30", "pyarrow>=16,<27"]
 test = ["pytest>=8,<10"]
@@ -59,6 +63,9 @@ source-include = [
 addopts = "-ra"
 pythonpath = ["src"]
 testpaths = ["tests"]
+markers = [
+  "model: opt-in test that downloads/loads a real local GLiNER checkpoint (SYNIRMOS_MODEL_TESTS=1, CPU-only)",
+]
 
 [tool.coverage.run]
 source = ["synirmos"]

@@ -1,4 +1,12 @@
-"""Ingest a Wikipedia excerpt and search LanceDB with real Ollama embeddings."""
+"""Ingest a Wikipedia excerpt with GLiNER extraction and search LanceDB.
+
+The default extractor is a local GLiNER2.5 checkpoint proposing a broad RAG
+schema (techniques, models, data sources, organizations, applications,
+concepts, and five predicates) across every chunk. ``--extractor rule`` keeps
+the original narrow lead-pattern fixture for a fast smoke without torch.
+Both paths share capture, chunking, review/publish, Ollama embeddings, and
+the hybrid entity/relation search plus graph views.
+"""
 
 import argparse
 import re
@@ -31,6 +39,7 @@ from synirmos.core.graph import (
     ScopeRequest,
     Visibility,
 )
+from synirmos.core.limits import ReadLimits
 from synirmos.core.models import Budgets, GraphSettings
 from synirmos.core.temporal import ReadPoint, RevisionTiming, ValidInterval
 from synirmos.embeddings.hybrid import IndexerConfig
@@ -61,17 +70,82 @@ ASSET_SHA256 = "c90b38b15a39e2db97fb3799da2990651cf7f8d1513759e2614c6830b2ba70ff
 SOURCE = "wikipedia:en"
 RUN = "wiki-rag-demo"
 PREDICATE = "demo:enables"
-SCHEMA_RELEASE = "demo:lead-schema-v1"
+RULE_SCHEMA_RELEASE = "demo:lead-schema-v1"
+GLINER_SCHEMA_RELEASE = "demo:rag-schema-v2"
+GLINER_CLASSES = (
+    "demo:Technique",
+    "demo:Model",
+    "demo:DataSource",
+    "demo:Organization",
+    "demo:Application",
+    "demo:Concept",
+)
+GLINER_PREDICATES = (
+    "demo:enables",
+    "demo:uses",
+    "demo:retrieves_from",
+    "demo:improves",
+    "demo:reduces",
+)
+GLINER_CLASS_LABELS = {
+    "demo:Technique": "technique",
+    "demo:Model": "language model",
+    "demo:DataSource": "data source",
+    "demo:Organization": "organization",
+    "demo:Application": "chatbot",
+    "demo:Concept": "concept",
+}
+GLINER_PREDICATE_LABELS = {
+    "demo:enables": "enables",
+    "demo:uses": "uses",
+    "demo:retrieves_from": "retrieves from",
+    "demo:improves": "improves",
+    "demo:reduces": "reduces",
+}
+GLINER_DESCRIPTIONS = {
+    "demo:Technique": (
+        "a method or approach such as RAG, retrieval-augmented generation, "
+        "information retrieval, or web search"
+    ),
+    "demo:Model": (
+        "a large language model (LLM) or similar AI model; never a chatbot "
+        "product, company, or organization"
+    ),
+    "demo:DataSource": (
+        "a document collection, database, website, or training dataset used "
+        "as an information source"
+    ),
+    "demo:Organization": (
+        "a named company, news outlet, or institution such as Ars Technica; "
+        "never a model or chatbot"
+    ),
+    "demo:Application": "a conversational chatbot application built on language models",
+    "demo:Concept": (
+        "an abstract issue, risk, or quality such as hallucinations, transparency, or accuracy"
+    ),
+}
 RULE = re.compile(
     r"(?P<technique>retrieval-augmented generation) \(RAG\) is a technique that enables "
     r"(?P<model>large language models)",
     re.IGNORECASE,
 )
-SCHEMA = ExtractionSchema(
+RULE_SCHEMA = ExtractionSchema(
     allowed_classes=("demo:Technique", "demo:ModelFamily"),
     allowed_predicates=(PREDICATE,),
     domains={PREDICATE: ("demo:Technique",)},
     ranges={PREDICATE: ("demo:ModelFamily",)},
+)
+GLINER_SCHEMA = ExtractionSchema(
+    allowed_classes=GLINER_CLASSES,
+    allowed_predicates=GLINER_PREDICATES,
+    domains=dict.fromkeys(GLINER_PREDICATES, ("demo:Technique", "demo:Model", "demo:Application")),
+    ranges={
+        "demo:enables": ("demo:Model", "demo:Application", "demo:Concept", "demo:DataSource"),
+        "demo:uses": ("demo:DataSource", "demo:Concept", "demo:Model"),
+        "demo:retrieves_from": ("demo:DataSource",),
+        "demo:improves": ("demo:Model", "demo:Concept", "demo:Application"),
+        "demo:reduces": ("demo:Concept",),
+    },
 )
 RULE_SPEC = ArtifactSpec(
     implementation="demo:wikipedia-lead-rule",
@@ -131,6 +205,21 @@ class LeadExtractor:
         )
 
 
+def build_gliner_extractor(model_id: str, threshold: float, device: str):
+    """Build the broad-schema GLiNER proposer; torch loads lazily on first propose."""
+    from synirmos.extraction.gliner import GlinerExtractor
+
+    return GlinerExtractor(
+        GLINER_SCHEMA,
+        model_id=model_id,
+        device=device,  # "cpu" keeps the demo deterministic on machines with busy GPUs
+        threshold=threshold,
+        class_labels=dict(GLINER_CLASS_LABELS),
+        predicate_labels=dict(GLINER_PREDICATE_LABELS),
+        label_descriptions=dict(GLINER_DESCRIPTIONS),
+    )
+
+
 def ollama_indexer(base_url: str, model: str, dimension: int) -> GraphHybridIndexer:
     """Identify the installed model by digest, not just its mutable tag."""
     installed = ollama.get_installed_model(model, base_url=base_url, require_capability="embedding")
@@ -149,17 +238,34 @@ def ollama_indexer(base_url: str, model: str, dimension: int) -> GraphHybridInde
     return GraphHybridIndexer(config, LanceDBHybridIndex, embedder)
 
 
-def ingest(graph, root, captured, now):
-    """Write lexical nodes, recognize mentions in chunks, then review and publish."""
+def ingest(graph, root, captured, now, *, extractor_name, chunk_characters, **gliner_options):
+    """Write lexical nodes, propose broad candidates per chunk, then review and publish."""
+    if extractor_name == "gliner":
+        extractor = build_gliner_extractor(**gliner_options)
+        schema, schema_release = GLINER_SCHEMA, GLINER_SCHEMA_RELEASE
+        task_spec, model_spec = extractor.task_spec, extractor.model_spec
+        prompt_spec, tools_spec = extractor.prompt_spec, extractor.tools_spec
+        domain_predicates = GLINER_PREDICATES
+    elif extractor_name == "rule":
+        extractor = LeadExtractor()
+        schema, schema_release = RULE_SCHEMA, RULE_SCHEMA_RELEASE
+        task_spec = model_spec = prompt_spec = tools_spec = RULE_SPEC
+        domain_predicates = (PREDICATE,)
+    else:
+        raise ValueError(f"unknown extractor {extractor_name!r}; use 'gliner' or 'rule'")
     parsed = TextParser().parse(captured.revision, captured.data)
     chunks = tuple(
-        LangChainChunker(ChunkingSettings(chunk_characters=500, overlap_characters=0)).chunk(
-            captured.revision, captured.data
-        )
+        LangChainChunker(
+            ChunkingSettings(chunk_characters=chunk_characters, overlap_characters=0)
+        ).chunk(captured.revision, captured.data)
     )
     lexical = DocumentMapper(SOURCE, approval=ApprovalStatus.APPROVED)
-    resolved = ResolvedMapper(domain_predicates=(PREDICATE,))
+    resolved = ResolvedMapper(domain_predicates=domain_predicates)
     evidence = EvidenceMapper()
+    # Bounded walkthrough budget: sized for the 3-paragraph fixture (tens of
+    # entities/relations plus evidence), not a general scale claim. Both the
+    # grant and the request carry it, since the effective scope intersects them.
+    scope_limits = ReadLimits(max_results=500, max_output_bytes=512 * 1024)
     authority = dict(
         principal_id="demo:host",
         authorization_fingerprint=json_fingerprint(RUN),
@@ -184,19 +290,21 @@ def ingest(graph, root, captured, now):
         pin = factory.pin(
             point=point,
             graph_profile_fingerprint=resolved.profile.fingerprint,
-            ontology_release=SCHEMA_RELEASE,
+            ontology_release=schema_release,
         )
-        return ScopeGrant(snapshot=pin, **authority).restrict(ScopeRequest(point=point))
+        return ScopeGrant(snapshot=pin, limits=scope_limits, **authority).restrict(
+            ScopeRequest(point=point, limits=scope_limits)
+        )
 
     graph.prepare_reads()
     exposure = ExposureSet(scope=scoped_view())
     profile = profile_for_schema(
-        SCHEMA,
-        ontology_release=SCHEMA_RELEASE,
-        task=RULE_SPEC,
-        model=RULE_SPEC,
-        prompt=RULE_SPEC,
-        tools=RULE_SPEC,
+        schema,
+        ontology_release=schema_release,
+        task=task_spec,
+        model=model_spec,
+        prompt=prompt_spec,
+        tools=tools_spec,
     )
     visibility = Visibility(
         source_instance=SOURCE,
@@ -206,7 +314,8 @@ def ingest(graph, root, captured, now):
     )
     staging = StagingStore(root / "staging.jsonl")
     resolution = ResolutionMap()
-    for chunk in chunks:
+    published_entities = published_relations = 0
+    for index, chunk in enumerate(chunks):
         subject = subject_for_span(
             captured.revision,
             chunk.span,
@@ -217,25 +326,33 @@ def ingest(graph, root, captured, now):
         )
         operation = ExtractionOperation(subject=subject, profile=profile, exposure=exposure)
         candidates, gaps = propose_and_validate(
-            operation, LeadExtractor(), SCHEMA, captured.data, run_id=RUN
+            operation, extractor, schema, captured.data, run_id=RUN
         )
         assert not gaps, gaps
-        if not candidates.relations:
+        if not candidates.entities and not candidates.relations:
             continue
         staged_id = staging.stage(candidates, gaps)
-        # Example of an explicit review decision for this verified fixture only.
-        assert len(candidates.entities) == 2 and len(candidates.relations) == 1
-        assert candidates.relations[0].evidence[0].quote == (
-            "Retrieval-augmented generation (RAG) is a technique that enables large language models"
-        )
+        if extractor_name == "rule":
+            # Example of an explicit review decision for this verified fixture only.
+            assert len(candidates.entities) == 2 and len(candidates.relations) == 1
+            assert candidates.relations[0].evidence[0].quote == (
+                "Retrieval-augmented generation (RAG) is a technique that enables large language models"
+            )
+        # Every staged proposal is reviewed explicitly before publication; the
+        # demo reviewer approves the pinned fixture rather than auto-merging
+        # repeated mentions (ResolutionMap keeps one node per qualified mention).
         staging.review(
             staged_id,
             ReviewDecision(
-                decision_id="demo:review-lead",
+                decision_id=f"demo:review-{extractor_name}-{index}",
                 actor_id="demo:reviewer",
                 decided_at=now,
                 status=ApprovalStatus.APPROVED,
-                rationale="The pinned lead explicitly states this relation.",
+                rationale=(
+                    "The pinned lead explicitly states this relation."
+                    if extractor_name == "rule"
+                    else "GLiNER proposals from the pinned revision; byte-verified above."
+                ),
             ),
         )
         publish_approved(
@@ -246,12 +363,18 @@ def ingest(graph, root, captured, now):
             evidence_mapper=evidence,
             resolved_writer=graph.writer(profile=resolved.profile, policy=policy),
             evidence_writer=graph.writer(profile=evidence.profile, policy=policy),
-            schema=SCHEMA,
+            schema=schema,
             reads={captured.revision.revision_id: captured.data},
             run_id=RUN,
         )
+        published_entities += len(candidates.entities)
+        published_relations += len(candidates.relations)
     graph.prepare_reads()
     print(f"Ingested Wikipedia revision {REVISION}: {len(chunks)} chunks")
+    print(
+        f"Published {published_entities} entities and {published_relations} relations "
+        f"with the {extractor_name} extractor"
+    )
     return scoped_view()
 
 
@@ -333,7 +456,14 @@ def render_graphs(
     print(f"Full graph and selection graph: {output.resolve()}")
 
 
-def run_demo(indexer: GraphHybridIndexer, graph_output: Path) -> None:
+def run_demo(
+    indexer: GraphHybridIndexer,
+    graph_output: Path,
+    *,
+    extractor_name: str = "gliner",
+    chunk_characters: int = 800,
+    **gliner_options,
+) -> None:
     asset = ASSET.read_bytes()
     assert sha256(asset).hexdigest() == ASSET_SHA256
     now = datetime.now(UTC)
@@ -351,7 +481,16 @@ def run_demo(indexer: GraphHybridIndexer, graph_output: Path) -> None:
         with GestaltGraphStore.create(
             GraphSettings(path=str(root / "graph")), run_id=RUN, node_indexes=("prov_run_id",)
         ) as graph:
-            scope = ingest(graph, root, captured, now)
+            scope = ingest(
+                graph,
+                root,
+                captured,
+                now,
+                extractor_name=extractor_name,
+                chunk_characters=chunk_characters,
+                **gliner_options,
+            )
+            domain_predicates = GLINER_PREDICATES if extractor_name == "gliner" else (PREDICATE,)
             store = HybridVectorGraphStore(graph, root / "vectors", indexer)
             ledger = BudgetLedger(Budgets())
             generation = store.build(scope, ledger)
@@ -366,7 +505,7 @@ def run_demo(indexer: GraphHybridIndexer, graph_output: Path) -> None:
             )
             assert matches and matches[0].lexical_rank and matches[0].vector_rank
             print("Chunk hit:", matches[0].record.properties.to_dict()["text"].strip()[:120])
-            query = "retrieval augmented generation enables large language models"
+            query = "retrieval augmented generation retrieves information from external data"
             entity_hits = store.search(
                 scope,
                 generation.generation_id,
@@ -377,22 +516,25 @@ def run_demo(indexer: GraphHybridIndexer, graph_output: Path) -> None:
                 ),
                 ledger=ledger,
             )
+            assert len(entity_hits) >= 2
             assert any(hit.lexical_rank and hit.vector_rank for hit in entity_hits)
             print(
-                "Entity hits:",
-                ", ".join(hit.record.properties.to_dict()["name"] for hit in entity_hits),
+                f"Entity hits ({len(entity_hits)}):",
+                ", ".join(hit.record.properties.to_dict()["name"] for hit in entity_hits[:8]),
             )
-            (claim,) = store.search(
+            relation_hits = store.search(
                 scope,
                 generation.generation_id,
                 query,
                 mode="hybrid",
-                top_k=1,
                 metadata_filter=lambda metadata: (
-                    metadata["record_type"] == "relation" and metadata["predicate_id"] == PREDICATE
+                    metadata["record_type"] == "relation"
+                    and metadata["predicate_id"] in domain_predicates
                 ),
                 ledger=ledger,
             )
+            assert relation_hits, "expected at least one published relation"
+            claim = relation_hits[0]
             assert claim.lexical_rank and claim.vector_rank
             assert store.resolve(scope, claim.reference, ledger=ledger) == claim.record
             (support,) = claim.evidence
@@ -418,6 +560,8 @@ def run_demo(indexer: GraphHybridIndexer, graph_output: Path) -> None:
 
 
 def main() -> None:
+    from synirmos.extraction.gliner import CPU_TEST_MODEL_ID
+
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--base-url", default=ollama.DEFAULT_BASE_URL)
     parser.add_argument(
@@ -425,6 +569,31 @@ def main() -> None:
     )
     parser.add_argument(
         "--dimension", default=512, type=int, help="Requested embedding output dimension"
+    )
+    parser.add_argument(
+        "--extractor",
+        choices=("gliner", "rule"),
+        default="gliner",
+        help="Broad local GLiNER2.5 schema, or the narrow lead-pattern smoke without torch",
+    )
+    parser.add_argument(
+        "--chunk-characters",
+        default=800,
+        type=int,
+        help="Chunk budget; 800 keeps each Wikipedia paragraph whole for extraction",
+    )
+    parser.add_argument(
+        "--gliner-model",
+        default=CPU_TEST_MODEL_ID,
+        help="GLiNER checkpoint (needs the gliner extra; first run downloads weights)",
+    )
+    parser.add_argument(
+        "--gliner-threshold", default=0.3, type=float, help="GLiNER confidence threshold"
+    )
+    parser.add_argument(
+        "--gliner-device",
+        default="cpu",
+        help='GLiNER device; "cpu" stays deterministic on machines with busy GPUs',
     )
     parser.add_argument(
         "--graph-output",
@@ -435,7 +604,15 @@ def main() -> None:
     args = parser.parse_args()
     indexer = ollama_indexer(args.base_url, args.model, args.dimension)
     print(f"Ollama embeddings: {indexer.config.model} ({indexer.config.dimension} dimensions)")
-    run_demo(indexer, args.graph_output)
+    run_demo(
+        indexer,
+        args.graph_output,
+        extractor_name=args.extractor,
+        chunk_characters=args.chunk_characters,
+        model_id=args.gliner_model,
+        threshold=args.gliner_threshold,
+        device=args.gliner_device,
+    )
 
 
 if __name__ == "__main__":

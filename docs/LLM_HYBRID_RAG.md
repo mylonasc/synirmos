@@ -219,16 +219,21 @@ uv run --extra rag --extra openai --extra ollama python scripts/check.py
 ```
 
 The second command runs the full document path: read the attributed, pinned
-[Wikipedia excerpt](../examples/onto_kg/assets/README.md), chunk it, run a narrow
-rule-based extractor, explicitly review and publish the result, then build and
+[Wikipedia excerpt](../examples/onto_kg/assets/README.md), chunk it into
+paragraphs, propose entities and relations with a local GLiNER2.5 checkpoint
+over a broad RAG schema, explicitly review and publish the proposals, then build and
 query the hybrid store. It uses an installed Ollama embedding model (default
 `qwen3-embedding:latest`, CPU, 512 dimensions) and records its digest in the
 recipe. It runs BM25 and exact cosine vector retrieval in LanceDB and verifies
 the relation's source byte span. Projected metadata includes `record_type`
 (`entity`, `relation`, or `chunk`); examples filter for either or both graph
-record types before ranking. Prior graph-sidecar generations must be rebuilt
-to include the new projection field. The example's extractor is rule-based;
-the automated smoke test uses Ollama HTTP fixture responses, not live inference.
+record types before ranking. Domain-relation search is restricted to the
+schema's predicates, excluding bookkeeping edges such as `MENTIONS`.
+The scoped read carries an explicit bounded budget sized for the fixture.
+Prior graph-sidecar generations must be rebuilt
+to include the new projection field. The default extractor is GLiNER
+(`--extractor rule` keeps the narrow lead-pattern smoke without torch);
+the automated smoke test uses the rule path with Ollama HTTP fixture responses, not live inference.
 Open the generated `rag-neighborhood.html` to compare the full approved graph
 with the relation hit's one-hop selection, both from the same snapshot. Set
 `--graph-output PATH` to write the standalone HTML elsewhere.

@@ -1,4 +1,9 @@
-"""Exercise the Ollama HTTP contract without requiring a model server in CI."""
+"""Exercise the Ollama HTTP contract without requiring a model server in CI.
+
+The smoke uses ``--extractor rule`` so it stays hermetic: no torch and no
+GLiNER checkpoint download. The default GLiNER path is covered by the
+extractor unit tests and verified locally against the pinned asset.
+"""
 
 import json
 import subprocess
@@ -48,6 +53,8 @@ def test_wikipedia_document_to_hybrid_search(tmp_path):
                     f"http://127.0.0.1:{server.server_port}",
                     "--dimension",
                     "4",
+                    "--extractor",
+                    "rule",
                 ],
                 cwd=tmp_path,
                 capture_output=True,
@@ -65,9 +72,10 @@ def test_wikipedia_document_to_hybrid_search(tmp_path):
     assert all(
         request["dimensions"] == 4 and request["options"]["num_gpu"] == 0 for request in calls
     )
-    assert "Ingested Wikipedia revision 1388271822: 6 chunks" in run.stdout
+    assert "Ingested Wikipedia revision 1388271822: 3 chunks" in run.stdout
+    assert "Published 2 entities and 1 relations with the rule extractor" in run.stdout
     assert "Chunk hit:" in run.stdout
-    assert "Entity hits:" in run.stdout
+    assert "Entity hits (" in run.stdout
     assert "Relation hit: demo:enables" in run.stdout
     assert "Evidence: Wikipedia revision 1388271822, bytes [0:86]" in run.stdout
     assert "Mixed entity/relation hits:" in run.stdout

@@ -19,6 +19,12 @@ available on PyPI.
   neutral `Extractor` port. It uses LangChain and LangGraph with an injected,
   consent-gated model and has no default runtime wiring. Cache v3 ignores old
   development cache entries without migrating them. See `docs/epics/EPIC_JERE.md`.
+- Local GLiNER2.5 extraction backend (`GlinerExtractor`, behind the optional
+  `gliner` extra) implementing the neutral `Extractor` port: one backend call
+  per operation, closed-vocabulary projection with collision checks, byte-grounded
+  evidence, and deterministic budget abstention. The Wikipedia hybrid-search demo
+  uses it by default over a broad RAG schema (`--extractor rule` keeps the narrow
+  lead-pattern smoke without torch).
 
 ### Fixed
 

@@ -29,9 +29,11 @@ ollama list
 uv run --extra rag --extra ollama python examples/onto_kg/document_hybrid_search.py
 ```
 
-It ingests a [pinned Wikipedia excerpt](assets/README.md), chunks it, recognizes
-two entities and their relation with a narrow rule, and publishes that reviewed
-relation to a temporary GestaltDB graph. It then builds a LanceDB-backed hybrid
+It ingests a [pinned Wikipedia excerpt](assets/README.md), chunks it into
+paragraphs, proposes entities and relations with a local GLiNER2.5 checkpoint
+over a broad RAG schema (techniques, models, data sources, organizations,
+chatbot applications, concepts, and five predicates), and publishes the
+reviewed proposals to a temporary GestaltDB graph. It then builds a LanceDB-backed hybrid
 index with real Ollama embeddings and BM25, searches chunks, entities, and
 relations, and verifies the relation's evidence byte span. `record_type`
 filters can select entities, relations, or both before ranking.
@@ -47,6 +49,13 @@ The demo needs a running Ollama server and defaults to the installed
 512 dimensions. If missing, run `ollama pull qwen3-embedding`. Use `--model`,
 `--base-url`, and `--dimension` to select another installed embedding model.
 There is no fallback to fake embeddings.
+
+Extraction defaults to the local GLiNER2.5 small checkpoint
+(`fastino/gliner2.5-small-v1` on CPU; needs the `gliner` extra, and the first
+run downloads weights from Hugging Face). Tune it with `--gliner-model`,
+`--gliner-threshold`, and `--gliner-device`, or pass `--extractor rule` for
+the original narrow lead-pattern smoke, which needs no torch. `--chunk-characters`
+(paragraph-aligned at 800 by default) applies to both paths.
 
 ## Architectural prerequisites
 
