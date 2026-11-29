@@ -1,13 +1,13 @@
-"""Ingest a Wikipedia excerpt, publish reviewed extraction, and search offline."""
+"""Ingest a Wikipedia excerpt and search LanceDB with real Ollama embeddings."""
 
+import argparse
 import re
 from datetime import UTC, datetime
 from hashlib import sha256
-from importlib.metadata import version
 from pathlib import Path
 from tempfile import TemporaryDirectory
 
-from sklearn.feature_extraction.text import HashingVectorizer
+import httpx
 
 from synirmos.core.budgets import BudgetLedger
 from synirmos.core.context import ExposureSet
@@ -35,6 +35,7 @@ from synirmos.extraction.profiles import profile_for_schema, propose_and_validat
 from synirmos.extraction.schema import ExtractionSchema
 from synirmos.extraction.subjects import subject_for_span
 from synirmos.integrations.lancedb import LanceDBHybridIndex
+from synirmos.integrations.llm_providers import ollama
 from synirmos.parsing.chunking import ChunkingSettings, LangChainChunker
 from synirmos.parsing.text import TextParser
 from synirmos.resolution import ResolutionMap
@@ -127,19 +128,31 @@ class LeadExtractor:
         )
 
 
-class LocalEmbeddings:
-    """Hashed bag-of-words baseline: no model server or semantic quality claim."""
-
-    dimension = 128
-
-    def __init__(self) -> None:
-        self.vectorizer = HashingVectorizer(n_features=self.dimension, alternate_sign=False)
-
-    def embed_documents(self, texts: list[str]) -> list[list[float]]:
-        return self.vectorizer.transform(texts).toarray().tolist()
-
-    def embed_query(self, text: str) -> list[float]:
-        return self.embed_documents([text])[0]
+def ollama_indexer(base_url: str, model: str, dimension: int) -> GraphHybridIndexer:
+    """Identify the installed model by digest, not just its mutable tag."""
+    base_url = base_url.rstrip("/")
+    response = httpx.get(f"{base_url}/api/tags", timeout=10)
+    response.raise_for_status()
+    installed = next((entry for entry in response.json()["models"] if entry["name"] == model), None)
+    if installed is None:
+        raise ValueError(
+            f"Model {model!r} is not installed on {base_url}; use ollama list or ollama pull"
+        )
+    if "capabilities" in installed and "embedding" not in installed["capabilities"]:
+        raise ValueError(f"Model {model!r} does not advertise embedding support")
+    options = {"dimensions": dimension, "num_gpu": 0}
+    embedder = ollama.build_embedding_model(
+        model, base_url=base_url, client_kwargs={"timeout": 180}, keep_alive=60, **options
+    )
+    config = IndexerConfig(
+        provider="ollama",
+        model=model,
+        model_revision=installed["digest"],
+        model_options_fingerprint=json_fingerprint(options),
+        dimension=dimension,
+        projection=DEFAULT_PROJECTION,
+    )
+    return GraphHybridIndexer(config, LanceDBHybridIndex, embedder)
 
 
 def ingest(graph, root, captured, now):
@@ -248,7 +261,7 @@ def ingest(graph, root, captured, now):
     return scoped_view()
 
 
-def main() -> None:
+def run_demo(indexer: GraphHybridIndexer) -> None:
     asset = ASSET.read_bytes()
     assert sha256(asset).hexdigest() == ASSET_SHA256
     now = datetime.now(UTC)
@@ -267,37 +280,45 @@ def main() -> None:
             GraphSettings(path=str(root / "graph")), run_id=RUN, node_indexes=("prov_run_id",)
         ) as graph:
             scope = ingest(graph, root, captured, now)
-            embedder = LocalEmbeddings()
-            config = IndexerConfig(
-                provider="scikit-learn",
-                model="HashingVectorizer",
-                model_revision=version("scikit-learn"),
-                model_options_fingerprint=json_fingerprint({"alternate_sign": False}),
-                dimension=embedder.dimension,
-                projection=DEFAULT_PROJECTION,
-            )
-            store = HybridVectorGraphStore(
-                graph, root / "vectors", GraphHybridIndexer(config, LanceDBHybridIndex, embedder)
-            )
+            store = HybridVectorGraphStore(graph, root / "vectors", indexer)
             ledger = BudgetLedger(Budgets())
             generation = store.build(scope, ledger)
             matches = store.search(
                 scope,
                 generation.generation_id,
                 "retrieval augmented generation",
+                mode="hybrid",
                 kind="chunk",
                 top_k=2,
                 ledger=ledger,
             )
             assert matches and matches[0].lexical_rank and matches[0].vector_rank
             print("Chunk hit:", matches[0].record.properties.to_dict()["text"].strip()[:120])
+            query = "retrieval augmented generation enables large language models"
+            entity_hits = store.search(
+                scope,
+                generation.generation_id,
+                "retrieval augmented generation",
+                mode="hybrid",
+                metadata_filter=lambda metadata: (
+                    metadata["record_type"] == "entity" and "Entity" in metadata["labels"]
+                ),
+                ledger=ledger,
+            )
+            assert any(hit.lexical_rank and hit.vector_rank for hit in entity_hits)
+            print(
+                "Entity hits:",
+                ", ".join(hit.record.properties.to_dict()["name"] for hit in entity_hits),
+            )
             (claim,) = store.search(
                 scope,
                 generation.generation_id,
-                "retrieval augmented generation enables large language models",
-                kind="relation",
+                query,
+                mode="hybrid",
                 top_k=1,
-                metadata_filter=lambda metadata: metadata["predicate_id"] == PREDICATE,
+                metadata_filter=lambda metadata: (
+                    metadata["record_type"] == "relation" and metadata["predicate_id"] == PREDICATE
+                ),
                 ledger=ledger,
             )
             assert claim.lexical_rank and claim.vector_rank
@@ -309,6 +330,32 @@ def main() -> None:
             print(
                 f"Evidence: Wikipedia revision {REVISION}, bytes [{support.span.start}:{support.span.end}]"
             )
+            mixed = store.search(
+                scope,
+                generation.generation_id,
+                query,
+                mode="hybrid",
+                metadata_filter=lambda metadata: metadata["record_type"] in {"entity", "relation"},
+                ledger=ledger,
+            )
+            assert claim.reference in {hit.reference for hit in mixed}
+            assert any(hit.reference == entity_hits[0].reference for hit in mixed)
+            print(f"Mixed entity/relation hits: {len(mixed)}")
+
+
+def main() -> None:
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("--base-url", default="http://127.0.0.1:11434")
+    parser.add_argument(
+        "--model", default="qwen3-embedding:latest", help="Installed Ollama name with tag"
+    )
+    parser.add_argument(
+        "--dimension", default=512, type=int, help="Requested embedding output dimension"
+    )
+    args = parser.parse_args()
+    indexer = ollama_indexer(args.base_url, args.model, args.dimension)
+    print(f"Ollama embeddings: {indexer.config.model} ({indexer.config.dimension} dimensions)")
+    run_demo(indexer)
 
 
 if __name__ == "__main__":

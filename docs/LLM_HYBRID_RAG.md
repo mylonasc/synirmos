@@ -202,20 +202,25 @@ retired data if the retired IDs must stay blocked.
 
 ## Verification and remaining work
 
-Run the real local LanceDB example without live models:
+Run the low-level fixture or the full Ollama-backed demo:
 
 ```bash
 uv run --extra rag python examples/onto_kg/hybrid_search.py
-uv run --extra rag python examples/onto_kg/document_hybrid_search.py
+uv run --extra rag --extra ollama python examples/onto_kg/document_hybrid_search.py
 uv run --extra rag --extra openai --extra ollama python scripts/check.py
 ```
 
 The second command runs the full document path: read the attributed, pinned
 [Wikipedia excerpt](../examples/onto_kg/assets/README.md), chunk it, run a narrow
 rule-based extractor, explicitly review and publish the result, then build and
-query the hybrid store. It checks chunk and relation hits and verifies the
-relation's source byte span. It uses local hashed term vectors, not a semantic
-model or general-purpose entity recognizer.
+query the hybrid store. It uses an installed Ollama embedding model (default
+`qwen3-embedding:latest`, CPU, 512 dimensions) and records its digest in the
+recipe. It runs BM25 and exact cosine vector retrieval in LanceDB and verifies
+the relation's source byte span. Projected metadata includes `record_type`
+(`entity`, `relation`, or `chunk`); examples filter for either or both graph
+record types before ranking. Prior graph-sidecar generations must be rebuilt
+to include the new projection field. The example's extractor is rule-based;
+the automated smoke test uses Ollama HTTP fixture responses, not live inference.
 
 Tests use real LanceDB and fixture embeddings, and construct both provider SDKs
 without network calls. No live model inference, semantic quality benchmark, or

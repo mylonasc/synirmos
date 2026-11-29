@@ -25,14 +25,22 @@ Run [`document_hybrid_search.py`](document_hybrid_search.py) from the repository
 root:
 
 ```bash
-uv run --extra rag python examples/onto_kg/document_hybrid_search.py
+ollama list
+uv run --extra rag --extra ollama python examples/onto_kg/document_hybrid_search.py
 ```
 
 It ingests a [pinned Wikipedia excerpt](assets/README.md), chunks it, recognizes
 two entities and their relation with a narrow rule, and publishes that reviewed
 relation to a temporary GestaltDB graph. It then builds a LanceDB-backed hybrid
-index, searches for chunks and relations, and verifies the evidence byte span
-against the input file. No network, API key, or model server is needed.
+index with real Ollama embeddings and BM25, searches chunks, entities, and
+relations, and verifies the relation's evidence byte span. `record_type`
+filters can select entities, relations, or both before ranking.
+
+The demo needs a running Ollama server and defaults to the installed
+`qwen3-embedding:latest` model at `http://127.0.0.1:11434`, using CPU and
+512 dimensions. If missing, run `ollama pull qwen3-embedding`. Use `--model`,
+`--base-url`, and `--dimension` to select another installed embedding model.
+There is no fallback to fake embeddings.
 
 ## Architectural prerequisites
 

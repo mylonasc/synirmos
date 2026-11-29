@@ -24,10 +24,10 @@ from ..embeddings.hybrid import (
 )
 
 GraphRecord = EntityRecord | RelationshipRecord
-_PROJECTION = "graph-hybrid-v1"
+_PROJECTION = "graph-hybrid-v2"
 DEFAULT_PROJECTION = ArtifactSpec(
     implementation="synirmos.retrieval.graph_hybrid:default",
-    implementation_version="1",
+    implementation_version="2",
     config_fingerprint=json_fingerprint({}),
 )
 
@@ -98,6 +98,7 @@ def _project(context: ContextResult) -> dict[str, tuple[IndexItem, GraphRecord]]
         )
         key = contract_id("hybrid-item", "node", entity.entity_id)
         metadata = {
+            "record_type": kind,
             "graph_id": entity.entity_id,
             "graph_version": entity.version_id,
             "labels": list(entity.labels),
@@ -112,6 +113,7 @@ def _project(context: ContextResult) -> dict[str, tuple[IndexItem, GraphRecord]]
         target_label = (_text_fields(target, "name") or [target.entity_id])[0]
         key = contract_id("hybrid-item", "edge", edge.relationship_id)
         metadata = {
+            "record_type": "relation",
             "graph_id": edge.relationship_id,
             "graph_version": edge.version_id,
             "predicate_id": edge.predicate_id,
