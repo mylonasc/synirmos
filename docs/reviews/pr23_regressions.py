@@ -76,7 +76,7 @@ def world(tmp_path):
 
 def test_empty_session_does_not_see_first_concurrent_commit(tmp_path):
     with world(tmp_path) as (store, publish):
-        scope = grant()
+        scope = grant(store=store)
         request = ContextRequest(subject_id="q", scope=scope)
         with GestaltReadSessionFactory(store).open(scope) as session:
             assert session.reader.read(request).entities == ()
@@ -86,10 +86,7 @@ def test_empty_session_does_not_see_first_concurrent_commit(tmp_path):
 
 def test_explicit_commit_pin_is_honored(tmp_path):
     with world(tmp_path) as (store, publish):
-        scope = grant()
-        scope = scope.model_copy(
-            update={"snapshot": scope.snapshot.model_copy(update={"commit_horizon": 0})}
-        )
+        scope = grant(store=store, through_commit=0)
         publish(write_for(record("a", visibility())))
         with GestaltReadSessionFactory(store).open(scope) as session:
             assert session.reader.read(ContextRequest(subject_id="q", scope=scope)).entities == ()
@@ -109,7 +106,7 @@ def test_old_horizon_survives_later_node_retraction(tmp_path):
                 }
             )
         )
-        scope = grant()
+        scope = grant(store=store)
         with GestaltReadSessionFactory(store).open(scope) as session:
             result = session.reader.read(ContextRequest(subject_id="q", scope=scope))
             assert [e.entity_id for e in result.entities] == ["a"]
@@ -121,7 +118,7 @@ def test_pinned_edge_survives_concurrent_retraction(tmp_path):
         publish(
             write_for(record("a", visibility())), write_for(record("b", visibility())), relation
         )
-        scope = grant()
+        scope = grant(store=store)
         request = ContextRequest(subject_id="q", scope=scope)
         with GestaltReadSessionFactory(store).open(scope) as session:
             before = session.reader.read(request)
@@ -142,28 +139,30 @@ def test_pinned_edge_survives_concurrent_retraction(tmp_path):
 def test_zero_read_budget_cannot_deliver_nonempty_db_payload(tmp_path):
     with world(tmp_path) as (store, publish):
         publish(write_for(record("a", visibility())))
-        scope = grant(limits=ReadLimits(max_read_bytes=0))
-        with GestaltReadSessionFactory(store).open(scope) as session:
-            with pytest.raises((ReadLimitError, UnsupportedReadError)):
+        scope = grant(store=store, limits=ReadLimits(max_read_bytes=0))
+        with pytest.raises((ReadLimitError, UnsupportedReadError)):
+            with GestaltReadSessionFactory(store).open(scope) as session:
                 session.reader.read(ContextRequest(subject_id="q", scope=scope))
 
 
 def test_zero_candidate_budget_stops_before_hydration(tmp_path, monkeypatch):
     with world(tmp_path) as (store, publish):
         publish(*(write_for(record(str(i), visibility())) for i in range(5)))
-        scope = grant(limits=ReadLimits(max_candidates=0))
-        with GestaltReadSessionFactory(store).open(scope) as session:
-            hydrated = []
-            original = session.reader._node_winner
+        from synirmos.storage.readers import GestaltScopedReader
 
-            def counted(logical_id):
-                hydrated.append(logical_id)
-                return original(logical_id)
+        scope = grant(store=store, limits=ReadLimits(max_candidates=0))
+        hydrated = []
+        original = GestaltScopedReader._node_winner
 
-            monkeypatch.setattr(session.reader, "_node_winner", counted)
-            with pytest.raises(ReadLimitError):
+        def counted(self, logical_id):
+            hydrated.append(logical_id)
+            return original(self, logical_id)
+
+        monkeypatch.setattr(GestaltScopedReader, "_node_winner", counted)
+        with pytest.raises((ReadLimitError, UnsupportedReadError)):
+            with GestaltReadSessionFactory(store).open(scope) as session:
                 session.reader.read(ContextRequest(subject_id="q", scope=scope))
-            assert hydrated == []
+        assert hydrated == []
 
 
 def test_context_continuation_delivers_only_next_page():

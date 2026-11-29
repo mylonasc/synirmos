@@ -151,17 +151,14 @@ def test_tag_toggle_flips_context_with_citations(tmp_path):
         ):
             test_writer.write(batch)
         store.prepare_reads()
-        from synirmos.core.graph import ScopeGrant, ScopeRequest, SnapshotPin
+        from synirmos.core.graph import ScopeGrant, ScopeRequest
         from synirmos.core.temporal import ReadPoint
         from synirmos.storage.mappings.ontology import load_active_release
         from synirmos.storage.readers import GestaltReadSessionFactory
 
         def scope_at(valid, horizon):
             point = ReadPoint(valid_time=valid, info_horizon=horizon)
-            pin = SnapshotPin(
-                database_id="test:db",
-                snapshot_id="s:1",
-                provenance_fingerprint=json_fingerprint("p"),
+            pin = GestaltReadSessionFactory(store).pin(
                 graph_profile_fingerprint=resolved.profile.fingerprint,
                 point=point,
             )
@@ -177,10 +174,7 @@ def test_tag_toggle_flips_context_with_citations(tmp_path):
 
         def onto_scope_at(valid, horizon):
             point = ReadPoint(valid_time=valid, info_horizon=horizon)
-            pin = SnapshotPin(
-                database_id="test:db",
-                snapshot_id="s:1",
-                provenance_fingerprint=json_fingerprint("p"),
+            pin = GestaltReadSessionFactory(store).pin(
                 graph_profile_fingerprint=ontology.profile.fingerprint,
                 point=point,
             )

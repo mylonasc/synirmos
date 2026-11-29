@@ -24,6 +24,17 @@ updated for the replacement implementation. All other findings/acceptance
 blockers below remain active. Issues #2–#8/#14–#17 have now been reopened;
 the original findings and original review evidence below are retained verbatim.
 
+**Native-read repair update:** R1/R2 and the native-reader part of R3 now have
+owned MVCC + authenticated temporal views, exact v2 pins, historical ID discovery,
+neutral-audit retraction eligibility and pre-session physical-capability refusal.
+All traversal-call usage is included in retrieval metrics/cumulative admission;
+unknown native physical work remains `None`. 24 normal snapshot/restart/tamper/
+negotiation regressions pass; full gates pass (726 tests, 94.52% coverage).
+Persistent review suite: **8 pass / 7 fail**. Graph evidence loading now raises
+explicitly instead of silently discarding knowledge; R4/R5/R17/R25 and actual
+cited/bounded retrieval remain active. D3 is not complete. See
+`docs/CONTEXT_READERS.md` for the breaking pin API and native-cost boundaries.
+
 - Re-ran `uv run python scripts/check.py`: **644 library tests, 94.40% coverage**,
   three repository-example tests, 15 notebook checks, lint/format, metrics,
   build and installed-wheel smoke all pass. GitHub's listed quality checks pass.

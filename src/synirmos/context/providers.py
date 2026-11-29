@@ -155,7 +155,16 @@ class GraphContextProvider:
         return reader.read(request)
 
 
-def page_records(request, provider, entities, relationships, evidence, candidates: int):
+def page_records(
+    request,
+    provider,
+    entities,
+    relationships,
+    evidence,
+    candidates: int | None,
+    *,
+    read_bytes: int | None = 0,
+):
     _require_candidates(request, candidates)
     ordered = (
         [("entity", e) for e in entities]
@@ -176,7 +185,7 @@ def page_records(request, provider, entities, relationships, evidence, candidate
             continuation=f"{base}:{offset + len(kept)}",
             gaps=(),
             candidates=candidates,
-            read_bytes=0,
+            read_bytes=read_bytes,
         )
     return ContextResult.from_records(
         request=request,
@@ -185,7 +194,7 @@ def page_records(request, provider, entities, relationships, evidence, candidate
         relationships=tuple(relationships),
         evidence=tuple(evidence),
         candidates=candidates,
-        read_bytes=0,
+        read_bytes=read_bytes,
     )
 
 

@@ -1,82 +1,83 @@
-"""Scoped GestaltDB reads with pinned history prefixes; no hidden repair or broadening."""
+"""Authenticated neutral history reads owned by one native MVCC session."""
 
 from __future__ import annotations
 
+from collections.abc import Mapping
+from contextlib import ExitStack, contextmanager
+
 from ..core.context import ContextRequest, ContextResult
 from ..core.contracts import ArtifactSpec, json_fingerprint
-from ..core.graph import EntityRecord, GraphScope, Properties, RelationshipRecord
-from ..core.limits import ReadCapabilities
+from ..core.graph import (
+    EntityRecord,
+    GraphScope,
+    RelationshipRecord,
+    SnapshotPin,
+    WriteOperation,
+)
+from ..core.limits import ReadCapabilities, UnsupportedReadError
 from ..core.ports.knowledge import ReadSessionClosedError
+from ..core.temporal import ReadPoint
+from .backends.gestaltdb_writes import FORMAT, StoredWrite, _verify_version
+from .errors import ReadIntegrityError
 
 READER_ARTIFACT = ArtifactSpec(
     implementation="synirmos.storage.readers:GestaltScopedReader",
-    implementation_version="1",
-    config_fingerprint=json_fingerprint(
-        {"scope_enforced": True, "history": "pinned-through-commit-v1"}
-    ),
+    implementation_version="2",
+    config_fingerprint=json_fingerprint({"history": "native-mvcc-authenticated-audit-v2"}),
 )
+# Native snapshot opening authenticates history; native iteration materializes
+# commits/candidates. Do not claim physical work/byte/RSS/deadline guarantees.
+READ_CAPABILITIES = ReadCapabilities()
 
 
-def _domain_properties(properties: dict) -> dict:
-    return {k: v for k, v in properties.items() if not k.startswith("prov_") and k != "type"}
+@contextmanager
+def _native_view(store, point: ReadPoint, through_commit: int | None):
+    store.check_ready()
+    db = store._db
+    with ExitStack() as stack:
+        try:
+            snapshot = stack.enter_context(db.current_read_view(capture_provenance=False))
+        except NotImplementedError as exc:
+            raise UnsupportedReadError("backend cannot pin native reads") from exc
+        if not snapshot.store.snapshot_identity.verifiable:
+            raise UnsupportedReadError("backend cannot verify its native snapshot")
+        # No mutable payloads participate in knowledge selection. Temporal
+        # provenance authenticates the prefix; do not hash unrelated current data.
+        view = stack.enter_context(
+            snapshot.temporal.open_read_view(
+                snapshot,
+                manifest=db.manifest,
+                database_id=db.database_id,
+                valid_time=point.valid_time,
+                through_commit=through_commit,
+            )
+        )
+        yield snapshot, view
 
 
-def _visibility_of(props: dict):
-    from ..core.graph import Visibility
-
-    try:
-        return Visibility.model_validate(props["prov_visibility"])
-    except Exception:
-        return None
-
-
-def _entity_from_version(version, payload) -> EntityRecord | None:
-    if payload is None:
-        return None
-    visibility = _visibility_of(dict(payload.properties))
-    if visibility is None:
-        return None
-    props = dict(payload.properties)
-    return EntityRecord(
-        entity_id=version.logical_id,
-        version_id=version.version_id,
-        labels=tuple(payload.labels),
-        properties=Properties(_domain_properties(props)),
-        visibility=visibility,
-        evidence_ids=tuple(props.get("prov_evidence_ids", ())),
-    )
-
-
-def _edge_from_version(version, payload) -> RelationshipRecord | None:
-    if payload is None:
-        return None
-    visibility = _visibility_of(dict(payload.properties))
-    if visibility is None:
-        return None
-    props = dict(payload.properties)
-    if not props.get("type", ""):
-        return None
-    return RelationshipRecord(
-        relationship_id=version.logical_id,
-        version_id=version.version_id,
-        source_id=payload.source,
-        target_id=payload.target,
-        predicate_id=props["type"],
-        properties=Properties(_domain_properties(props)),
-        visibility=visibility,
-        evidence_ids=tuple(props.get("prov_evidence_ids", ())),
+def _pin(view, point, profile_fingerprint, ontology_release) -> SnapshotPin:
+    provenance = view.provenance
+    fields = {
+        "database_id": provenance.database_id,
+        "provenance_fingerprint": "sha256:" + provenance.token,
+        "point": point.model_dump(mode="json"),
+        "commit_horizon": provenance.commit_horizon,
+        "ontology_release": ontology_release,
+        "graph_profile_fingerprint": profile_fingerprint,
+    }
+    return SnapshotPin(
+        snapshot_id="synirmos:temporal-v2:" + json_fingerprint(fields).removeprefix("sha256:"),
+        **fields,
     )
 
 
 class GestaltScopedReader:
-    """Enforce one GraphScope over pinned temporal versions; never repair indexes."""
+    """Borrow authenticated history/audit reads from an owned native snapshot."""
 
-    def __init__(self, store, scope: GraphScope, *, through_commit: int | None) -> None:
-        self._store = store
-        self._scope = scope
-        self._through = through_commit
+    def __init__(self, store, scope: GraphScope, snapshot, view) -> None:
+        self._store, self._scope = store, scope
+        self._snapshot, self._view = snapshot, view
         self._closed = False
-        self._capabilities = ReadCapabilities(candidate_limit=True, read_byte_limit=True)
 
     @property
     def scope(self) -> GraphScope:
@@ -84,7 +85,7 @@ class GestaltScopedReader:
 
     @property
     def capabilities(self) -> ReadCapabilities:
-        return self._capabilities
+        return READ_CAPABILITIES
 
     def close(self) -> None:
         self._closed = True
@@ -92,10 +93,10 @@ class GestaltScopedReader:
     def _ensure(self, request: ContextRequest) -> None:
         if self._closed:
             raise ReadSessionClosedError("borrowed reader is closed")
+        self._store._ensure_open("read pinned history")
         if request.scope != self._scope:
             raise ValueError("request scope differs from the pinned session scope")
-        self._capabilities.require(request.scope.limits)
-        self._store.check_ready()
+        self.capabilities.require(request.scope.limits)
 
     def read(self, request: ContextRequest) -> ContextResult:
         from ..context.providers import page_records
@@ -104,138 +105,132 @@ class GestaltScopedReader:
         if self._scope.is_empty:
             return ContextResult.from_records(request=request, provider=READER_ARTIFACT)
         node_ids, edge_ids = self._discover_ids(request)
-        entities, scanned = self._collect_entities(node_ids, request)
-        relationships, more = self._collect_relationships(edge_ids, request, entities)
-        candidates = len(node_ids) + len(edge_ids) + scanned + more
-        entities = [e for e in entities if not e.evidence_ids]
-        relationships = [r for r in relationships if not r.evidence_ids]
+        entities = self._collect_entities(node_ids, request)
+        relationships = self._collect_relationships(edge_ids, request, entities)
+        if any(item.evidence_ids for item in (*entities, *relationships)):
+            # Until an evidence mapping is available, never report COMPLETE/empty
+            # after silently removing evidence-backed knowledge (review R4).
+            raise UnsupportedReadError("scoped graph evidence loading is not yet available")
         return page_records(
-            request, READER_ARTIFACT, tuple(entities), tuple(relationships), (), candidates
+            request,
+            READER_ARTIFACT,
+            tuple(entities),
+            tuple(relationships),
+            (),
+            None,
+            read_bytes=None,
         )
 
     def _discover_ids(self, request: ContextRequest) -> tuple[list[str], list[str]]:
-        db = self._store._db
-        if request.query.entity_ids is not None:
-            nodes = list(request.query.entity_ids)
-            edges = _all_edge_ids(db)
-        else:
-            nodes = _all_node_ids(db)
-            edges = _all_edge_ids(db)
-        return nodes, edges
+        nodes = (
+            request.query.entity_ids
+            if request.query.entity_ids is not None
+            else {v.logical_id for v in self._view.iter_node_versions()}
+        )
+        edges = {v.logical_id for v in self._view.iter_edge_versions()}
+        return sorted(nodes), sorted(edges)
 
-    def _collect_entities(self, node_ids, request) -> tuple[list, int]:
-        kept, scanned = [], 0
-        for logical_id in sorted(set(node_ids)):
-            record, versions = self._node_winner(logical_id)
-            scanned += versions
-            if record is None or not self._scope.includes(record.visibility):
-                continue
-            if (
-                request.query.entity_ids is not None
-                and record.entity_id not in request.query.entity_ids
+    def _collect_entities(self, node_ids, request) -> list:
+        kept = []
+        for logical_id in node_ids:
+            record, _ = self._node_winner(logical_id)
+            if record is not None and (
+                not request.query.text
+                or request.query.text.lower() in record.model_dump_json().lower()
             ):
-                continue
-            if (
-                request.query.text
-                and request.query.text.lower() not in record.model_dump_json().lower()
-            ):
-                continue
-            kept.append(record)
-        return sorted(kept, key=lambda e: e.entity_id), scanned
+                kept.append(record)
+        return kept
 
-    def _collect_relationships(self, edge_ids, request, entities) -> tuple[list, int]:
-        kept, scanned, entity_ids = [], 0, {e.entity_id for e in entities}
-        for edge_id in sorted(set(edge_ids)):
-            record, versions = self._edge_winner(edge_id)
-            scanned += versions
-            if record is None or not self._scope.includes(record.visibility):
+    def _collect_relationships(self, edge_ids, request, entities) -> list:
+        kept, entity_ids = [], {e.entity_id for e in entities}
+        for edge_id in edge_ids:
+            record, _ = self._edge_winner(edge_id)
+            if record is None:
                 continue
             if (
                 request.query.predicate_ids is not None
                 and record.predicate_id not in request.query.predicate_ids
             ):
                 continue
-            if (
-                request.query.entity_ids is not None
-                and record.source_id not in request.query.entity_ids
-                and record.target_id not in request.query.entity_ids
-            ):
+            if record.source_id in entity_ids and record.target_id in entity_ids:
+                kept.append(record)
+        return kept
+
+    def _audit(self, version) -> StoredWrite:
+        # Use the same authenticated native snapshot for audit and payloads.
+        commit = self._snapshot.temporal.get_temporal_commit(version.commit_id)
+        section = None if commit is None else commit.metadata.get("synirmos_graph")
+        if not isinstance(section, Mapping) or section.get("format") != FORMAT:
+            raise ReadIntegrityError("unsupported/missing neutral graph audit format")
+        intents = section.get("intents")
+        raw = intents.get(version.version_id) if isinstance(intents, Mapping) else None
+        if not isinstance(raw, str):
+            raise ReadIntegrityError("missing neutral audit payload")
+        try:
+            audit = StoredWrite.model_validate_json(raw)
+            _verify_version(audit, version)
+        except (ValueError, RuntimeError) as exc:
+            raise ReadIntegrityError("native version and neutral audit disagree") from exc
+        return audit
+
+    def _winner(self, versions):
+        winner, key, count = None, None, 0
+        for version in versions:
+            count += 1
+            audit = self._audit(version)
+            write = audit.write
+            if not self._scope.includes(write.visibility):
                 continue
-            if record.source_id not in entity_ids or record.target_id not in entity_ids:
-                continue
-            kept.append(record)
-        return sorted(kept, key=lambda r: r.relationship_id), scanned
+            timing = write.visibility.timing
+            candidate = (
+                timing.valid.start,
+                timing.info_horizon,
+                version.commit_id,
+                version.commit_ordinal,
+            )
+            if key is None or candidate > key:
+                winner, key = (audit, version.version_id), candidate
+        if winner is None or winner[0].write.intent.operation == WriteOperation.RETRACT:
+            return None, count
+        audit, version_id = winner
+        model = EntityRecord if audit.kind == "node" else RelationshipRecord
+        return model(**audit.write.model_dump(exclude={"intent"}), version_id=version_id), count
 
     def _node_winner(self, logical_id: str) -> tuple[EntityRecord | None, int]:
-        versions = list(
-            self._store._db.temporal.iter_node_versions(logical_id, through_commit=self._through)
-        )
-        winner, key, retracted = None, None, False
-        for version in sorted(versions, key=lambda v: (v.commit_id, v.commit_ordinal)):
-            record = _entity_from_version(version, version.node)
-            if record is None:
-                if winner is not None:
-                    retracted = True
-                continue
-            candidate = (
-                record.visibility.timing.valid.start,
-                record.visibility.timing.info_horizon,
-                version.commit_id,
-                version.commit_ordinal,
-            )
-            if self._scope.includes(record.visibility) and (key is None or candidate > key):
-                winner, key, retracted = record, candidate, False
-        if retracted and winner is not None and _retracted_after(versions, key):
-            return None, len(versions)
-        return winner, len(versions)
+        return self._winner(self._view.iter_node_versions(logical_id))
 
     def _edge_winner(self, edge_id: str) -> tuple[RelationshipRecord | None, int]:
-        versions = list(
-            self._store._db.temporal.iter_edge_versions(edge_id, through_commit=self._through)
-        )
-        winner, key = None, None
-        for version in sorted(versions, key=lambda v: (v.commit_id, v.commit_ordinal)):
-            record = _edge_from_version(version, version.edge)
-            if record is None:
-                winner, key = None, None
-                continue
-            candidate = (
-                record.visibility.timing.valid.start,
-                record.visibility.timing.info_horizon,
-                version.commit_id,
-                version.commit_ordinal,
-            )
-            if self._scope.includes(record.visibility) and (key is None or candidate > key):
-                winner, key = record, candidate
-        return winner, len(versions)
-
-
-def _all_node_ids(db) -> list[str]:
-    return [k.decode() if isinstance(k, bytes) else str(k) for k in db.get_node_keys_generator()]
-
-
-def _all_edge_ids(db) -> list[str]:
-    return [r.decode() if isinstance(r, bytes) else str(r) for r in db.iter_edge_ids()]
-
-
-def _retracted_after(versions, key) -> bool:
-    if key is None:
-        return False
-    return any(
-        v.node is None and (v.commit_id, v.commit_ordinal) > (key[2], key[3]) for v in versions
-    )
+        return self._winner(self._view.iter_edge_versions(edge_id))
 
 
 class PinnedReadSession:
-    """Own the pinned through-commit; borrowed readers die on close."""
+    """Own native MVCC + temporal views; borrowed readers cannot outlive them."""
 
     def __init__(self, store, scope: GraphScope) -> None:
-        store.check_ready()
-        commits = list(store._db.temporal.iter_temporal_commits())
-        self._store, self._scope = store, scope
-        self._through = max((c.commit_id for c in commits), default=None)
-        self._closed = False
-        self._reader = GestaltScopedReader(store, scope, through_commit=self._through)
+        # Negotiate before index checks, snapshot opening or native authentication.
+        READ_CAPABILITIES.require(scope.limits)
+        if scope.snapshot.commit_horizon is None:
+            raise ValueError(
+                "an adapter-issued snapshot pin with explicit commit horizon is required"
+            )
+        self._stack = ExitStack()
+        try:
+            snapshot, view = self._stack.enter_context(
+                _native_view(store, scope.snapshot.point, scope.snapshot.commit_horizon)
+            )
+            expected = _pin(
+                view,
+                scope.snapshot.point,
+                scope.snapshot.graph_profile_fingerprint,
+                scope.snapshot.ontology_release,
+            )
+            if expected != scope.snapshot:
+                raise ValueError("snapshot pin does not match database/history/profile/point")
+            self._reader = GestaltScopedReader(store, scope, snapshot, view)
+        except BaseException:
+            self._stack.close()
+            raise
+        self._scope, self._closed = scope, False
 
     @property
     def scope(self) -> GraphScope:
@@ -259,11 +254,29 @@ class PinnedReadSession:
         if not self._closed:
             self._closed = True
             self._reader.close()
+            self._stack.close()
 
 
 class GestaltReadSessionFactory:
     def __init__(self, store) -> None:
         self._store = store
+
+    def pin(
+        self,
+        *,
+        point: ReadPoint,
+        graph_profile_fingerprint: str,
+        through_commit: int | None = None,
+        ontology_release: str | None = None,
+    ) -> SnapshotPin:
+        """Capture exact native temporal provenance for the trusted grant issuer.
+
+        None explicitly captures latest; zero means empty, never unbounded. This
+        authenticates a native history prefix and has no hard physical-work cap.
+        The pin is reproducible after append/reopen; it grants no authorization.
+        """
+        with _native_view(self._store, point, through_commit) as (_, view):
+            return _pin(view, point, graph_profile_fingerprint, ontology_release)
 
     def open(self, scope: GraphScope) -> PinnedReadSession:
         return PinnedReadSession(self._store, scope)

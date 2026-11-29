@@ -66,6 +66,8 @@ def grant(
     approvals=(ApprovalStatus.APPROVED,),
     point=None,
     limits=None,
+    store=None,
+    through_commit=None,
 ):
     point = point or ReadPoint(valid_time=NOW, info_horizon=NOW)
     pin = SnapshotPin(
@@ -75,6 +77,12 @@ def grant(
         graph_profile_fingerprint=document_profile().fingerprint,
         point=point,
     )
+    if store is not None:
+        pin = GestaltReadSessionFactory(store).pin(
+            point=point,
+            graph_profile_fingerprint=document_profile().fingerprint,
+            through_commit=through_commit,
+        )
     grant = ScopeGrant(
         principal_id="test:user",
         authorization_fingerprint=json_fingerprint("auth"),
@@ -146,7 +154,6 @@ def edge_write_for(record: RelationshipRecord):
 @pytest.fixture
 def world(tmp_path):
     vis = visibility()
-    scope = grant()
     ada, acme = (
         record("entity:ada", vis, {"title": "Ada"}),
         record("entity:acme", vis, {"title": "Acme"}),
@@ -186,7 +193,7 @@ def world(tmp_path):
             )
         )
         store.prepare_reads()
-        yield store, scope, (ada, acme, link)
+        yield store, grant(store=store), (ada, acme, link)
 
 
 def test_empty_inmemory_graph_parity_without_models(world):
@@ -248,6 +255,8 @@ def test_future_observations_invisible_and_older_version_wins(tmp_path):
             )
             writer.write(GraphWriteBatch(context=ctx, entities=(write_for(rec),)))
         store.prepare_reads()
+        scope_now = grant(store=store, point=scope_now.snapshot.point)
+        request = request.model_copy(update={"scope": scope_now})
         with GestaltReadSessionFactory(store).open(scope_now) as session:
             got = session.reader.read(request)
             assert len(got.entities) == 1
@@ -338,6 +347,7 @@ def test_pinned_view_survives_concurrent_writes_and_close_invalidates(tmp_path):
         )
         writer.write(GraphWriteBatch(context=ctx, entities=(write_for(first),)))
         store.prepare_reads()
+        scope = grant(store=store)
         with GestaltReadSessionFactory(store).open(scope) as session:
             reader = session.reader
             before = reader.read(ContextRequest(subject_id=first.entity_id, scope=scope))
@@ -358,11 +368,12 @@ def test_pinned_view_survives_concurrent_writes_and_close_invalidates(tmp_path):
             } == {e.entity_id for e in before.entities}
         with pytest.raises(ReadSessionClosedError):
             reader.read(ContextRequest(subject_id=first.entity_id, scope=scope))
-        with GestaltReadSessionFactory(store).open(scope) as fresh:
+        fresh_scope = grant(store=store)
+        with GestaltReadSessionFactory(store).open(fresh_scope) as fresh:
             assert {
                 e.entity_id
                 for e in fresh.reader.read(
-                    ContextRequest(subject_id=first.entity_id, scope=scope)
+                    ContextRequest(subject_id=first.entity_id, scope=fresh_scope)
                 ).entities
             } == {"entity:one", "entity:two"}
 
@@ -390,8 +401,7 @@ def test_no_hidden_repair_and_candidate_work_reported(tmp_path):
                 index_mode="defer",
             )
         with pytest.raises(IndexNotReadyError):
-            with GestaltReadSessionFactory(store).open(scope):
-                pass
+            grant(store=store)
         # Candidate work grows with scanned IDs/versions and is reported, not hidden.
         provider = InMemoryContextProvider(entities=tuple(record(f"e:{i}", vis) for i in range(5)))
         result = provider.select(ContextRequest(subject_id="e:0", scope=scope))
@@ -490,8 +500,8 @@ def test_graph_reader_filters_capabilities_and_invalid_edges(world):
     store, scope, (ada, acme, link) = world
     with GestaltReadSessionFactory(store).open(scope) as session:
         assert session.scope == scope and session.reader.scope == scope
-        assert session.reader.capabilities.candidate_limit is True
-        empty_scope = grant(scope_collections=())
+        assert session.reader.capabilities.candidate_limit is False
+        empty_scope = grant(store=store, scope_collections=())
         with GestaltReadSessionFactory(store).open(empty_scope) as empty_session:
             assert (
                 empty_session.reader.read(
@@ -544,11 +554,12 @@ def test_graph_reader_filters_capabilities_and_invalid_edges(world):
                 ],
             )
         store.prepare_reads()
-    with GestaltReadSessionFactory(store).open(scope) as fresh:
-        assert "bad:typed" not in {
-            r.relationship_id
-            for r in fresh.reader.read(ContextRequest(subject_id="x", scope=scope)).relationships
-        }
+    from synirmos.storage.errors import ReadIntegrityError
+
+    fresh_scope = grant(store=store)
+    with GestaltReadSessionFactory(store).open(fresh_scope) as fresh:
+        with pytest.raises(ReadIntegrityError):
+            fresh.reader.read(ContextRequest(subject_id="x", scope=fresh_scope))
 
 
 def test_graph_reader_rejects_invalid_payloads_retractions_and_closed_use(tmp_path):
@@ -580,8 +591,12 @@ def test_graph_reader_rejects_invalid_payloads_retractions_and_closed_use(tmp_pa
             )
             tx.put_node(Node("bad:1", labels=("Document",), properties={"title": "no-prov"}))
         store.prepare_reads()
+        scope = grant(store=store)
         with GestaltReadSessionFactory(store).open(scope) as session:
-            assert session.reader.read(ContextRequest(subject_id="x", scope=scope)).entities == ()
+            from synirmos.storage.errors import ReadIntegrityError
+
+            with pytest.raises(ReadIntegrityError):
+                session.reader.read(ContextRequest(subject_id="x", scope=scope))
             assert READER_ARTIFACT.implementation.endswith("GestaltScopedReader")
         with GestaltReadSessionFactory(store).open(scope) as session:
             session.close()
@@ -627,6 +642,7 @@ def test_graph_reader_rejects_invalid_payloads_retractions_and_closed_use(tmp_pa
         # A valid retraction hides the node; history is never resurrected.
         writer.write(GraphWriteBatch(context=ctx2, entities=(doomed,)))
         store.prepare_reads()
+        scope = grant(store=store)
         with GestaltReadSessionFactory(store).open(scope) as session:
             assert (
                 session.reader.read(ContextRequest(subject_id="victim", scope=scope)).entities == ()

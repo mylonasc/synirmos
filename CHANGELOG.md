@@ -14,6 +14,12 @@ available on PyPI.
 - Journal append failures now durably roll back before retry and only commit
   deduplication state after fsync. Failed rollback requires inspection/reopen;
   same-size external changes and crash-incomplete tails are rejected.
+- Scoped reads now own native MVCC/temporal views, discover historical IDs from
+  that same prefix, and apply authenticated neutral retraction horizons.
+  **Breaking:** reader/pin v2 requires adapter-issued explicit-horizon pins;
+  invented/unverified pins fail instead of silently reading latest. Unsupported
+  physical guarantees are refused before session opening; unknown work is not
+  reported as zero. See `docs/CONTEXT_READERS.md` for remaining evidence blockers.
 
 ### Added
 

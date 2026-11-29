@@ -43,14 +43,12 @@ def registry_v1():
 
 
 def scope_at(store, valid, horizon):
-    from synirmos.core.graph import ScopeGrant, ScopeRequest, SnapshotPin
+    from synirmos.core.graph import ScopeGrant, ScopeRequest
+    from synirmos.storage.readers import GestaltReadSessionFactory
 
     mapper = OntologyMapper()
     point = ReadPoint(valid_time=valid, info_horizon=horizon)
-    pin = SnapshotPin(
-        database_id="test:onto",
-        snapshot_id="s:1",
-        provenance_fingerprint=json_fingerprint("p"),
+    pin = GestaltReadSessionFactory(store).pin(
         graph_profile_fingerprint=ontology_profile().fingerprint,
         point=point,
     )

@@ -4,6 +4,7 @@ from __future__ import annotations
 
 from ..core.context import ContextRequest, KnowledgeQuery
 from ..core.graph import GraphScope
+from ..core.limits import ReadUsage
 from ..processing.ontology.models import OntologyRelease
 
 
@@ -28,9 +29,18 @@ def retrieve(
     """
     if top_k < 1 or max_hops < 0 or max_fanout < 1:
         raise ValueError("retrieval bounds must be positive")
+    usage = ReadUsage(candidates=0, read_bytes=0)
+
+    def read(request):
+        nonlocal usage
+        result = reader.read(request)
+        usage = usage.add(result.usage)
+        usage.check(scope.limits)
+        return result
+
     allowed = contextual_predicates(release)
     # 1. Lexical entry: text-matched chunks via the scoped reader.
-    chunks = reader.read(
+    chunks = read(
         ContextRequest(
             subject_id="retrieval:query", scope=scope, query=KnowledgeQuery(text=query_text)
         )
@@ -38,7 +48,7 @@ def retrieve(
     chunk_ids = sorted({e.entity_id for e in chunks.entities if "Chunk" in e.labels})[:top_k]
     # 2. MENTIONS hop chunk -> entity (query all MENTIONS, filter to seeds in Python
     # to preserve endpoint delivery guarantees on the small PoC corpus).
-    mentions = reader.read(
+    mentions = read(
         ContextRequest(
             subject_id="retrieval:mentions",
             scope=scope,
@@ -52,7 +62,7 @@ def retrieve(
     for _ in range(max_hops):
         next_frontier = []
         for entity in sorted(frontier)[:max_fanout]:
-            out = reader.read(
+            out = read(
                 ContextRequest(
                     subject_id=f"retrieval:traverse:{entity}",
                     scope=scope,
@@ -85,6 +95,9 @@ def retrieve(
             "chunks": len(chunk_ids),
             "entities": len(seeds),
             "traversed_edges": len(traversed),
-            "candidates": chunks.usage.candidates + mentions.usage.candidates,
+            "candidates": usage.candidates,
+            "read_bytes": usage.read_bytes,
+            "output_bytes": usage.output_bytes,
+            "results": usage.results,
         },
     }

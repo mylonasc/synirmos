@@ -51,13 +51,28 @@ Follow `AGENTS.md` for checkpoint, push and technical-debt tracking rules.
   Full gates **pass: 702 library tests / 94.44% coverage**, three repository
   example checks, 15 notebook checks, lint/format, metrics/build/wheel smoke.
   Issues #2–#8 and #14–#17 are reopened against existing acceptance, not optional
-  debt. Checkpoint is validated; commit/push follows this progress update.
+  debt. Checkpoint **1298151 is committed/pushed**; PR #23 was retitled and its
+  stale D2-only body replaced with repair status/remaining acceptance.
   This repairs local persistence boundaries only, not D5 execution/budget replay
   or full PoC acceptance; all other review blockers remain active.
-- **Next concrete action:** replace
-  current-key/commit-integer reads with an authentic native pinned session and
-  correct source-horizon/evidence/dependency handling. Use the review probes as
-  red tests; finish the actual reviewed vertical before claiming PoC completion.
+- **Active scoped-read repair (#14, R1/R2/R3):** implemented native MVCC +
+  authenticated temporal-view ownership, exact adapter-issued v2 pins, historical
+  ID discovery and neutral-audit verification including payload-free retraction
+  timing. Existing in-tree graph consumers/notebooks explicitly issue real pins;
+  no invented-pin compatibility fallback or graph-data migration. Native physical
+  limits are now honestly unsupported and rejected before session authentication;
+  unknown work stays `None`. Retrieval aggregates all call usage. Focused checks
+  pass; **24 new ordinary snapshot/restart/tamper/negotiation regressions** pass.
+  Full gates **pass: 726 library tests / 94.52% coverage**, three repository
+  checks, 15 notebook checks, lint/format, metrics/build/wheel smoke. Persistent
+  review probes now **8 passed / 7 failed** (pins explicitly issued and unsupported
+  physical guarantees accepted as a truthful failure). Checkpoint is validated;
+  commit/push follows this update. Graph evidence loading remains blocked by R4 and now
+  fails explicitly, rather than silently dropping knowledge. No D3 completion.
+- **Next concrete action:** validate/push the native scoped-read checkpoint,
+  then implement evidence loading/dependency-closed paging and exact ontology
+  membership. Use the remaining red probes; finish the actual reviewed vertical
+  before claiming PoC completion.
   Repair is authorized by the user's “ok start fixing”; provider scope is unchanged.
 
 - **PoC priority revision (2026-11-28):** the user needs the first decoupled

@@ -4,7 +4,7 @@ from datetime import UTC, datetime
 
 from synirmos.core.contracts import SourceKey, json_fingerprint
 from synirmos.core.documents import TextDocument
-from synirmos.core.graph import ApprovalStatus, ScopeGrant, ScopeRequest, SnapshotPin
+from synirmos.core.graph import ApprovalStatus, ScopeGrant, ScopeRequest
 from synirmos.core.models import GraphSettings
 from synirmos.core.temporal import ReadPoint, RevisionTiming, ValidInterval
 from synirmos.parsing.chunking import ChunkingSettings, LangChainChunker
@@ -185,10 +185,7 @@ def test_synthetic_corpus_passes_indexing_resolution_replay_and_retrieval(tmp_pa
         assert len(tuple(store._db.temporal.iter_temporal_commits())) == before
         # Scoped retrieval cites chunk evidence; no staged or future leakage.
         point = ReadPoint(valid_time=NOW, info_horizon=NOW)
-        pin = SnapshotPin(
-            database_id="test:db",
-            snapshot_id="s:1",
-            provenance_fingerprint=json_fingerprint("p"),
+        pin = GestaltReadSessionFactory(store).pin(
             graph_profile_fingerprint=resolved_mapper.profile.fingerprint,
             point=point,
         )
