@@ -1,6 +1,7 @@
 # PR #23 correctness review register
 
-**PR #23 remains open and unmerged; repair coverage is not approval.**
+**PR #23 merged as a foundation checkpoint on 2026-11-29; repair coverage is
+not approval and the findings below remain open until their terms are met.**
 The initial review examined `772eea4297878386fda997b9e3269e89bfb12f40`
 on 2026-11-29 and required changes. Current implementation and unfinished slice
 acceptance are summarized in the [execution status](../epics/EPIC_DECOUPLING.md).
@@ -13,7 +14,7 @@ numbers and initial failure counts do not describe the repaired head.
 ## Current verification baseline
 
 - Latest recorded full gates at `b5be279`: **859 library tests, 94.18% coverage**,
-  three repository-example checks, 15 notebook checks, lint/format, metrics,
+  three repository-example checks, 16 notebook checks, lint/format, metrics,
   build and installed-wheel smoke passed.
 - Persistent independent probes last passed **15/15**. They are outside default
   CI collection and cover a subset of findings; ordinary tests cover repairs.
@@ -71,9 +72,11 @@ regression coverage exist on the feature branch, not that the PR is approved.
   evidence or historical answers.
 - **#8:** reconcile final-demo acceptance after prerequisites; fake extraction and
   hash embeddings establish no real-model/semantic quality.
-- **JERE:** neutral contracts and source inspection align the branches, but no
-  executed combined provider→validation→publication integration is claimed.
+- **JERE:** neutral contracts and source inspection align the branches;
+  `tests/test_jere_publication.py` and `07_jere_to_kg.ipynb` now execute a
+  scripted provider → validation → review → publication pipeline offline. That is
+  fixture evidence, not real-model quality or default runtime wiring.
 
-Review debts remain open until PR #23 merges under their terms. The register
-does not close issues, waive correctness, authorize data conversion or merge
-either feature branch.
+Review debts remain open until their terms are met; PR #23 merging did not close
+them. The register does not close issues, waive correctness, authorize data
+conversion or merge either feature branch.

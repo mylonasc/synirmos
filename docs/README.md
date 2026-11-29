@@ -11,9 +11,10 @@
   provider/Git/language work, with current implementation distinguished from targets.
 - [Worked notebooks](../examples/onto_kg/README.md): runnable offline examples.
 
-Shared ONTO-KG code is on `onto-kg-feature` (PR #23, unmerged). JERE agent code
-and `docs/epics/EPIC_JERE.md` are on `jere-feature`; reading both branches does
-not make them one integrated release.
+The document-first ONTO-KG foundation and the opt-in JERE provider are on
+`main`. The parent epics remain open: #9 owns JERE evaluation and runtime
+wiring, and #10 owns the remaining decoupling acceptance. A merged provider is
+not evidence of real-model extraction quality or deployment readiness.
 
 ## Technical guides
 
@@ -36,5 +37,6 @@ checkpoint diary. Avoid copying test counts and issue states into every guide.
 Use Git history and issue/PR discussions for chronology,
 [CHANGELOG.md](../CHANGELOG.md) for release/breaking changes, and the
 [PR #23 review register](reviews/PR23_CORRECTNESS_REVIEW.md) for finding IDs and
-repair evidence. Preserve measured methodology and migration instructions;
+repair evidence. PR #23 merged as a foundation checkpoint; the register's debts
+remain open until their terms are met. Preserve measured methodology and migration instructions;
 remove obsolete claims rather than stacking corrections above them.
