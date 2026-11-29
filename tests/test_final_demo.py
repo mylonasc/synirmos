@@ -128,8 +128,8 @@ def test_final_demo_runs_offline_with_cited_evidence_and_policy_change(tmp_path)
     assert memory.entities == ()
     # Policy change: v2 flips contextualizing off; same code traverses nothing new.
     v2_props = tuple(p.model_copy(update={"contextualizing": False}) for p in release.properties)
-    v2 = release.model_copy(
-        update={"version": "v2", "properties": v2_props, "created_at": NOW, "supersedes": "v1"}
+    v2 = OntologyRegistry(classes=release.classes, properties=v2_props, updated_at=NOW).release(
+        "v2", at=NOW, created_by="test", supersedes="v1"
     )
     assert compile_schema(v2).allowed_predicates == ("onto:works_for",)
     from synirmos.retrieval.retriever import contextual_predicates

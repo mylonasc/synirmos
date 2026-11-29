@@ -98,10 +98,26 @@ Follow `AGENTS.md` for checkpoint, push and technical-debt tracking rules.
   approval, truncation and pins. Focused checks pass; persistent suite is now
   **11 passed / 4 failed**. Full gates pass: **764 tests / 94.64% coverage**,
   three repository checks, 15 notebook checks, lint/format, metrics/build/wheel
-  smoke. Validated; commit/push follows this update. Native compiler linkage and
+  smoke. **Committed/pushed as e70affe**. Native compiler linkage and
   inherited/merge consistency remain required; #2/#3 are not complete.
-- **Next concrete action:** validate/push exact ontology persistence, then fix
-  artifact/merge/inherited constraints and native compilation. Use remaining red probes; finish the actual reviewed vertical
+- **Active ontology consistency/compiler repair (#2/#3, R15/R16/R24):** merged
+  class references now rewrite dependent parents/domain/range alternatives,
+  release creation validates consistency, inactive references and derived-ID
+  collisions fail, and property self-aliases no longer collide with themselves.
+  One immutable v2 extraction schema preserves subclass/property inheritance;
+  unknown classes and explicit empty inherited intersections cannot pass as
+  unconstrained. Removed the superseded raw registry compiler and migrated its
+  notebook/test consumers. A bounded GestaltDB compiler now emits real selected
+  logical plans plus exact application/schema/native bindings; multi-alternative
+  domains/ranges are explicitly extraction-only, never conjunctive native axioms.
+  Focused compilation/conformance tests and notebook checks pass. Full gates pass:
+  **784 tests / 94.64% coverage**, three repository checks, 15 notebooks,
+  lint/format, metrics/build/wheel smoke. Review suite remains **11 passed /
+  4 failed**. Validated; commit/push follows this update. Durable compilation-binding activation, same-pin
+  retrieval policy and reviewed publication remain active required acceptance.
+- **Next concrete action:** validate/push ontology consistency/native compiler,
+  then bind compilation/policy to exact activation and build validated reviewed
+  publication. Use remaining red probes; finish the actual reviewed vertical
   before claiming PoC completion.
   Repair is authorized by the user's “ok start fixing”; provider scope is unchanged.
 

@@ -57,10 +57,13 @@ later publication still returns the old exact release.
 
 ## Compilation boundary still active
 
-`compile_schema` currently emits active closed vocabulary and explicit allowed
-domain/range alternatives. Inherited constraints and the required native
-`gestalt-core-v1` compilation/linkage remain active repairs (R15/R16 and #2/#3),
-not optional full-OWL work. Multiple allowed domains/ranges are alternatives,
+`compile_schema` validates exact releases and emits immutable v2 closed
+constraints with subclass and inherited-property conformance.
+`NativeOntologyCompiler` now compiles the selected logical subset through
+GestaltDB and returns an exact application/schema/native binding; see
+`ONTOLOGY_COMPILATION.md`. **Durable binding publication/activation remains an
+active #3 gate**; returning a native plan is not proof it was persisted or used
+by retrieval. Multiple allowed domains/ranges remain extraction alternatives,
 not multiple conjunctive native axioms. Native entailment never approves an
 extraction or physical entity merge. Full OWL/SHACL and scale certification are
 not goals of this checkpoint.

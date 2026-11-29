@@ -103,16 +103,16 @@ def _check_references(release: OntologyRelease) -> None:
 
 
 def _check_aliases(release: OntologyRelease) -> None:
-    seen: dict[str, str] = {}
+    seen: dict[str, tuple[str, str]] = {}
     for cls in release.classes:
         for alias in (cls.class_id, cls.name, *cls.aliases):
             key = alias.strip().lower()
-            if key in seen and seen[key] != cls.class_id:
+            if key in seen and seen[key] != ("class", cls.class_id):
                 raise ValueError(f"alias collision on {alias!r}")
-            seen[key] = cls.class_id
+            seen[key] = ("class", cls.class_id)
     for prop in release.properties:
         for alias in (prop.property_id, prop.name, *prop.aliases):
             key = alias.strip().lower()
-            if key in seen:
+            if key in seen and seen[key] != ("property", prop.property_id):
                 raise ValueError(f"alias collision on {alias!r}")
-            seen[key] = prop.property_id
+            seen[key] = ("property", prop.property_id)

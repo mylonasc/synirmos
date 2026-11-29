@@ -31,6 +31,13 @@ available on PyPI.
   creator/introduction metadata is preserved. Global retired-member projections
   are removed. Existing v1 graph data is not converted or reinterpreted; see
   `docs/ONTOLOGY_PERSISTENCE.md` for explicit reconstruction and remaining gates.
+- Ontology merges now rewrite dependent class/property references before release;
+  self-aliases are accepted without allowing cross-owner collisions. Closed
+  constraint compilation preserves subclasses and inherited property constraints.
+  **Breaking:** extraction-schema v2 has deeply immutable maps and explicit empty
+  sets deny all classes; the superseded registry dictionary compiler is removed.
+  A bounded native GestaltDB compiler returns exact application/schema/native
+  bindings and explicitly reports extraction-only domain/range alternatives.
 
 ### Added
 

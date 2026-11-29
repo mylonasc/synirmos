@@ -55,6 +55,19 @@ Twelve ordinary regressions and updated ontology notebook pass. Full gates pass
 registry merge/inheritance consistency and policy-to-retrieval linkage remain
 required #2/#3/#7 acceptance, not optional debt.
 
+**Ontology consistency/compiler update:** R15/R16/R24 have ordinary regressions:
+merges rewrite dependent parents/domains/ranges; release creation validates
+references; self-aliases do not collide with their own typed owner. Immutable
+extraction-schema v2 preserves subclass/property inheritance and cannot treat an
+empty intersection as unconstrained or admit unknown classes. The superseded
+raw registry compiler is removed. A real bounded GestaltDB compiler/cache now
+returns exact application/schema/native bindings, explicitly excluding alternative
+domain/range constraints from conjunctive native inference. Tests execute actual
+native rules/origins; notebooks exercise compilation and merged-release validation.
+Full gates pass (784 tests, 94.64%). Durable binding activation and same-pin
+retrieval policy remain active #3/#7 acceptance; the four persistent red probes
+are unchanged and the real reviewed/cited vertical is still incomplete.
+
 - Re-ran `uv run python scripts/check.py`: **644 library tests, 94.40% coverage**,
   three repository-example tests, 15 notebook checks, lint/format, metrics,
   build and installed-wheel smoke all pass. GitHub's listed quality checks pass.
