@@ -13,7 +13,7 @@ fake proposals/hash embeddings are not real-model quality evidence.
 | `03_guided_extraction.ipynb` | 3 (#5) | Schema-guided fake proposals, validation, staging and review |
 | `04_resolution.ipynb` | 4 (#6) | Entity resolution + idempotent writer |
 | `05_dynamic_retrieval.ipynb` | 5 (#7) | Data-driven retrieval demo |
-| `06_final_demo.ipynb` | 6 (#8) | Staged CC0 walkthrough: capture, ontology, chunks, review, publication, cited answers, GestaltDB graph view, old-pin replay and policy flip |
+| `06_final_demo.ipynb` | 6 (#8) | Staged CC0 walkthrough: capture, ontology, chunks, review, publication, cited answers, three GestaltDB views (facts, supporting layer, reviewed identity merge), old-pin replay and policy flip |
 | [`07_jere_to_kg.ipynb`](notebooks/07_jere_to_kg.ipynb) | JERE (#9) | Propose and review a fact, then inspect the published graph and source quote in GestaltDB’s interactive viewer |
 
 All listed notebooks exist and are executed by the offline notebook test suite.

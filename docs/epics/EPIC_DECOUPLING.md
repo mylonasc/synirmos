@@ -33,12 +33,12 @@ and worker/restart integration remain open.
 | D5 / #16, open | Frozen resumable document pages, safe v2 jobs, durable journal append, pure repository-text projections | Shared budget/continuation recovery across composed execution, failures and duplicate delivery; docstrings explicitly deferred to #36 |
 | D6 / #17, open | Synthetic indexing/resolution/replay/cited retrieval; leakage, notebook and installed-wheel checks | Full workload matrix, declared targets and honest reporting of unmet measurements/backend scope |
 | #4, open | Lexical graph, co-located identified vectors, true cosine, explicit search admission | Measured ANN strategy; index/model/snapshot/access/deletion identity; workload/SLO targets (#29) |
-| #6, open | Qualified resolution, reviewed reversible merges, distinct supports/polarity, idempotent approved publication | Retraction of already-published facts |
+| #6, open | Qualified resolution, reviewed reversible merges, distinct supports/polarity, idempotent approved publication | Retraction of already-published facts; layer-independent re-resolution guard (#43) |
 | #7, open | Same-pin approved compiled policy, complete-context reference retrieval and actual citations | Recall@k/context-precision metrics logging and indexed retrieval (#29) |
 | #8, open | Offline CC0 vertical, competency answers, citations, old-pin replay and policy flip | Reconcile full final-demo acceptance after prerequisites; no real-model quality claim |
 
-**Evidence baseline (2026-11-29, notebook-consistency checkpoint):** full gates
-passed: 883 library tests, 93.31% coverage, three repository-example checks,
+**Evidence baseline (2026-11-29, reviewed-merge demo checkpoint):** full gates
+passed: 885 library tests, 93.31% coverage, three repository-example checks,
 16 notebook checks, lint/format, metrics, build and installed-wheel smoke.
 Persistent review probes last passed 15/15; see the
 [review register](../reviews/PR23_CORRECTNESS_REVIEW.md). These are recorded
@@ -47,9 +47,15 @@ results, not a new verification run or performance SLO.
 **Final-demo notebook (#8 evidence shape, not acceptance):** `06_final_demo.ipynb`
 is now a staged walkthrough — capture, frozen ontology release, byte-mapped chunks,
 validate/stage/approve, layered writes and support-preserving publication, cited
-answers, two GestaltDB views of the approved pinned read (the reviewed facts, then
-the supporting document/chunk/mention layer),
-then old-pin replay and the `contextualizing` policy flip. Earlier notebook slices
+answers, three GestaltDB views of the approved pinned read (the reviewed facts, the
+supporting document/chunk/mention layer, and the one-survivor result of a reviewed
+identity merge), then old-pin replay and the `contextualizing` policy flip. The
+merge stage shows the resolution guarantee end to end: `candidates()` surfaces the
+two Ada homes without merging, an approved `ReviewDecision` merge is reversible via
+`unmerge`, re-publishing the absorbed decision into the stage-5 store is refused as
+a retry-key write conflict with counts unchanged, and a fresh-store replay of the
+same approved decisions yields one Ada carrying both facts and both `MENTIONS`
+edges. Earlier notebook slices
 were retitled to the canonical slice numbers and the offline notebook harness now
 executes notebooks from the repository root with a Jupyter-like `sys.argv`, so
 path assumptions fail in the gate rather than in a user's kernel.
@@ -70,7 +76,11 @@ failure and duplicate-delivery tests plus D5 notebook coverage; then complete
 
 **Tracked debt:** #19 remote-authoritative Git capture; #20 provider-neutral
 repository consumers; #29 ANN/index strategy; #36 source-mapped docstring
-projection. Review debts #24/#25/#27/#28/#30–#35/#37/#38 remain open until their
+projection; #43 layer-dependent retry-key conflict on re-resolution (a
+resolved-only store can append duplicate facts under a merged map instead of
+refusing; mitigation and regression tests landed with the final-demo merge stage,
+the fix belongs to #6's correction path). Review debts
+#24/#25/#27/#28/#30–#35/#37/#38 remain open until their
 terms are met. Debt is not a waiver of required slice acceptance.
 
 ## 1. Purpose and scope

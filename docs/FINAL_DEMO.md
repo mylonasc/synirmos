@@ -7,7 +7,10 @@ by plan, not SLO claims. Reproducible CC0 corpus (`examples/onto_kg/corpus/`,
 `manifest.json` pins SHA-256/bytes/capture/license) runs offline through
 capture, shared parsing, chunking, compiled-schema extraction, byte-verified
 validation, operation-identity staging with durable approve reviews,
-qualified-identity resolution, chunk-evidence linkage, support-preserving
+qualified-identity resolution (two same-spelled Adas stay distinct until a
+reviewed `ReviewDecision` merge redirects publication onto one survivor, with
+the merge demoed as a refused same-store re-publish and a fresh-store replay),
+chunk-evidence linkage, support-preserving
 publication and tag-driven cited retrieval. Each chunk proposal is staged and
 approved; every published entity, mention and domain relation carries evidence
 IDs, review provenance and assertion identity; chunk nodes cite minted
@@ -17,9 +20,10 @@ empty/collection/graph contexts; rejected staging and future/proposed records
 never leak into scoped answers. Real-model reruns are opt-in with consent/cost
 limits; scripted replies and hash embeddings do not establish real quality.
 See `examples/onto_kg/notebooks/06_final_demo.ipynb` (a staged, explained
-walkthrough of the full path on a disposable store, closing with two GestaltDB
-views of the approved pinned read — the reviewed facts, then the document/chunk/
-mention layer that supports them) and `tests/test_final_demo.py`.
+walkthrough of the full path on a disposable store, closing with three GestaltDB
+views of the approved pinned read — the reviewed facts, the document/chunk/
+mention layer that supports them, and the one-Ada result of the reviewed
+identity merge) and `tests/test_final_demo.py`.
 
 Recorded findings: cited answers carry byte-verified chunk/entity quotes with
 source spans; policy flips are data-driven; exact replays add no commits;

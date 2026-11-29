@@ -4,7 +4,7 @@ from datetime import UTC, datetime
 
 import pytest
 
-from synirmos.core.contracts import SourceKey, json_fingerprint
+from synirmos.core.contracts import SourceKey, contract_id, json_fingerprint
 from synirmos.core.documents import TextDocument
 from synirmos.core.extraction import ExtractionOperation, ExtractionProfile, ReviewDecision
 from synirmos.core.graph import ApprovalStatus, ScopeGrant, ScopeRequest, SnapshotPin, Visibility
@@ -22,6 +22,8 @@ from synirmos.runtime.publication import PublicationError, publish_approved
 from synirmos.sources.text_document import capture_text
 from synirmos.staging.store import StagingStore
 from synirmos.storage.backends.gestaltdb import GestaltGraphStore
+from synirmos.storage.backends.gestaltdb_writes import WriteConflictError
+from synirmos.storage.batches import iter_write_batches
 from synirmos.storage.mappings.document import DocumentMapper
 from synirmos.storage.mappings.evidence import EvidenceMapper
 from synirmos.storage.mappings.ontology import OntologyMapper
@@ -378,3 +380,439 @@ def _scope(store, mappers):
         approvals=(ApprovalStatus.APPROVED,),
     )
     return grant.restrict(ScopeRequest(point=point))
+
+
+def _merge_operation(text, native_key, schema):
+    """Single-chunk operation over its own capture; distinct qualified mentions."""
+    from synirmos.core.context import ExposureSet
+
+    captured = capture_text(
+        text,
+        document=TextDocument(key=SourceKey(source_instance="mrg:test", native_key=native_key)),
+        timing=TIMING,
+        media_type="text/plain",
+    )
+    chunks = tuple(
+        LangChainChunker(ChunkingSettings(chunk_characters=80, overlap_characters=4)).chunk(
+            captured.revision, captured.data
+        )
+    )
+    assert len(chunks) == 1
+    vis = Visibility(
+        source_instance="mrg:test",
+        collection_ids=("mrg:test:col",),
+        approval=ApprovalStatus.APPROVED,
+        timing=TIMING,
+    )
+    subject = subject_for_span(
+        captured.revision,
+        chunks[0].span,
+        captured.data[chunks[0].span.start : chunks[0].span.end].decode(),
+        vis,
+    )
+    point = ReadPoint(valid_time=NOW, info_horizon=NOW)
+    pin = SnapshotPin(
+        database_id="test:db",
+        snapshot_id="s:1",
+        provenance_fingerprint=json_fingerprint("p"),
+        graph_profile_fingerprint=json_fingerprint("g"),
+        point=point,
+        ontology_release="v1",
+    )
+    scope = ScopeGrant(
+        principal_id="u",
+        authorization_fingerprint=json_fingerprint("a"),
+        snapshot=pin,
+        collection_ids=("mrg:test:col",),
+        source_instances=("mrg:test",),
+    ).restrict(ScopeRequest(point=point))
+    operation = ExtractionOperation(
+        subject=subject,
+        profile=ExtractionProfile(
+            task=_spec("task"),
+            model=_spec("model"),
+            prompt=_spec("prompt"),
+            tools=_spec("tools"),
+            schema_fingerprint=schema.fingerprint,
+            ontology_release="v1",
+        ),
+        exposure=ExposureSet(scope=scope, contexts=()),
+    )
+    return captured, operation
+
+
+def test_reviewed_merge_republishes_both_facts_onto_one_survivor(tmp_path):
+    """Same-spelled mentions stay distinct until an approved merge redirects
+    subsequent publication onto one survivor, with supports preserved."""
+    from synirmos.core.context import ContextRequest
+
+    release, schema, *_ = build()
+    staging = StagingStore(tmp_path / "staging.jsonl")
+    staged, reads = [], {}
+    for text, native_key, decision in (
+        ("Ada works at Acme.", "one", "d1"),
+        ("Ada joins Beta.", "two", "d2"),
+    ):
+        captured, operation = _merge_operation(text, native_key, schema)
+        valid, gaps = validate_proposal(
+            CapitalizedMentionFake(schema).propose(operation, run_id="run:m"), schema, captured.data
+        )
+        assert gaps == ()
+        staged_id = staging.stage(valid)
+        staging.review(staged_id, _review(decision))
+        staged.append(staged_id)
+        reads[captured.revision.revision_id] = captured.data
+
+    resolved_mapper = ResolvedMapper(domain_predicates=(WORKS,))
+    evidence_mapper = EvidenceMapper()
+    policy = WritePolicy(
+        principal_id="t",
+        authorization_fingerprint=json_fingerprint("p"),
+        source_instances=(resolved_mapper.source_instance,),
+        collection_ids=(resolved_mapper.collection_id,),
+        approvals=(ApprovalStatus.APPROVED,),
+    )
+    evidence_policy = WritePolicy(
+        principal_id="t",
+        authorization_fingerprint=json_fingerprint("p"),
+        source_instances=("mrg:test",),
+        collection_ids=("mrg:test:col",),
+        approvals=(ApprovalStatus.APPROVED,),
+    )
+
+    def publish_all(store, resolution_map):
+        resolved_writer = store.writer(profile=resolved_mapper.profile, policy=policy)
+        evidence_writer = store.writer(profile=evidence_mapper.profile, policy=evidence_policy)
+        receipts = []
+        for staged_id in staged:
+            receipts.append(
+                publish_approved(
+                    staging=staging,
+                    staged_id=staged_id,
+                    resolution=resolution_map,
+                    mapper=resolved_mapper,
+                    evidence_mapper=evidence_mapper,
+                    resolved_writer=resolved_writer,
+                    evidence_writer=evidence_writer,
+                    schema=schema,
+                    reads=reads,
+                    run_id="t",
+                )
+            )
+        store.prepare_reads()
+        return receipts
+
+    def scoped_read(store):
+        point = ReadPoint(valid_time=NOW, info_horizon=NOW)
+        factory = GestaltReadSessionFactory(store)
+        grant = ScopeGrant(
+            principal_id="u",
+            authorization_fingerprint=json_fingerprint("a"),
+            snapshot=factory.pin(
+                graph_profile_fingerprint=resolved_mapper.profile.fingerprint, point=point
+            ),
+            collection_ids=(resolved_mapper.collection_id, "mrg:test:col"),
+            source_instances=(resolved_mapper.source_instance, "mrg:test"),
+            approvals=(ApprovalStatus.APPROVED,),
+        )
+        scope = grant.restrict(ScopeRequest(point=point))
+        with factory.open(scope) as session:
+            return session.reader.read(ContextRequest(subject_id="q", scope=scope))
+
+    store_a = GestaltGraphStore.create(
+        GraphSettings(path=str(tmp_path / "ga")), run_id="t", node_indexes=("prov_run_id",)
+    )
+    try:
+        resolution = ResolutionMap()
+        publish_all(store_a, resolution)
+        assert store_a.label_counts(("Entity", "Evidence")) == {"Entity": 4, "Evidence": 6}
+        collision = resolution.candidates(PERSON, "Ada")
+        assert len(collision) == 2  # surfaced, never auto-merged
+
+        with pytest.raises(ValueError, match="approved review"):
+            resolution.merge(
+                collision[0],
+                collision[1],
+                review=_review("d-no", ApprovalStatus.REJECTED),
+            )
+        survivor = resolution.merge(collision[0], collision[1], review=_review("d-merge"))
+        merged_map = ResolutionMap.from_state(resolution.to_state())
+        assert merged_map.candidates(PERSON, "Ada") == (survivor,)
+
+        store_b = GestaltGraphStore.create(
+            GraphSettings(path=str(tmp_path / "gb")), run_id="t", node_indexes=("prov_run_id",)
+        )
+        try:
+            publish_all(store_b, merged_map)
+            assert store_b.label_counts(("Entity", "Evidence")) == {"Entity": 3, "Evidence": 6}
+            publish_all(store_b, merged_map)  # idempotent replay of the same decisions
+            assert store_b.label_counts(("Entity", "Evidence")) == {"Entity": 3, "Evidence": 6}
+
+            result = scoped_read(store_b)
+            names = {
+                e.entity_id: e.properties.to_dict().get("name")
+                for e in result.entities
+                if e.labels == ("Entity",)
+            }
+            assert sorted(names.values()) == ["Acme", "Ada", "Beta"]
+            facts = [r for r in result.relationships if r.predicate_id == WORKS]
+            ada = next(entity_id for entity_id, name in names.items() if name == "Ada")
+            assert len(facts) == 2 and all(r.source_id == ada for r in facts)
+            assert {r.target_id for r in facts} == {
+                entity_id for entity_id, name in names.items() if name in ("Acme", "Beta")
+            }
+            assert {evidence for r in facts for evidence in r.evidence_ids}  # supports kept
+        finally:
+            store_b.close()
+
+        # the merge redirected *subsequent* publication only; store A history is intact
+        result_a = scoped_read(store_a)
+        adas_a = [
+            entity.entity_id
+            for entity in result_a.entities
+            if entity.labels == ("Entity",) and entity.properties.to_dict().get("name") == "Ada"
+        ]
+        assert len(adas_a) == 2 and store_a.label_counts(("Entity",)) == {"Entity": 4}
+
+        resolution.unmerge(collision[0], collision[1], review=_review("d-unmerge"))
+        assert len(resolution.candidates(PERSON, "Ada")) == 2
+        resolution.merge(collision[0], collision[1], review=_review("d-merge"))
+        assert len(resolution.candidates(PERSON, "Ada")) == 1
+    finally:
+        store_a.close()
+
+
+def _layered_operation(text, native_key, schema):
+    """Single-chunk capture whose subject names its chunk, so publication mints
+    MENTIONS edges as well as facts."""
+    from synirmos.core.context import ExposureSet
+
+    captured = capture_text(
+        text,
+        document=TextDocument(key=SourceKey(source_instance="mrg:test", native_key=native_key)),
+        timing=TIMING,
+        media_type="text/plain",
+    )
+    parsed = TextParser().parse(captured.revision, captured.data)
+    chunks = tuple(
+        LangChainChunker(ChunkingSettings(chunk_characters=80, overlap_characters=4)).chunk(
+            captured.revision, captured.data
+        )
+    )
+    assert len(chunks) == 1
+    vis = Visibility(
+        source_instance="mrg:test",
+        collection_ids=("mrg:test:col",),
+        approval=ApprovalStatus.APPROVED,
+        timing=TIMING,
+    )
+    subject = subject_for_span(
+        captured.revision,
+        chunks[0].span,
+        captured.data[chunks[0].span.start : chunks[0].span.end].decode(),
+        vis,
+        chunk_occurrence_id=chunks[0].occurrence_id,
+    )
+    point = ReadPoint(valid_time=NOW, info_horizon=NOW)
+    pin = SnapshotPin(
+        database_id="test:db",
+        snapshot_id="s:1",
+        provenance_fingerprint=json_fingerprint("p"),
+        graph_profile_fingerprint=json_fingerprint("g"),
+        point=point,
+        ontology_release="v1",
+    )
+    scope = ScopeGrant(
+        principal_id="u",
+        authorization_fingerprint=json_fingerprint("a"),
+        snapshot=pin,
+        collection_ids=("mrg:test:col",),
+        source_instances=("mrg:test",),
+    ).restrict(ScopeRequest(point=point))
+    operation = ExtractionOperation(
+        subject=subject,
+        profile=ExtractionProfile(
+            task=_spec("task"),
+            model=_spec("model"),
+            prompt=_spec("prompt"),
+            tools=_spec("tools"),
+            schema_fingerprint=schema.fingerprint,
+            ontology_release="v1",
+        ),
+        exposure=ExposureSet(scope=scope, contexts=()),
+    )
+    return captured, parsed, chunks, operation
+
+
+def _write(writer, items, context):
+    for batch in iter_write_batches(
+        list(items), context=context, payload_size=writer.encoded_payload_bytes
+    ):
+        writer.write(batch)
+
+
+def test_merged_map_replay_into_same_store_is_refused_history_intact(tmp_path):
+    """Once a store holds the unmerged endpoints, publication under a merged map
+    is refused as a write conflict instead of silently rewriting committed
+    history; the reviewed merge applies to a fresh publication pass."""
+    from synirmos.core.context import ContextRequest, EvidenceRecord
+    from synirmos.core.graph import Properties
+
+    release, schema, *_ = build()
+    staging = StagingStore(tmp_path / "staging.jsonl")
+    staged, reads, layers_data = [], {}, []
+    for text, native_key, decision in (
+        ("Ada works at Acme.", "one", "d1"),
+        ("Ada joins Beta.", "two", "d2"),
+    ):
+        captured, parsed, chunks, operation = _layered_operation(text, native_key, schema)
+        valid, gaps = validate_proposal(
+            CapitalizedMentionFake(schema).propose(operation, run_id="run:m"), schema, captured.data
+        )
+        assert gaps == ()
+        staged_id = staging.stage(valid)
+        staging.review(staged_id, _review(decision))
+        staged.append(staged_id)
+        reads[captured.revision.revision_id] = captured.data
+        layers_data.append((captured, parsed, chunks))
+
+    document_mapper = DocumentMapper("mrg:test", approval=ApprovalStatus.APPROVED)
+    ontology_mapper = OntologyMapper()
+    resolved_mapper = ResolvedMapper(domain_predicates=(WORKS,))
+    evidence_mapper = EvidenceMapper()
+    layered = (document_mapper, ontology_mapper, resolved_mapper)
+    policy = WritePolicy(
+        principal_id="t",
+        authorization_fingerprint=json_fingerprint("p"),
+        source_instances=tuple(m.source_instance for m in layered),
+        collection_ids=tuple(m.collection_id for m in layered),
+        approvals=(ApprovalStatus.APPROVED,),
+    )
+    evidence_policy = WritePolicy(
+        principal_id="t",
+        authorization_fingerprint=json_fingerprint("p"),
+        source_instances=("mrg:test",),
+        collection_ids=("mrg:test:col",),
+        approvals=(ApprovalStatus.APPROVED,),
+    )
+
+    def publish(staged_id, resolution_map, resolved_writer, evidence_writer):
+        publish_approved(
+            staging=staging,
+            staged_id=staged_id,
+            resolution=resolution_map,
+            mapper=resolved_mapper,
+            evidence_mapper=evidence_mapper,
+            resolved_writer=resolved_writer,
+            evidence_writer=evidence_writer,
+            schema=schema,
+            reads=reads,
+            run_id="t",
+        )
+
+    with GestaltGraphStore.create(
+        GraphSettings(path=str(tmp_path / "g")), run_id="t", node_indexes=("prov_run_id",)
+    ) as store:
+        writers = {
+            "document": store.writer(profile=document_mapper.profile, policy=policy),
+            "ontology": store.writer(profile=ontology_mapper.profile, policy=policy),
+            "resolved": store.writer(profile=resolved_mapper.profile, policy=policy),
+            "evidence": store.writer(profile=evidence_mapper.profile, policy=evidence_policy),
+        }
+        chunk_citations, citations = {}, []
+        for captured, _parsed, chunks in layers_data:
+            for chunk in chunks:
+                evidence_id = contract_id("evidence", "chunk-citation", chunk.occurrence_id)
+                chunk_citations[chunk.occurrence_id] = (evidence_id,)
+                citations.append(
+                    evidence_mapper.project(
+                        EvidenceRecord(
+                            evidence_id=evidence_id,
+                            version_id=contract_id("evidence-version", evidence_id),
+                            visibility=Visibility(
+                                source_instance="mrg:test",
+                                collection_ids=("mrg:test:col",),
+                                approval=ApprovalStatus.APPROVED,
+                                timing=TIMING,
+                            ),
+                            properties=Properties(
+                                {"quote": captured.data[chunk.span.start : chunk.span.end].decode()}
+                            ),
+                            span=chunk.span,
+                        )
+                    )
+                )
+        _write(
+            writers["evidence"],
+            citations,
+            evidence_mapper.context(run_id="t", operation_id="chunks"),
+        )
+        for captured, parsed, chunks in layers_data:
+            native_key = captured.revision.document.key.native_key
+            _write(
+                writers["document"],
+                document_mapper.project(
+                    captured.revision,
+                    parsed,
+                    chunks,
+                    captured.data,
+                    chunk_evidence_ids=chunk_citations,
+                ),
+                document_mapper.context(run_id="t", capture_id=native_key),
+            )
+        _write(
+            writers["ontology"],
+            ontology_mapper.project(release),
+            ontology_mapper.context(run_id="t", capture_id="v1"),
+        )
+        store.prepare_reads()
+
+        resolution = ResolutionMap()
+        for staged_id in staged:
+            publish(staged_id, resolution, writers["resolved"], writers["evidence"])
+        store.prepare_reads()
+        collision = resolution.candidates(PERSON, "Ada")
+        assert len(collision) == 2
+        resolution.merge(collision[0], collision[1], review=_review("d-merge"))
+        merged_map = ResolutionMap.from_state(resolution.to_state())
+
+        before = store.label_counts(("Entity", "Evidence"))
+        refused = False
+        for staged_id in staged:
+            try:
+                publish(staged_id, merged_map, writers["resolved"], writers["evidence"])
+            except WriteConflictError as exc:
+                assert "Retry key" in str(exc)
+                refused = True
+                break
+        assert refused
+        store.prepare_reads()
+        assert store.label_counts(("Entity", "Evidence")) == before
+
+        point = ReadPoint(valid_time=NOW, info_horizon=NOW)
+        factory = GestaltReadSessionFactory(store)
+        grant = ScopeGrant(
+            principal_id="u",
+            authorization_fingerprint=json_fingerprint("a"),
+            snapshot=factory.pin(
+                graph_profile_fingerprint=resolved_mapper.profile.fingerprint, point=point
+            ),
+            collection_ids=(*tuple(m.collection_id for m in layered), "mrg:test:col"),
+            source_instances=(*tuple(m.source_instance for m in layered), "mrg:test"),
+            approvals=(ApprovalStatus.APPROVED,),
+        )
+        scope = grant.restrict(ScopeRequest(point=point))
+        with factory.open(scope) as session:
+            result = session.reader.read(ContextRequest(subject_id="q", scope=scope))
+        names = {
+            entity.entity_id: entity.properties.to_dict().get("name")
+            for entity in result.entities
+            if entity.labels == ("Entity",)
+        }
+        assert sorted(name for name in names.values() if name == "Ada") == ["Ada", "Ada"]
+        facts = sorted(
+            (names[r.source_id], names[r.target_id])
+            for r in result.relationships
+            if r.predicate_id == WORKS
+        )
+        assert facts == [("Ada", "Acme"), ("Ada", "Beta")]
