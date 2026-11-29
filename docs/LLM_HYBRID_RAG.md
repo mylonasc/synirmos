@@ -1,0 +1,106 @@
+# LLM providers and local hybrid retrieval
+
+Integration branch `llm-hybrid-rag` targets `main`. This adds reusable model
+construction and a retrieval building block for #4/#7/#29, not a replacement
+for the same-pin [cited graph retriever](RETRIEVAL.md).
+
+## Model construction
+
+Install the extras you use: `uv sync --extra rag --extra openai` or
+`uv sync --extra rag --extra ollama`. Each provider has its own module with
+`build_chat_model(model, **options)` and `build_embedding_model(model, **options)`.
+The functions return native LangChain models, pass through provider options,
+and do not call a model. OpenAI uses `OPENAI_API_KEY` if no key is passed;
+Ollama needs a reachable server with the chosen model pulled. Neither the base
+install nor importing the factory modules requires the extras.
+
+```python
+from synirmos.integrations.llm_providers import ollama, openai
+
+chat = openai.build_chat_model("gpt-4.1-mini", temperature=0, max_retries=0)
+embedder = ollama.build_embedding_model("nomic-embed-text", base_url="http://localhost:11434")
+```
+
+Repository enrichment's settings-based factory delegates to these wrappers
+and still requires explicit consent. Set `provider = "ollama"` with an Ollama
+model to select its default local endpoint, or inject a wrapper-created chat
+model for a custom endpoint. JERE already accepts an injected chat model and
+can use the same factories; scripted test models stay injected. The factories
+themselves do not authorize disclosure or enforce budgets. A non-local endpoint
+can receive full indexed text or a query. Budget/disclosure policy belongs to
+the caller; the sidecar never invokes a chat model.
+
+## Build, reopen and search
+
+`embeddings.hybrid.HybridIndex` is the abstract disk-index contract, independent
+of LanceDB and LangChain. `LanceDBHybridIndex` is its local adapter. Items carry
+an application-unique ID, kind (`entity`, `relation`, or `chunk`), full text and
+arbitrary JSON metadata. The text can combine names, descriptions, predicates,
+endpoints and approved evidence excerpts. Only `text` is full-text indexed and
+embedded; explicitly include any metadata values that should also be keywords.
+
+Build an immutable generation at a new local path and reopen using the **same**
+`IndexIdentity` and embedding configuration. Use the exact authorized scope's
+fingerprint (for example, a verified `GraphScope.fingerprint`, including its
+pin), a fingerprint naming the projection/corpus generation, and one naming the
+provider, model revision, output dimensions and options affecting vectors. Do
+not include credentials. These identities are caller assertions; the adapter
+checks the stored identity and vector dimension, not the provider's true weights
+or the caller's authorization. Store distinct scope generations separately.
+
+```python
+index = LanceDBHybridIndex.build(path, identity, approved_items, embedder)
+reopened = LanceDBHybridIndex.open(path, identity, embedder)
+hits = reopened.search(
+    "river habitat", mode="hybrid", kind="relation", top_k=5,
+    metadata_filter=lambda data: (
+        data.get("review", {}).get("status") == "approved"
+        and "riparian" in data.get("tags", [])
+    ),
+)
+```
+
+Metadata predicates are trusted, in-process callables, not raw SQL or code to
+accept over an API. They may inspect any keys and nested values, combine
+conditions, and be compiled from a higher-level filter language. This version
+scans metadata for the chosen population and passes eligible row ordinals to
+LanceDB **before** either ranking leg. Predicate errors propagate; no results
+are silently widened. Kind and metadata filters narrow an already-authorized
+population: neither can authenticate access. Callers must scope rows, endpoints,
+and evidence before indexing, not use a global sidecar then filter the top-k.
+
+- **Lexical:** LanceDB's native BM25 on literal match text; no query embedding.
+- **Vector:** exact cosine over normalized float32 embeddings; no ANN index.
+- **Hybrid:** reciprocal-rank fusion (`k=60`) over both candidate lists; a row
+  can appear in one or both lists. The default per-leg depth is four times
+  `top_k` (capped at 1,000); set `candidate_k` to tune it. The returned score
+  is specific to the mode. Fusion ties sort by item ID after native ranking;
+  ties at a native candidate cutoff are not globally ordered by the adapter.
+
+Build caps: 4,096 rows, 32 MiB logical payload, and 32 documents per embedding
+batch. Queries are limited to 16 KiB and at most 1,000 hits/candidates per leg.
+These are admission/output limits, not token, deadline, memory or disk SLOs.
+Reopen does not re-embed the corpus; missing/incompatible generations error
+out rather than being rebuilt on a read. Use trusted, privately permissioned
+directories; the format is not an authenticated archive, encrypted store or
+crash-durability contract. Rebuild into a new path after projection, model,
+approval or access changes. Switching readers and securely retiring stale copies
+are host responsibilities; old sidecars contain the original indexed text.
+There is no migration or rewrite of GestaltDB's co-located vectors. Preserve
+the bounded exact graph reference for its existing workflow.
+
+## Verification and remaining work
+
+Run the real local LanceDB example without live models:
+
+```bash
+uv run --extra rag python examples/onto_kg/hybrid_search.py
+uv run --extra rag --extra openai --extra ollama python scripts/check.py
+```
+
+Tests use real LanceDB and fixture embeddings, and construct both provider SDKs
+without network calls. No live model inference, semantic quality benchmark, or
+ANN performance claim is made. Scoped graph projection/reader wiring, approved
+policy traversal, citation revalidation, automatic invalidation/deletion,
+retrieval quality/latency, and evidence for indexed-filter/ANN adoption remain
+under #4/#7/#29. Search hits are candidate context, not citations or answers.

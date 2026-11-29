@@ -40,10 +40,13 @@ and worker/restart integration remain open.
 **LLM / hybrid retrieval integration (#4, #7, #29):** separate `llm-hybrid-rag`
 branch targeting `main`. OpenAI and Ollama factories centralize LangChain model
 construction; production enrichment retains its consent and retry policy.
-Next: a neutral search port and optional local LanceDB sidecar over one
-already-scoped snapshot, with entity/relation projections, lexical and vector
-ranking, and reopen validation. Graph authorization and cited traversal stay
-with the existing scoped readers.
+The neutral search port and optional local LanceDB sidecar now build and reopen
+entity/relation/chunk projections from an already-scoped snapshot. Real-backend
+tests cover lexical, vector and hybrid ranking plus arbitrary nested metadata
+predicates before top-k. Graph authorization and cited traversal are unchanged.
+See [the integration guide](../LLM_HYBRID_RAG.md). Next under #4/#7/#29: compose
+with an approved pinned reader, define invalidation/revocation and retention,
+and measure quality/workload targets before choosing ANN or indexed filters.
 
 **Evidence baseline:** `b5be279` full gates passed: 859 library tests, 94.18%
 coverage, three repository-example checks, 15 notebook checks, lint/format,
