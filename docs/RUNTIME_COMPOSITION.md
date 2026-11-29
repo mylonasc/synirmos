@@ -45,6 +45,16 @@ shared ledger/continuation before resuming and own graph/journal replay; #16
 remains open. Mapping and result tuples remain bounded by page settings, not
 streaming/RSS/time guarantees or general D2/D5 acceptance.
 
+## Pure repository document-view projections
+
+`sources/projections.py` maps already-captured objects to stable `TextDocument`
+identities with `OriginReference` bindings: commit messages, work-item bodies
+(`None` when absent) and repository paths at a captured commit. Projection is
+pure — no I/O, network, fetch or clock reads. Content bytes and observation
+timing travel through the explicit capture path (`TextDocumentSource`), never
+through the projection. Docstring projection remains explicitly deferred to
+techdebt #36; these three cover the D5 document-view acceptance otherwise.
+
 ## Correctness repair: local jobs and journal persistence
 
 Document job **v2** is a breaking envelope/storage change. Only five typed

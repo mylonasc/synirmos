@@ -34,6 +34,7 @@ MODULES = {
     "git": "sources",
     "github": "sources",
     "text_document": "sources",
+    "projections": "sources",
     "chunking": "parsing",
     "markdown": "parsing",
     "text": "parsing",

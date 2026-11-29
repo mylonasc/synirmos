@@ -197,8 +197,14 @@ Follow `AGENTS.md` for checkpoint, push and technical-debt tracking rules.
     Remaining: explicit `ParsingContext` adapter coordination — the facade and
     agent stages live on `jere-feature` under #9 by design and must consume the
     neutral subject/profile/composition path rather than being duplicated here.
-  - #16 (D5), #17 (D6): audit next; docstring projection stays explicitly deferred
-    to #36 and is not a silent gap.
+  - #16 (D5): journal/job/standalone-page/budget-checkpoint evidence verified
+    (107 focused tests). Added pure `sources/projections.py` document views for
+    captured commit messages, work-item bodies and repository paths with
+    `OriginReference` bindings and no fetching (D5 notebook demonstrates;
+    ordinary projection regressions pass). Docstring projection stays explicitly
+    deferred to #36 and is not a silent gap. Remaining: runtime shared recovery
+    (shared budget ledger persistence across composed runs/failures).
+  - #17 (D6): audit next.
   - Parent #10 stays open as the prerequisite track; no issues closed, PR #23
     unmerged.
 - **Next concrete action:** verify #16/#17 acceptance evidence (runtime
