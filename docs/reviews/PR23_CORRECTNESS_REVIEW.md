@@ -108,6 +108,13 @@ Five focused regressions cover the cited vertical, replay, rejection, tampering
 and review gating. Full gates pass (850 tests, 94.16%). Published-fact
 retraction remains later #6 work.
 
+**Final-demo vertical update:** R14 now executes the CC0 corpus through capture,
+chunk-evidence linkage, staged approval, support-preserving publication, cited
+retrieval and a policy flip (test plus executed notebook 06). Byte-verified
+citations, old-pin replay and `contextualizing`-off removal are asserted.
+Competency answers and measured findings remain to be recorded; #8 stays open.
+Full gates pass (850 tests, 94.19%).
+
 **Staging/validation update:** R19 now has operation/payload-identity staging v2
 with merged run lineage, bounded paging, integrity checks and durable guarded
 reviews; `validate_proposal` enforces schema/byte trust boundaries (seven focused
