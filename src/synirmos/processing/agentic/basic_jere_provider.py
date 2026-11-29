@@ -31,6 +31,7 @@ from langchain_core.tools import StructuredTool
 from pydantic import BaseModel, Field
 
 from ...core.budgets import BudgetExceeded, BudgetLedger
+from ...core.contracts import json_fingerprint
 from ...core.documents import ContentMismatchError
 from ...core.extraction import (
     ClaimPolarity,
@@ -57,7 +58,7 @@ from .vocabulary import ProposerVocabulary
 
 JERE_METHOD = "jere-basic"
 JERE_METHOD_VERSION = "2"
-JERE_CACHE_NAMESPACE = "jere-neutral-v2"
+JERE_CACHE_NAMESPACE = "jere-neutral-v3"
 
 JERE_MAX_CONTEXT_CHARS = 4000
 JERE_MAX_OBSERVATION_CHARS = 2000
@@ -73,6 +74,25 @@ class ProposalReport:
     tool_steps: int = 0
     abstained: bool = False
     reason: str | None = None
+
+
+@dataclass
+class _DispatchBudget:
+    """One allowance across the entire proposal, including failed attempts."""
+
+    max_model_calls: int
+    max_tool_steps: int
+    model_calls: int = 0
+    tool_steps: int = 0
+
+    def check_model_call(self) -> None:
+        if self.model_calls >= self.max_model_calls:
+            raise BudgetExceeded("model call budget", 1, self.model_calls, self.max_model_calls)
+
+    def admit_tools(self, count: int) -> None:
+        if self.tool_steps + count > self.max_tool_steps:
+            raise BudgetExceeded("tool step budget", count, self.tool_steps, self.max_tool_steps)
+        self.tool_steps += count
 
 
 class _SearchArgs(BaseModel):
@@ -163,58 +183,80 @@ class BasicJereProvider:
         if limits.max_model_calls < 1:
             self._report = ProposalReport(abstained=True, reason="no model calls allowed")
             return ExtractionCandidates(operation=operation, run_id=run_id)
+        if len(subject.text) > JERE_MAX_CONTEXT_CHARS:
+            self._report = ProposalReport(abstained=True, reason="subject exceeds context budget")
+            return ExtractionCandidates(operation=operation, run_id=run_id)
+        context = ExposureParsingContext(
+            subject, operation.exposure, self._known_entities, self._known_relationships
+        )
         key = cache_key(
             namespace=JERE_CACHE_NAMESPACE,
             model_id=self.model_id,
             prompt_version=self._settings.prompt_version,
             schema_version=self._vocabulary.fingerprint,
             method="propose",
-            context_hash=operation.operation_id,
+            context_hash=json_fingerprint(
+                {
+                    "operation": operation.operation_id,
+                    "entities": [item.entity_id for item in self._known_entities],
+                    "relationships": [item.relationship_id for item in self._known_relationships],
+                    "max_tool_steps": self._max_tool_steps,
+                    "max_attempts": self._settings.max_attempts,
+                }
+            ),
         )
+        candidates = self._cached_proposal(key, operation, run_id)
+        if candidates is not None:
+            self._report = ProposalReport(cached=True)
+            return candidates
+        budget = _DispatchBudget(limits.max_model_calls, self._max_tool_steps)
+        return self._run_proposal(operation, run_id, key, context, budget)
+
+    def _cached_proposal(
+        self, key: str, operation: ExtractionOperation, run_id: str
+    ) -> ExtractionCandidates | None:
         cached = self._cache.lookup(key)
-        if cached is not None:
-            try:
-                candidates = ExtractionCandidates.model_validate(cached["candidates"])
-                if candidates.operation.operation_id != operation.operation_id:
-                    raise ValueError("cached operation mismatch")
-            except (ValueError, TypeError, KeyError):
-                pass
-            else:
-                self._report = ProposalReport(
-                    cached=True, tool_steps=int(cached.get("tool_steps", 0))
-                )
-                return candidates
-        if len(subject.text) > JERE_MAX_CONTEXT_CHARS:
-            self._report = ProposalReport(abstained=True, reason="subject exceeds context budget")
-            return ExtractionCandidates(operation=operation, run_id=run_id)
-        attempts = max(1, min(self._settings.max_attempts, limits.max_model_calls))
-        context = ExposureParsingContext(
-            subject, operation.exposure, self._known_entities, self._known_relationships
-        )
-        tools = _tools_for(context)
-        agent = self._build_agent(tools)
+        if cached is None:
+            return None
+        try:
+            payload = cached["candidates"]
+            candidates = ExtractionCandidates.model_validate(
+                {**payload, "operation": operation, "run_id": run_id}
+            )
+            for item in candidates.entities:
+                self._vocabulary.check_class(item.class_id)
+            for item in candidates.relations:
+                self._vocabulary.check_predicate(item.predicate_id)
+            return candidates if candidates.entities or candidates.relations else None
+        except (ValueError, TypeError, KeyError):
+            return None
+
+    def _run_proposal(
+        self,
+        operation: ExtractionOperation,
+        run_id: str,
+        key: str,
+        context: ExposureParsingContext,
+        budget: _DispatchBudget,
+    ) -> ExtractionCandidates:
+        agent = self._build_agent(_tools_for(context), budget)
+        subject = operation.subject
         history: list = [_initial_human(subject)]
-        tool_steps = 0
         reason: str | None = None
-        for _ in range(attempts):
+        for _ in range(self._settings.max_attempts):
             try:
                 result = agent.invoke(
                     {"messages": history},
                     config={"recursion_limit": max(10, (self._max_tool_steps + 3) * 4)},
                 )
             except BudgetExceeded as exc:
-                self._report = ProposalReport(abstained=True, reason=f"LLM budget exhausted: {exc}")
-                return ExtractionCandidates(operation=operation, run_id=run_id)
+                reason = str(exc)
+                break
             except Exception as exc:
                 reason = f"agent run failed: {exc}"
                 history.append(_feedback(f"Invalid model reply: {reason}."))
                 continue
-            answer, rounds = _final_answer(result)
-            tool_steps += rounds
-            if rounds > self._max_tool_steps:
-                reason = "tool step budget exhausted without a final proposal"
-                history.append(_feedback(f"Invalid proposal: {reason}."))
-                continue
+            answer = _final_answer(result)
             if answer is None:
                 reason = "model returned no final answer"
                 history.append(_feedback(f"Invalid proposal: {reason}."))
@@ -228,22 +270,23 @@ class BasicJereProvider:
             if not candidates.entities and not candidates.relations:
                 reason = "model abstained"
                 break
-            record = {
-                "candidates": candidates.model_dump(mode="json"),
-                "tool_steps": tool_steps,
-                "reason": reason,
-            }
-            self._cache.store(key, record)
-            self._report = ProposalReport(tool_steps=tool_steps, abstained=False, reason=reason)
+            self._cache.store(
+                key,
+                {"candidates": candidates.model_dump(mode="json", exclude={"operation", "run_id"})},
+            )
+            self._report = ProposalReport(tool_steps=budget.tool_steps)
             return candidates
-        self._report = ProposalReport(abstained=True, reason=reason or "no attempts made")
+        self._report = ProposalReport(
+            tool_steps=budget.tool_steps, abstained=True, reason=reason or "no attempts made"
+        )
         return ExtractionCandidates(operation=operation, run_id=run_id)
 
-    def _build_agent(self, tools: Sequence[StructuredTool]):
+    def _build_agent(self, tools: Sequence[StructuredTool], budget: _DispatchBudget):
         ledger = self._ledger
 
         @wrap_model_call
         def charge_budget(request, handler):
+            budget.check_model_call()
             prompt_text = "\n".join(
                 str(getattr(message, "content", "")) for message in request.state["messages"]
             )
@@ -260,10 +303,20 @@ class BasicJereProvider:
             except Exception as exc:
                 raise AgentModelError(f"budget accounting failed: {exc}") from exc
             self._invocations += 1
+            budget.model_calls += 1
             try:
-                return handler(request)
+                response = handler(request)
             except Exception as exc:
                 raise AgentModelError(f"Chat model invocation failed: {exc}") from exc
+            # Admit the whole batch before the graph can dispatch any parallel calls.
+            budget.admit_tools(
+                sum(
+                    len(message.tool_calls) + len(message.invalid_tool_calls)
+                    for message in response.result
+                    if isinstance(message, AIMessage)
+                )
+            )
+            return response
 
         return create_agent(
             self._model,
@@ -423,38 +476,12 @@ def _tools_for(context: ExposureParsingContext) -> list[StructuredTool]:
     ]
 
 
-class _SearchArgs(BaseModel):
-    query: str = ""
-    limit: int = Field(default=20, ge=1, le=50)
-
-
-class _GetArgs(BaseModel):
-    entity_id: str
-
-
-class _ListRelationsArgs(BaseModel):
-    entity_id: str | None = None
-    limit: int = Field(default=50, ge=1, le=50)
-
-
-class _NeighborsArgs(BaseModel):
-    entity_id: str
-    relation: str | None = None
-
-
-def _final_answer(result: dict) -> tuple[dict[str, Any] | None, int]:
-    """Extract the final JSON answer and count tool-call rounds."""
-    rounds = 0
-    answer: dict[str, Any] | None = None
-    for message in result.get("messages", []):
-        calls = getattr(message, "tool_calls", None) or []
-        if calls:
-            rounds += 1
-        if isinstance(message, AIMessage) and not calls:
-            parsed = parse_json_object(message.content)
-            if parsed is not None:
-                answer = parsed
-    return answer, rounds
+def _final_answer(result: dict) -> dict[str, Any] | None:
+    messages = result.get("messages", [])
+    if messages and isinstance(message := messages[-1], AIMessage):
+        if not message.tool_calls and not message.invalid_tool_calls:
+            return parse_json_object(message.content)
+    return None
 
 
 def _system_message(vocabulary: ProposerVocabulary, tools: Sequence[StructuredTool]) -> str:

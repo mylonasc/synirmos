@@ -269,7 +269,7 @@ def test_single_shot_acceptance_is_grounded_cached_and_budgeted(tmp_path):
     assert ledger.llm_requests == 1
 
     repeat = the_provider.propose(operation, run_id="run:2")
-    assert repeat == got
+    assert repeat == got.model_copy(update={"run_id": "run:2"})
     assert the_provider.report.cached is True
     assert the_provider.invocations == 1
     assert ledger.llm_requests == 1
@@ -584,18 +584,78 @@ def test_unknown_tool_names_fail_closed_with_feedback(tmp_path):
     assert got.entities == () and got.relations == ()
 
 
-def test_tool_step_budget_is_enforced(tmp_path):
+@pytest.mark.parametrize("limit", [0, 1])
+def test_tool_step_budget_refuses_entire_parallel_batch_before_dispatch(
+    tmp_path, monkeypatch, limit
+):
     operation, _ = operation_for()
+    seen = []
+    monkeypatch.setattr(
+        ExposureParsingContext, "search_entities", lambda *a, **kw: seen.append(a) or ()
+    )
     model = fake_tool_model(
-        tool_call("search_entities", {"query": "Ada"}),
+        AIMessage(
+            content="",
+            tool_calls=[
+                *tool_call("search_entities", {"query": "Ada"}).tool_calls,
+                *tool_call("search_entities", {"query": "Acme"}, "call-2").tool_calls,
+            ],
+        ),
         AIMessage(content=valid_proposal()),
     )
-    the_provider, _ = provider(model, tmp_path, max_tool_steps=0, max_attempts=1)
+    the_provider, ledger = provider(model, tmp_path, max_tool_steps=limit)
 
     got = the_provider.propose(operation, run_id="run:1")
 
     assert got.entities == () and got.relations == ()
     assert "tool step budget" in (the_provider.report.reason or "")
+    assert the_provider.report.tool_steps == 0
+    assert not seen
+    assert the_provider.invocations == ledger.llm_requests == 1
+
+
+@pytest.mark.parametrize("retry", [False, True])
+def test_model_call_limit_is_shared_across_tool_rounds_and_retries(tmp_path, retry):
+    operation, _ = operation_for()
+    limits = operation.profile.limits.model_copy(update={"max_model_calls": 1})
+    operation = operation.model_copy(
+        update={"profile": operation.profile.model_copy(update={"limits": limits})}
+    )
+    first = (
+        AIMessage(content="not JSON") if retry else tool_call("search_entities", {"query": "Ada"})
+    )
+    model = fake_tool_model(first, AIMessage(content=valid_proposal()))
+    the_provider, ledger = provider(model, tmp_path, max_attempts=2)
+
+    got = the_provider.propose(operation, run_id="run:1")
+
+    assert not got.entities and the_provider.report.abstained
+    assert "model call budget" in (the_provider.report.reason or "")
+    assert the_provider.invocations == ledger.llm_requests == 1
+    assert the_provider.report.tool_steps == int(not retry)
+
+
+def test_tool_step_limit_is_shared_across_proposal_attempts(tmp_path, monkeypatch):
+    operation, _ = operation_for()
+    seen = []
+    monkeypatch.setattr(
+        ExposureParsingContext,
+        "search_entities",
+        lambda self, query, **kw: seen.append(query) or (),
+    )
+    model = fake_tool_model(
+        tool_call("search_entities", {"query": "Ada"}),
+        AIMessage(content="not JSON"),
+        tool_call("search_entities", {"query": "Acme"}),
+        AIMessage(content=valid_proposal()),
+    )
+    the_provider, ledger = provider(model, tmp_path, max_attempts=2, max_tool_steps=1)
+
+    assert not the_provider.propose(operation, run_id="run:1").entities
+    assert seen == ["Ada"]
+    assert the_provider.report.tool_steps == 1
+    assert "tool step budget" in (the_provider.report.reason or "")
+    assert the_provider.invocations == ledger.llm_requests == 3
 
 
 def test_budget_exhaustion_returns_empty_candidates(tmp_path):

@@ -44,13 +44,16 @@ as successful empty extraction.
   The exposure adapter checks identity, version and payload fingerprint against
   host receipts before tool access. Scoped readers/runtime own horizon/access
   enforcement; the agent never opens the store.
-- `wrap_model_call` charges the shared ledger per model invocation. Bounded
+- `wrap_model_call` charges the shared ledger per model invocation. One
+  allowance covers all attempts and tool rounds; over-cap tool batches are
+  refused in full before dispatch. Each requested call counts separately. Bounded
   retries provide validation feedback; exhausted/invalid attempts abstain and
   are not cached. Estimates and character/tool limits are not hard model-token,
   memory or time guarantees.
-- Cache identity binds model/prompt/vocabulary and full operation identity.
-  A cache hit is structurally revalidated; durable retry/lineage accounting
-  belongs to runtime integration, not the file cache alone.
+- Cache identity binds model/prompt/vocabulary, ordered tool inputs, dispatch
+  settings and full operation identity. On a hit, the provider revalidates the
+  payload and returns the caller's current run ID without spending calls. The
+  v3 cache namespace ignores v2 entries without rewriting them.
 
 ### Candidate checks
 
