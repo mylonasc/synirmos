@@ -1,9 +1,8 @@
 # EPIC: Joint entity-and-relation extraction (JERE)
 
 Tracker **#9**, open. Implementation: `jere-feature`, pushed and unmerged.
-Shared ONTO-KG contracts/runtime belong to `onto-kg-feature`; consult that
-branch's `docs/epics/EPIC_DECOUPLING.md` for current cross-feature status.
-The copy inherited here from `main` is not the latest shared progress record.
+Shared ONTO-KG contracts and the reference publication pipeline are on `main`
+via PR #23. See [the decoupling epic](EPIC_DECOUPLING.md) for shared follow-ups.
 
 ## Goal and boundary
 
@@ -66,17 +65,18 @@ do not establish factual truth; the host must verify captured bytes/access.
 
 ## ONTO-KG integration seam
 
-Shared `extraction/profiles.py` on `onto-kg-feature` derives the verbatim
+Shared `extraction/profiles.py` derives the verbatim
 allow-list, binds schema/release in a profile and runs any neutral `Extractor`
 through lineage/schema/byte validation. `ProposerVocabulary` accepts those
 class/predicate lists; the core contracts and `propose` signature match.
 
-Current evidence is source/contract comparison plus a shared-branch stub test.
-An executed **actual JERE → validation → staging/review → publication** test is
-still needed; branch compatibility is not equivalent to merged integration.
-Include cached retries with changed incidental run IDs and downstream gaps/
-abstention handling in that test. Do not duplicate agent code into the shared
-branch to simulate integration.
+`tests/test_jere_publication.py` runs the actual provider with a deterministic
+tool-calling model through validation, staging, explicit review and LMDB
+publication. It asserts scoped byte evidence, no commits on exact publication
+replay, cached redelivery with new run lineage, domain/range gaps, no writes for
+pending/rejected proposals, and explicit host handling of abstention. Run it
+offline with `uv run pytest tests/test_jere_publication.py -q`. This proves the
+opt-in composition, not real-model accuracy or production scheduling.
 
 ## Open stages and acceptance
 
@@ -87,7 +87,7 @@ branch to simulate integration.
 | 3 — Model plumbing | Finish moving model factory ownership to `agentic` without duplicating cache/parse logic | Architecture tests enforce a single owner; migrate consumers rather than add compatibility-only paths |
 | 4 — Context conformance | Exposure adapter implemented; retain parity/regressions as tools evolve | Unexposed/tampered records refused; matching behavior across in-memory/exposure contexts |
 | 5 — Evaluation | `score_jere` and labeled entity/relation fixtures | Deterministic precision/recall/F1 and CI regression goldens; distinguish structural acceptance from semantic quality |
-| 6 — Runtime wiring | Actual provider-to-ONTO-KG composition, journal/replay and worker support | End-to-end approved publication, cached retry lineage, rejection/abstention handling, restart/shared-budget preservation; storage mappings remain outside the agent |
+| 6 — Runtime wiring | Opt-in composition covered offline; journal/replay and worker support remain | Restart/shared-budget preservation and durable attempt diagnostics; storage mappings remain outside the agent |
 
 Prompt/model evaluation can proceed independently of shared runtime work. D4/#15
 is closed for the neutral adaptation; it does not close #9 or all six stages.
@@ -96,16 +96,13 @@ A second provider/reviewer agent is not an agreed delivery requirement.
 
 ## Execution status and next action
 
-Updated 2026-11-29: documentation condensed to current implementation,
-branch/integration boundaries and open stage gates. No code, dependencies,
-issue states or merge state changed.
+Updated 2026-11-29: `jere-feature` includes merged ONTO-KG foundations. Ready
+for focused review as an explicitly constructed provider; no default runtime
+wiring or automatic calls. Dispatch limits, cache lineage and approved
+publication have 24 focused offline cases. Next: review/CI for the provider PR,
+then prompt/settings goldens and an evaluation harness under #9. Production
+runtime wiring additionally needs #16; it is not part of this PR.
 
-Verification for this documentation checkpoint: full gates pass **549 library
-tests/92.60% coverage**, three repository checks, four notebook checks,
-lint/format, metrics, build and installed-wheel smoke; `git diff --check` passes.
-The provider's 16 focused tests establish fixture behavior, not semantic quality.
-This is a documentation-only checkpoint; the branch remains unmerged.
-Next implementation action: exercise the actual provider through the shared
-neutral runner with deterministic tool-calling replies, including cached retries;
-then continue prompt/settings goldens and evaluation without merging branches
-implicitly.
+Full local gate: 883 library tests (93.31% coverage), three repository checks,
+15 notebooks, lint/format, build and wheel smoke passed. The 15 independent
+PR #23 regression probes also pass against the combined branch.
