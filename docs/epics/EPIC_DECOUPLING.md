@@ -257,8 +257,18 @@ Follow `AGENTS.md` for checkpoint, push and technical-debt tracking rules.
   exact v3 membership/activation with complete-output admission, and same-pin
   compiled policy (ontology suites: 45 passed; notebooks 00/01 execute). Issues
   stay open pending final acceptance reconciliation; no closures or merges.
-- **Next concrete action:** reconcile #4/#5/#7 remaining scope, then record the
-  #8 workload/characterization boundary.
+- **Slice reconciliation (#4, #5, #7):** verified without code changes —
+  #4 lexical chunks/co-located vectors/true-cosine/explicit admission/model
+  identity (honesty repairs done; ANN strategy, index/snapshot/deletion
+  identity and workload/SLO targets remain under #29/characterization, not
+  waivers); #5 closed vocabulary, byte-verified validation with explicit gaps,
+  operation-identity staging, durable approve/reject/retract reviews, notebook
+  03 executes validate/stage/replay/list/approve; #7 same-pin approved policy,
+  one complete admitted context, actual cited evidence, explicit truncation
+  refusal, tag-flip behavior (notebook 05 executes). Focused suites: 38 passed.
+  Issues stay open; no closures or merges.
+- **Next concrete action:** continue with remaining #6 published-fact retraction
+  vs #8 workload/characterization write-up, or pause for user review.
   Repair is authorized by the user's “ok start fixing”; provider scope is unchanged.
 
 - **PoC priority revision (2026-11-28):** the user needs the first decoupled
