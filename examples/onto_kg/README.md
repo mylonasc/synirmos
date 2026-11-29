@@ -9,7 +9,7 @@ fake proposals/hash embeddings are not real-model quality evidence.
 | --- | --- | --- |
 | `00_ontology_registry.ipynb` | 0 (#2) | Metamodel, registry evolution, validation, releases |
 | `01_ontology_in_graph.ipynb` | 1 (#3) | Persisting the ontology in GestaltDB, schema compiler |
-| `02_lexical_embeddings.ipynb` | 2 (#4) | Chunk layer, co-located embeddings, honest bounded search |
+| `02_lexical_embeddings.ipynb` | 2 (#4) | Chunk layer and bounded exact-search reference; vectors stay out of the graph |
 | `03_guided_extraction.ipynb` | 3 (#5) | Schema-guided fake proposals, validation, staging and review |
 | `04_resolution.ipynb` | 4 (#6) | Entity resolution + idempotent writer |
 | `05_dynamic_retrieval.ipynb` | 5 (#7) | Data-driven retrieval demo |
@@ -19,6 +19,49 @@ fake proposals/hash embeddings are not real-model quality evidence.
 
 All listed notebooks exist and are executed by the offline notebook test suite.
 Passing them is evidence for their fixtures, not completion of all epic acceptance.
+
+## Wikipedia document to hybrid search
+
+Run [`document_hybrid_search.py`](document_hybrid_search.py) from the repository
+root:
+
+```bash
+ollama list
+uv run --extra rag --extra ollama python examples/onto_kg/document_hybrid_search.py
+```
+
+It ingests a [pinned Wikipedia excerpt](assets/README.md), chunks it into
+paragraphs, proposes entities and relations with a local GLiNER2.5 checkpoint
+over a broad RAG schema (techniques, language models, data sources,
+organizations, chatbot applications, concepts, and five predicates) compiled
+from a versioned `OntologyRegistry` release, and publishes the
+reviewed proposals to a temporary GestaltDB graph. It then builds a LanceDB-backed hybrid
+index with real Ollama embeddings and BM25, searches chunks, entities, and
+relations, and verifies the relation's evidence byte span. `record_type`
+filters can select entities, relations, or both before ranking.
+
+Open `rag-neighborhood.html` in a browser to compare the full approved graph
+with the selection graph: the relation hit, its endpoints, and their immediate
+neighbors (including the source chunk). Both interactive views are in the same
+standalone HTML and use the same approved snapshot as the search. Use
+`--graph-output PATH` to change the output location.
+
+The demo needs a running Ollama server and defaults to the installed
+`qwen3-embedding:latest` model at `http://127.0.0.1:11434`, using CPU and
+512 dimensions. If missing, run `ollama pull qwen3-embedding`. Use `--model`,
+`--base-url`, and `--dimension` to select another installed embedding model.
+There is no fallback to fake embeddings.
+
+Extraction defaults to the local GLiNER2.5 small checkpoint
+(`fastino/gliner2.5-small-v1` on CPU; needs the `gliner` extra, and the first
+run downloads weights from Hugging Face). The vocabulary is a versioned
+registry release (`demo:rag-schema-v3`): registry names double as the natural
+GLiNER labels and registry definitions guide the model, so a richer schema
+means registering more terms. Automated schema induction itself is tracked in
+[#46](https://github.com/mylonasc/synirmos/issues/46). Tune extraction with `--gliner-model`,
+`--gliner-threshold`, and `--gliner-device`, or pass `--extractor rule` for
+the original narrow lead-pattern smoke, which needs no torch. `--chunk-characters`
+(paragraph-aligned at 800 by default) applies to both paths.
 
 ## Architectural prerequisites
 

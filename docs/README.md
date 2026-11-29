@@ -25,6 +25,7 @@ not evidence of real-model extraction quality or deployment readiness.
 | Ontology and lexical graph | [Compilation](ONTOLOGY_COMPILATION.md), [exact persistence](ONTOLOGY_PERSISTENCE.md), [embeddings/search](LEXICAL_EMBEDDINGS.md) |
 | Proposals to facts | [Extraction boundary](EXTRACTION_BOUNDARY.md), [GLiNER backend](EXTRACTION_GLINER.md), [validation/staging](GUIDED_EXTRACTION.md), [resolution/publication](RESOLUTION.md) |
 | Runtime and answers | [Run composition/recovery](RUNTIME_COMPOSITION.md), [retrieval/citations](RETRIEVAL.md), [synthetic integration](INTEGRATION_GATE.md), [final demo](FINAL_DEMO.md) |
+| Model providers and search | [OpenAI/Ollama and LanceDB hybrid retrieval](LLM_HYBRID_RAG.md) |
 | Backend and release | [GestaltDB capabilities/measurements](GESTALTDB_SCALE_REVIEW.md), [PyPI publishing](PUBLISHING.md) |
 
 ## Status and history conventions

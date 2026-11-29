@@ -14,10 +14,17 @@ available on PyPI.
   loading; fp16 quantize restricted to CUDA. Offline conformance tests use an
   injected stub; real-checkpoint tests are opt-in and CPU-pinned. See
   `docs/EXTRACTION_GLINER.md` and `examples/onto_kg/notebooks/08_gliner_extractor.ipynb`.
-- Opt-in `BasicJereProvider` for joint entity and relation proposals through the
-  neutral `Extractor` port. It uses LangChain and LangGraph with an injected,
-  consent-gated model and has no default runtime wiring. Cache v3 ignores old
-  development cache entries without migrating them. See `docs/epics/EPIC_JERE.md`.
+- `HybridVectorGraphStore` owns configured graph-to-LanceDB generations and
+  persisted logical retirement. **Breaking:** new chunk writes no longer accept
+  vectors or embedding model arguments; use generation-qualified sidecar IDs.
+  Rebuild pre-v3 sidecars at a new path; existing graph history is unchanged.
+- Thin LangChain chat/embedding factories for OpenAI and Ollama. Optional
+  `rag` extra provides a persistent local LanceDB sidecar with lexical, exact
+  vector and hybrid search, including flexible metadata prefilters. See
+  `docs/LLM_HYBRID_RAG.md` for the authorization and lifecycle boundaries.
+- The Wikipedia hybrid-search demo (`examples/onto_kg/document_hybrid_search.py`)
+  proposes its broad RAG schema with the local GLiNER2.5 checkpoint by default
+  (`--extractor rule` keeps the narrow lead-pattern smoke without torch).
 
 ### Fixed
 

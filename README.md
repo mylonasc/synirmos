@@ -408,6 +408,9 @@ section) sets the reuse/alias thresholds, minimum score, and retrieval limit.
 
 ## LangChain structured LLM enrichment
 
+Use the [OpenAI or Ollama wrappers and local LanceDB search](docs/LLM_HYBRID_RAG.md)
+for reusable model construction and hybrid candidate retrieval.
+
 `Enricher` wraps an injected LangChain chat model (`BaseChatModel`) with
 opt-in consent, budgets, caching, validation, and full provenance. Proposals
 are typed (`LLMTopicProposal`, `LLMSummaryProposal`, `LLMLinkProposal`) and
@@ -418,7 +421,7 @@ candidates, and invalid output is retried, then abstained — never invented:
 from synirmos.processing.enrichment import Enricher, EnrichmentCache, build_chat_model
 
 settings.llm.enabled = True  # plus privacy_consent=True, or it refuses
-model = build_chat_model(settings.llm)  # documented OpenAI configuration
+model = build_chat_model(settings.llm)  # selects the configured OpenAI or Ollama provider
 enricher = Enricher(
     model, settings.llm, ledger=ledger,
     cache=EnrichmentCache(settings.llm.cache_file), run_id=run_id,

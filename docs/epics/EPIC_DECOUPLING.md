@@ -54,6 +54,44 @@ GPU validation remain unmeasured.
 | #7, open | Same-pin approved compiled policy, complete-context reference retrieval and actual citations | Recall@k/context-precision metrics logging and indexed retrieval (#29) |
 | #8, open | Offline CC0 vertical, competency answers, citations, old-pin replay and policy flip | Reconcile full final-demo acceptance after prerequisites; no real-model quality claim |
 
+**LLM / hybrid retrieval integration (#4, #7, #29):** [PR #45](https://github.com/mylonasc/synirmos/pull/45)
+targets `main` from `llm-hybrid-rag`. OpenAI and Ollama factories centralize LangChain model
+construction; production enrichment retains its consent and retry policy.
+The neutral search port and optional local LanceDB sidecar now build and reopen
+entity/relation/chunk projections from an already-scoped snapshot. Real-backend
+tests cover lexical, vector and hybrid ranking plus arbitrary nested metadata
+predicates before top-k. The opt-in graph bridge projects a complete approved
+pinned read and resolves hits back to authoritative graph records and evidence;
+embedding calls share the runtime's request/estimated-token/UTF-8 byte ledger.
+Opt-in IVF ANN and separate FTS/embedding text projections now work on sealed
+LanceDB versions. #29's crossover benchmark is deferred; no scale claim.
+The configured indexer and HybridVectorGraphStore now own external vector
+lineage, generation-qualified references and persisted logical retirement;
+new chunk writes omit vectors. See [the integration guide](../LLM_HYBRID_RAG.md).
+Next under #4/#7/#29: deployment revocation/physical retention. Native graph-vector
+channels, graph authorization and cited traversal are separate from this
+text-enrichment slice. No semantic quality claim.
+The [Wikipedia hybrid walk-through](../../examples/onto_kg/document_hybrid_search.py)
+exercises capture, paragraph chunking, reviewed GLiNER2.5 extraction over a
+broad RAG schema compiled from a versioned registry release (with a narrow
+rule fallback for the hermetic smoke), and scoped hybrid
+search against real GestaltDB and LanceDB with Ollama embeddings. `record_type`
+prefilters cover entities and relations; the smoke test uses the rule path with
+an HTTP fixture. Automated schema induction above the closed vocabulary is
+tracked in [#46](https://github.com/mylonasc/synirmos/issues/46).
+The walk-through exports the full scoped graph and the relation hit's one-hop
+selection in one HTML page, both using the same approved graph snapshot as
+search, not the graph head.
+It uses the Ollama integration for both installed-model digest discovery and
+embedding construction; the HTTP fixture exercises both calls.
+This is a focused smoke example, not #8's final demonstration or evaluation.
+Full local gates with rag/ollama/openai/gliner extras passed: 938 tests
+(1 skipped), 93.56% coverage, 19 ONTO-KG example checks plus notebook suites,
+build and installed-wheel smoke. The walk-through default path also ran live
+against `qwen3-embedding:latest` (512 dims, CPU) with digest discovery and the
+GLiNER small checkpoint on CPU: 3 chunks, 31 entities, 1 relation, with the
+vocabulary compiled from registry release `demo:rag-schema-v3`.
+
 **Evidence baseline (2026-11-29, GLiNER adapter checkpoint):** full gates
 passed: 908 library tests (one opt-in model test skipped), 93.43% coverage,
 three repository-example checks, 17 notebook checks, lint/format, metrics,

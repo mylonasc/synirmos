@@ -6,6 +6,11 @@ bindings and source evidence. Run
 are explicitly human-curated; this is not extraction/model quality evidence or
 the final public-document demo.
 
+The optional [LanceDB sidecar and graph bridge](LLM_HYBRID_RAG.md) add hybrid
+candidate ranking for approved pinned corpora, with hits resolved to graph
+records and evidence. They do not replace this reference's policy traversal or
+citation checks.
+
 ## Authority and composition (breaking API)
 
 The trusted runtime selects an `OntologyContextProvider` and borrowed reader;

@@ -55,9 +55,7 @@ class DocumentMapper:
         parsed: ParsedDocument,
         chunks: Sequence[ChunkOccurrence],
         data: bytes,
-        embeddings: dict[str, tuple[float, ...]] | None = None,
         *,
-        embedding_model: str | None = None,
         chunk_evidence_ids: dict[str, tuple[str, ...]] | None = None,
     ) -> Iterator[MappingItem]:
         """Project one revision; caller-supplied chunk evidence is linked verbatim.
@@ -67,16 +65,12 @@ class DocumentMapper:
         revision's evidence IDs (possibly empty); cited retrieval then reports
         them as uncited rather than inventing support.
         """
-        if embeddings and not (isinstance(embedding_model, str) and embedding_model.strip()):
-            raise ValueError("stored vectors require an explicit embedding model identity")
         items = list(
             self._project(
                 revision,
                 parsed,
                 tuple(chunks),
                 data,
-                embeddings or {},
-                embedding_model,
                 chunk_evidence_ids or {},
             )
         )
@@ -88,8 +82,6 @@ class DocumentMapper:
         parsed: ParsedDocument,
         chunks: tuple[ChunkOccurrence, ...],
         data: bytes,
-        embeddings: dict[str, tuple[float, ...]],
-        embedding_model: str | None,
         chunk_evidence_ids: dict[str, tuple[str, ...]],
     ) -> Iterator[MappingItem]:
         if revision.revision_id != parsed.revision_id or revision.content != parsed.content:
@@ -161,9 +153,6 @@ class DocumentMapper:
                 "span_end": chunk.span.end,
                 "text": text,
             }
-            if chunk.occurrence_id in embeddings:
-                properties["embedding"] = list(embeddings[chunk.occurrence_id])
-                properties["embedding_model"] = embedding_model
             entities.append(
                 self._write(
                     EntityValue(

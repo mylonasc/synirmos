@@ -34,6 +34,8 @@ openai = ["langchain-openai>=0.2,<2"]
 # the core package and tests stay lean. PyPI torch defaults to CUDA on Linux;
 # CPU-only wheels: see docs/EXTRACTION_GLINER.md.
 gliner = ["gliner2[local]>=2.2,<3"]
+ollama = ["langchain-ollama>=1,<2"]
+rag = ["lancedb>=0.29,<0.30", "pyarrow>=16,<27"]
 test = ["pytest>=8,<10"]
 
 [dependency-groups]
