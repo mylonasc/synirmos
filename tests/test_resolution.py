@@ -201,13 +201,29 @@ def test_dedup_merge_unmerge_and_replay_idempotence(tmp_path):
         chunk_one = mapper.chunk_node("chunk:one", visibility=vis)
         chunk_two = mapper.chunk_node("chunk:two", visibility=vis)
         entity = mapper.entity(
-            ada, "onto:person", "Ada", ontology_version="v1", operation_id="op:1", visibility=vis
+            ada,
+            "onto:person",
+            "Ada",
+            ontology_version="v1",
+            operation_id="op:1",
+            visibility=vis,
+            assertion_id="assert:test:ada:op1",
         )
         first = mapper.mention(
-            "chunk:one", ada, ontology_version="v1", operation_id="op:1", visibility=vis
+            "chunk:one",
+            ada,
+            ontology_version="v1",
+            operation_id="op:1",
+            visibility=vis,
+            assertion_id="assert:test:mention:one",
         )
         second = mapper.mention(
-            "chunk:two", ada, ontology_version="v1", operation_id="op:1", visibility=vis
+            "chunk:two",
+            ada,
+            ontology_version="v1",
+            operation_id="op:1",
+            visibility=vis,
+            assertion_id="assert:test:mention:two",
         )
         for batch in iter_write_batches(
             [chunk_one, chunk_two, entity, first, second],
@@ -238,6 +254,7 @@ def test_dedup_merge_unmerge_and_replay_idempotence(tmp_path):
                             ontology_version="v1",
                             operation_id="op:2",
                             visibility=vis,
+                            assertion_id="assert:test:ada:op2",
                         )
                     ],
                     context=context2,

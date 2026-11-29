@@ -58,6 +58,13 @@ available on PyPI.
   or ranking a truncated prefix. Citations contain actual source evidence
   quotes/spans; uncited records are explicitly partial, never cited entity IDs.
   The retrieval notebook now executes a native curated/pinned/tag-flip example.
+- **Breaking support-preserving publication (#6):** `ResolvedMapper` v2 records
+  evidence IDs, polarity, review provenance and distinct assertion/statement
+  identities; relationship identity derives from the assertion. Direct mapper
+  calls cannot substitute for `runtime/publication.py::publish_approved`, which
+  gates on an APPROVED review, re-validates schema/bytes and resolves qualified
+  mentions. In-tree scaffolding now passes explicit assertion IDs; the hand-built
+  retrieval edge is replaced by a configured domain predicate.
 - **Breaking qualified resolution v2:** entity identity derives from qualified
   mention IDs, never names; merges/unmerges require approved `ReviewDecision`,
   replay idempotently, reverse without alias leaks and persist across restart.

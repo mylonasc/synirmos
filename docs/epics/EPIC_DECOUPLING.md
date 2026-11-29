@@ -228,8 +228,16 @@ Follow `AGENTS.md` for checkpoint, push and technical-debt tracking rules.
   commit/push follows this update. Measured ANN strategy, index/snapshot/
   deletion identity and workload/SLO targets remain required (#29 is not a
   waiver); #4 stays open.
-- **Next concrete action:** validate/push the embedding-honesty checkpoint, then
-  continue through #2–#8.
+- **Active support-preserving publication repair (#6, R13):** `ResolvedMapper`
+  v2 persists evidence IDs, polarity, review provenance and assertion/statement
+  identity (relationship IDs derive from assertions); `publish_approved`
+  enforces APPROVED reviews, schema/byte re-validation, qualified resolution,
+  evidence publication and idempotent replay. Five focused regressions cover the
+  cited vertical, replay, rejection, tampering and review gating; in-tree
+  scaffolding and the hand-built retrieval edge are migrated. Full gates and
+  checkpoint push are next. Published-fact retraction remains later #6 work.
+- **Next concrete action:** validate/push the publication checkpoint, then
+  continue through #2–#8 (final demo vertical).
   Repair is authorized by the user's “ok start fixing”; provider scope is unchanged.
 
 - **PoC priority revision (2026-11-28):** the user needs the first decoupled

@@ -22,6 +22,21 @@ only through `candidates(class_id, name)`, which returns current canonical
 entities for human review and never auto-merges. Two different people named Ada
 in unrelated sources stay distinct until an explicit reviewed merge.
 
+## Support-preserving reviewed publication
+
+`runtime/publication.py::publish_approved` composes the reviewed path: it
+requires a currently APPROVED staged review, re-validates candidates under the
+caller's schema with caller-supplied frozen bytes, resolves qualified mentions,
+publishes each evidence span as an `Evidence` record, and writes entities,
+`MENTIONS` and domain relationships with evidence IDs, polarity, review
+provenance and distinct assertion/statement identities. Relationship identity
+derives from the assertion, so distinct supports remain distinct records and
+exact retries stay idempotent. Unapproved, rejected, byte-mismatched or
+schema-drifted proposals fail closed and publish nothing. Published entities
+carry mapper-owned visibility, approval and source horizons; evidence keeps the
+subject's observation scope. Retraction of already-published facts and
+multi-collection approval partitions remain later #6 work.
+
 ## Reviewed reversible merges
 
 Merges and unmerges require an explicit approved `ReviewDecision` (actor,

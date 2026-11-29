@@ -71,6 +71,7 @@ MODULES = {
     "orchestration": "runtime",
     "document_jobs": "runtime",
     "worker": "runtime",
+    "publication": "runtime",
     "repository.inspection": "reporting",
     "viz": "reporting",
     "evaluate": "reporting",

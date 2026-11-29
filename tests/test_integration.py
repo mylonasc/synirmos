@@ -156,7 +156,13 @@ def test_synthetic_corpus_passes_indexing_resolution_replay_and_retrieval(tmp_pa
         )
         r_context = resolved_mapper.context(run_id="t", capture_id="op:1")
         entity = resolved_mapper.entity(
-            ada, "onto:person", "Ada", ontology_version="v1", operation_id="op:1", visibility=r_vis
+            ada,
+            "onto:person",
+            "Ada",
+            ontology_version="v1",
+            operation_id="op:1",
+            visibility=r_vis,
+            assertion_id="assert:synthetic:ada:op1",
         )
         mentions = [
             resolved_mapper.mention(
@@ -165,6 +171,7 @@ def test_synthetic_corpus_passes_indexing_resolution_replay_and_retrieval(tmp_pa
                 ontology_version="v1",
                 operation_id="op:1",
                 visibility=r_vis,
+                assertion_id=f"assert:synthetic:mention:{chunk.occurrence_id}",
             )
             for chunks in corpus["chunks"].values()
             for chunk in chunks[:1]
@@ -335,6 +342,7 @@ def test_synthetic_corpus_excludes_staged_proposed_and_future_knowledge(tmp_path
                     ontology_version="v1",
                     operation_id="op:future",
                     visibility=future_vis,
+                    assertion_id="assert:synthetic:mallory:future",
                 ),
             ],
             context=leak_context,
@@ -350,6 +358,7 @@ def test_synthetic_corpus_excludes_staged_proposed_and_future_knowledge(tmp_path
                     ontology_version="v1",
                     operation_id="op:proposed",
                     visibility=r_vis_proposed(resolved_mapper),
+                    assertion_id="assert:synthetic:zed:proposed",
                 ),
             ],
             context=leak_context,

@@ -6,8 +6,6 @@ from synirmos.core.contracts import json_fingerprint
 from synirmos.core.graph import (
     ApprovalStatus,
     Properties,
-    RelationshipWrite,
-    VersionIntent,
 )
 from synirmos.core.models import GraphSettings
 from synirmos.core.temporal import RevisionTiming, ValidInterval
@@ -30,7 +28,7 @@ def test_tag_toggle_uses_verified_same_pin_policy_and_reports_uncited_fixture(tm
     from synirmos.core.graph import Visibility
 
     ontology = OntologyMapper()
-    resolved = ResolvedMapper()
+    resolved = ResolvedMapper(domain_predicates=("onto:works_for",))
     o_policy = WritePolicy(
         principal_id="t",
         authorization_fingerprint=json_fingerprint("p"),
@@ -90,6 +88,7 @@ def test_tag_toggle_uses_verified_same_pin_policy_and_reports_uncited_fixture(tm
             ontology_version="v1",
             operation_id="op:1",
             visibility=vis_resolved,
+            assertion_id="assert:retrieval:ada:op1",
         )
         acme = resolved.entity(
             "entity:acme",
@@ -98,6 +97,7 @@ def test_tag_toggle_uses_verified_same_pin_policy_and_reports_uncited_fixture(tm
             ontology_version="v1",
             operation_id="op:1",
             visibility=vis_resolved,
+            assertion_id="assert:retrieval:acme:op1",
         )
         mention = resolved.mention(
             "chunk:ada",
@@ -105,51 +105,28 @@ def test_tag_toggle_uses_verified_same_pin_policy_and_reports_uncited_fixture(tm
             ontology_version="v1",
             operation_id="op:1",
             visibility=vis_resolved,
+            assertion_id="assert:retrieval:mention:ada",
         )
-        # worksFor edge needs a profile allowing it; write directly with a test profile.
-        from synirmos.core.contracts import ArtifactSpec
-        from synirmos.core.graph import WriteContext
-
-        profile = resolved.profile.model_copy(
-            update={
-                "predicates": ("MENTIONS", "onto:works_for"),
-                "mapping": ArtifactSpec(
-                    implementation="test:retrieval",
-                    implementation_version="1",
-                    config_fingerprint=json_fingerprint({}),
-                ),
-            }
-        )
-        works = RelationshipWrite(
-            relationship_id="edge:works",
-            predicate_id="onto:works_for",
-            source_id="entity:ada",
-            target_id="entity:acme",
-            properties=Properties({"ontology_version": "v1"}),
+        works = resolved.domain_relationship(
+            "entity:ada",
+            "onto:works_for",
+            "entity:acme",
+            ontology_version="v1",
+            operation_id="op:1",
             visibility=vis_resolved,
-            intent=VersionIntent(version_key="works:v1:op:1"),
+            assertion_id="assert:retrieval:works:op1",
+            statement_id="statement:retrieval:ada:works_for:acme",
         )
         # Chunk text for lexical entry.
         chunk_textual = chunk.model_copy(
             update={"properties": Properties({"text": "Ada works at Acme"})}
         )
         for batch in iter_write_batches(
-            [chunk_textual, ada, acme, mention],
+            [chunk_textual, ada, acme, mention, works],
             context=r_context,
             payload_size=r_writer.encoded_payload_bytes,
         ):
             r_writer.write(batch)
-        test_writer = store.writer(profile=profile, policy=r_policy)
-        test_context = WriteContext(
-            run_id="t",
-            operation_id="op:test",
-            profile_fingerprint=profile.fingerprint,
-            mapping=profile.mapping,
-        )
-        for batch in iter_write_batches(
-            [works], context=test_context, payload_size=test_writer.encoded_payload_bytes
-        ):
-            test_writer.write(batch)
         store.prepare_reads()
         from synirmos.core.graph import ScopeGrant, ScopeRequest
         from synirmos.core.temporal import ReadPoint
