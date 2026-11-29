@@ -12,8 +12,12 @@ synirmos integration. Performance recommendations below are not measured SLOs.
 
 ## Execution status — update during delivery
 
-Last updated: 2026-11-28. This section is the live progress record; historical
-audit tables below retain their original date and are not current issue status.
+Branch-local note, 2026-11-29: this shared-plan copy is inherited from `main`.
+Current cross-feature status and condensed acceptance live on `onto-kg-feature`;
+do not use the older checkpoint entries below as current issue status. The
+JERE documentation cleanup is recorded in [EPIC_JERE.md](EPIC_JERE.md): current
+provider/framework/exposure boundary, open stages and actual-integration gap.
+No implementation, dependency or tracker state changes in this checkpoint.
 Follow `AGENTS.md` for checkpoint, push and technical-debt tracking rules.
 
 - **Merged baseline:** PR #18 merged to `main` as `830b7c4`: ontology scaffold,
