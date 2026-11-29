@@ -286,9 +286,19 @@ Follow `AGENTS.md` for checkpoint, push and technical-debt tracking rules.
     green) with byte-identical core contracts verified across branches.
   - #5: own scope implemented (closed vocabulary, byte-verified validation,
     operation-identity staging, durable reviews, notebook 03); #15 edge now
-    resolved. Remaining: prove the compiled-release → agent-vocabulary seam
-    end-to-end (a composition test would need both branches' modules, so this
-    needs an explicit cross-branch check, not a silent assumption).
+    resolved. Integrated 2026-11-29: neutral seam `extraction/profiles.py`
+    (`allowlist_for_schema` verbatim classes/predicates with domains downstream,
+    `profile_for_schema` binding schema fingerprint + ontology release,
+    `propose_and_validate` running any `Extractor` port implementer through the
+    same boundary) with 9 focused tests (`tests/test_extraction_seam.py`:
+    verbatim allow-list, release binding/mismatch, conforming acceptance,
+    unknown-class gaps, JERE-shaped polarity preservation, lineage/port
+    rejection, release-change invalidation, import boundary). The JERE-side
+    `ProposerVocabulary` consumes exactly these two lists as sets (fingerprint
+    over sorted sets, verified against `jere-feature` source); the `Extractor`
+    port is byte-identical across branches and `BasicJereProvider.propose`
+    matches the runner's expected signature. Full gates pass. #5 CLOSED
+    2026-11-29 with bullet-mapped evidence; review debts stay open per terms.
   - #4: ANN strategy, index/snapshot/deletion identity, workload/SLO (#29).
   - #6: published-fact retraction.
   - #7: recall@k/context-precision metrics logging, indexed retrieval (#29).
