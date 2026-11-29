@@ -1,0 +1,298 @@
+"""Authenticated neutral history reads owned by one native MVCC session."""
+
+from __future__ import annotations
+
+from collections.abc import Mapping
+from contextlib import ExitStack, contextmanager
+
+from ..core.context import ContextRequest, ContextResult
+from ..core.contracts import ArtifactSpec, json_fingerprint
+from ..core.graph import (
+    EntityRecord,
+    GraphScope,
+    RelationshipRecord,
+    SnapshotPin,
+    WriteOperation,
+)
+from ..core.limits import ReadCapabilities, UnsupportedReadError
+from ..core.ports.knowledge import ReadSessionClosedError
+from ..core.temporal import ReadPoint
+from .backends.gestaltdb_writes import FORMAT, StoredWrite, _verify_version
+from .errors import ReadIntegrityError
+from .mappings.evidence import evidence_from_entity
+
+READER_ARTIFACT = ArtifactSpec(
+    implementation="synirmos.storage.readers:GestaltScopedReader",
+    implementation_version="3",
+    config_fingerprint=json_fingerprint(
+        {"history": "native-mvcc-authenticated-audit-v2", "evidence": "evidence-record-v1"}
+    ),
+)
+# Native snapshot opening authenticates history; native iteration materializes
+# commits/candidates. Do not claim physical work/byte/RSS/deadline guarantees.
+READ_CAPABILITIES = ReadCapabilities()
+
+
+@contextmanager
+def _native_view(store, point: ReadPoint, through_commit: int | None):
+    store.check_ready()
+    db = store._db
+    with ExitStack() as stack:
+        try:
+            snapshot = stack.enter_context(db.current_read_view(capture_provenance=False))
+        except NotImplementedError as exc:
+            raise UnsupportedReadError("backend cannot pin native reads") from exc
+        if not snapshot.store.snapshot_identity.verifiable:
+            raise UnsupportedReadError("backend cannot verify its native snapshot")
+        # No mutable payloads participate in knowledge selection. Temporal
+        # provenance authenticates the prefix; do not hash unrelated current data.
+        view = stack.enter_context(
+            snapshot.temporal.open_read_view(
+                snapshot,
+                manifest=db.manifest,
+                database_id=db.database_id,
+                valid_time=point.valid_time,
+                through_commit=through_commit,
+            )
+        )
+        yield snapshot, view
+
+
+def _pin(view, point, profile_fingerprint, ontology_release) -> SnapshotPin:
+    provenance = view.provenance
+    fields = {
+        "database_id": provenance.database_id,
+        "provenance_fingerprint": "sha256:" + provenance.token,
+        "point": point.model_dump(mode="json"),
+        "commit_horizon": provenance.commit_horizon,
+        "ontology_release": ontology_release,
+        "graph_profile_fingerprint": profile_fingerprint,
+    }
+    return SnapshotPin(
+        snapshot_id="synirmos:temporal-v2:" + json_fingerprint(fields).removeprefix("sha256:"),
+        **fields,
+    )
+
+
+class GestaltScopedReader:
+    """Borrow authenticated history/audit reads from an owned native snapshot."""
+
+    def __init__(self, store, scope: GraphScope, snapshot, view) -> None:
+        self._store, self._scope = store, scope
+        self._snapshot, self._view = snapshot, view
+        self._closed = False
+
+    @property
+    def scope(self) -> GraphScope:
+        return self._scope
+
+    @property
+    def capabilities(self) -> ReadCapabilities:
+        return READ_CAPABILITIES
+
+    def close(self) -> None:
+        self._closed = True
+
+    def _ensure(self, request: ContextRequest) -> None:
+        if self._closed:
+            raise ReadSessionClosedError("borrowed reader is closed")
+        self._store._ensure_open("read pinned history")
+        if request.scope != self._scope:
+            raise ValueError("request scope differs from the pinned session scope")
+        self.capabilities.require(request.scope.limits)
+
+    def read(self, request: ContextRequest) -> ContextResult:
+        from ..context.providers import page_records, with_visible_evidence
+
+        self._ensure(request)
+        if self._scope.is_empty:
+            if request.continuation is not None:
+                raise ValueError("Continuation offset outside empty selection")
+            return ContextResult.from_records(request=request, provider=READER_ARTIFACT)
+        node_ids, edge_ids = self._discover_ids(request)
+        entities = self._collect_entities(node_ids, request)
+        relationships = self._collect_relationships(edge_ids, request, entities)
+        needed = {i for item in (*entities, *relationships) for i in item.evidence_ids}
+        evidence = []
+        for evidence_id in sorted(needed):
+            record, _ = self._node_winner(evidence_id)
+            if record is not None:
+                evidence.append(evidence_from_entity(record))
+        entities, relationships, evidence, gaps = with_visible_evidence(
+            entities, relationships, evidence, self._scope
+        )
+        return page_records(
+            request,
+            READER_ARTIFACT,
+            tuple(entities),
+            tuple(relationships),
+            tuple(evidence),
+            None,
+            read_bytes=None,
+            gaps=gaps,
+        )
+
+    def _discover_ids(self, request: ContextRequest) -> tuple[list[str], list[str]]:
+        nodes = (
+            request.query.entity_ids
+            if request.query.entity_ids is not None
+            else {v.logical_id for v in self._view.iter_node_versions()}
+        )
+        edges = {v.logical_id for v in self._view.iter_edge_versions()}
+        return sorted(nodes), sorted(edges)
+
+    def _collect_entities(self, node_ids, request) -> list:
+        kept = []
+        for logical_id in node_ids:
+            record, _ = self._node_winner(logical_id)
+            if (
+                record is not None
+                and "Evidence" not in record.labels
+                and (
+                    not request.query.text
+                    or request.query.text.lower() in record.model_dump_json().lower()
+                )
+            ):
+                kept.append(record)
+        return kept
+
+    def _collect_relationships(self, edge_ids, request, entities) -> list:
+        kept, entity_ids = [], {e.entity_id for e in entities}
+        for edge_id in edge_ids:
+            record, _ = self._edge_winner(edge_id)
+            if record is None:
+                continue
+            if (
+                request.query.predicate_ids is not None
+                and record.predicate_id not in request.query.predicate_ids
+            ):
+                continue
+            if record.source_id in entity_ids and record.target_id in entity_ids:
+                kept.append(record)
+        return kept
+
+    def _audit(self, version) -> StoredWrite:
+        # Use the same authenticated native snapshot for audit and payloads.
+        commit = self._snapshot.temporal.get_temporal_commit(version.commit_id)
+        section = None if commit is None else commit.metadata.get("synirmos_graph")
+        if not isinstance(section, Mapping) or section.get("format") != FORMAT:
+            raise ReadIntegrityError("unsupported/missing neutral graph audit format")
+        intents = section.get("intents")
+        raw = intents.get(version.version_id) if isinstance(intents, Mapping) else None
+        if not isinstance(raw, str):
+            raise ReadIntegrityError("missing neutral audit payload")
+        try:
+            audit = StoredWrite.model_validate_json(raw)
+            _verify_version(audit, version)
+        except (ValueError, RuntimeError) as exc:
+            raise ReadIntegrityError("native version and neutral audit disagree") from exc
+        return audit
+
+    def _winner(self, versions):
+        winner, key, count = None, None, 0
+        for version in versions:
+            count += 1
+            audit = self._audit(version)
+            write = audit.write
+            if not self._scope.includes(write.visibility):
+                continue
+            timing = write.visibility.timing
+            candidate = (
+                timing.valid.start,
+                timing.info_horizon,
+                timing.observed_at,
+                version.commit_id,
+                version.commit_ordinal,
+            )
+            if key is None or candidate > key:
+                winner, key = (audit, version.version_id), candidate
+        if winner is None or winner[0].write.intent.operation == WriteOperation.RETRACT:
+            return None, count
+        audit, version_id = winner
+        model = EntityRecord if audit.kind == "node" else RelationshipRecord
+        return model(**audit.write.model_dump(exclude={"intent"}), version_id=version_id), count
+
+    def _node_winner(self, logical_id: str) -> tuple[EntityRecord | None, int]:
+        return self._winner(self._view.iter_node_versions(logical_id))
+
+    def _edge_winner(self, edge_id: str) -> tuple[RelationshipRecord | None, int]:
+        return self._winner(self._view.iter_edge_versions(edge_id))
+
+
+class PinnedReadSession:
+    """Own native MVCC + temporal views; borrowed readers cannot outlive them."""
+
+    def __init__(self, store, scope: GraphScope) -> None:
+        # Negotiate before index checks, snapshot opening or native authentication.
+        READ_CAPABILITIES.require(scope.limits)
+        if scope.snapshot.commit_horizon is None:
+            raise ValueError(
+                "an adapter-issued snapshot pin with explicit commit horizon is required"
+            )
+        self._stack = ExitStack()
+        try:
+            snapshot, view = self._stack.enter_context(
+                _native_view(store, scope.snapshot.point, scope.snapshot.commit_horizon)
+            )
+            expected = _pin(
+                view,
+                scope.snapshot.point,
+                scope.snapshot.graph_profile_fingerprint,
+                scope.snapshot.ontology_release,
+            )
+            if expected != scope.snapshot:
+                raise ValueError("snapshot pin does not match database/history/profile/point")
+            self._reader = GestaltScopedReader(store, scope, snapshot, view)
+        except BaseException:
+            self._stack.close()
+            raise
+        self._scope, self._closed = scope, False
+
+    @property
+    def scope(self) -> GraphScope:
+        return self._scope
+
+    @property
+    def reader(self) -> GestaltScopedReader:
+        if self._closed:
+            raise ReadSessionClosedError("session is closed")
+        return self._reader
+
+    def __enter__(self) -> PinnedReadSession:
+        if self._closed:
+            raise ReadSessionClosedError("session is closed")
+        return self
+
+    def __exit__(self, *_: object) -> None:
+        self.close()
+
+    def close(self) -> None:
+        if not self._closed:
+            self._closed = True
+            self._reader.close()
+            self._stack.close()
+
+
+class GestaltReadSessionFactory:
+    def __init__(self, store) -> None:
+        self._store = store
+
+    def pin(
+        self,
+        *,
+        point: ReadPoint,
+        graph_profile_fingerprint: str,
+        through_commit: int | None = None,
+        ontology_release: str | None = None,
+    ) -> SnapshotPin:
+        """Capture exact native temporal provenance for the trusted grant issuer.
+
+        None explicitly captures latest; zero means empty, never unbounded. This
+        authenticates a native history prefix and has no hard physical-work cap.
+        The pin is reproducible after append/reopen; it grants no authorization.
+        """
+        with _native_view(self._store, point, through_commit) as (_, view):
+            return _pin(view, point, graph_profile_fingerprint, ontology_release)
+
+    def open(self, scope: GraphScope) -> PinnedReadSession:
+        return PinnedReadSession(self._store, scope)

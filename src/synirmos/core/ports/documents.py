@@ -2,9 +2,17 @@
 
 from __future__ import annotations
 
+from collections.abc import Iterator
 from typing import Protocol, runtime_checkable
 
-from ..documents import ContentReference, DocumentBatch, DocumentLimits
+from ..documents import (
+    ChunkOccurrence,
+    ContentReference,
+    DocumentBatch,
+    DocumentLimits,
+    DocumentRevision,
+)
+from ..parsing import ParsedDocument
 
 
 @runtime_checkable
@@ -40,3 +48,17 @@ class ContentReader(Protocol):
     """
 
     def read(self, reference: ContentReference, *, max_bytes: int) -> bytes: ...
+
+
+@runtime_checkable
+class DocumentChunker(Protocol):
+    """Pure bounded chunking of already captured bytes; no source acquisition."""
+
+    def chunk(self, revision: DocumentRevision, data: bytes) -> Iterator[ChunkOccurrence]: ...
+
+
+@runtime_checkable
+class DocumentParser(Protocol):
+    """Pure structure extraction; acquisition, context and agents are separate."""
+
+    def parse(self, revision: DocumentRevision, data: bytes) -> ParsedDocument: ...

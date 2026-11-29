@@ -1,0 +1,101 @@
+# Scoped context readers
+
+Empty, in-memory and graph-backed providers share the context port.
+`GestaltScopedReader` borrows authenticated native history from an owned MVCC
+session. Run
+`examples/onto_kg/notebooks/D3_context_providers.ipynb` offline (disposable
+LMDB only, no agent/model/network).
+
+## Scope before ranking
+
+Providers filter by `GraphScope.includes` before any text/predicate ranking:
+source instance, collection, approval and `ReadPoint` (valid time plus
+information horizon). Empty scope means none, never an implicit wildcard.
+Staged (`proposed`) records are excluded by default approval sets. Future
+observations stay invisible even with an old valid time; the older visible
+version wins by `(valid.start, info_horizon, observed_at, commit, ordinal)`. A retraction wins
+only when its own authenticated neutral audit timing/visibility is eligible at
+the requested point. Later corrections/reassertions may establish a new winner.
+Malformed/unmanaged history fails explicitly; it is not an implicit retraction.
+Endpoints must be visible and delivered; referenced evidence must also be visible
+and delivered. Each page packs complete dependency groups: entity plus evidence,
+or relationship plus both endpoints and all their evidence. A later page may
+redeliver endpoints/evidence to stay independently usable. Shared dependencies
+appear only once per page and count against both record and output-byte caps.
+If one complete group cannot fit, `ReadLimitError` is explicit (no empty looping
+cursor). Final continuation pages return only remaining groups/dependencies.
+
+## Pinned sessions, no hidden work
+
+**Breaking reader/pin v2:** the trusted application obtains a pin using
+`factory.pin(point=point, graph_profile_fingerprint=profile.fingerprint)` and
+places that pin in its finite `ScopeGrant`. `through_commit=None` explicitly
+captures latest; `through_commit=0` captures an empty prefix. Supplying an
+invented pin, missing horizon, wrong database, changed profile/point/release or
+unmatched native provenance fails. `open(scope)` never replaces a supplied pin
+with latest. Pin capture is native authenticated work, not a zero-cost operation
+or authorization. Existing serialized invented pins require explicit recapture;
+no graph data is rewritten or old pin silently interpreted.
+
+The session owns `current_read_view(capture_provenance=False)` and a temporal
+view inside it. Native temporal provenance authenticates the commit prefix;
+unrelated mutable projections are not used as evidence. History ID discovery,
+version selection and neutral commit audit reads use this same MVCC snapshot.
+Deleted current edges therefore remain discoverable at old pins. Reopening the
+same pin after later writes or database restart yields the same temporal prefix.
+Closing releases both native scopes and invalidates borrowed readers on every
+exit path. Reuse amortizes native authentication/decode work. Readers do not
+repair indexes; readiness is checked before opening the snapshot, not against
+later live index changes during a pinned read.
+
+Native authentication/materialization cannot enforce hard candidate, read-byte,
+RSS or deadline caps here. The adapter advertises those capabilities as **false**
+and refuses requested physical ceilings **before** opening a session, rather
+than hydrate data then claim a bound. Physical usage is **unknown (`None`)**, not
+zero. Output caps remain enforced, but are not physical-work guarantees.
+Reference retrieval admits and reuses one complete context, preserves unknown
+measurements and checks output usage. It is not an indexed larger-corpus reader.
+
+## Extension boundary
+
+`EmptyContextProvider` proves truncation differs from empty.
+`InMemoryContextProvider` freezes full payload identity and selects a temporal
+winner **before** query/evidence filtering. Its order is valid start, justified
+horizon, observation time. Unlike native history it has no commit ordering, so
+conflicting equal-time versions fail explicitly rather than choose a name/hash.
+Candidate limits admit the entire known corpus before selection; errors report
+zero candidates examined. Byte/RSS/deadline guarantees are not advertised and
+are refused when requested. Unknown read bytes remain `None`.
+
+Continuations bind the request/scope/pin, provider, complete selected payloads,
+gap state and a bounded group offset. Reusing a version ID with changed data
+cannot reuse its cursor. Graph-provider receipts additionally bind the selector
+and borrowed reader identities; selector-wrapped cursors cannot be transferred
+to a differently configured provider. Old provider cursors require an explicit
+restart, not reinterpretation under the new grouping/receipt rules.
+
+## Temporal evidence mapping
+
+`EvidenceMapper` persists caller-verified `EvidenceRecord`s as ordinary neutral
+`Evidence` nodes through `evidence_profile()` and the existing writer. Use its
+`context(run_id=..., operation_id=...)` and `project(record)` in a bounded batch.
+Evidence IDs must already be qualified, stable logical identities; they are not
+source paths. Retry keys bind evidence ID and supplied evidence version; changed
+payloads under the same version conflict. Native history retains each support's
+scope, original `SourceSpan`, properties and publication provenance.
+
+The graph reader resolves referenced evidence IDs through the same native pin,
+neutral audit and source-horizon policy. Exposure receipts use authenticated
+native version IDs, not the caller's incidental version label. Evidence nodes
+are not also emitted as domain entities. Wrong evidence mappings fail integrity
+checks. Missing/invisible/future/retracted evidence removes dependent entities
+and then dependent edges, with explicit TRUNCATED/gap status (not COMPLETE/empty
+and not invented evidence). Invisible evidence payloads do not leak into gaps.
+
+The mapping does no acquisition or model/source-byte verification: it accepts
+trusted application records and never authorizes approval. The
+[publication composer](RESOLUTION.md) verifies extraction bytes/review;
+[runtime shared recovery](RUNTIME_COMPOSITION.md) remains #16 work.
+
+Evidence: `tests/test_context.py`, `tests/test_context_paging.py`,
+`tests/test_read_sessions.py` and `tests/test_knowledge_contracts.py`.

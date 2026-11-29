@@ -12,9 +12,9 @@ from datetime import UTC, datetime
 from synirmos.core.analysis import AnalysisResult, DecisionStatus, Provenance
 from synirmos.core.ids import IdFactory
 from synirmos.core.models import EvidenceRef, TimeWindow
-from synirmos.processing.content import ContentIndex, SectionRecord, SnapshotContent
 from synirmos.processing.labeling import TopicAssignment
 from synirmos.processing.linking import LinkRecord
+from synirmos.processing.repository.content import ContentIndex, SectionRecord, SnapshotContent
 from synirmos.processing.repository.linking import RepositoryLinkVocabulary
 from synirmos.reporting.repository.inspection import Inspector
 from synirmos.reporting.viz import render_slice_svg

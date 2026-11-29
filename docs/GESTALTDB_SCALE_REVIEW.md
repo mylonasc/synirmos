@@ -3,8 +3,9 @@
 Reviewed 2026-11-28 against released **0.17.0**, tag commit
 `8199b1d1025ae64967f8fa300f9542a324a15bd3`, not upstream `main`.
 This is a capability audit and small local characterization, **not** a
-production-capacity certification. The design changes below are targets for
-[D0–D6](epics/EPIC_DECOUPLING.md), not features implemented by the upgrade.
+production-capacity certification. Native capabilities are distinguished from
+synirmos integration below; current slice status lives in
+[the decoupling epic](epics/EPIC_DECOUPLING.md).
 
 ## Decision
 
@@ -103,58 +104,28 @@ also evidence. Opening and retaining a view has costs of its own.
    temporal candidates, positive membership, and materialized outputs all cost
    memory/work. Measure the complete pipeline, not only the sampling kernel.
 
-## Revised design requirements
+## Synirmos integration and remaining work
 
-- **D0 / #11:** separate output caps from candidate/byte/work/deadline budgets;
-  specify read-session lifetime and provenance identity. Unsupported physical
-  work bounds are reported as such. Logical limits alone are not hard RSS/time
-  limits; isolate expensive operations in cancellable workers when needed.
-- **D1 / #12 and #6:** map neutral writes to bounded `commit_versions` batches,
-  with explicit record/byte limits, idempotent replay and transaction rollback
-  tests. On LMDB, write temporal history and its current projection within one
-  native transaction. Keep the journal/outbox recovery boundary explicit. Preserve
-  original source observation/horizon semantics when batching; a DB commit clock
-  is not a substitute for an application information horizon. No unbounded batch.
-- **D1 / #12:** register required property indexes before queries, validate
-  `index_statistics()`, and rebuild deferred indexes at a writer-owned readiness
-  barrier. Unindexed exact/range lookups can return empty rather than raise.
-  A scoped reader must never repair indexes implicitly. The legacy facade's
-  rebuild-on-read behavior is compatibility debt, not the new reader design.
-- **D2 / #13:** stream bounded document/parse/chunk batches and reuse content
-  artifacts independently of source occurrence/access identity. Measure text,
-  embedding and evidence bytes, not just node counts.
-- **D3 / #14 and #7:** open one authorized, pinned session per bounded request/run
-  unit and reuse it across tool calls; close promptly. Intersect trusted scope
-  before ranking. Push selective predicates/cohorts and IDs into supported indexes,
-  hydrate only candidates, prefer iterators to eager lists, and cap hubs/work.
-  Native indexes are not an access-control boundary. Measure snapshot retention
-  under concurrent writes; do not pin an indefinitely growing LMDB read transaction.
-- **#2 / #3 / #5:** retain release registry, aliases, application annotations and
-  closed-vocabulary validation; translate supported axioms to the native compiler
-  instead of adding another logical reasoner. Keep application and native revision
-  fingerprints distinct but linked. Reuse structural checks where completeness
-  assumptions match; do not turn inferred domain/range types into acceptance proof.
-  The current registry treats multiple allowed domain/range classes as
-  alternatives; multiple native RDF-style domain/range axioms infer **all** listed
-  types. Do not translate those lists literally without an explicit semantic
-  mapping and conformance tests.
-- **#6:** reuse scoped equality only as a declared analysis aid. Canonical identity,
-  conservative resolution, support lineage, review and reversible physical merges
-  remain application policy. No global union from a local inference result.
-- **#4 / #7:** define exact-search corpus/byte ceilings and the ANN transition
-  criterion. Version derived indexes by model/dimension/metric, source snapshot,
-  approval/access partition and deletion state. Use eligible scoped candidates
-  before top-k, or an explicitly supported bounded filtered-ANN strategy; a global
-  top-k followed by filtering is neither isolation nor recall parity.
-- **D5 / #16:** fix the current `EventJournal.append()` full-journal reread in its
-  runtime slice, using validated prefix/checkpoint recovery and single-writer
-  append state. Avoid quadratic append behavior without weakening integrity.
-- **D6 / #17:** benchmark cold/warm reads, commit growth, versions/entity, skewed
-  hubs, collection selectivity, approval visibility, batch size, payload bytes,
-  reasoning closure/proofs, and long snapshot lifetimes. Report p50/p95/p99,
-  throughput, candidates/KV work, RSS, disk/index size, rebuild/recovery cost,
-  and retrieval quality against a declared target workload/SLO. No SLO is claimed
-  here; choose it before calling the architecture scale-ready.
+| Area | Current integration | Boundary / open work |
+| --- | --- | --- |
+| Writes | Bounded `commit_versions` plus current projection in one LMDB transaction; idempotent replay and rollback tests | Journal/graph are separate durability boundaries; serialization caps are not physical RSS/I/O bounds |
+| Indexes | Explicit writer-owned `prepare_reads()` readiness barrier and freshness checks | Scoped readers never repair indexes; native unindexed lookup may otherwise look empty |
+| Reads | Owned MVCC/authenticated temporal views, exact pins, scoped evidence and reusable borrowed readers | Hard candidate/read-byte/RSS/deadline limits unsupported and refused; unknown native work is `None` |
+| Documents | Frozen bounded pages, deterministic chunk/source maps and content/occurrence separation | Split lists/maps and mapping tuples materialize within page/input caps; not streaming or hard RSS guarantees |
+| Ontology | Real selected native compilation with persisted exact application/schema/native bindings | Alternative domain/range constraints remain extraction-only; native entailment/equality never approves facts/physical merges |
+| Retrieval | One complete admitted context reused for lexical selection and bounded traversal | Not larger-corpus indexed retrieval; ANN strategy and model/snapshot/access/deletion identity remain #4/#7/#29 |
+| Runtime | Validated single-writer journal append state, rollback/poisoning and explicit resumable pages | Shared execution/ledger recovery remains #16 |
+| Workloads | Small LMDB probes above and fixture characterization | Full cold/warm/commit/version/degree/selectivity/payload/concurrency matrix, tail latency, RSS/disk/rebuild/recovery and quality targets remain #17 |
+
+Scope before ranking; native indexes are not authorization. A global top-k
+followed by access filtering is neither isolation nor recall parity. Define
+exact-search corpus/byte admission and an ANN transition criterion. Reuse one
+bounded session, close promptly, and measure long-snapshot retention under writes.
+Worker isolation is needed for hard time/RSS guarantees.
+
+Retain application source clocks and evidence when batching: DB commit time is
+not an information horizon. Enable optional inference/structural validation only
+for a concrete need and compatible completeness assumptions. No SLO is claimed.
 
 LMDB is the backend exercised here. Transactional PyRex has different snapshot
 and columnar tradeoffs; LevelDB lacks unified mutable snapshots. Re-run backend
@@ -163,12 +134,13 @@ Do not disable durability or authentication to produce a speed claim.
 
 ## Upgrade and compatibility scope
 
-The adapter now calls `database.temporal.*`; the removed GraphDB wrappers are
+The adapter calls `database.temporal.*`; the removed GraphDB wrappers are
 not emulated. Startup capability checks inspect `TemporalEngine`. Regression
 tests cover LMDB reopen, batched temporal publication, historical edge correction
 at a pinned commit, and native rollback of history plus mutable projection.
-Existing sink writes remain per-record in this PR: batching and native ontology
-integration are planned deliveries, not hidden behavior changes.
+Neutral writes use bounded native batches, and ontology compilation uses the
+selected native subset. See [storage migration](STORAGE_PROFILES.md) and
+[ontology compilation](ONTOLOGY_COMPILATION.md) for their exact contracts.
 
 A separate disposable **0.12.1 → 0.17.0 LMDB/JSON** check reopened two current
 nodes, an edge, and node/edge temporal assertions with the same database identity.

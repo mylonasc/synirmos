@@ -26,6 +26,18 @@ See the [project specification](PROJECT_SPEC.md) for architecture, temporal
 semantics, safety, and scope. Both the uv/Python distribution and import package
 are named `synirmos`.
 
+## Documents and ontology-driven graphs
+
+The `onto-kg-feature` branch also provides explicit document capture, pure
+Markdown/plain-text parsing and chunking, scoped context, reviewed graph
+publication and cited ontology-policy retrieval. This work is in **PR #23,
+unmerged**; JERE agent code remains separately on `jere-feature`.
+
+Start with the [documentation index](docs/README.md),
+[current implementation/open work](docs/epics/EPIC_DECOUPLING.md)
+and [offline notebooks](examples/onto_kg/README.md). Fixture fakes and hash
+embeddings do not establish real-model quality or deployment scale.
+
 ## Development
 
 ```bash
@@ -102,15 +114,20 @@ GitHub pipeline has not yet been migrated to them.
 ```text
 src/synirmos/
   core/        # domain contracts, configuration, IDs, events, budgets, protocols
-  sources/     # Git and GitHub evidence adapters
-  processing/  # content parsing, topics, LLM enrichment, linking
+  sources/     # explicit document capture/projections, Git and GitHub adapters
+  parsing/     # shared pure document parsing and deterministic chunking
+  context/     # empty/in-memory/graph-backed scoped selection
+  extraction/  # neutral schema/profile/validation seam and explicit test fakes
+  staging/     # durable candidates, gaps and guarded reviews
+  resolution/  # qualified identities and reviewed reversible merges
+  processing/  # repository content, ontology, topics, enrichment and linking
   storage/     # GestaltDB persistence and backend capability checks
   runtime/     # journal/replay orchestration and worker processes
   reporting/   # inspection queries, SVG rendering, evaluation metrics
 ```
 
 Implementations and imports use these domain packages directly, such as
-`synirmos.sources.git` and `synirmos.processing.content`. There is no separate
+`synirmos.sources.git` and `synirmos.processing.repository.content`. There is no separate
 legacy namespace or flat compatibility layer to package. Boundary tests prevent
 example dependencies or provider imports from entering `core`.
 
@@ -136,7 +153,7 @@ anchor and required ancestry:
 
 ```python
 from synirmos import load_config
-from synirmos.processing.content import ContentExtractor
+from synirmos.processing.repository.content import ContentExtractor
 from synirmos.sources.git import GitHistory
 
 config = load_config("my-repository.toml")
@@ -200,7 +217,7 @@ with consent and a key.
 tree, so baseline snapshots describe the historical commit rather than `HEAD`:
 
 ```python
-from synirmos.processing.content import ContentExtractor
+from synirmos.processing.repository.content import ContentExtractor
 
 index = history.index(selection)
 extractor = ContentExtractor.from_history(history)

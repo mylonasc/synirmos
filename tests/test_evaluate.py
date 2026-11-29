@@ -20,7 +20,6 @@ from synirmos.core.config import load_config
 from synirmos.core.graph import GraphWriteBatch
 from synirmos.core.ids import IdFactory
 from synirmos.core.models import Budgets, CoverageGap, GraphSettings, TimeWindow
-from synirmos.processing.content import ContentExtractor
 from synirmos.processing.labeling import (
     DeterministicLabeler,
     extract_snapshot_features,
@@ -28,6 +27,7 @@ from synirmos.processing.labeling import (
     seed_registry,
 )
 from synirmos.processing.linking import score_links
+from synirmos.processing.repository.content import ContentExtractor
 from synirmos.processing.repository.linking import (
     infer_topical_links,
     resolve_provider_links,

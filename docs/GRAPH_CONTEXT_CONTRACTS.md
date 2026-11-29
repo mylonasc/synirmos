@@ -1,6 +1,6 @@
-# D0: graph, scope and budget contracts
+# Graph, scope and budget contracts
 
-Part of #11; additive to the document contracts in `DOCUMENT_CONTRACTS.md`.
+Companion to the document contracts in `DOCUMENT_CONTRACTS.md`.
 These are pure values and structural ports, **not** a storage implementation,
 an authentication mechanism, or a replacement for GestaltDB.
 
@@ -33,7 +33,7 @@ A `ScopeRequest` can only narrow a trusted grant:
 
 `Visibility` applies to one version's complete payload and evidence, not a union
 of properties from different sources. Time eligibility, selected source,
-membership overlap and approval must all pass. D3 must enforce these conditions
+membership overlap and approval must all pass. Scoped readers enforce these conditions
 on entities, relationships, endpoints, evidence **before** ranking/top-k and must
 select the correct historical version. `GraphScope.includes` only tests one
 version's metadata; it does not choose a temporal winner or query a database.
@@ -67,9 +67,9 @@ predicate strings accept qualified domain IDs/IRIs, not fixed JERE enums.
 `Properties` stores canonical JSON internally and emits fresh JSON objects on
 serialization/access. Nested dictionaries/lists cannot mutate validated records
 or cached identities. Non-objects, non-string keys and nonfinite values reject.
-The v1 neutral payload is explicitly a JSON subset. D1 must not silently stringify
-legacy/native datetime, bytes or tagged property types: preserve the compatibility
-path or introduce an explicit versioned codec/capability decision where needed.
+The v1 neutral payload is explicitly a JSON subset. Native datetime, bytes or
+tagged property types require explicit versioned conversion/recapture, never
+silent stringification or a parallel compatibility-only write path.
 
 `GraphProfile` describes vocabulary, identity/mapping versions, required/reserved
 properties, indexes and capabilities. Set-valued declarations have deterministic
@@ -98,7 +98,7 @@ journal/database durability boundary.
 `ContextRequest` binds subject, exact effective scope, query filters and opaque
 continuation. None/empty filters retain the same all-granted/none distinction.
 Adapters must bind continuation to source/query/subject/scope/provider policy,
-not accept it as independent authority. Actual providers/readers remain D3.
+not accept it as independent authority. See [concrete readers](CONTEXT_READERS.md).
 
 `ContextResult` requires whole, visible, unique versioned records. Every returned
 relationship has both endpoints in the delivered entities; all referenced
@@ -141,7 +141,7 @@ index repair or handle-opening methods. `ReadSessionFactory`/`ReadSession` speci
 runtime ownership: enter once, reuse the reader across tools, close promptly on
 success and exceptions, and make close idempotent. Reads after close and re-entry
 of a closed session raise `ReadSessionClosedError`. Real implementations enforce
-that lifecycle in D3; tests use explicit doubles, not a pretend backend. Empty/
+that lifecycle; pure-contract tests use explicit doubles. Empty/
 in-memory `ContextProvider` implementations need no reader, while graph-backed
 providers borrow a matching live reader. None owns authorization or an agent.
 

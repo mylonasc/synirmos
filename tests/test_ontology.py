@@ -174,15 +174,15 @@ def test_validate_triple_respects_hierarchy_and_openness():
 
 
 def test_compile_schema_emits_closed_vocabulary():
+    from synirmos.processing.ontology.compiler import compile_schema
+
     reg = seed_document_ontology(at=NOW)
-    schema = reg.compile_schema()
-    class_ids = {c["class_id"] for c in schema["classes"]}
+    schema = compile_schema(reg.release("v1", at=NOW, created_by="test"))
+    class_ids = set(schema.allowed_classes)
     assert {"onto:document", "onto:chunk", "onto:person"} <= class_ids
-    mentions = next(p for p in schema["properties"] if p["property_id"] == "onto:mentions")
-    assert "onto:person" in mentions["ranges"]
-    assert mentions["contextualizing"] is False
-    defines = next(p for p in schema["properties"] if p["property_id"] == "onto:defines")
-    assert defines["contextualizing"] is True
+    assert "onto:person" in schema.ranges.get("onto:mentions")
+    assert reg.lookup_property("onto:mentions").contextualizing is False
+    assert reg.lookup_property("onto:defines").contextualizing is True
 
 
 def test_release_is_immutable_and_fingerprinted():

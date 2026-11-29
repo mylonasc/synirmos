@@ -1,0 +1,25 @@
+# Final demonstration (Slice 8)
+
+**#8 remains open:** the composed vertical executes with recorded competency
+answers ("Ada" plus supporting works-for relations with byte-verified quotes)
+and retrieval timings; workload-performance gates remain characterization-only
+by plan, not SLO claims. Reproducible CC0 corpus (`examples/onto_kg/corpus/`,
+`manifest.json` pins SHA-256/bytes/capture/license) runs offline through
+capture, shared parsing, chunking, compiled-schema extraction, byte-verified
+validation, operation-identity staging with durable approve reviews,
+qualified-identity resolution, chunk-evidence linkage, support-preserving
+publication and tag-driven cited retrieval. Each chunk proposal is staged and
+approved; every published entity, mention and domain relation carries evidence
+IDs, review provenance and assertion identity; chunk nodes cite minted
+chunk-span evidence. Old pins replay the previous traversal after the policy
+flip; new pins traverse nothing once `contextualizing` is off. Compare
+empty/collection/graph contexts; rejected staging and future/proposed records
+never leak into scoped answers. Real-model reruns are opt-in with consent/cost
+limits; scripted replies and hash embeddings do not establish real quality.
+See `examples/onto_kg/notebooks/06_final_demo.ipynb` (executes the full path on
+a disposable store) and `tests/test_final_demo.py`.
+
+Recorded findings: cited answers carry byte-verified chunk/entity quotes with
+source spans; policy flips are data-driven; exact replays add no commits;
+serialization caps are not RSS/time guarantees; ANN/vector scale, retraction of
+published facts and governance UI remain future work.

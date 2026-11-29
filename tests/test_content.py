@@ -13,7 +13,7 @@ import pytest
 
 from synirmos.core.budgets import BudgetExceeded, BudgetLedger
 from synirmos.core.models import Budgets, ContentSettings, GitSettings
-from synirmos.processing.content import (
+from synirmos.processing.repository.content import (
     PARSER_VERSION,
     ContentExtractor,
     detect_language,
@@ -133,7 +133,8 @@ def test_markdown_headings_links_code_and_sections_are_source_addressable(
     ]
     for link in markdown.links:
         marker = "![" if link.kind == "image" else "["
-        assert MARKDOWN[link.offset : link.end_offset].startswith(f"{marker}{link.text}]")
+        assert f"{marker}{link.text}]" in MARKDOWN[link.offset : link.end_offset]
+        assert link.location_precision == "enclosing-block"
 
     assert len(markdown.code_blocks) == 1
     block = markdown.code_blocks[0]

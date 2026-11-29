@@ -1,0 +1,276 @@
+"""Immutable exact ontology artifacts/members, activated only after publication."""
+
+from __future__ import annotations
+
+from collections.abc import Iterator
+from dataclasses import dataclass, field
+
+from ...core.context import ContextRequest, ResultStatus
+from ...core.contracts import contract_id, json_fingerprint
+from ...core.graph import (
+    ApprovalStatus,
+    EntityValue,
+    EntityWrite,
+    GraphProfile,
+    Properties,
+    RelationshipValue,
+    RelationshipWrite,
+    VersionIntent,
+    Visibility,
+    WriteContext,
+)
+from ...core.limits import ReadLimitError
+from ...core.temporal import RevisionTiming, ValidInterval
+from ...processing.ontology.artifacts import validate_release
+from ...processing.ontology.context import ApprovedOntologyContext
+from ...processing.ontology.models import OntologyRelease
+from ...processing.ontology.native import NativeOntologyCompiler
+from ..batches import MappingItem
+from ..errors import ReadIntegrityError
+from ..ontology import SUBCLASS_OF, SUBPROPERTY_OF, ontology_profile
+
+FORMAT = "synirmos-ontology-release-v3"
+
+
+def _record_fingerprint(record) -> str:
+    return json_fingerprint(record.model_dump(mode="json", exclude={"intent", "version_id"}))
+
+
+@dataclass(frozen=True)
+class OntologyMapper:
+    source_instance: str = "ontology:releases"
+    approval: ApprovalStatus = ApprovalStatus.APPROVED
+    profile: GraphProfile = field(default_factory=ontology_profile)
+    compiler: NativeOntologyCompiler = field(
+        default_factory=NativeOntologyCompiler, repr=False, compare=False
+    )
+
+    @property
+    def collection_id(self) -> str:
+        return contract_id("collection", self.source_instance, "ontology")
+
+    def release_id(self, version: str) -> str:
+        """Qualified immutable activation identity, also used by explicit release pins."""
+        return contract_id("ontology-release-v3", self.source_instance, version)
+
+    def context(self, *, run_id: str, capture_id: str) -> WriteContext:
+        return WriteContext(
+            run_id=run_id,
+            operation_id=contract_id(
+                "operation", self.source_instance, self.profile.fingerprint, capture_id
+            ),
+            mapping=self.profile.mapping,
+            profile_fingerprint=self.profile.fingerprint,
+        )
+
+    def project(self, release: OntologyRelease) -> Iterator[MappingItem]:
+        """Reserve an exact artifact first; publish all members; activate last.
+
+        Fixed per-record retry keys reject divergent reuse of a source/version.
+        Release-qualified members/hierarchies never mutate an older release.
+        The bounded writer may use several native transactions: incomplete
+        publication has no activation and therefore cannot become active.
+        """
+        validate_release(release)
+        compilation = self.compiler.compile(release)
+        timing = RevisionTiming(
+            valid=ValidInterval(start=release.created_at),
+            observed_at=release.created_at,
+            info_horizon=release.created_at,
+        )
+        visibility = Visibility(
+            source_instance=self.source_instance,
+            collection_ids=(self.collection_id,),
+            approval=self.approval,
+            timing=timing,
+        )
+        members = [
+            {
+                "record_id": _identity(v),
+                "kind": "entity" if isinstance(v, EntityValue) else "relationship",
+                "fingerprint": _record_fingerprint(v),
+            }
+            for v in self._members(release, visibility)
+        ]
+        artifact = EntityValue(
+            entity_id=contract_id("ontology-artifact-v3", self.source_instance, release.version),
+            labels=("OntologyArtifact",),
+            visibility=visibility,
+            properties=Properties(
+                {
+                    "format": FORMAT,
+                    "release": release.model_dump(mode="json"),
+                    "members": members,
+                    "compilation": compilation.binding.model_dump(mode="json"),
+                }
+            ),
+        )
+        yield self._write(artifact)
+        for member in self._members(release, visibility):
+            yield self._write(member)
+        yield self._write(
+            EntityValue(
+                entity_id=self.release_id(release.version),
+                labels=("OntologyRelease",),
+                visibility=visibility,
+                properties=Properties(
+                    {
+                        "format": FORMAT,
+                        "version": release.version,
+                        "created_at": release.created_at.isoformat(),
+                        "artifact_id": artifact.entity_id,
+                        "artifact_fingerprint": _record_fingerprint(artifact),
+                    }
+                ),
+            )
+        )
+
+    def _member_id(self, version: str, kind: str, key: str) -> str:
+        return contract_id("ontology-member-v3", self.source_instance, version, kind, key)
+
+    def _members(self, release, visibility):
+        common = {
+            "release_id": self.release_id(release.version),
+            "release_fingerprint": release.fingerprint,
+        }
+        for cls in release.classes:
+            yield EntityValue(
+                entity_id=self._member_id(release.version, "class", cls.class_id),
+                labels=("OntologyClass",),
+                visibility=visibility,
+                properties=Properties({**cls.model_dump(mode="json"), **common}),
+            )
+        for prop in release.properties:
+            yield EntityValue(
+                entity_id=self._member_id(release.version, "property", prop.property_id),
+                labels=("OntologyProperty",),
+                visibility=visibility,
+                properties=Properties({**prop.model_dump(mode="json"), **common}),
+            )
+        # Endpoints are emitted before any edges, including parents appearing
+        # later in the release's class/property order.
+        for cls in release.classes:
+            for parent in cls.parent_ids:
+                yield self._edge(
+                    self._member_id(release.version, "class", cls.class_id),
+                    SUBCLASS_OF,
+                    self._member_id(release.version, "class", parent),
+                    visibility,
+                    common,
+                )
+        for prop in release.properties:
+            for parent in prop.parent_ids:
+                yield self._edge(
+                    self._member_id(release.version, "property", prop.property_id),
+                    SUBPROPERTY_OF,
+                    self._member_id(release.version, "property", parent),
+                    visibility,
+                    common,
+                )
+
+    def _write(self, value) -> EntityWrite | RelationshipWrite:
+        intent = VersionIntent(
+            version_key=contract_id("intent", FORMAT, self.profile.fingerprint, _identity(value))
+        )
+        model = EntityWrite if isinstance(value, EntityValue) else RelationshipWrite
+        return model.model_validate(value.model_dump(mode="json") | {"intent": intent})
+
+    def _edge(self, source, predicate, target, visibility, properties):
+        return RelationshipValue(
+            relationship_id=contract_id("edge", source, predicate, target),
+            predicate_id=predicate,
+            source_id=source,
+            target_id=target,
+            properties=Properties(properties),
+            visibility=visibility,
+        )
+
+
+def _identity(record) -> str:
+    return record.entity_id if isinstance(record, EntityValue) else record.relationship_id
+
+
+def load_active_release(store, scope) -> OntologyRelease:
+    """Load a complete exact approved release under the supplied native pin.
+
+    Incomplete output is an explicit error, never an older/mixed fallback. An
+    explicit ``snapshot.ontology_release`` selects a qualified activation ID.
+    """
+    from ..readers import GestaltReadSessionFactory
+
+    with GestaltReadSessionFactory(store).open(scope) as session:
+        return GraphOntologyContextProvider().select(reader=session.reader).release
+
+
+class GraphOntologyContextProvider:
+    """Verify exact persisted compilation/policy through a borrowed scoped reader."""
+
+    def __init__(self):
+        self._compiler = NativeOntologyCompiler()
+
+    def select(self, *, reader) -> ApprovedOntologyContext:
+        result = reader.read(ContextRequest(subject_id="ontology:releases", scope=reader.scope))
+        marker = _select_activation(result)
+        release = _load_exact(marker, result)
+        compilation = self._compiler.compile(release)
+        return ApprovedOntologyContext(
+            context=result,
+            release=release,
+            compilation=compilation.binding,
+            activation_id=marker.entity_id,
+        )
+
+
+def _select_activation(result):
+    scope = result.request.scope
+    if result.status != ResultStatus.COMPLETE:
+        raise ReadLimitError(
+            "ontology loading requires a complete scoped selection", usage=result.usage
+        )
+    releases = [
+        r
+        for r in result.entities
+        if "OntologyRelease" in r.labels and r.visibility.approval == ApprovalStatus.APPROVED
+    ]
+    if scope.snapshot.ontology_release is not None:
+        releases = [r for r in releases if r.entity_id == scope.snapshot.ontology_release]
+    if not releases:
+        raise ValueError("no approved ontology release visible in scope")
+    latest_time = max(r.visibility.timing.valid.start for r in releases)
+    newest = [r for r in releases if r.visibility.timing.valid.start == latest_time]
+    if len(newest) != 1:
+        raise ValueError("ambiguous active ontology release; pin an exact activation ID")
+    return newest[0]
+
+
+def _load_exact(marker, result) -> OntologyRelease:
+    props = marker.properties.to_dict()
+    records = {_identity(r): r for r in (*result.entities, *result.relationships)}
+    try:
+        if props["format"] != FORMAT:
+            raise ValueError("unsupported ontology storage format")
+        artifact = records[props["artifact_id"]]
+        if (
+            artifact.labels != ("OntologyArtifact",)
+            or _record_fingerprint(artifact) != props["artifact_fingerprint"]
+        ):
+            raise ValueError("ontology activation/artifact mismatch")
+        body = artifact.properties.to_dict()
+        if body["format"] != FORMAT:
+            raise ValueError("unsupported ontology artifact format")
+        release = OntologyRelease.model_validate(body["release"])
+        validate_release(release)
+        mapper = OntologyMapper(source_instance=marker.visibility.source_instance)
+        expected = list(mapper.project(release))
+        # Reconstruct every exact immutable payload, including the manifest and
+        # activation. Unrelated/orphan/newer members cannot enter this release.
+        if marker.entity_id != mapper.release_id(release.version):
+            raise ValueError("ontology release identity mismatch")
+        for value in expected:
+            if _record_fingerprint(records[_identity(value)]) != _record_fingerprint(value):
+                raise ValueError("ontology release member/manifest mismatch")
+        return release
+    except (KeyError, TypeError, ValueError, AttributeError) as exc:
+        raise ReadIntegrityError(
+            f"incomplete or inconsistent exact ontology release: {exc}"
+        ) from exc

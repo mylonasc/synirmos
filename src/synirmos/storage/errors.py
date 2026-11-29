@@ -13,3 +13,7 @@ class GraphClosedError(GraphError):
 
 class IndexNotReadyError(GraphError):
     """Required indexes are missing/stale; an explicit writer barrier is needed."""
+
+
+class ReadIntegrityError(GraphError):
+    """Retained native history or its neutral audit cannot be authenticated."""
