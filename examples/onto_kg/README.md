@@ -15,6 +15,7 @@ fake proposals/hash embeddings are not real-model quality evidence.
 | `05_dynamic_retrieval.ipynb` | 5 (#7) | Data-driven retrieval demo |
 | `06_final_demo.ipynb` | 6 (#8) | Staged CC0 walkthrough: capture, ontology, chunks, review, publication, cited answers, three GestaltDB views (facts, supporting layer, reviewed identity merge), old-pin replay and policy flip |
 | [`07_jere_to_kg.ipynb`](notebooks/07_jere_to_kg.ipynb) | JERE (#9) | Propose and review a fact, then inspect the published graph and source quote in GestaltDB’s interactive viewer |
+| [`08_gliner_extractor.ipynb`](notebooks/08_gliner_extractor.ipynb) | Extractor port | GLiNER2.5 adapter through the same propose/validate seam, offline via an injected stub backend; real-checkpoint use needs the optional `gliner` extra |
 
 All listed notebooks exist and are executed by the offline notebook test suite.
 Passing them is evidence for their fixtures, not completion of all epic acceptance.
