@@ -2,7 +2,7 @@
 
 These are distinct trust boundaries, not two interchangeable reasoners.
 Release fingerprints/references/aliases are validated before either compiles.
-Registry release creation itself now refuses inconsistent dangling vocabularies.
+Registry release creation refuses inconsistent dangling vocabularies.
 
 ## Extraction schema v2 (breaking)
 
@@ -49,14 +49,14 @@ model calls, evaluation or global rule activation. Tests execute real native
 Datalog rules with source-axiom origins for the admitted logical subset; this
 does not approve extracted facts, equality merges or autonomous publication.
 
-The binding is now persisted in the ontology v3 artifact, authenticated by its
+The binding is persisted in the ontology v3 artifact, authenticated by its
 final activation and re-derived/verified through `GraphOntologyContextProvider`
 on the borrowed retrieval reader's same pin/grant. The neutral provider port
 does not import native framework types; `CompilationBinding` lives with the pure
 ontology values. One complete admitted context is reused by reference retrieval.
 See `ONTOLOGY_PERSISTENCE.md` for explicit v1/v2 reconstruction, never silent data
-conversion, and `RETRIEVAL.md` for trust/budget/citation boundaries. The complete
-validated reviewed/publication/runtime vertical is still required acceptance.
+conversion, and `RETRIEVAL.md` for trust/budget/citation boundaries. Tests:
+`tests/test_ontology_artifact.py` and `tests/test_ontology_compilation.py`.
 
 ## Registry merges
 

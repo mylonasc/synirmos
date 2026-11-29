@@ -1,9 +1,10 @@
 # Exact ontology persistence
 
-**#3 is still open:** exact persistence and compiled-policy linkage are repaired;
-full acceptance reconciliation/vertical delivery remain required. Run
+Immutable ontology storage v3 binds exact release membership to native
+compilation and approved activation. Run
 `examples/onto_kg/notebooks/01_ontology_in_graph.ipynb` offline on a disposable
-store. Green tests are not completion of all ontology acceptance.
+store. Tests live in `tests/test_ontology_persistence.py` and
+`tests/test_ontology_releases.py`.
 
 ## Breaking storage/profile v3
 
@@ -59,15 +60,15 @@ mutated, wrong-format or unavailable members fail integrity; creator and origina
 introduction metadata are preserved. Reusing the same database/release pin after
 later publication still returns the old exact release.
 
-## Compilation boundary still active
+## Compilation boundary
 
 `compile_schema` validates exact releases and emits immutable v2 closed
 constraints with subclass and inherited-property conformance.
 `NativeOntologyCompiler` compiles the selected logical subset through GestaltDB.
-The exact application/schema/native binding is now persisted in the immutable
+The exact application/schema/native binding is persisted in the immutable
 v3 artifact and authenticated by activation; the concrete same-pin ontology
 context provider re-derives/checks it before retrieval uses policy. See
 `ONTOLOGY_COMPILATION.md` and `RETRIEVAL.md`. Multiple allowed domains/ranges remain extraction alternatives,
 not multiple conjunctive native axioms. Native entailment never approves an
 extraction or physical entity merge. Full OWL/SHACL and scale certification are
-not goals of this checkpoint.
+not supported guarantees.

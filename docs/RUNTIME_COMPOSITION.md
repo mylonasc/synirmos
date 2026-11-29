@@ -1,9 +1,8 @@
-# D5 run composition
+# Standalone and composed document runs
 
-Initial D5/#16 checkpoint: single-writer journal append state, document
-`DOCUMENT_OBSERVED` events and thin standalone/combined run composition over the
-existing capture/parse/chunk/mapping/writer/reader pieces. No new engine, Git
-rewrites or provider transports. Run
+Document `DOCUMENT_OBSERVED` events and standalone/combined composition reuse
+the capture/parse/chunk/mapping/writer/reader pieces. **#16 remains open for
+shared execution/budget recovery.** Run
 `examples/onto_kg/notebooks/D5_standalone_and_composed.ipynb` offline
 (disposable stores only; no agent, model or network).
 
@@ -21,9 +20,9 @@ collections/policies, preserving original PR/commit identities and horizons.
 Restart duplicates replay idempotently: mapping intents fingerprint complete
 neutral payloads, so exact replay adds no commits; frozen sources never reopen
 mutable files. Old v1 graph/record/sink paths are already removed; new
-envelopes are versioned and never reinterpret old jobs. Full worker/job
-versioning and docstring-specific mappings remain active D5 work, not silent
-debt.
+envelopes are versioned and never reinterpret old jobs. Durable job files do
+not yet supply general document execution/replay or shared-ledger recovery.
+Docstring projection is explicitly deferred to #36.
 
 ## Explicit bounded-page continuation
 
@@ -53,9 +52,9 @@ identities with `OriginReference` bindings: commit messages, work-item bodies
 pure — no I/O, network, fetch or clock reads. Content bytes and observation
 timing travel through the explicit capture path (`TextDocumentSource`), never
 through the projection. Docstring projection remains explicitly deferred to
-techdebt #36; these three cover the D5 document-view acceptance otherwise.
+techdebt #36; it requires explicit source maps for decoded/escaped text.
 
-## Correctness repair: local jobs and journal persistence
+## Local jobs and journal persistence
 
 Document job **v2** is a breaking envelope/storage change. Only five typed
 fields are accepted: integer `envelope_version=2`, nonblank `job_id` and
@@ -73,10 +72,10 @@ different payloads conflict. Directory fsync precedes success. I/O failure is
 explicit; retry reads/validates any already-published job. Old v1 files are
 neither read as v2 nor changed/deleted. To migrate, explicitly validate/rebuild
 the five fields from a trusted original submission and submit v2 to a fresh
-directory. Do not automatically follow/import raw v1 job-ID paths. This safety
-repair does **not** integrate jobs with execution or a persisted budget ledger.
+directory. Do not automatically follow/import raw v1 job-ID paths. This format
+does **not** integrate jobs with execution or a persisted budget ledger.
 
-Journal append calls now flush/fsync before committing deduplication state.
+Journal append calls flush/fsync before committing deduplication state.
 An I/O, iterable or cancellation failure truncates only that call's bytes and
 fsyncs the rollback; the same events can be retried. Failed rollback poisons
 the handle: inspect the file before explicitly reopening. Crash-truncated final
@@ -89,3 +88,11 @@ device/inode/size/mtime/ctime continuity rejects intervening replacement,
 truncation and same-size rewrites without full-log rereads. It does not defend
 against a malicious actor mutating an application-owned file concurrently or
 provide atomicity with the graph. Reopen validates the complete JSONL log once.
+
+## Evidence and next acceptance
+
+Tests: `tests/test_document_run.py`, `tests/test_document_run_paging.py`,
+`tests/test_document_jobs.py`, `tests/test_journal_failures.py`,
+`tests/test_source_projections.py` and `tests/test_orchestration.py`.
+Next: persist shared ledger/continuation across composed runs and failures;
+prove restart and duplicate delivery cannot reset spending or duplicate results.

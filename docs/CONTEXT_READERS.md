@@ -1,8 +1,8 @@
-# D3 scoped context readers
+# Scoped context readers
 
-**D3/#14 correctness repairs are in progress, not complete acceptance.** Empty,
-in-memory and graph-backed providers share the context port. `GestaltScopedReader`
-now borrows authenticated native history from an owned MVCC session. Run
+Empty, in-memory and graph-backed providers share the context port.
+`GestaltScopedReader` borrows authenticated native history from an owned MVCC
+session. Run
 `examples/onto_kg/notebooks/D3_context_providers.ipynb` offline (disposable
 LMDB only, no agent/model/network).
 
@@ -53,8 +53,8 @@ RSS or deadline caps here. The adapter advertises those capabilities as **false*
 and refuses requested physical ceilings **before** opening a session, rather
 than hydrate data then claim a bound. Physical usage is **unknown (`None`)**, not
 zero. Output caps remain enforced, but are not physical-work guarantees.
-Retrieval adds usage from every call, preserves unknown measurements and checks
-cumulative output usage; its whole-scope traversal inefficiency remains active.
+Reference retrieval admits and reuses one complete context, preserves unknown
+measurements and checks output usage. It is not an indexed larger-corpus reader.
 
 ## Extension boundary
 
@@ -93,7 +93,9 @@ and then dependent edges, with explicit TRUNCATED/gap status (not COMPLETE/empty
 and not invented evidence). Invisible evidence payloads do not leak into gaps.
 
 The mapping does no acquisition or model/source-byte verification: it accepts
-trusted application records, never authorizes approval. Actual extraction
-verification/review/publication, evidence-aware repository projections, runtime
-shared budget recovery and cited retrieval are still required acceptance work;
-these context repairs do not establish a complete D3/PoC vertical.
+trusted application records and never authorizes approval. The
+[publication composer](RESOLUTION.md) verifies extraction bytes/review;
+[runtime shared recovery](RUNTIME_COMPOSITION.md) remains #16 work.
+
+Evidence: `tests/test_context.py`, `tests/test_context_paging.py`,
+`tests/test_read_sessions.py` and `tests/test_knowledge_contracts.py`.

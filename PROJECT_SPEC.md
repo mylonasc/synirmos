@@ -1,24 +1,32 @@
 # Synirmos: project specification
 
-Synirmos is an independent Python library for evidence-backed repository-history
-analysis. Applications explicitly select a Git repository, a full commit SHA,
-a time window, and an allowlist of work items. No example repository is selected
-implicitly, and no example files are needed to import, configure, test, build,
-or install the library.
+Synirmos is an independent Python library for evidence-backed document and
+repository analysis. Sources are selected explicitly: text/bytes/files for
+documents; repository, commit anchor, time window and work-item allowlist for
+repository analysis. No fabricated repository is required for documents and no
+example inputs are needed to import, configure, test, build or install.
+
+The document-first implementation on `onto-kg-feature` is in unmerged PR #23;
+JERE is separately on `jere-feature`. See [documentation](docs/README.md) and
+[current delivery status](docs/epics/EPIC_DECOUPLING.md) for supported seams and
+remaining acceptance, rather than interpreting this specification as a release claim.
 
 The [extensibility refactoring plan](docs/REFACTORING_PLAN.md) specifies the next
 migration: platform integrations independent of repository identity, remote-only
 source authority, a dedicated `repository_history` layer, and language-parser
-plugins. Its implemented-scaffold/deferred-behavior section distinguishes
-current functionality from the target architecture.
+plugins. It distinguishes current functionality from target architecture.
 
 ## Package boundaries
 
 | Package | Responsibility |
 | --- | --- |
 | `synirmos.core` | Validated contracts, identity, provenance, configuration, budgets, events, protocols |
-| `synirmos.sources` | Git history and bounded GitHub evidence discovery |
-| `synirmos.processing` | Content extraction, topic labeling, enrichment, linking |
+| `synirmos.sources` | Explicit document capture/projections, Git history and bounded GitHub evidence discovery |
+| `synirmos.parsing` | Pure shared document parsing, source maps and deterministic chunking |
+| `synirmos.context` | Scoped empty/in-memory/graph-backed context selection |
+| `synirmos.extraction` | Neutral schema/profile/proposer validation seam |
+| `synirmos.staging` / `synirmos.resolution` | Durable reviews, qualified identities, reviewed reversible merges |
+| `synirmos.processing` | Repository content, ontology, topic labeling, enrichment, linking |
 | `synirmos.storage` | Temporal graph mapping, persistence, backend capabilities |
 | `synirmos.runtime` | Durable journals, checkpoints, temporal replay, process workers |
 | `synirmos.reporting` | Read-only inspection, SVG visualization, evaluation metrics |
@@ -52,9 +60,11 @@ Examples are excluded from both wheels and source distributions.
 ## Evidence and temporal semantics
 
 - Keep source evidence, normalized events, and derived analysis distinct.
-- Immutable commits carry their source timestamp as their information horizon;
-  mutable provider observations carry their observation time. Never backdate
-  current issue text or labels to an item's creation.
+- Source validity, capture observation, justified information horizon and DB
+  commit time are separate. Neutral capture defaults knowledge to observation;
+  earlier availability needs explicit verified evidence. Repository event replay
+  retains its immutable-commit timestamp semantics. Never backdate current issue
+  text or labels to an item's creation.
 - Replay events deterministically and do not use information from the future
   for an earlier analysis decision.
 - Preserve provenance and evidence IDs on derived results and graph writes.
@@ -62,7 +72,13 @@ Examples are excluded from both wheels and source distributions.
 - Missing ancestry, unavailable historical revisions, unsupported content,
   exhausted budgets, and truncated results are explicit coverage gaps.
 - Journal/checkpoint resumes retain budget usage and verify the journal prefix.
+  General shared-ledger recovery across composed document execution remains #16.
   Retries and duplicate ingestion must not invent events or duplicate assertions.
+- Scope/access/approval and source horizons apply before ranking to records,
+  endpoints and evidence. Runtime owns native pinned sessions; unsupported scopes
+  or physical guarantees fail explicitly, never silently read current data.
+- Agents propose; validation/review/resolution decide and storage persists.
+  Names are not canonical identity, and distinct assertion supports survive replay.
 
 ## Safety and limits
 

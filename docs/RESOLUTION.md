@@ -1,56 +1,55 @@
-# Conservative qualified resolution (breaking v2)
+# Conservative resolution and reviewed publication
 
-**#6 is not complete:** qualified identity and reversible reviewed merges are
-repaired; validated review lifecycle, distinct support/polarity preservation and
-reviewed domain-relation publication remain required. See
-`examples/onto_kg/notebooks/04_resolution.ipynb` (notebook still exercises the
-previous name-based scaffold and must be updated before claiming #6 delivery).
+Resolution v2 uses qualified mentions, not normalized names, as identity.
+`ResolutionMap.resolve(mention_id, class_id, name)` derives the home entity from
+`contract_id("entity", mention_id)`. Mention IDs must contain `":"`; qualification
+is a structural requirement, not authentication of the caller.
 
-## Breaking identity v2
+## Identity and reversible merges
 
-`ResolutionMap.resolve(mention_id, class_id, name)` derives the entity ID from
-the caller-qualified `mention_id` only (for example `docs:test:chunk:1:0`), via
-`contract_id("entity", mention_id)`. Mention IDs must contain `":"` to prove
-source/domain qualification; bare names are rejected. The same qualified mention
-always returns the same current canonical entity; a new qualified mention always
-creates a distinct entity, even with identical spelling. Reusing a mention ID
-with a different class fails; new spellings for the same mention are recorded as
-aliases.
+- Same qualified mention returns the same current canonical entity. A new mention
+  stays distinct even with identical spelling; changing a mention's class fails.
+  New spellings for that mention become aliases.
+- `candidates(class_id, name)` returns name-match signals for review, never
+  automatically merges. Embeddings and native scoped equality are also signals.
+- Merge/unmerge requires an approved `ReviewDecision` with actor, rationale and
+  time; the trusted application authenticates authority. Decision IDs replay
+  idempotently; booleans/unreviewed calls fail.
+- Absorbed mentions retain home entities and follow merge pointers. Aliases
+  observed while merged cannot leak into the survivor on unmerge. Independent
+  merges reverse independently; chained merges require outer-first reversal.
+- `to_state()`/`from_state()` preserves restart state; unknown formats fail.
 
-`canonical_key(class, name)` is removed. Normalized names are candidate signals
-only through `candidates(class_id, name)`, which returns current canonical
-entities for human review and never auto-merges. Two different people named Ada
-in unrelated sources stay distinct until an explicit reviewed merge.
+Breaking migration: `canonical_key(class, name)` and name-derived canonical IDs
+are removed. Reconstruct trusted mention/resolution state explicitly; do not
+reinterpret old IDs or convert existing graph data in place.
 
-## Support-preserving reviewed publication
+## Approved publication
 
-`runtime/publication.py::publish_approved` composes the reviewed path: it
-requires a currently APPROVED staged review, re-validates candidates under the
-caller's schema with caller-supplied frozen bytes, resolves qualified mentions,
-publishes each evidence span as an `Evidence` record, and writes entities,
-`MENTIONS` and domain relationships with evidence IDs, polarity, review
-provenance and distinct assertion/statement identities. Relationship identity
-derives from the assertion, so distinct supports remain distinct records and
-exact retries stay idempotent. Unapproved, rejected, byte-mismatched or
-schema-drifted proposals fail closed and publish nothing. Published entities
-carry mapper-owned visibility, approval and source horizons; evidence keeps the
-subject's observation scope. Retraction of already-published facts and
-multi-collection approval partitions remain later #6 work.
+`runtime.publication.publish_approved` requires a currently APPROVED staged
+review, revalidates candidates against the supplied schema/original bytes,
+resolves qualified mentions and publishes through the neutral writer.
 
-## Reviewed reversible merges
+`ResolvedMapper` v2 retains evidence IDs, polarity, review provenance and distinct
+assertion/statement identity on entities, `MENTIONS` and domain relationships.
+Relationships derive identity from assertions, so independent supports and
+contradictions remain separate and exact retries add no commits. Each evidence
+span is persisted as a scoped `Evidence` record. Domain visibility comes from
+the mapper; evidence retains the subject's observation scope.
 
-Merges and unmerges require an explicit approved `ReviewDecision` (actor,
-rationale, timestamp); booleans and unreviewed calls fail. The same decision ID
-replays idempotently. Absorbed mentions keep their home entity and follow a merge
-pointer, so spelling variants observed while merged stay with their home mention
-and cannot leak into the survivor on unmerge. Independent merges into one
-survivor unmerge independently; chained merges require outer-first unmerge.
-State serializes via `to_state()`/`from_state()` for restart without
-re-deriving identity; unknown formats fail.
+Unapproved/rejected, byte-mismatched and schema-drifted proposals fail closed.
+Publication uses existing bounded native batches, not a cross-file/database
+transaction. Read scope, deserialized review values and schema conformity alone
+do not grant write authority.
 
-Names and embedding similarity remain proposal signals only. Distinct
-supports/contradictions, alias history, polarity, evidence and correction
-versions are not yet preserved by domain publication; the current resolved
-`Entity`/`MENTIONS` writer still hardcodes empty evidence and admits only
-`MENTIONS`. Support-preserving reviewed publication is active #6/#5 acceptance,
-not established by this identity repair.
+## Open work and evidence
+
+**#6 remains open:** retract already-published facts/supports while preserving
+independent supports, history and old-pin answers. Multi-collection approval
+partitioning needs an explicit policy before broader use; the current composer
+is not a general authorization service.
+
+Tests: `tests/test_resolution.py`, `tests/test_publication.py`.
+Examples: `examples/onto_kg/notebooks/04_resolution.ipynb` for resolution/replay;
+`06_final_demo.ipynb` for reviewed publication and cited retrieval.
+See [staging](GUIDED_EXTRACTION.md) and [storage](STORAGE_PROFILES.md).

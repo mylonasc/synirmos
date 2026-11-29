@@ -1,11 +1,9 @@
-# D2 text capture, parsing, chunking and lexical projection
+# Text capture, parsing, chunking and lexical projection
 
-Initial D2/#13 checkpoint: explicit capture, frozen source pages, shared
-Markdown/plain-text parsing, byte-mapped recursive chunking and a minimal
-lexical Document→Section→Chunk projection are implemented. Repository content
-coordination reuses the same Markdown parser; Python/code extraction remains
-repository-specialized. This is not full D2 (all formats follwed by full
-migration) nor the end-to-end ontology PoC. Run
+Explicit capture, frozen source pages, shared Markdown/plain-text parsing,
+byte-mapped recursive chunking and a lexical Document→Section→Chunk projection
+work without a repository. Repository content coordination reuses the same
+Markdown parser; Python/code extraction remains repository-specialized. Run
 `examples/onto_kg/notebooks/D2_text_sources.ipynb` for the offline seam example.
 
 ## Small, separate responsibilities
@@ -103,14 +101,15 @@ empty documents project a lone `Document`. The same bounded
 exact replay adds no commits. The final D2 notebook cell demonstrates this
 lexical PoC on a disposable LMDB store, including section/child/sequence reads.
 
-## Extension boundary
+## Evidence and extension boundary
 
 Acquisition, parsing, chunking and lexical mapping remain independently callable
 through `DocumentSource`/`ContentReader`/`DocumentParser`/`DocumentChunker`
 ports. Markdown structure is shared; repository snapshot/code coordination stays
 explicitly specialized and must not duplicate the Markdown implementation.
-Ontology-guided extraction, entity resolution, staging/review, scoped retrieval
-and embeddings remain later slices (#3–#7); the ports and neutral write path
-are shaped to accept them without a broad rewrite. Do not add speculative
-registries, formats, encodings, tokenizers or persistent content stores.
-Additional capabilities need concrete adapters/tests, not silent options.
+Tests: `tests/test_text_document.py`, `tests/test_parsing.py`,
+`tests/test_chunking.py`, `tests/test_document_mapping.py`. Ontology-guided
+extraction and retrieval consume these values through their own adapters;
+see [guided extraction](GUIDED_EXTRACTION.md) and [retrieval](RETRIEVAL.md).
+Additional formats, encodings, tokenizers and content stores need concrete
+adapters/tests, not speculative registries or silent options.

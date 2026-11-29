@@ -1,21 +1,50 @@
-# Guided extraction and staging
+# Guided extraction, validation and staging
 
-Slice 5 minimal checkpoint (#5): `compile_schema` output becomes the closed
-vocabulary for any `Extractor` port implementer via the neutral seam in
-`extraction/profiles.py`: `allowlist_for_schema` derives the exact flat
-proposer allow-list (classes/predicates verbatim; domain/range alternatives
-stay downstream), `profile_for_schema` binds the schema fingerprint plus the
-ontology release into the operation profile, and `propose_and_validate` runs
-any proposer — deterministic `CapitalizedMentionFake` today, JERE provider
-tomorrow — through the same validation boundary. Entity/relation
-domain/range are validated before proposing, and violations/out-of-ontology
-claims are never proposed. Conforming `PROPOSED` candidates plus explicit gaps persist to a
-file-backed v2 `StagingStore` with operation/payload identity (run lineage merged, never duplicated), bounded paging, record-integrity checks and durable approve/reject/retract reviews; nothing auto-publishes to the graph. Run
-`examples/onto_kg/notebooks/03_guided_extraction.ipynb` offline (no model,
-agent, Git or network).
+The neutral seam in `synirmos.extraction.profiles` connects an approved compiled
+schema to any `Extractor`, without importing agents, storage or model frameworks.
 
-## Guarantees kept
+| Function | Responsibility |
+| --- | --- |
+| `allowlist_for_schema(schema)` | Exact class/predicate tuples, verbatim; no predicate folding or domain/range engine |
+| `profile_for_schema(...)` | Schema fingerprint, nonblank ontology release and task/model/prompt/tool/limit binding |
+| `propose_and_validate(...)` | Invoke the proposer, check returned lineage, then schema/byte validation; no publication |
 
-Byte-verified evidence within the subject, retry-stable operation identity, bounded limits, ontology-release binding and rejected-never-written behavior are enforced by construction. `validate_proposal` rechecks schema admissibility and exact evidence bytes at the trust boundary; violations become explicit gaps, byte mismatches fail closed. Staging is Observe/Suggest: Guarded/Policy modes
-are parsed but refuse to auto-publish. Entity resolution, physical merges,
-vector signals and approval UX remain later slices (#6, #7, #9).
+The host verifies bytes, access and approved schema before dispatch. The
+proposer may return an invalid claim; **downstream validation**, not a fabricated
+success, decides what survives. `validate_proposal` excludes unknown classes/
+predicates, incompatible domain/range claims and dependent relations, returning
+explicit `extraction-schema-violation` gaps. Evidence byte mismatches fail closed
+with `ContentMismatchError`, not silent gaps. Byte equality and schema conformity
+are necessary, not proof of factual support.
+
+## Durable staging and review
+
+`StagingStore` v2 persists validated `PROPOSED` candidates and gaps:
+
+- Identity binds operation/payload, excluding incidental run ID. Exact retries
+  return the same row and merge run lineage instead of duplicating proposals.
+- Bounded paging, record-integrity checks, symlink refusal and atomic rewrites
+  protect the local store.
+- Durable guarded transitions are proposed→approved/rejected,
+  approved→retracted and rejected→approved; duplicate/illegal decisions fail.
+- Observe/Suggest never publishes automatically. Guarded/Policy modes refuse
+  unattended publication. A staged retraction is **not** retraction of graph facts.
+
+The full operation retains ontology release/profile/exposure identity.
+`publish_approved` rechecks approved review, schema and bytes before mapping
+evidence/supports to the graph; see [resolution/publication](RESOLUTION.md).
+Published-fact retraction remains #6 work.
+
+## Verification and branch boundary
+
+`tests/test_guided_extraction.py` covers validation, staging, retry identity and
+review transitions. `tests/test_extraction_seam.py` covers the generic seam and
+import boundary. The offline example
+`examples/onto_kg/notebooks/03_guided_extraction.ipynb` validates, stages, replays,
+lists and approves without a model/network.
+
+`BasicJereProvider` exists on `jere-feature`; its flat vocabulary and neutral port
+match this seam by source/contract inspection. Stub coverage does not establish
+executed combined-branch integration or real-model extraction quality. See the
+[extraction boundary](EXTRACTION_BOUNDARY.md) and the epic's
+[current status](epics/EPIC_DECOUPLING.md#execution-status--update-during-delivery).

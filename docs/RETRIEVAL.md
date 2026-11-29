@@ -1,8 +1,7 @@
 # Same-pin ontology-driven reference retrieval
 
-**#7 is not a finished production retriever or the full reviewed vertical.** The
-small-corpus reference now exercises actual approved policy, persisted native
-compilation bindings and source evidence in
+The small-corpus reference uses approved policy, persisted native compilation
+bindings and source evidence. Run
 `examples/onto_kg/notebooks/05_dynamic_retrieval.ipynb`. Its synthetic annotations
 are explicitly human-curated; this is not extraction/model quality evidence or
 the final public-document demo.
@@ -62,12 +61,16 @@ the previous traversal.
 
 Selected records without usable evidence produce PARTIAL/gaps and explicit
 `uncited_record_ids`; chunk/entity IDs are never substituted as citations.
-Older manually seeded scaffolds are now explicitly partial rather than passing
-a fabricated cited-answer assertion. Native entailment does not approve a fact.
+Manually seeded records without evidence remain partial. Native entailment does
+not approve a fact.
 
-**Still required:** validated extraction and durable review, conservative
-canonical resolution, distinct assertion supports/polarity and reversible
-publication, recovered shared runtime budgets, genuine competency answers and
-the final public-document vertical. Embedding/search and large-corpus behavior
-remain active #4/#7 acceptance; optional ANN/scale work is tracked in #29, not a
-waiver of correctness. No SLO or semantic-retrieval quality is claimed here.
+## Open work and evidence
+
+**#7 remains open:** recall@k/context-precision/cost logging and indexed retrieval.
+Model/index/snapshot/access/deletion strategy remains #4/#7/#29 acceptance, not a
+waiver of correctness. Shared runtime budget recovery is #16; published-fact
+retraction is #6. No SLO or semantic-retrieval quality is claimed here.
+
+Tests: `tests/test_retrieval.py`, `tests/test_retrieval_policy.py`.
+The approved extraction-to-citation vertical is exercised in
+`tests/test_publication.py` and `tests/test_final_demo.py`.
