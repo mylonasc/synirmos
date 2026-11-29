@@ -8,20 +8,20 @@ SUBPROPERTY_OF = "SUBPROPERTY_OF"
 
 NODE_INDEXES = ("prov_run_id",)
 EDGE_INDEXES: tuple[str, ...] = ()
-NODE_LABELS = ("OntologyClass", "OntologyProperty", "OntologyRelease")
+NODE_LABELS = ("OntologyArtifact", "OntologyClass", "OntologyProperty", "OntologyRelease")
 EDGE_TYPES = (SUBCLASS_OF, SUBPROPERTY_OF)
 
 
 def ontology_profile() -> GraphProfile:
     return GraphProfile(
         profile_id="synirmos:ontology",
-        version="1",
+        version="2",
         mapping=ArtifactSpec(
             implementation="synirmos.storage.mappings.ontology:OntologyMapper",
-            implementation_version="1",
-            config_fingerprint=json_fingerprint({"ontology": "release-v1"}),
+            implementation_version="2",
+            config_fingerprint=json_fingerprint({"ontology": "immutable-exact-release-v2"}),
         ),
-        identity_version="ontology-logical-v1-neutral-intents-v1",
+        identity_version="ontology-release-qualified-v2-neutral-intents-v1",
         labels=NODE_LABELS,
         predicates=EDGE_TYPES,
         indexes=tuple(IndexRequirement(entity_kind="node", property_name=p) for p in NODE_INDEXES)

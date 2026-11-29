@@ -81,12 +81,27 @@ Follow `AGENTS.md` for checkpoint, push and technical-debt tracking rules.
   pass and the persistent suite is **10 passed / 5 failed**. Full gates pass:
   **752 library tests / 94.56% coverage**, three repository checks, 15 notebook
   checks (D3 now executes native evidence loading/exposure), lint/format,
-  metrics/build/wheel smoke. Validated; commit/push follows this update.
+  metrics/build/wheel smoke. **Committed/pushed as 2b70722**.
   No D3/PoC completion:
   repository evidence publication, cumulative runtime recovery and the validated
   reviewed/cited vertical remain required.
-- **Next concrete action:** validate/push the context/evidence checkpoint,
-  then implement exact ontology membership. Use remaining red probes; finish the actual reviewed vertical
+- **Active exact-ontology repair (#3, R6):** replaced global current-member
+  reconstruction with an immutable source/release-qualified artifact + exact
+  member manifest, all nodes before hierarchy edges, and activation last. Fixed
+  source/version keys reject divergent publication; interrupted unactivated
+  releases cannot become active. Loader requires complete output, approved
+  activation and exact artifact/member fingerprints, preserves creator and
+  introduction metadata and honors explicit qualified activation pins. Removed
+  superseded retired-member projection; profile/storage v2 migration is explicit,
+  with no destructive data conversion. Twelve ordinary regressions cover exact
+  membership, partial/replayed/tampered publication, bounded-batch endpoints,
+  approval, truncation and pins. Focused checks pass; persistent suite is now
+  **11 passed / 4 failed**. Full gates pass: **764 tests / 94.64% coverage**,
+  three repository checks, 15 notebook checks, lint/format, metrics/build/wheel
+  smoke. Validated; commit/push follows this update. Native compiler linkage and
+  inherited/merge consistency remain required; #2/#3 are not complete.
+- **Next concrete action:** validate/push exact ontology persistence, then fix
+  artifact/merge/inherited constraints and native compilation. Use remaining red probes; finish the actual reviewed vertical
   before claiming PoC completion.
   Repair is authorized by the user's “ok start fixing”; provider scope is unchanged.
 

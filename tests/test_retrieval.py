@@ -208,8 +208,8 @@ def test_tag_toggle_flips_context_with_citations(tmp_path):
             else p
             for p in v1.properties
         )
-        v2 = v1.model_copy(
-            update={"version": "v2", "properties": v2_props, "created_at": T2, "supersedes": "v1"}
+        v2 = OntologyRegistry(classes=v1.classes, properties=v2_props, updated_at=T2).release(
+            "v2", at=T2, created_by="test", supersedes="v1"
         )
         o_context2 = ontology.context(run_id="t", capture_id="v2")
         for batch in iter_write_batches(

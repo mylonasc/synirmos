@@ -45,6 +45,16 @@ native evidence loading/exposure. Persistent suite: **10 pass / 5 fail**. Existi
 repository evidence publication, runtime shared recovery and validated/cited
 vertical acceptance remain required; the context fixes do not close D3 or PoC.
 
+**Exact-release repair update:** the mixed-release persistence/loader part of R6
+is replaced by immutable source/release-qualified v2 artifacts/member manifests
+and activation-last publication. Approval, complete-output admission, member
+fingerprints, exact activation pins and creator/introduction metadata are checked.
+Superseded global retirement projection is removed; v1 stores are not converted.
+Twelve ordinary regressions and updated ontology notebook pass. Full gates pass
+(764 tests, 94.64%); persistent suite **11 pass / 4 fail**. Native compilation,
+registry merge/inheritance consistency and policy-to-retrieval linkage remain
+required #2/#3/#7 acceptance, not optional debt.
+
 - Re-ran `uv run python scripts/check.py`: **644 library tests, 94.40% coverage**,
   three repository-example tests, 15 notebook checks, lint/format, metrics,
   build and installed-wheel smoke all pass. GitHub's listed quality checks pass.

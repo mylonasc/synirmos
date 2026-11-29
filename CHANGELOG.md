@@ -25,6 +25,12 @@ available on PyPI.
   temporal winners before querying; graph receipts include selector identity.
   A neutral temporal evidence mapping supports scoped evidence reads and explicit
   gaps for unavailable dependencies. Old context-provider cursors must be restarted.
+- **Breaking ontology storage/profile v2:** immutable, source/release-qualified
+  artifacts and exact member manifests precede final activation. Scoped loading
+  rejects incomplete/mixed/mutated releases and honors explicit activation pins;
+  creator/introduction metadata is preserved. Global retired-member projections
+  are removed. Existing v1 graph data is not converted or reinterpreted; see
+  `docs/ONTOLOGY_PERSISTENCE.md` for explicit reconstruction and remaining gates.
 
 ### Added
 
