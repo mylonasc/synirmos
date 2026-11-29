@@ -16,9 +16,10 @@ silently use information learned later.
    original bytes and require no repository, graph database, or model.
 2. **Define the ontology and review proposals.** The ontology describes the
    entities and relationships the application accepts; it does not control
-   syntax parsing. Validate proposed claims against the schema and source bytes,
-   then review them before publishing. Published claims retain their evidence
-   and review provenance.
+   syntax parsing. The opt-in JERE provider can propose entities and relations
+   from text using an injected chat model. Validate proposals against the schema
+   and source bytes, then review them before publishing. Published claims retain
+   their evidence and review provenance.
 3. **Retrieve cited context.** The reference retriever uses lexical matching to
    find starting points, then follows ontology-selected relationships within
    the same pinned graph view and returns supporting source quotes.
@@ -29,11 +30,12 @@ scope, and observation time. Text-producing adapters can feed the document
 pipeline; structured records can be mapped to graph writes under a trusted
 policy without turning them into prose for a model.
 
-Start with the [offline document walkthrough](examples/onto_kg/notebooks/06_final_demo.ipynb)
-or the [documentation index](docs/README.md). The walkthrough uses fixtures;
-it does not demonstrate real-model accuracy or production-scale retrieval.
-The optional JERE agent is in [PR #39](https://github.com/mylonasc/synirmos/pull/39),
-not on `main` yet.
+Start with the [JERE-to-KG notebook](examples/onto_kg/notebooks/07_jere_to_kg.ipynb)
+to propose, review, and publish a fact, or the
+[cited retrieval walkthrough](examples/onto_kg/notebooks/06_final_demo.ipynb) to
+see historical replay and a policy change. Both run offline with fixtures; they
+do not demonstrate real-model accuracy or production-scale retrieval. See the
+[documentation index](docs/README.md) for more examples.
 
 ## Repository and SDLC specialization
 
@@ -42,8 +44,9 @@ GitHub issues and pull requests. It reads captured blobs, parses Python and
 Markdown without executing target code, and links commits, files, topics, and
 work items with evidence. Use the [repository setup](#analyze-your-own-repository)
 or the [`tf_gnns` example](examples/tf_gnns/README.md) to produce an inspection
-report and SVG. The inspection workflow can run without a graph database; the
-shared writer is available for temporal persistence.
+report and SVG. The inspection workflow can run without a graph database and
+does not invoke JERE by default. The shared writer is available for temporal
+persistence.
 
 See the [project specification](PROJECT_SPEC.md) for architecture and guarantees,
 and the [decoupling epic](docs/epics/EPIC_DECOUPLING.md) for open work.

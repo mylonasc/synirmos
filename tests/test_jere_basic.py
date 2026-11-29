@@ -1,0 +1,755 @@
+"""Neutral JERE provider over a bounded tool context.
+
+No network and no credentials: every model is an in-process
+``GenericFakeChatModel`` with scripted replies, so tool rounds, retries,
+budgets, caching, and grounding are reproducible. The provider implements the
+neutral ``Extractor`` port: proposals carry caller-local keys, closed-vocabulary
+classes/predicates, polarity, and byte-verified evidence spans. It mints no
+canonical IDs and folds no predicates.
+"""
+
+from __future__ import annotations
+
+import itertools
+import json
+from datetime import UTC, datetime
+from pathlib import Path
+
+import pytest
+from langchain_core.language_models.fake_chat_models import GenericFakeChatModel
+from langchain_core.messages import AIMessage
+
+from synirmos.core.budgets import BudgetLedger
+from synirmos.core.context import ContextRequest, ExposureSet
+from synirmos.core.contracts import SourceKey, json_fingerprint
+from synirmos.core.documents import ContentReference, TextDocument
+from synirmos.core.extraction import ClaimPolarity, ExtractionOperation, ExtractionProfile
+from synirmos.core.graph import (
+    ApprovalStatus,
+    EntityRecord,
+    Properties,
+    RelationshipRecord,
+    ScopeGrant,
+    ScopeRequest,
+    SnapshotPin,
+    Visibility,
+)
+from synirmos.core.models import Budgets, LLMSettings
+from synirmos.core.temporal import ReadPoint, RevisionTiming, ValidInterval
+from synirmos.processing.agentic import (
+    AgentCache,
+    BasicJereProvider,
+    EntityView,
+    ExposureParsingContext,
+    InMemoryParsingContext,
+    ProposerVocabulary,
+    RelationView,
+)
+from synirmos.processing.agentic.evidence_spans import locate_quote
+
+NOW = datetime(2026, 9, 20, 12, 0, tzinfo=UTC)
+TIMING = RevisionTiming(valid=ValidInterval(start=NOW), observed_at=NOW, info_horizon=NOW)
+
+
+class ScriptedChatModel(GenericFakeChatModel):
+    """Fake chat model with native tool binding for agent tests."""
+
+    def bind_tools(self, tools, **kwargs):
+        return self
+
+
+def fake_model(*contents: str) -> ScriptedChatModel:
+    return ScriptedChatModel(messages=iter([AIMessage(content=c) for c in contents]))
+
+
+def fake_tool_model(*messages: AIMessage) -> ScriptedChatModel:
+    return ScriptedChatModel(messages=iter(messages))
+
+
+def cycling_model(*contents: str) -> ScriptedChatModel:
+    return ScriptedChatModel(messages=itertools.cycle([AIMessage(content=c) for c in contents]))
+
+
+def tool_call(name: str, args: dict, call_id: str = "call-1") -> AIMessage:
+    return AIMessage(
+        content="", tool_calls=[{"name": name, "args": args, "id": call_id, "type": "tool_call"}]
+    )
+
+
+def vocabulary(
+    classes=("Person", "Organization"), predicates=("worksFor", "relatedTo")
+) -> ProposerVocabulary:
+    return ProposerVocabulary(allowed_classes=classes, allowed_predicates=predicates)
+
+
+def visibility(source="extract:test") -> Visibility:
+    return Visibility(
+        source_instance=source,
+        collection_ids=(f"{source}:col",),
+        approval=ApprovalStatus.APPROVED,
+        timing=TIMING,
+    )
+
+
+def _spec(name):
+    from synirmos.core.contracts import ArtifactSpec
+
+    return ArtifactSpec(
+        implementation=f"test:{name}",
+        implementation_version="1",
+        config_fingerprint=json_fingerprint({}),
+    )
+
+
+def operation_for(text="Ada works at Acme", *, source="extract:test", key="one"):
+    from synirmos.core.documents import DocumentRevision
+
+    data = text.encode("utf-8")
+    revision = DocumentRevision(
+        document=TextDocument(key=SourceKey(source_instance=source, native_key=key)),
+        content=ContentReference.from_bytes(data),
+        timing=TIMING,
+        media_type="text/plain",
+        encoding="utf-8",
+    )
+    span_text = text
+    from synirmos.core.documents import SourceSpan
+    from synirmos.core.extraction import ExtractionSubject
+
+    span = SourceSpan(
+        revision_id=revision.revision_id,
+        content=revision.content,
+        start=0,
+        end=len(data),
+    )
+    subject = ExtractionSubject(
+        revision=revision, span=span, text=span_text, visibility=visibility(source)
+    )
+    point = ReadPoint(valid_time=NOW, info_horizon=NOW)
+    pin = SnapshotPin(
+        database_id="test:db",
+        snapshot_id="s:1",
+        provenance_fingerprint=json_fingerprint("p"),
+        graph_profile_fingerprint=json_fingerprint("g"),
+        point=point,
+        ontology_release="release:one",
+    )
+    scope = ScopeGrant(
+        principal_id="u",
+        authorization_fingerprint=json_fingerprint("a"),
+        snapshot=pin,
+        collection_ids=(f"{source}:col",),
+        source_instances=(source,),
+    ).restrict(ScopeRequest(point=point))
+    from synirmos.core.extraction import ExtractionLimits
+
+    profile = ExtractionProfile(
+        task=_spec("task"),
+        model=_spec("model"),
+        prompt=_spec("prompt"),
+        tools=_spec("tools"),
+        schema_fingerprint=vocabulary().fingerprint,
+        ontology_release="release:one",
+        limits=ExtractionLimits(),
+    )
+    exposure = ExposureSet(scope=scope, contexts=())
+    return ExtractionOperation(subject=subject, profile=profile, exposure=exposure), data
+
+
+def provider(
+    chat_model,
+    tmp_path,
+    *,
+    budgets=None,
+    vocab=None,
+    known_entities=(),
+    known_relationships=(),
+    **overrides,
+):
+    settings_data = {"enabled": True, "privacy_consent": True}
+    max_tool_steps = overrides.pop("max_tool_steps", 3)
+    settings_data.update(overrides)
+    settings = LLMSettings(**settings_data)
+    ledger = BudgetLedger(budgets or Budgets())
+    return (
+        BasicJereProvider(
+            chat_model,
+            settings,
+            ledger=ledger,
+            cache=AgentCache(tmp_path / "jere-cache.json"),
+            vocabulary=vocab or vocabulary(),
+            known_entities=tuple(known_entities),
+            known_relationships=tuple(known_relationships),
+            max_tool_steps=max_tool_steps,
+        ),
+        ledger,
+    )
+
+
+def exposed_operation(tmp_path, text, known_records, *, source="extract:test"):
+    """Operation whose exposure receipts cover exactly ``known_records``."""
+    from synirmos.core.context import ContextResult
+    from synirmos.core.contracts import ArtifactSpec
+
+    operation, data = operation_for(text, source=source)
+    scope = operation.exposure.scope
+    request = ContextRequest(subject_id="q", scope=scope)
+    result = ContextResult.from_records(
+        request=request,
+        provider=ArtifactSpec(
+            implementation="test:provider",
+            implementation_version="1",
+            config_fingerprint=json_fingerprint({}),
+        ),
+        entities=tuple(r for r in known_records if isinstance(r, EntityRecord)),
+        relationships=tuple(r for r in known_records if isinstance(r, RelationshipRecord)),
+    )
+    exposure = ExposureSet(scope=scope, contexts=(result.exposure(),))
+    return operation.model_copy(update={"exposure": exposure}), data
+
+
+def valid_proposal() -> str:
+    return json.dumps(
+        {
+            "entities": [
+                {
+                    "key": "e0",
+                    "name": "Ada",
+                    "class_id": "Person",
+                    "evidence_quotes": ["Ada works"],
+                },
+                {
+                    "key": "e1",
+                    "name": "Acme",
+                    "class_id": "Organization",
+                    "evidence_quotes": ["Acme"],
+                },
+            ],
+            "relations": [
+                {
+                    "key": "r0",
+                    "source": "e0",
+                    "target": "e1",
+                    "predicate_id": "worksFor",
+                    "polarity": "positive",
+                    "evidence_quotes": ["Ada works at Acme"],
+                }
+            ],
+            "abstained": False,
+            "rationale": "Grounded in subject text.",
+        }
+    )
+
+
+def test_consent_is_required(tmp_path):
+    from synirmos.processing.agentic import AgentConsentError
+
+    with pytest.raises(AgentConsentError):
+        provider(fake_model(valid_proposal()), tmp_path, enabled=False)
+
+
+def test_single_shot_acceptance_is_grounded_cached_and_budgeted(tmp_path):
+    operation, data = operation_for()
+    the_provider, ledger = provider(fake_model(valid_proposal()), tmp_path)
+
+    got = the_provider.propose(operation, run_id="run:1")
+
+    assert [e.local_key for e in got.entities] == ["e0", "e1"]
+    assert [e.class_id for e in got.entities] == ["Person", "Organization"]
+    assert got.relations[0].predicate_id == "worksFor"
+    assert got.relations[0].polarity is ClaimPolarity.POSITIVE
+    # No canonical IDs: only caller-local keys plus operation-scoped candidate IDs.
+    assert all(e.reuse_entity_id is None for e in got.entities)
+    assert {r.subject_key for r in got.relations} <= {"e0", "e1"}
+    for item in (*got.entities, *got.relations):
+        for evidence in item.evidence:
+            evidence.verify(data)
+    assert the_provider.report.cached is False
+    assert the_provider.report.tool_steps == 0
+    assert ledger.llm_requests == 1
+
+    repeat = the_provider.propose(operation, run_id="run:2")
+    assert repeat == got.model_copy(update={"run_id": "run:2"})
+    assert the_provider.report.cached is True
+    assert the_provider.invocations == 1
+    assert ledger.llm_requests == 1
+
+
+def test_empty_subject_abstains_without_spending_budget(tmp_path):
+    operation, _ = operation_for(text="   ")
+    the_provider, ledger = provider(fake_model(valid_proposal()), tmp_path)
+
+    got = the_provider.propose(operation, run_id="run:1")
+
+    assert got.entities == () and got.relations == ()
+    assert the_provider.invocations == 0
+    assert ledger.llm_requests == 0
+    assert the_provider.report.abstained is True
+
+
+def test_ungrounded_endpoints_abstain_without_caching(tmp_path):
+    bad = json.dumps(
+        {
+            "entities": [
+                {"key": "e0", "name": "Ada", "class_id": "Person", "evidence_quotes": ["Ada"]}
+            ],
+            "relations": [
+                {
+                    "key": "r0",
+                    "source": "e0",
+                    "target": "topic:invented",
+                    "predicate_id": "relatedTo",
+                    "evidence_quotes": ["Ada works at Acme"],
+                }
+            ],
+            "abstained": False,
+            "rationale": "Bad.",
+        }
+    )
+    operation, _ = operation_for()
+    the_provider, _ = provider(cycling_model(bad), tmp_path, max_attempts=1, max_tool_steps=0)
+
+    first = the_provider.propose(operation, run_id="run:1")
+    second = the_provider.propose(operation, run_id="run:2")
+
+    assert first.entities == () and first.relations == ()
+    assert "topic:invented" in (the_provider.report.reason or "")
+    assert second.entities == ()
+    assert the_provider.report.cached is False
+    assert the_provider.invocations == 2
+
+
+def test_unknown_class_and_predicate_are_rejected_not_folded(tmp_path):
+    bad_class = json.dumps(
+        {
+            "entities": [
+                {"key": "e0", "name": "Ada", "class_id": "Robot", "evidence_quotes": ["Ada"]}
+            ],
+            "relations": [],
+            "abstained": False,
+            "rationale": "Bad class.",
+        }
+    )
+    operation, _ = operation_for()
+    the_provider, _ = provider(cycling_model(bad_class), tmp_path)
+    got = the_provider.propose(operation, run_id="run:1")
+    assert got.entities == ()
+    assert "Robot" in (the_provider.report.reason or "")
+
+    bad_predicate = json.dumps(
+        {
+            "entities": [
+                {"key": "e0", "name": "Ada", "class_id": "Person", "evidence_quotes": ["Ada"]}
+            ],
+            "relations": [
+                {
+                    "key": "r0",
+                    "source": "e0",
+                    "target": "e0",
+                    "predicate_id": "DEFINES",
+                    "evidence_quotes": ["Ada"],
+                }
+            ],
+            "abstained": False,
+            "rationale": "Bad predicate.",
+        }
+    )
+    operation, _ = operation_for()
+    the_provider, _ = provider(cycling_model(bad_predicate), tmp_path)
+    got = the_provider.propose(operation, run_id="run:1")
+    assert got.relations == ()
+    assert "DEFINES" in (the_provider.report.reason or "")
+
+
+def test_ambiguous_and_missing_quotes_fail_closed(tmp_path):
+    ambiguous = json.dumps(
+        {
+            "entities": [
+                {
+                    "key": "e0",
+                    "name": "Ann",
+                    "class_id": "Person",
+                    "evidence_quotes": ["Ann"],
+                }
+            ],
+            "relations": [],
+            "abstained": False,
+            "rationale": "Ambiguous.",
+        }
+    )
+    operation, _ = operation_for(text="Ann met Ann")
+    the_provider, _ = provider(cycling_model(ambiguous), tmp_path)
+    got = the_provider.propose(operation, run_id="run:1")
+    assert got.entities == ()
+    assert "mbiguous" in (the_provider.report.reason or "")
+
+    missing = json.dumps(
+        {
+            "entities": [
+                {
+                    "key": "e0",
+                    "name": "Zed",
+                    "class_id": "Person",
+                    "evidence_quotes": ["Zed"],
+                }
+            ],
+            "relations": [],
+            "abstained": False,
+            "rationale": "Missing.",
+        }
+    )
+    operation, _ = operation_for(text="Nobody here")
+    the_provider, _ = provider(cycling_model(missing), tmp_path)
+    got = the_provider.propose(operation, run_id="run:1")
+    assert got.entities == ()
+
+
+def test_unicode_quotes_map_to_exact_byte_spans():
+    assert locate_quote("Café Münchën", "Café") == (0, 4)
+    text = "Café Münchën — Ada"
+    start, end = locate_quote(text, "Münchën — Ada")
+    assert text[start:end] == "Münchën — Ada"
+    with pytest.raises(LookupError):
+        locate_quote("Ada met Ada", "Ada")
+    with pytest.raises(LookupError):
+        locate_quote("Ada", "Zed")
+    with pytest.raises(LookupError):
+        locate_quote("Ada", "")
+
+
+def test_negative_polarity_and_explicit_reuse_round_trip(tmp_path):
+    from synirmos.core.context import ContextExposure, RecordReference
+
+    operation, data = operation_for()
+    receipt = RecordReference(
+        record_id="entity:ada",
+        version_id="v9",
+        payload_fingerprint=json_fingerprint("exposed"),
+    )
+    from synirmos.core.limits import ReadUsage
+
+    exposure = ExposureSet(
+        scope=operation.exposure.scope,
+        contexts=(
+            ContextExposure(
+                scope_fingerprint=operation.exposure.scope.fingerprint,
+                context_fingerprint=json_fingerprint("ctx"),
+                entity_versions=(receipt,),
+                relationship_versions=(),
+                evidence_versions=(),
+                usage=ReadUsage(results=1, output_bytes=1),
+            ),
+        ),
+    )
+    operation = operation.model_copy(update={"exposure": exposure})
+    proposal = json.dumps(
+        {
+            "entities": [
+                {
+                    "key": "e0",
+                    "name": "Ada",
+                    "class_id": "Person",
+                    "evidence_quotes": ["Ada"],
+                    "reuse": "entity:ada",
+                }
+            ],
+            "relations": [
+                {
+                    "key": "r0",
+                    "source": "e0",
+                    "target": "e0",
+                    "predicate_id": "relatedTo",
+                    "polarity": "negative",
+                    "evidence_quotes": ["Ada"],
+                }
+            ],
+            "abstained": False,
+            "rationale": "Reuse and polarity.",
+        }
+    )
+    the_provider, _ = provider(fake_model(proposal), tmp_path)
+    got = the_provider.propose(operation, run_id="run:1")
+    assert got.entities[0].reuse_entity_id == "entity:ada"
+    assert got.relations[0].polarity is ClaimPolarity.NEGATIVE
+    for item in (*got.entities, *got.relations):
+        for evidence in item.evidence:
+            evidence.verify(data)
+
+
+def test_tool_round_trip_can_reference_observed_entities(tmp_path):
+    vis = visibility()
+    known = EntityRecord(
+        entity_id="topic:sparse",
+        version_id="v1",
+        labels=("Topic",),
+        properties=Properties({"name": "sparse training", "description": "sparse graphs"}),
+        visibility=vis,
+        evidence_ids=(),
+    )
+    operation, _ = exposed_operation(
+        tmp_path, "Training covers sparse training.", (known,), source="extract:test"
+    )
+    final = json.dumps(
+        {
+            "entities": [
+                {
+                    "key": "e0",
+                    "name": "sparse training",
+                    "class_id": "Topic",
+                    "evidence_quotes": ["sparse training"],
+                    "reuse": "topic:sparse",
+                }
+            ],
+            "relations": [],
+            "abstained": False,
+            "rationale": "Linked after a context lookup.",
+        }
+    )
+    vocab = vocabulary(classes=("Topic",), predicates=("relatedTo",))
+    # The operation profile binds the default test vocabulary; rebuild it for Topic.
+    profile = operation.profile.model_copy(update={"schema_fingerprint": vocab.fingerprint})
+    operation = operation.model_copy(update={"profile": profile})
+    model = fake_tool_model(
+        tool_call("search_entities", {"query": "sparse", "limit": 5}),
+        AIMessage(content=final),
+    )
+    the_provider, _ = provider(model, tmp_path, vocab=vocab, known_entities=(known,))
+
+    got = the_provider.propose(operation, run_id="run:1")
+
+    assert got.entities[0].reuse_entity_id == "topic:sparse"
+    assert the_provider.report.tool_steps == 1
+    assert the_provider.invocations == 2
+
+
+def test_invalid_tool_arguments_become_model_feedback_not_crashes(tmp_path):
+    vis = visibility()
+    known = EntityRecord(
+        entity_id="topic:sparse",
+        version_id="v1",
+        labels=("Topic",),
+        properties=Properties({"name": "sparse training"}),
+        visibility=vis,
+        evidence_ids=(),
+    )
+    operation, _ = exposed_operation(
+        tmp_path, "Training covers sparse training.", (known,), source="extract:test"
+    )
+    vocab = vocabulary(classes=("Topic",), predicates=("relatedTo",))
+    profile = operation.profile.model_copy(update={"schema_fingerprint": vocab.fingerprint})
+    operation = operation.model_copy(update={"profile": profile})
+    final = json.dumps(
+        {
+            "entities": [
+                {
+                    "key": "e0",
+                    "name": "sparse training",
+                    "class_id": "Topic",
+                    "evidence_quotes": ["sparse training"],
+                    "reuse": "topic:sparse",
+                }
+            ],
+            "relations": [],
+            "abstained": False,
+            "rationale": "Recovered after tool error.",
+        }
+    )
+    model = fake_tool_model(
+        tool_call("search_entities", {"query": "sparse", "limit": 0}),
+        AIMessage(content=final),
+    )
+    the_provider, _ = provider(model, tmp_path, vocab=vocab, known_entities=(known,))
+
+    got = the_provider.propose(operation, run_id="run:1")
+
+    assert got.entities[0].reuse_entity_id == "topic:sparse"
+    assert the_provider.report.tool_steps == 1
+    assert the_provider.invocations == 2
+
+
+def test_unknown_tool_names_fail_closed_with_feedback(tmp_path):
+    operation, _ = operation_for()
+    model = fake_tool_model(
+        tool_call("invent_tool", {"query": "x"}),
+        AIMessage(
+            content=json.dumps(
+                {"entities": [], "relations": [], "abstained": True, "rationale": "No usable tool."}
+            )
+        ),
+    )
+    the_provider, _ = provider(model, tmp_path)
+
+    got = the_provider.propose(operation, run_id="run:1")
+
+    assert got.entities == () and got.relations == ()
+
+
+@pytest.mark.parametrize("limit", [0, 1])
+def test_tool_step_budget_refuses_entire_parallel_batch_before_dispatch(
+    tmp_path, monkeypatch, limit
+):
+    operation, _ = operation_for()
+    seen = []
+    monkeypatch.setattr(
+        ExposureParsingContext, "search_entities", lambda *a, **kw: seen.append(a) or ()
+    )
+    model = fake_tool_model(
+        AIMessage(
+            content="",
+            tool_calls=[
+                *tool_call("search_entities", {"query": "Ada"}).tool_calls,
+                *tool_call("search_entities", {"query": "Acme"}, "call-2").tool_calls,
+            ],
+        ),
+        AIMessage(content=valid_proposal()),
+    )
+    the_provider, ledger = provider(model, tmp_path, max_tool_steps=limit)
+
+    got = the_provider.propose(operation, run_id="run:1")
+
+    assert got.entities == () and got.relations == ()
+    assert "tool step budget" in (the_provider.report.reason or "")
+    assert the_provider.report.tool_steps == 0
+    assert not seen
+    assert the_provider.invocations == ledger.llm_requests == 1
+
+
+@pytest.mark.parametrize("retry", [False, True])
+def test_model_call_limit_is_shared_across_tool_rounds_and_retries(tmp_path, retry):
+    operation, _ = operation_for()
+    limits = operation.profile.limits.model_copy(update={"max_model_calls": 1})
+    operation = operation.model_copy(
+        update={"profile": operation.profile.model_copy(update={"limits": limits})}
+    )
+    first = (
+        AIMessage(content="not JSON") if retry else tool_call("search_entities", {"query": "Ada"})
+    )
+    model = fake_tool_model(first, AIMessage(content=valid_proposal()))
+    the_provider, ledger = provider(model, tmp_path, max_attempts=2)
+
+    got = the_provider.propose(operation, run_id="run:1")
+
+    assert not got.entities and the_provider.report.abstained
+    assert "model call budget" in (the_provider.report.reason or "")
+    assert the_provider.invocations == ledger.llm_requests == 1
+    assert the_provider.report.tool_steps == int(not retry)
+
+
+def test_tool_step_limit_is_shared_across_proposal_attempts(tmp_path, monkeypatch):
+    operation, _ = operation_for()
+    seen = []
+    monkeypatch.setattr(
+        ExposureParsingContext,
+        "search_entities",
+        lambda self, query, **kw: seen.append(query) or (),
+    )
+    model = fake_tool_model(
+        tool_call("search_entities", {"query": "Ada"}),
+        AIMessage(content="not JSON"),
+        tool_call("search_entities", {"query": "Acme"}),
+        AIMessage(content=valid_proposal()),
+    )
+    the_provider, ledger = provider(model, tmp_path, max_attempts=2, max_tool_steps=1)
+
+    assert not the_provider.propose(operation, run_id="run:1").entities
+    assert seen == ["Ada"]
+    assert the_provider.report.tool_steps == 1
+    assert "tool step budget" in (the_provider.report.reason or "")
+    assert the_provider.invocations == ledger.llm_requests == 3
+
+
+def test_budget_exhaustion_returns_empty_candidates(tmp_path):
+    from synirmos.core.models import Budgets
+
+    operation, _ = operation_for()
+    the_provider, ledger = provider(
+        cycling_model(valid_proposal()), tmp_path, budgets=Budgets(max_llm_requests=1)
+    )
+    first = the_provider.propose(operation, run_id="run:1")
+    assert first.entities
+    operation2, _ = operation_for(text="Dense graphs instead.")
+    second = the_provider.propose(operation2, run_id="run:2")
+    assert second.entities == () and second.relations == ()
+    assert "budget" in (the_provider.report.reason or "").lower()
+    assert ledger.exhausted.get("llm_requests")
+
+
+def test_context_accessors_are_bounded_and_digestable():
+    parsing_context = InMemoryParsingContext(
+        subject_id="s",
+        subject_text="t",
+        info_horizon=NOW,
+        entities=(
+            EntityView(entity_id="a", kind="TOPIC", name="alpha"),
+            EntityView(entity_id="b", kind="TOPIC", name="beta sparse"),
+        ),
+        relations=(RelationView(source_id="a", target_id="b", relation="RELATED_TO"),),
+    )
+
+    assert [entity.entity_id for entity in parsing_context.search_entities("sparse")] == ["b"]
+    assert parsing_context.get_entity("missing") is None
+    assert parsing_context.list_entities(limit=1)[0].entity_id == "a"
+    assert parsing_context.neighbors("a") == ("b",)
+    assert parsing_context.snapshot_digest() == parsing_context.snapshot_digest()
+
+
+def test_exposure_adapter_rejects_unexposed_or_tampered_records():
+    vis = visibility()
+    known = EntityRecord(
+        entity_id="topic:sparse",
+        version_id="v1",
+        labels=("Topic",),
+        properties=Properties({"name": "sparse"}),
+        visibility=vis,
+        evidence_ids=(),
+    )
+    hidden = EntityRecord(
+        entity_id="topic:hidden",
+        version_id="v1",
+        labels=("Topic",),
+        properties=Properties({"name": "hidden"}),
+        visibility=vis,
+        evidence_ids=(),
+    )
+    operation, _ = operation_for()
+    scope = operation.exposure.scope
+    request = ContextRequest(subject_id="q", scope=scope)
+    from synirmos.core.context import ContextResult
+    from synirmos.core.contracts import ArtifactSpec
+
+    result = ContextResult.from_records(
+        request=request,
+        provider=ArtifactSpec(
+            implementation="test:provider",
+            implementation_version="1",
+            config_fingerprint=json_fingerprint({}),
+        ),
+        entities=(known,),
+    )
+    exposure = ExposureSet(scope=scope, contexts=(result.exposure(),))
+    subject = operation.subject
+    handle = ExposureParsingContext(subject, exposure, (known,), ())
+    assert [e.entity_id for e in handle.list_entities()] == ["topic:sparse"]
+    with pytest.raises(ValueError, match="not in the exposure set"):
+        ExposureParsingContext(subject, exposure, (known, hidden), ())
+    tampered = known.model_copy(update={"version_id": "v2"})
+    with pytest.raises(ValueError, match="version mismatch|payload mismatch"):
+        ExposureParsingContext(subject, exposure, (tampered,), ())
+    renamed = known.model_copy(update={"properties": Properties({"name": "changed"})})
+    with pytest.raises(ValueError, match="payload mismatch"):
+        ExposureParsingContext(subject, exposure, (renamed,), ())
+
+
+def test_provider_has_no_agent_storage_or_model_imports(tmp_path):
+    import os
+    import subprocess
+    import sys
+
+    code = "import sys\nfrom synirmos.processing.agentic import BasicJereProvider\nfor name in sys.modules:\n    assert not name.startswith(('synirmos.storage', 'pygit2', 'gestaltdb')), name\n"
+    root = Path(__file__).resolve().parents[1]
+    subprocess.run(
+        [sys.executable, "-c", code],
+        cwd=root,
+        env=dict(os.environ, PYTHONPATH=str(root / "src")),
+        check=True,
+    )

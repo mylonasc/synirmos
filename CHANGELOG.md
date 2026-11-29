@@ -5,6 +5,13 @@ available on PyPI.
 
 ## [Unreleased]
 
+### Added
+
+- Opt-in `BasicJereProvider` for joint entity and relation proposals through the
+  neutral `Extractor` port. It uses LangChain and LangGraph with an injected,
+  consent-gated model and has no default runtime wiring. Cache v3 ignores old
+  development cache entries without migrating them. See `docs/epics/EPIC_JERE.md`.
+
 ### Fixed
 
 - Confined document-job I/O to descriptor-anchored, symlink-refusing hashed

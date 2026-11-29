@@ -10,19 +10,25 @@ Updated 2026-11-29. This is the current progress record, not a changelog.
 Keep completed capabilities, remaining acceptance, evidence and the next action
 here; use Git history and issue/PR discussions for checkpoint chronology.
 
-**Delivery:** D0/D1 and the document-first foundation (PR #23) are on `main`.
-The repository README now leads with source-neutral KG construction and cited
-retrieval; repository and SDLC analysis is a specialization. This is a
-documentation change, not new adapter or runtime support. The parent epics
-remain open, and the opt-in JERE provider is separate in PR #39.
+**Delivery:** D0/D1, the document-first foundation (PR #23), and the opt-in
+JERE provider (PR #39) are on `main`. The README leads with source-neutral KG
+construction and cited retrieval; repository and SDLC analysis is a specialization.
+Production JERE wiring and evaluation remain under [#9](EPIC_JERE.md), and
+shared composed recovery (#16) and the parent epics remain open.
+
+**JERE walkthrough (#9, PR #39):** `07_jere_to_kg.ipynb` runs the actual provider
+with scripted replies, stages and explicitly approves a fictional relation,
+and verifies the published triple and source quote in a temporary LMDB graph.
+The notebook is covered by the offline execution gate; real-model evaluation
+and worker/restart integration remain open.
 
 | Track | Current capability | Remaining acceptance |
 | --- | --- | --- |
 | D0–D2 / #11–#13, closed | Neutral contracts; generic transactional writer/profiles; explicit capture, pure Markdown/plain-text parsing and deterministic byte-mapped chunking | Preserve provenance, capability parity and explicit format boundaries in consumers |
 | D3 / #14, closed | Native pinned scoped readers, evidence loading, dependency-closed paging; empty/in-memory/graph contexts | No native hard physical-work guarantee; larger indexed workloads remain #7/#17 |
-| D4 / #15, closed | Neutral subject/profile/candidate/exposure boundary; JERE adaptation on its own branch | #9 still owns prompt/tool/evaluation/runtime stages |
+| D4 / #15, closed | Neutral subject/profile/candidate/exposure boundary; opt-in JERE provider on `main` | #9 still owns prompt/tool/evaluation/runtime stages |
 | #2/#3, closed | Consistent immutable ontology releases, artifact I/O, exact v3 membership/activation and real native compilation bindings | Full OWL/SHACL is not in scope |
-| #5, closed | Schema/byte validation, durable staging/reviews; neutral allow-list/profile/runner seam | Current cross-branch evidence is contract/source comparison plus a stub, not an executed combined JERE-to-publication test |
+| #5, closed | Schema/byte validation, durable staging/reviews; actual JERE provider exercised through reviewed publication offline | Runtime wiring and real-model evaluation remain #9 |
 | D5 / #16, open | Frozen resumable document pages, safe v2 jobs, durable journal append, pure repository-text projections | Shared budget/continuation recovery across composed execution, failures and duplicate delivery; docstrings explicitly deferred to #36 |
 | D6 / #17, open | Synthetic indexing/resolution/replay/cited retrieval; leakage, notebook and installed-wheel checks | Full workload matrix, declared targets and honest reporting of unmet measurements/backend scope |
 | #4, open | Lexical graph, co-located identified vectors, true cosine, explicit search admission | Measured ANN strategy; index/model/snapshot/access/deletion identity; workload/SLO targets (#29) |
@@ -43,8 +49,8 @@ original review from a compact findings register. JERE's epic is cleaned on its
 own branch. No implementation scope, dependency edge, issue or merge state changed.
 Verified: local Markdown links/anchors and `git diff --check`; full gates pass
 (859 tests/94.18%, three repository checks, 15 notebooks, build/wheel smoke);
-independent review probes pass 15/15. These checks accompanied the documentation
-cleanup before PR #23 merged.
+independent review probes pass 15/15. This is a documentation-only checkpoint;
+PR #23 subsequently merged as a foundation checkpoint.
 
 **Next implementation action:** finish #16 shared-ledger recovery with restart,
 failure and duplicate-delivery tests plus D5 notebook coverage; then complete
