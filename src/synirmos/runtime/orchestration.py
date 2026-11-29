@@ -26,13 +26,16 @@ results cannot seed past topic decisions.
 
 from __future__ import annotations
 
+import fcntl
 import hashlib
 import json
+import os
+import stat
 from collections.abc import Callable, Iterable
 from datetime import datetime
 from importlib.metadata import PackageNotFoundError, version
 from pathlib import Path
-from typing import Any
+from typing import Any, BinaryIO
 
 from pydantic import Field, field_validator
 
@@ -144,7 +147,8 @@ class EventJournal:
     def __init__(self, path: str | Path) -> None:
         self._path = Path(path)
         self._known: set[tuple[str, str]] | None = None
-        self._expected_size: int | None = None
+        self._expected_state: tuple[int, ...] | None = None
+        self._poisoned = False
 
     @property
     def path(self) -> Path:
@@ -160,7 +164,7 @@ class EventJournal:
         journal._path.parent.mkdir(parents=True, exist_ok=True)
         journal._write_line({"record": "manifest", "manifest": manifest.model_dump(mode="json")})
         journal._known = set()
-        journal._expected_size = journal._path.stat().st_size
+        journal._expected_state = journal._signature(journal._path.stat())
         return journal
 
     @classmethod
@@ -172,7 +176,10 @@ class EventJournal:
         config_fingerprint: str,
     ) -> EventJournal:
         journal = cls(path)
+        before = journal._signature(journal._path.stat())
         snapshot = journal.read()
+        if journal._signature(journal._path.stat()) != before:
+            raise JournalMismatch(f"Journal {journal._path} changed while opening")
         manifest = snapshot.manifest
         if manifest.repository_id != repository_id:
             raise JournalMismatch(
@@ -184,7 +191,7 @@ class EventJournal:
                 f"Journal {journal._path} was written with a different configuration"
             )
         journal._known = {journal._digest(event) for event in snapshot.events}
-        journal._expected_size = journal._path.stat().st_size
+        journal._expected_state = before
         return journal
 
     def append(
@@ -194,39 +201,93 @@ class EventJournal:
     ) -> dict[str, int]:
         """Append events and gaps; byte-identical duplicates are skipped.
 
-        Single-writer append state avoids rereading the full journal per call.
-        The expected file prefix is validated; external truncation/rewrites fail
-        instead of silently duplicating or losing events.
-        """
+        One call is durable or rolled back, including iterable/flush failures.
+        Failed rollback poisons this handle; explicit inspection/reopen is then
+        required. Deduplication state changes only after flush/fsync succeeds.
 
-        if self._known is None or self._expected_size is None:
-            snapshot = self.read()
-            self._known = {self._digest(event) for event in snapshot.events}
-            self._expected_size = self._path.stat().st_size
-        actual_size = self._path.stat().st_size
-        if actual_size != self._expected_size:
-            raise JournalMismatch(f"Journal {self._path} changed unexpectedly; refusing to append")
-        known = self._known
-        appended_events = 0
+        This is a trusted local, single-writer log. Advisory locking excludes
+        cooperating appenders. Device/inode/size/mtime/ctime continuity detects
+        intervening external changes in O(1), not malicious concurrent mutation
+        by an actor with write access. No full-prefix reread occurs per append.
+        """
+        if self._poisoned:
+            raise JournalMismatch(
+                f"Journal {self._path} needs inspection/reopen after failed rollback"
+            )
+        with self._path.open("r+b", buffering=0) as handle:
+            fcntl.flock(handle, fcntl.LOCK_EX | fcntl.LOCK_NB)
+            state = self._file_state(handle)
+            if self._known is None:
+                snapshot = self.read()
+                if self._file_state(handle) != state:
+                    raise JournalMismatch(f"Journal {self._path} changed while opening")
+                self._known = {self._digest(event) for event in snapshot.events}
+                self._expected_state = state
+            if state != self._expected_state:
+                raise JournalMismatch(
+                    f"Journal {self._path} changed unexpectedly; refusing to append"
+                )
+            return self._append_locked(handle, events, gaps)
+
+    def _append_locked(
+        self, handle: BinaryIO, events: Iterable[IngestEvent], gaps: Iterable[CoverageGap]
+    ) -> dict[str, int]:
+        assert self._known is not None
+        start = handle.seek(0, os.SEEK_END)
+        pending: set[tuple[str, str]] = set()
         appended_gaps = 0
-        with self._path.open("a", encoding="utf-8") as handle:
+        try:
             for event in events:
                 digest = self._digest(event)
-                if digest in known:
-                    continue
-                known.add(digest)
-                handle.write(
-                    _canonical({"record": "event", "event": event.model_dump(mode="json")}) + "\n"
-                )
-                appended_events += 1
+                if digest not in self._known and digest not in pending:
+                    self._append_record(
+                        handle, {"record": "event", "event": event.model_dump(mode="json")}
+                    )
+                    pending.add(digest)
             for gap in gaps:
-                handle.write(
-                    _canonical({"record": "gap", "gap": gap.model_dump(mode="json")}) + "\n"
-                )
+                self._append_record(handle, {"record": "gap", "gap": gap.model_dump(mode="json")})
                 appended_gaps += 1
             handle.flush()
-        self._expected_size = self._path.stat().st_size
-        return {"events": appended_events, "gaps": appended_gaps}
+            os.fsync(handle.fileno())
+            state = self._file_state(handle)
+        except BaseException:
+            try:
+                self._file_state(handle)  # Never truncate a replaced path.
+                handle.truncate(start)
+                handle.flush()
+                os.fsync(handle.fileno())
+                self._expected_state = self._file_state(handle)
+            except BaseException as rollback_error:
+                self._poisoned = True
+                raise JournalMismatch(
+                    f"Journal {self._path} append rollback failed; inspect before reopening"
+                ) from rollback_error
+            raise
+        self._known.update(pending)
+        self._expected_state = state
+        return {"events": len(pending), "gaps": appended_gaps}
+
+    @staticmethod
+    def _append_record(handle: BinaryIO, record: dict[str, Any]) -> None:
+        remaining = memoryview((_canonical(record) + "\n").encode("utf-8"))
+        while remaining:
+            written = handle.write(remaining)
+            if not written:
+                raise OSError("journal write made no progress")
+            remaining = remaining[written:]
+
+    @staticmethod
+    def _signature(info: os.stat_result) -> tuple[int, ...]:
+        return (info.st_dev, info.st_ino, info.st_size, info.st_mtime_ns, info.st_ctime_ns)
+
+    def _file_state(self, handle: BinaryIO) -> tuple[int, ...]:
+        info = os.fstat(handle.fileno())
+        path_info = self._path.stat(follow_symlinks=False)
+        if not stat.S_ISREG(path_info.st_mode) or self._signature(info) != self._signature(
+            path_info
+        ):
+            raise JournalMismatch(f"Journal {self._path} changed identity; refusing to append")
+        return self._signature(info)
 
     def read(self) -> JournalSnapshot:
         manifest: JournalManifest | None = None
@@ -236,6 +297,8 @@ class EventJournal:
             text = self._path.read_text(encoding="utf-8")
         except FileNotFoundError as exc:
             raise JournalCorrupted(self._path, 0, "journal file is missing") from exc
+        if text and not text.endswith("\n"):
+            raise JournalCorrupted(self._path, len(text.splitlines()), "incomplete final record")
         for lineno, line in enumerate(text.splitlines(), start=1):
             if not line.strip():
                 continue
@@ -262,9 +325,10 @@ class EventJournal:
         return JournalSnapshot(manifest=manifest, events=tuple(events), gaps=tuple(gaps))
 
     def _write_line(self, record: dict[str, Any]) -> None:
-        with self._path.open("w", encoding="utf-8") as handle:
+        with self._path.open("x", encoding="utf-8") as handle:
             handle.write(_canonical(record) + "\n")
             handle.flush()
+            os.fsync(handle.fileno())
 
     @staticmethod
     def _digest(event: IngestEvent) -> tuple[str, str]:

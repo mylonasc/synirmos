@@ -324,7 +324,7 @@ def test_journal_append_rejects_external_writes_and_recovers_on_reopen(tmp_path)
     journal.append([event("a")])
     outsider = EventJournal(tmp_path / "events.jsonl")
     outsider._known = None
-    outsider._expected_size = None
+    outsider._expected_state = None
     # Simulate an external writer bypassing the single-writer state.
     with journal.path.open("a", encoding="utf-8") as handle:
         from synirmos.runtime.orchestration import _canonical

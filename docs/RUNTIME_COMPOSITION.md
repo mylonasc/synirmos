@@ -24,3 +24,38 @@ mutable files. Old v1 graph/record/sink paths are already removed; new
 envelopes are versioned and never reinterpret old jobs. Full worker/job
 versioning and docstring-specific mappings remain active D5 work, not silent
 debt.
+
+## Correctness repair: local jobs and journal persistence
+
+Document job **v2** is a breaking envelope/storage change. Only five typed
+fields are accepted: integer `envelope_version=2`, nonblank `job_id` and
+`subject_id` (at most 1024 characters), and `parser_fingerprint` /
+`config_fingerprint` in `sha256:<64 lowercase hex>` form. IDs are opaque:
+the filename is the SHA-256 of the UTF-8 job ID, not the ID itself. Reads
+validate the whole envelope and requested identity, with a 64 KiB admission cap.
+Use `job_path` for diagnostics; do not reconstruct filenames from raw IDs.
+
+The root's ancestors are a trusted application-owned location. Root/jobs/file
+symlinks are refused; operations stay anchored to opened directory descriptors.
+An exclusive random temporary file is flushed/fsynced, then published with an
+atomic no-overwrite hard link. Equal concurrent submissions are idempotent;
+different payloads conflict. Directory fsync precedes success. I/O failure is
+explicit; retry reads/validates any already-published job. Old v1 files are
+neither read as v2 nor changed/deleted. To migrate, explicitly validate/rebuild
+the five fields from a trusted original submission and submit v2 to a fresh
+directory. Do not automatically follow/import raw v1 job-ID paths. This safety
+repair does **not** integrate jobs with execution or a persisted budget ledger.
+
+Journal append calls now flush/fsync before committing deduplication state.
+An I/O, iterable or cancellation failure truncates only that call's bytes and
+fsyncs the rollback; the same events can be retried. Failed rollback poisons
+the handle: inspect the file before explicitly reopening. Crash-truncated final
+records fail validation; no automatic tail repair/discard is attempted. Gaps
+remain observations (not deduplicated across successful calls).
+
+This remains a trusted local single-writer journal, not a multi-process
+transaction protocol. An advisory lock excludes cooperating concurrent appends;
+device/inode/size/mtime/ctime continuity rejects intervening replacement,
+truncation and same-size rewrites without full-log rereads. It does not defend
+against a malicious actor mutating an application-owned file concurrently or
+provide atomicity with the graph. Reopen validates the complete JSONL log once.

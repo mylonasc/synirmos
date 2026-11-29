@@ -37,11 +37,28 @@ Follow `AGENTS.md` for checkpoint, push and technical-debt tracking rules.
   recovery remain unfinished. Review-debt issues are not permission to defer
   these requirements. Recommend reopening #14, #2–#8 and #15–#17 against existing
   acceptance rather than creating duplicate optional-debt issues.
-- **Next concrete action:** fix the journal-loss/job-path defects, then replace
+- **Active repair checkpoint (#16, R9/R11/R20):** strict document-job v2 with
+  hashed opaque IDs, descriptor-anchored symlink refusal, full envelope/read
+  identity checks and atomic no-overwrite concurrent publication is implemented.
+  Journal append now commits dedup state only after flush/fsync, durably rolls
+  back failed calls (including iterable/cancellation failures), and poisons the
+  handle on rollback failure. Device/inode/size/mtime/ctime continuity detects
+  same-size intervening rewrites without per-append full-prefix reads. Trusted
+  local single-writer assumptions and explicit v1 migration are documented in
+  `RUNTIME_COMPOSITION.md`; existing v1 files are untouched. Focused checks:
+  **91 passed**; persistent review probes now **2 passed / 13 failed** (I/O probe
+  updated to the new append seam, path probe uses a valid current envelope).
+  Full gates **pass: 702 library tests / 94.44% coverage**, three repository
+  example checks, 15 notebook checks, lint/format, metrics/build/wheel smoke.
+  Issues #2–#8 and #14–#17 are reopened against existing acceptance, not optional
+  debt. Checkpoint is validated; commit/push follows this progress update.
+  This repairs local persistence boundaries only, not D5 execution/budget replay
+  or full PoC acceptance; all other review blockers remain active.
+- **Next concrete action:** replace
   current-key/commit-integer reads with an authentic native pinned session and
   correct source-horizon/evidence/dependency handling. Use the review probes as
   red tests; finish the actual reviewed vertical before claiming PoC completion.
-  This review does not begin that implementation work or broaden provider scope.
+  Repair is authorized by the user's “ok start fixing”; provider scope is unchanged.
 
 - **PoC priority revision (2026-11-28):** the user needs the first decoupled
   ONTO-KG PoC by **2026-11-29**. Absolute priority is removal of Git/GitHub

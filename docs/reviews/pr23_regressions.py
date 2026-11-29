@@ -5,7 +5,6 @@ All stores/files are disposable. No source data or existing graph is modified.
 """
 
 from contextlib import contextmanager
-from pathlib import Path
 from types import SimpleNamespace
 
 import pytest
@@ -214,14 +213,14 @@ def test_standalone_does_not_discard_capture_continuation():
 
 
 def test_job_id_cannot_escape_job_directory(tmp_path):
-    from synirmos.runtime.document_jobs import write_document_job
+    from synirmos.runtime.document_jobs import DOCUMENT_JOB_VERSION, write_document_job
 
     payload = dict(
-        envelope_version=1,
+        envelope_version=DOCUMENT_JOB_VERSION,
         job_id="../escaped",
         subject_id="s",
-        parser_fingerprint="p",
-        config_fingerprint="c",
+        parser_fingerprint="sha256:" + "a" * 64,
+        config_fingerprint="sha256:" + "c" * 64,
     )
     try:
         write_document_job(tmp_path, payload)
@@ -235,25 +234,12 @@ def test_journal_failed_write_does_not_lose_event_on_retry(tmp_path, monkeypatch
     from tests.test_orchestration import event, manifest
 
     journal = EventJournal.create(tmp_path / "events.jsonl", manifest())
-    original_open = Path.open
 
-    class BrokenFile:
-        def __enter__(self):
-            return self
-
-        def __exit__(self, *args):
-            pass
-
-        def write(self, value):
-            raise OSError("simulated disk failure before first byte")
-
-    def broken_open(self, *args, **kwargs):
-        if self == journal.path and args and args[0] == "a":
-            return BrokenFile()
-        return original_open(self, *args, **kwargs)
+    def broken_write(handle, record):
+        raise OSError("simulated disk failure before first byte")
 
     with monkeypatch.context() as patch:
-        patch.setattr(Path, "open", broken_open)
+        patch.setattr(EventJournal, "_append_record", staticmethod(broken_write))
         with pytest.raises(OSError):
             journal.append([event("a")])
     journal.append([event("a")])

@@ -13,6 +13,17 @@ Merge-assumption removed a review wait; it did not waive acceptance.
 
 ## Verification and reproducibility
 
+**Repair update (2026-11-29):** R9/R11 and the intervening-rewrite case in R20
+are repaired with normal CI regressions (`tests/test_document_jobs.py`,
+`tests/test_journal_failures.py`). Jobs use a strict, explicitly breaking v2
+format; journals roll back failed append calls before retry and refuse poisoned
+handles. See `docs/RUNTIME_COMPOSITION.md` for trust/crash/migration boundaries.
+Full gates pass (702 tests, 94.44% coverage); the persistent suite now has
+**2 passing / 13 failing** probes. Its job envelope and I/O injection seam were
+updated for the replacement implementation. All other findings/acceptance
+blockers below remain active. Issues #2–#8/#14–#17 have now been reopened;
+the original findings and original review evidence below are retained verbatim.
+
 - Re-ran `uv run python scripts/check.py`: **644 library tests, 94.40% coverage**,
   three repository-example tests, 15 notebook checks, lint/format, metrics,
   build and installed-wheel smoke all pass. GitHub's listed quality checks pass.

@@ -5,6 +5,16 @@ available on PyPI.
 
 ## [Unreleased]
 
+### Fixed
+
+- Confined document-job I/O to descriptor-anchored, symlink-refusing hashed
+  filenames with strict full-envelope/identity checks and atomic conflict-safe
+  concurrent submission. **Breaking:** document-job v2 replaces v1; no implicit
+  migration or modification of existing files. See `docs/RUNTIME_COMPOSITION.md`.
+- Journal append failures now durably roll back before retry and only commit
+  deduplication state after fsync. Failed rollback requires inspection/reopen;
+  same-size external changes and crash-incomplete tails are rejected.
+
 ### Added
 
 - Initial D2 explicit bytes/text/root-confined file captures, frozen bounded
