@@ -245,12 +245,13 @@ def test_unknown_physical_work_is_not_zero(graph):
     assert result.usage.candidates is None and result.usage.read_bytes is None
 
 
-def test_graph_evidence_is_explicitly_unsupported_not_silently_dropped(graph):
+def test_missing_graph_evidence_is_incomplete_not_silently_dropped(graph):
     store, publish = graph
     entity = write_for(record("a", visibility())).model_copy(update={"evidence_ids": ("ev",)})
     publish(entity)
-    with pytest.raises(UnsupportedReadError, match="evidence"):
-        read(store, grant(store=store))
+    result = read(store, grant(store=store))
+    assert result.status == "truncated" and result.gaps
+    assert result.entities == () and result.continuation is None
 
 
 def test_pin_replays_after_database_close_and_reopen(graph):

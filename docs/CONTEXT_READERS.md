@@ -13,12 +13,17 @@ source instance, collection, approval and `ReadPoint` (valid time plus
 information horizon). Empty scope means none, never an implicit wildcard.
 Staged (`proposed`) records are excluded by default approval sets. Future
 observations stay invisible even with an old valid time; the older visible
-version wins by `(valid.start, info_horizon, commit, ordinal)`. A retraction wins
+version wins by `(valid.start, info_horizon, observed_at, commit, ordinal)`. A retraction wins
 only when its own authenticated neutral audit timing/visibility is eligible at
 the requested point. Later corrections/reassertions may establish a new winner.
 Malformed/unmanaged history fails explicitly; it is not an implicit retraction.
 Endpoints must be visible and delivered; referenced evidence must also be visible
-and delivered. Dependency/evidence paging remains an active repair (R4/R5).
+and delivered. Each page packs complete dependency groups: entity plus evidence,
+or relationship plus both endpoints and all their evidence. A later page may
+redeliver endpoints/evidence to stay independently usable. Shared dependencies
+appear only once per page and count against both record and output-byte caps.
+If one complete group cannot fit, `ReadLimitError` is explicit (no empty looping
+cursor). Final continuation pages return only remaining groups/dependencies.
 
 ## Pinned sessions, no hidden work
 
@@ -54,9 +59,41 @@ cumulative output usage; its whole-scope traversal inefficiency remains active.
 ## Extension boundary
 
 `EmptyContextProvider` proves truncation differs from empty.
-`InMemoryContextProvider` still needs temporal-winner/cursor/dependency repair
-before it is a parity oracle. Graph evidence loading is still required D3
-acceptance, not an optional D4 extension: visible evidence-backed records now
-raise explicit `UnsupportedReadError` rather than silently returning COMPLETE /
-empty. This blocks evidence-backed use until R4 is repaired. Provider receipt
-identity (R25) and validated cited retrieval remain active requirements too.
+`InMemoryContextProvider` freezes full payload identity and selects a temporal
+winner **before** query/evidence filtering. Its order is valid start, justified
+horizon, observation time. Unlike native history it has no commit ordering, so
+conflicting equal-time versions fail explicitly rather than choose a name/hash.
+Candidate limits admit the entire known corpus before selection; errors report
+zero candidates examined. Byte/RSS/deadline guarantees are not advertised and
+are refused when requested. Unknown read bytes remain `None`.
+
+Continuations bind the request/scope/pin, provider, complete selected payloads,
+gap state and a bounded group offset. Reusing a version ID with changed data
+cannot reuse its cursor. Graph-provider receipts additionally bind the selector
+and borrowed reader identities; selector-wrapped cursors cannot be transferred
+to a differently configured provider. Old provider cursors require an explicit
+restart, not reinterpretation under the new grouping/receipt rules.
+
+## Temporal evidence mapping
+
+`EvidenceMapper` persists caller-verified `EvidenceRecord`s as ordinary neutral
+`Evidence` nodes through `evidence_profile()` and the existing writer. Use its
+`context(run_id=..., operation_id=...)` and `project(record)` in a bounded batch.
+Evidence IDs must already be qualified, stable logical identities; they are not
+source paths. Retry keys bind evidence ID and supplied evidence version; changed
+payloads under the same version conflict. Native history retains each support's
+scope, original `SourceSpan`, properties and publication provenance.
+
+The graph reader resolves referenced evidence IDs through the same native pin,
+neutral audit and source-horizon policy. Exposure receipts use authenticated
+native version IDs, not the caller's incidental version label. Evidence nodes
+are not also emitted as domain entities. Wrong evidence mappings fail integrity
+checks. Missing/invisible/future/retracted evidence removes dependent entities
+and then dependent edges, with explicit TRUNCATED/gap status (not COMPLETE/empty
+and not invented evidence). Invisible evidence payloads do not leak into gaps.
+
+The mapping does no acquisition or model/source-byte verification: it accepts
+trusted application records, never authorizes approval. Actual extraction
+verification/review/publication, evidence-aware repository projections, runtime
+shared budget recovery and cited retrieval are still required acceptance work;
+these context repairs do not establish a complete D3/PoC vertical.

@@ -35,6 +35,16 @@ explicitly instead of silently discarding knowledge; R4/R5/R17/R25 and actual
 cited/bounded retrieval remain active. D3 is not complete. See
 `docs/CONTEXT_READERS.md` for the breaking pin API and native-cost boundaries.
 
+**Context/evidence repair update:** R4/R5/R17/R25 now have ordinary dependency-
+closed page/cursor/temporal-winner/receipt regressions and a neutral evidence
+mapping backed by the existing writer/native history. Graph reads load scoped
+evidence with source spans; unavailable evidence yields explicit gaps and removes
+dependent endpoints/edges. Conflicting memory versions without recorded order
+fail explicitly. Full gates pass (752 tests, 94.56%); D3 notebook executes actual
+native evidence loading/exposure. Persistent suite: **10 pass / 5 fail**. Existing
+repository evidence publication, runtime shared recovery and validated/cited
+vertical acceptance remain required; the context fixes do not close D3 or PoC.
+
 - Re-ran `uv run python scripts/check.py`: **644 library tests, 94.40% coverage**,
   three repository-example tests, 15 notebook checks, lint/format, metrics,
   build and installed-wheel smoke all pass. GitHub's listed quality checks pass.

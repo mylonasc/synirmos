@@ -66,12 +66,27 @@ Follow `AGENTS.md` for checkpoint, push and technical-debt tracking rules.
   Full gates **pass: 726 library tests / 94.52% coverage**, three repository
   checks, 15 notebook checks, lint/format, metrics/build/wheel smoke. Persistent
   review probes now **8 passed / 7 failed** (pins explicitly issued and unsupported
-  physical guarantees accepted as a truthful failure). Checkpoint is validated;
-  commit/push follows this update. Graph evidence loading remains blocked by R4 and now
-  fails explicitly, rather than silently dropping knowledge. No D3 completion.
-- **Next concrete action:** validate/push the native scoped-read checkpoint,
-  then implement evidence loading/dependency-closed paging and exact ontology
-  membership. Use the remaining red probes; finish the actual reviewed vertical
+  physical guarantees accepted as a truthful failure). Checkpoint is validated,
+  committed/pushed as **df33101**. At that checkpoint graph evidence loading
+  explicitly refused unsupported use rather than silently dropping knowledge.
+- **Active context repair (#14, R4/R5/R17/R25):** implemented dependency-closed
+  paging with complete per-page evidence/endpoints, selection-bound bounded
+  cursors and correct final-page selection; temporal in-memory winners precede
+  querying and ambiguous equal-time versions fail explicitly. Graph receipts
+  bind both selector and reader identities. Added neutral evidence profile/mapper
+  using the existing temporal writer; scoped graph reads now load evidence under
+  the same native pin/audit/horizon. Missing evidence removes dependency closure
+  with explicit gaps; corrupt mappings fail integrity. Candidate admission occurs
+  before memory selection; unknown bytes are not reported as zero. Focused tests
+  pass and the persistent suite is **10 passed / 5 failed**. Full gates pass:
+  **752 library tests / 94.56% coverage**, three repository checks, 15 notebook
+  checks (D3 now executes native evidence loading/exposure), lint/format,
+  metrics/build/wheel smoke. Validated; commit/push follows this update.
+  No D3/PoC completion:
+  repository evidence publication, cumulative runtime recovery and the validated
+  reviewed/cited vertical remain required.
+- **Next concrete action:** validate/push the context/evidence checkpoint,
+  then implement exact ontology membership. Use remaining red probes; finish the actual reviewed vertical
   before claiming PoC completion.
   Repair is authorized by the user's “ok start fixing”; provider scope is unchanged.
 

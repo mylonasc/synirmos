@@ -19,11 +19,14 @@ from ..core.ports.knowledge import ReadSessionClosedError
 from ..core.temporal import ReadPoint
 from .backends.gestaltdb_writes import FORMAT, StoredWrite, _verify_version
 from .errors import ReadIntegrityError
+from .mappings.evidence import evidence_from_entity
 
 READER_ARTIFACT = ArtifactSpec(
     implementation="synirmos.storage.readers:GestaltScopedReader",
-    implementation_version="2",
-    config_fingerprint=json_fingerprint({"history": "native-mvcc-authenticated-audit-v2"}),
+    implementation_version="3",
+    config_fingerprint=json_fingerprint(
+        {"history": "native-mvcc-authenticated-audit-v2", "evidence": "evidence-record-v1"}
+    ),
 )
 # Native snapshot opening authenticates history; native iteration materializes
 # commits/candidates. Do not claim physical work/byte/RSS/deadline guarantees.
@@ -99,26 +102,34 @@ class GestaltScopedReader:
         self.capabilities.require(request.scope.limits)
 
     def read(self, request: ContextRequest) -> ContextResult:
-        from ..context.providers import page_records
+        from ..context.providers import page_records, with_visible_evidence
 
         self._ensure(request)
         if self._scope.is_empty:
+            if request.continuation is not None:
+                raise ValueError("Continuation offset outside empty selection")
             return ContextResult.from_records(request=request, provider=READER_ARTIFACT)
         node_ids, edge_ids = self._discover_ids(request)
         entities = self._collect_entities(node_ids, request)
         relationships = self._collect_relationships(edge_ids, request, entities)
-        if any(item.evidence_ids for item in (*entities, *relationships)):
-            # Until an evidence mapping is available, never report COMPLETE/empty
-            # after silently removing evidence-backed knowledge (review R4).
-            raise UnsupportedReadError("scoped graph evidence loading is not yet available")
+        needed = {i for item in (*entities, *relationships) for i in item.evidence_ids}
+        evidence = []
+        for evidence_id in sorted(needed):
+            record, _ = self._node_winner(evidence_id)
+            if record is not None:
+                evidence.append(evidence_from_entity(record))
+        entities, relationships, evidence, gaps = with_visible_evidence(
+            entities, relationships, evidence, self._scope
+        )
         return page_records(
             request,
             READER_ARTIFACT,
             tuple(entities),
             tuple(relationships),
-            (),
+            tuple(evidence),
             None,
             read_bytes=None,
+            gaps=gaps,
         )
 
     def _discover_ids(self, request: ContextRequest) -> tuple[list[str], list[str]]:
@@ -134,9 +145,13 @@ class GestaltScopedReader:
         kept = []
         for logical_id in node_ids:
             record, _ = self._node_winner(logical_id)
-            if record is not None and (
-                not request.query.text
-                or request.query.text.lower() in record.model_dump_json().lower()
+            if (
+                record is not None
+                and "Evidence" not in record.labels
+                and (
+                    not request.query.text
+                    or request.query.text.lower() in record.model_dump_json().lower()
+                )
             ):
                 kept.append(record)
         return kept
@@ -185,6 +200,7 @@ class GestaltScopedReader:
             candidate = (
                 timing.valid.start,
                 timing.info_horizon,
+                timing.observed_at,
                 version.commit_id,
                 version.commit_ordinal,
             )

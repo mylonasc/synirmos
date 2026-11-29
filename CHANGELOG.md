@@ -19,7 +19,12 @@ available on PyPI.
   **Breaking:** reader/pin v2 requires adapter-issued explicit-horizon pins;
   invented/unverified pins fail instead of silently reading latest. Unsupported
   physical guarantees are refused before session opening; unknown work is not
-  reported as zero. See `docs/CONTEXT_READERS.md` for remaining evidence blockers.
+  reported as zero. See `docs/CONTEXT_READERS.md` for scope/cost boundaries.
+- Context pages now keep evidence/endpoints together, return only the remaining
+  final page and bind cursors to full selection payloads. Memory context chooses
+  temporal winners before querying; graph receipts include selector identity.
+  A neutral temporal evidence mapping supports scoped evidence reads and explicit
+  gaps for unavailable dependencies. Old context-provider cursors must be restarted.
 
 ### Added
 

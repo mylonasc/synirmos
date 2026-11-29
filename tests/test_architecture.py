@@ -47,6 +47,8 @@ MODULES = {
     "repository.linking": "processing",
     "document": "storage",
     "mappings.document": "storage",
+    "evidence": "storage",
+    "mappings.evidence": "storage",
     "mappings.repository": "storage",
     "repository": "storage",
     "readers": "storage",

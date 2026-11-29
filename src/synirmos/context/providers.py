@@ -5,7 +5,8 @@ from __future__ import annotations
 from ..core.context import ContextRequest, ContextResult, EvidenceRecord
 from ..core.contracts import ArtifactSpec, json_fingerprint
 from ..core.graph import EntityRecord, RelationshipRecord
-from ..core.limits import ReadCapabilities
+from ..core.limits import ReadCapabilities, ReadLimitError, ReadUsage
+from ..core.models import CoverageGap, CoverageStatus
 from ..core.ports.knowledge import KnowledgeReader
 
 EMPTY_ARTIFACT = ArtifactSpec(
@@ -18,7 +19,7 @@ EMPTY_ARTIFACT = ArtifactSpec(
 def _artifact(implementation: str, description: str, fingerprint_data: dict) -> ArtifactSpec:
     return ArtifactSpec(
         implementation=implementation,
-        implementation_version="1",
+        implementation_version="2",
         config_fingerprint=json_fingerprint({"description": description, **fingerprint_data}),
     )
 
@@ -33,7 +34,11 @@ class EmptyContextProvider:
     def select(
         self, request: ContextRequest, *, reader: KnowledgeReader | None = None
     ) -> ContextResult:
-        return ContextResult.from_records(request=request, provider=self.artifact)
+        if request.continuation is not None:
+            raise ValueError("Continuation offset outside empty selection")
+        return ContextResult.from_records(
+            request=request, provider=self.artifact, candidates=0, read_bytes=0
+        )
 
 
 class InMemoryContextProvider:
@@ -50,14 +55,15 @@ class InMemoryContextProvider:
         self._entities = tuple(entities)
         self._relationships = tuple(relationships)
         self._evidence = tuple(evidence)
+        records = {
+            "entities": [e.model_dump(mode="json") for e in self._entities],
+            "relationships": [r.model_dump(mode="json") for r in self._relationships],
+            "evidence": [e.model_dump(mode="json") for e in self._evidence],
+        }
         self._artifact = _artifact(
             "synirmos.context.providers:InMemoryContextProvider",
             description,
-            {
-                "entities": sorted(e.version_id for e in entities),
-                "relationships": sorted(r.version_id for r in relationships),
-                "evidence": sorted(e.version_id for e in evidence),
-            },
+            records,
         )
 
     @property
@@ -66,31 +72,61 @@ class InMemoryContextProvider:
 
     @property
     def capabilities(self) -> ReadCapabilities:
-        return ReadCapabilities(candidate_limit=True, read_byte_limit=True)
+        return ReadCapabilities(candidate_limit=True)
 
     def select(
         self, request: ContextRequest, *, reader: KnowledgeReader | None = None
     ) -> ContextResult:
         scope = request.scope
         if scope.is_empty:
-            return ContextResult.from_records(request=request, provider=self.artifact)
+            if request.continuation is not None:
+                raise ValueError("Continuation offset outside empty selection")
+            return ContextResult.from_records(
+                request=request, provider=self.artifact, candidates=0, read_bytes=0
+            )
         self.capabilities.require(scope.limits)
+        candidates = len(self._entities) + len(self._relationships) + len(self._evidence)
+        # Admit the entire frozen corpus before selection. This bounds candidate
+        # records, not repeated serialization, Python heap, CPU time or RSS.
+        _admit_corpus(request, candidates)
         entities = _matching_entities(self._entities, scope, request)
         relationships = _matching_relationships(self._relationships, scope, request, entities)
-        entities, relationships, evidence = _with_visible_evidence(
+        entities, relationships, evidence, gaps = with_visible_evidence(
             entities, relationships, self._evidence, scope
         )
-        candidates = len(self._entities) + len(self._relationships) + len(self._evidence)
-        return page_records(request, self.artifact, entities, relationships, evidence, candidates)
+        return page_records(
+            request,
+            self.artifact,
+            entities,
+            relationships,
+            evidence,
+            candidates,
+            gaps=gaps,
+        )
+
+
+def _visible_winners(records, scope, id_field):
+    winners = {}
+    for item in records:
+        if not scope.includes(item.visibility):
+            continue
+        timing = item.visibility.timing
+        key = (timing.valid.start, timing.info_horizon, timing.observed_at)
+        identity = getattr(item, id_field)
+        old = winners.get(identity)
+        if old is None or key > old[0]:
+            winners[identity] = key, item
+        elif key == old[0] and item != old[1]:
+            raise ValueError("ambiguous equal-time versions lack a recorded ordering")
+    return [winners[k][1] for k in sorted(winners)]
 
 
 def _matching_entities(entities, scope, request) -> list:
     query = request.query
     kept = [
         e
-        for e in entities
-        if scope.includes(e.visibility)
-        and (query.entity_ids is None or e.entity_id in query.entity_ids)
+        for e in _visible_winners(entities, scope, "entity_id")
+        if (query.entity_ids is None or e.entity_id in query.entity_ids)
         and (not query.text or query.text.lower() in e.model_dump_json().lower())
     ]
     return sorted(kept, key=lambda e: e.entity_id)
@@ -101,9 +137,8 @@ def _matching_relationships(relationships, scope, request, entities) -> list:
     entity_ids = {e.entity_id for e in entities}
     kept = [
         r
-        for r in relationships
-        if scope.includes(r.visibility)
-        and (query.predicate_ids is None or r.predicate_id in query.predicate_ids)
+        for r in _visible_winners(relationships, scope, "relationship_id")
+        if (query.predicate_ids is None or r.predicate_id in query.predicate_ids)
         and (
             query.entity_ids is None
             or r.source_id in query.entity_ids
@@ -115,8 +150,10 @@ def _matching_relationships(relationships, scope, request, entities) -> list:
     return sorted(kept, key=lambda r: r.relationship_id)
 
 
-def _with_visible_evidence(entities, relationships, evidence, scope):
-    by_id = {e.evidence_id: e for e in evidence if scope.includes(e.visibility)}
+def with_visible_evidence(entities, relationships, evidence, scope):
+    """Remove unavailable dependency closures with an explicit incomplete outcome."""
+    before = len(entities) + len(relationships)
+    by_id = {e.evidence_id: e for e in _visible_winners(evidence, scope, "evidence_id")}
     entities = [e for e in entities if set(e.evidence_ids) <= set(by_id)]
     entity_ids = {e.entity_id for e in entities}
     relationships = [
@@ -130,7 +167,17 @@ def _with_visible_evidence(entities, relationships, evidence, scope):
     for item in (*entities, *relationships):
         needed.update(item.evidence_ids)
     ordered = sorted((by_id[i] for i in needed if i in by_id), key=lambda e: e.evidence_id)
-    return entities, relationships, ordered
+    gaps = ()
+    if len(entities) + len(relationships) < before:
+        gaps = (
+            CoverageGap(
+                code="context-evidence-unavailable",
+                status=CoverageStatus.PARTIAL,
+                source="context",
+                message="Visible candidates omitted because scoped evidence or endpoints are unavailable",
+            ),
+        )
+    return entities, relationships, ordered, gaps
 
 
 class GraphContextProvider:
@@ -152,7 +199,32 @@ class GraphContextProvider:
             raise ValueError("Graph provider requires a borrowed reader with the same scope")
         if reader.scope != request.scope:
             raise ValueError("Graph provider cannot broaden the borrowed reader scope")
-        return reader.read(request)
+        prefix = self.artifact.fingerprint + ":"
+        inner_request = request
+        if request.continuation is not None:
+            if not request.continuation.startswith(prefix):
+                raise ValueError("Continuation does not match this selection provider")
+            inner_request = request.model_copy(
+                update={"continuation": request.continuation[len(prefix) :]}
+            )
+        result = reader.read(inner_request)
+        artifact = _artifact(
+            self.artifact.implementation,
+            "borrowed-selection",
+            {"selector": self.artifact.fingerprint, "reader": result.provider.fingerprint},
+        )
+        return ContextResult.from_records(
+            request=request,
+            provider=artifact,
+            entities=result.entities,
+            relationships=result.relationships,
+            evidence=result.evidence,
+            status=result.status,
+            continuation=None if result.continuation is None else prefix + result.continuation,
+            gaps=result.gaps,
+            candidates=result.usage.candidates,
+            read_bytes=result.usage.read_bytes,
+        )
 
 
 def page_records(
@@ -163,88 +235,118 @@ def page_records(
     evidence,
     candidates: int | None,
     *,
-    read_bytes: int | None = 0,
+    read_bytes: int | None = None,
+    gaps: tuple[CoverageGap, ...] = (),
 ):
-    _require_candidates(request, candidates)
-    ordered = (
-        [("entity", e) for e in entities]
-        + [("relationship", r) for r in relationships]
-        + [("evidence", e) for e in evidence]
+    groups = _dependency_groups(entities, relationships, evidence)
+    selection = json_fingerprint(
+        {
+            "groups": [
+                [[kind, item.model_dump(mode="json")] for kind, item in group] for group in groups
+            ],
+            "gaps": [g.model_dump(mode="json") for g in gaps],
+        }
     )
-    offset = _offset(request, provider)
-    kept = _fit_prefix(request, provider, ordered[offset:], candidates)
-    if len(kept) < len(ordered[offset:]):
-        base = _base_fingerprint(request, provider)
-        return ContextResult.from_records(
-            request=request,
-            provider=provider,
-            entities=tuple(e for k, e in kept if k == "entity"),
-            relationships=tuple(r for k, r in kept if k == "relationship"),
-            evidence=tuple(e for k, e in kept if k == "evidence"),
-            status="truncated",
-            continuation=f"{base}:{offset + len(kept)}",
-            gaps=(),
-            candidates=candidates,
-            read_bytes=read_bytes,
-        )
+    base = _base_fingerprint(request, provider, selection)
+    offset = _offset(request, base, len(groups))
+    kept, consumed = _fit_groups(request, provider, groups[offset:], candidates, read_bytes)
+    continuation = f"{base}:{offset + consumed}" if offset + consumed < len(groups) else None
     return ContextResult.from_records(
         request=request,
         provider=provider,
-        entities=tuple(entities),
-        relationships=tuple(relationships),
-        evidence=tuple(evidence),
+        entities=tuple(e for k, e in kept if k == "entity"),
+        relationships=tuple(r for k, r in kept if k == "relationship"),
+        evidence=tuple(e for k, e in kept if k == "evidence"),
+        status="truncated" if continuation or gaps else "complete",
+        continuation=continuation,
+        gaps=gaps,
         candidates=candidates,
         read_bytes=read_bytes,
     )
 
 
-def _require_candidates(request: ContextRequest, candidates: int) -> None:
+def _admit_corpus(request, candidates):
     limit = request.scope.limits.max_candidates
     if limit is not None and candidates > limit:
-        from ..core.limits import ReadLimitError, ReadUsage
-
         raise ReadLimitError(
-            "candidates exceed max_candidates",
-            usage=ReadUsage(results=0, output_bytes=0, candidates=candidates, read_bytes=0),
+            "candidates exceed max_candidates (corpus admission)",
+            usage=ReadUsage(candidates=0, read_bytes=0),
         )
 
 
-def _fit_prefix(request, provider, rest, candidates: int) -> list:
-    kept: list = []
-    for kind, item in rest:
-        trial = [*kept, (kind, item)]
+def _dependency_groups(entities, relationships, evidence):
+    by_entity = {e.entity_id: e for e in entities}
+    by_evidence = {e.evidence_id: e for e in evidence}
+
+    def group(nodes, edges):
+        needed = {i for item in (*nodes, *edges) for i in item.evidence_ids}
+        try:
+            return (
+                [("entity", e) for e in nodes]
+                + [("relationship", r) for r in edges]
+                + [("evidence", by_evidence[i]) for i in sorted(needed)]
+            )
+        except KeyError as exc:
+            raise ValueError("referenced evidence must be visible and delivered") from exc
+
+    groups = [group((e,), ()) for e in entities]
+    for rel in relationships:
+        try:
+            nodes = tuple(by_entity[i] for i in sorted({rel.source_id, rel.target_id}))
+        except KeyError as exc:
+            raise ValueError("relationship endpoints must be visible and delivered") from exc
+        groups.append(group(nodes, (rel,)))
+    used = {i for item in (*entities, *relationships) for i in item.evidence_ids}
+    groups.extend([[("evidence", e)] for e in evidence if e.evidence_id not in used])
+    return groups
+
+
+def _fit_groups(request, provider, groups, candidates, read_bytes):
+    kept, count = {}, 0
+    fields = {"entity": "entity_id", "relationship": "relationship_id", "evidence": "evidence_id"}
+    for group in groups:
+        trial = dict(kept)
+        for kind, item in group:
+            trial[kind, getattr(item, fields[kind])] = kind, item
         try:
             ContextResult.from_records(
                 request=request,
                 provider=provider,
-                entities=tuple(e for k, e in trial if k == "entity"),
-                relationships=tuple(r for k, r in trial if k == "relationship"),
-                evidence=tuple(e for k, e in trial if k == "evidence"),
+                entities=tuple(e for k, e in trial.values() if k == "entity"),
+                relationships=tuple(r for k, r in trial.values() if k == "relationship"),
+                evidence=tuple(e for k, e in trial.values() if k == "evidence"),
                 candidates=candidates,
-                read_bytes=0,
+                read_bytes=read_bytes,
             )
-        except Exception as exc:
-            if "exceeds" not in str(exc) or not kept:
-                raise
-            return kept
-        kept.append((kind, item))
-    return kept
+        except ReadLimitError as exc:
+            if not kept:
+                raise ReadLimitError(
+                    "dependency-closed group exceeds output limits",
+                    usage=ReadUsage(candidates=candidates, read_bytes=read_bytes),
+                ) from exc
+            break
+        kept, count = trial, count + 1
+    return list(kept.values()), count
 
 
-def _base_fingerprint(request: ContextRequest, provider: ArtifactSpec) -> str:
+def _base_fingerprint(request: ContextRequest, provider: ArtifactSpec, selection: str) -> str:
     base = request.model_copy(update={"continuation": None})
     return json_fingerprint(
-        {"request": base.model_dump(mode="json"), "provider": provider.fingerprint}
+        {
+            "request": base.model_dump(mode="json"),
+            "provider": provider.fingerprint,
+            "selection": selection,
+        }
     )
 
 
-def _offset(request: ContextRequest, provider: ArtifactSpec) -> int:
+def _offset(request: ContextRequest, fingerprint: str, size: int) -> int:
     if request.continuation is None:
         return 0
     base, _, number = request.continuation.rpartition(":")
-    if not number.isdecimal() or base != _base_fingerprint(request, provider):
+    if not number.isdecimal() or len(number) > 20 or base != fingerprint:
         raise ValueError("Continuation does not match this request/provider")
     offset = int(number)
-    if offset <= 0:
+    if offset <= 0 or offset >= size:
         raise ValueError("Continuation offset outside selection")
     return offset
