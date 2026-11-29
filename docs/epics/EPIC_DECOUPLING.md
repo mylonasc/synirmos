@@ -250,8 +250,15 @@ Follow `AGENTS.md` for checkpoint, push and technical-debt tracking rules.
   pass: **850 tests / 94.19% coverage**, three repository checks, 15 notebook
   checks, probes **15/15**, lint/format, metrics/build/wheel smoke. Validated;
   commit/push follows this update.
-- **Next concrete action:** validate/push the final-demo checkpoint, then
-  reconcile remaining #2–#8 acceptance.
+- **Slice reconciliation (#2, #3):** verified against original acceptance
+  without code changes — registry collisions fail, merges supersede with
+  reference rewriting, releases immutable, TOML/JSON round-trip, `validate_triple`
+  and immutable v2 `compile_schema` with inheritance, native compiler bindings,
+  exact v3 membership/activation with complete-output admission, and same-pin
+  compiled policy (ontology suites: 45 passed; notebooks 00/01 execute). Issues
+  stay open pending final acceptance reconciliation; no closures or merges.
+- **Next concrete action:** reconcile #4/#5/#7 remaining scope, then record the
+  #8 workload/characterization boundary.
   Repair is authorized by the user's “ok start fixing”; provider scope is unchanged.
 
 - **PoC priority revision (2026-11-28):** the user needs the first decoupled
