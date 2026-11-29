@@ -14,7 +14,7 @@ fake proposals/hash embeddings are not real-model quality evidence.
 | `04_resolution.ipynb` | 4 (#6) | Entity resolution + idempotent writer |
 | `05_dynamic_retrieval.ipynb` | 5 (#7) | Data-driven retrieval demo |
 | `06_final_demo.ipynb` | 6 (#8) | CC0 capture-to-publication vertical, cited answers, old-pin replay and policy flip |
-| [`07_jere_to_kg.ipynb`](notebooks/07_jere_to_kg.ipynb) | JERE (#9) | Actual JERE provider with a scripted model: extract a fact, review it, populate the KG and read its source quote |
+| [`07_jere_to_kg.ipynb`](notebooks/07_jere_to_kg.ipynb) | JERE (#9) | Propose and review a fact, then inspect the published graph and source quote in GestaltDB’s interactive viewer |
 
 All listed notebooks exist and are executed by the offline notebook test suite.
 Passing them is evidence for their fixtures, not completion of all epic acceptance.
@@ -32,8 +32,9 @@ Passing them is evidence for their fixtures, not completion of all epic acceptan
 | `D6_integration.ipynb` | Synthetic indexing, resolution, replay and cited retrieval; workload matrix still open |
 
 See [the documentation index](../../docs/README.md) for contracts, limitations
-and migration guides. The JERE walkthrough runs on `jere-feature` (PR #39).
-It needs no API keys and writes only to a temporary local graph.
+and migration guides. The JERE walkthrough needs no API keys and writes only
+to a temporary local graph. Its final cell displays the approved graph inline
+in Jupyter; the notebook also shows how to export HTML or SVG.
 
 ## Running
 

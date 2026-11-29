@@ -114,6 +114,7 @@ also evidence. Opening and retaining a view has costs of its own.
 | Documents | Frozen bounded pages, deterministic chunk/source maps and content/occurrence separation | Split lists/maps and mapping tuples materialize within page/input caps; not streaming or hard RSS guarantees |
 | Ontology | Real selected native compilation with persisted exact application/schema/native bindings | Alternative domain/range constraints remain extraction-only; native entailment/equality never approves facts/physical merges |
 | Retrieval | One complete admitted context reused for lexical selection and bounded traversal | Not larger-corpus indexed retrieval; ANN strategy and model/snapshot/access/deletion identity remain #4/#7/#29 |
+| Visualization | Native offline viewer fed from an approved, pinned context read (JERE walkthrough) | The viewer gets materialized nodes/edges, not a database session; exports contain displayed evidence and are a disclosure decision; no unbounded or unscoped graph rendering |
 | Runtime | Validated single-writer journal append state, rollback/poisoning and explicit resumable pages | Shared execution/ledger recovery remains #16 |
 | Workloads | Small LMDB probes above and fixture characterization | Full cold/warm/commit/version/degree/selectivity/payload/concurrency matrix, tail latency, RSS/disk/rebuild/recovery and quality targets remain #17 |
 
