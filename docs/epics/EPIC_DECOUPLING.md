@@ -23,6 +23,23 @@ The walkthrough renders the approved pinned read with GestaltDB’s offline
 visualizer; it does not query the graph from the viewer. Real-model evaluation
 and worker/restart integration remain open.
 
+**Model-free GLiNER2.5 proposer (`gliner-extractor` branch, PR pending):**
+`extraction.gliner.GlinerExtractor` implements the same port with a local
+open-weight GLiNER2.5 boundary checkpoint: one backend call per operation,
+collision-checked ontology-ID→label projection, closed output (off-schema
+labels dropped, never mapped), character-offset-to-byte-span grounding and
+deterministic budget abstention with no backend call. Optional `gliner` extra
+keeps torch out of the core install; the module never imports torch at import
+time. Conformance is pinned offline by an injected stub backend; the real 74M
+`fastino/gliner2.5-small-v1` checkpoint test is opt-in (`model` marker plus
+`SYNIRMOS_MODEL_TESTS=1`) and CPU-pinned — GPU support is planned (device
+`auto`, CUDA-only fp16 `quantize`) but unverified on this machine. Notebook
+`08_gliner_extractor.ipynb` runs the real 74M checkpoint on CPU; where the
+extra is absent it prints install guidance instead of simulating a model run,
+keeping the offline notebook gate hermetic. This closes the “no model-free
+production Extractor” gap on the neutral path; corpus extraction quality and
+GPU validation remain unmeasured.
+
 | Track | Current capability | Remaining acceptance |
 | --- | --- | --- |
 | D0–D2 / #11–#13, closed | Neutral contracts; generic transactional writer/profiles; explicit capture, pure Markdown/plain-text parsing and deterministic byte-mapped chunking | Preserve provenance, capability parity and explicit format boundaries in consumers |
@@ -37,9 +54,11 @@ and worker/restart integration remain open.
 | #7, open | Same-pin approved compiled policy, complete-context reference retrieval and actual citations | Recall@k/context-precision metrics logging and indexed retrieval (#29) |
 | #8, open | Offline CC0 vertical, competency answers, citations, old-pin replay and policy flip | Reconcile full final-demo acceptance after prerequisites; no real-model quality claim |
 
-**Evidence baseline (2026-11-29, reviewed-merge demo checkpoint):** full gates
-passed: 885 library tests, 93.31% coverage, three repository-example checks,
-16 notebook checks, lint/format, metrics, build and installed-wheel smoke.
+**Evidence baseline (2026-11-29, GLiNER adapter checkpoint):** full gates
+passed: 908 library tests (one opt-in model test skipped), 93.43% coverage,
+three repository-example checks, 17 notebook checks, lint/format, metrics,
+build and installed-wheel smoke. The opt-in `model` test additionally passed
+locally (`SYNIRMOS_MODEL_TESTS=1`) against the real 74M CPU checkpoint.
 Persistent review probes last passed 15/15; see the
 [review register](../reviews/PR23_CORRECTNESS_REVIEW.md). These are recorded
 results, not a new verification run or performance SLO.

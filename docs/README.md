@@ -23,7 +23,7 @@ not evidence of real-model extraction quality or deployment readiness.
 | Neutral contracts | [Documents/identity/time](DOCUMENT_CONTRACTS.md), [graph/scope/context/budgets](GRAPH_CONTEXT_CONTRACTS.md), [extraction/evidence/assertions](EXTRACTION_CONTRACTS.md) |
 | Capture and storage | [Text pipeline](TEXT_PIPELINE.md), [storage/profiles/migration](STORAGE_PROFILES.md), [scoped readers](CONTEXT_READERS.md) |
 | Ontology and lexical graph | [Compilation](ONTOLOGY_COMPILATION.md), [exact persistence](ONTOLOGY_PERSISTENCE.md), [embeddings/search](LEXICAL_EMBEDDINGS.md) |
-| Proposals to facts | [Extraction boundary](EXTRACTION_BOUNDARY.md), [validation/staging](GUIDED_EXTRACTION.md), [resolution/publication](RESOLUTION.md) |
+| Proposals to facts | [Extraction boundary](EXTRACTION_BOUNDARY.md), [GLiNER backend](EXTRACTION_GLINER.md), [validation/staging](GUIDED_EXTRACTION.md), [resolution/publication](RESOLUTION.md) |
 | Runtime and answers | [Run composition/recovery](RUNTIME_COMPOSITION.md), [retrieval/citations](RETRIEVAL.md), [synthetic integration](INTEGRATION_GATE.md), [final demo](FINAL_DEMO.md) |
 | Backend and release | [GestaltDB capabilities/measurements](GESTALTDB_SCALE_REVIEW.md), [PyPI publishing](PUBLISHING.md) |
 

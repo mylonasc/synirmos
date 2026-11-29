@@ -7,6 +7,13 @@ available on PyPI.
 
 ### Added
 
+- Optional `gliner` extra and `extraction.gliner.GlinerExtractor`: a model-free
+  local GLiNER2.5 checkpoint (default `fastino/gliner2.5-multi-v1`) implementing
+  the same neutral `Extractor` port with closed-vocabulary label projection,
+  byte-grounded spans and deterministic budget abstention. Device-aware CPU/MPS/CUDA
+  loading; fp16 quantize restricted to CUDA. Offline conformance tests use an
+  injected stub; real-checkpoint tests are opt-in and CPU-pinned. See
+  `docs/EXTRACTION_GLINER.md` and `examples/onto_kg/notebooks/08_gliner_extractor.ipynb`.
 - Opt-in `BasicJereProvider` for joint entity and relation proposals through the
   neutral `Extractor` port. It uses LangChain and LangGraph with an injected,
   consent-gated model and has no default runtime wiring. Cache v3 ignores old
