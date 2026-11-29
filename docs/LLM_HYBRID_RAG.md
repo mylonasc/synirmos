@@ -206,8 +206,16 @@ Run the real local LanceDB example without live models:
 
 ```bash
 uv run --extra rag python examples/onto_kg/hybrid_search.py
+uv run --extra rag python examples/onto_kg/document_hybrid_search.py
 uv run --extra rag --extra openai --extra ollama python scripts/check.py
 ```
+
+The second command runs the full document path: read the attributed, pinned
+[Wikipedia excerpt](../examples/onto_kg/assets/README.md), chunk it, run a narrow
+rule-based extractor, explicitly review and publish the result, then build and
+query the hybrid store. It checks chunk and relation hits and verifies the
+relation's source byte span. It uses local hashed term vectors, not a semantic
+model or general-purpose entity recognizer.
 
 Tests use real LanceDB and fixture embeddings, and construct both provider SDKs
 without network calls. No live model inference, semantic quality benchmark, or

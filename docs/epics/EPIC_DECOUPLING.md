@@ -54,6 +54,10 @@ new chunk writes omit vectors. See [the integration guide](../LLM_HYBRID_RAG.md)
 Next under #4/#7/#29: deployment revocation/physical retention. Native graph-vector
 channels, graph authorization and cited traversal are separate from this
 text-enrichment slice. No live model or semantic quality claim.
+The [Wikipedia hybrid walk-through](../../examples/onto_kg/document_hybrid_search.py)
+exercises capture, chunking, reviewed rule-based extraction, and scoped hybrid
+search against real GestaltDB and LanceDB, checking the hit's source bytes.
+This is a focused smoke example, not #8's final demonstration or evaluation.
 Full local gates with all three extras passed: 911 tests, 93.45% coverage,
 16 notebook checks, build and installed-wheel smoke.
 

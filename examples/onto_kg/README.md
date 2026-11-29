@@ -19,6 +19,21 @@ fake proposals/hash embeddings are not real-model quality evidence.
 All listed notebooks exist and are executed by the offline notebook test suite.
 Passing them is evidence for their fixtures, not completion of all epic acceptance.
 
+## Wikipedia document to hybrid search
+
+Run [`document_hybrid_search.py`](document_hybrid_search.py) from the repository
+root:
+
+```bash
+uv run --extra rag python examples/onto_kg/document_hybrid_search.py
+```
+
+It ingests a [pinned Wikipedia excerpt](assets/README.md), chunks it, recognizes
+two entities and their relation with a narrow rule, and publishes that reviewed
+relation to a temporary GestaltDB graph. It then builds a LanceDB-backed hybrid
+index, searches for chunks and relations, and verifies the evidence byte span
+against the input file. No network, API key, or model server is needed.
+
 ## Architectural prerequisites
 
 | Notebook | Seam |
