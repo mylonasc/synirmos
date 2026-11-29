@@ -221,7 +221,8 @@ uv run --extra rag --extra openai --extra ollama python scripts/check.py
 The second command runs the full document path: read the attributed, pinned
 [Wikipedia excerpt](../examples/onto_kg/assets/README.md), chunk it into
 paragraphs, propose entities and relations with a local GLiNER2.5 checkpoint
-over a broad RAG schema, explicitly review and publish the proposals, then build and
+over a broad RAG schema compiled from a versioned `OntologyRegistry` release
+(`demo:rag-schema-v3`), explicitly review and publish the proposals, then build and
 query the hybrid store. It uses an installed Ollama embedding model (default
 `qwen3-embedding:latest`, CPU, 512 dimensions) and records its digest in the
 recipe. It runs BM25 and exact cosine vector retrieval in LanceDB and verifies

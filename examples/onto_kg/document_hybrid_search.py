@@ -71,59 +71,81 @@ SOURCE = "wikipedia:en"
 RUN = "wiki-rag-demo"
 PREDICATE = "demo:enables"
 RULE_SCHEMA_RELEASE = "demo:lead-schema-v1"
-GLINER_SCHEMA_RELEASE = "demo:rag-schema-v2"
+GLINER_SCHEMA_RELEASE = "demo:rag-schema-v3"
+# Single source of truth for the broad vocabulary: the registry owns IDs, names,
+# definitions, and domain/range constraints; names double as the natural GLiNER
+# labels and definitions guide the model. IDs follow the registry's `onto:`
+# convention, so the GLiNER path publishes `onto:` terms while the narrow rule
+# fixture keeps its legacy `demo:` IDs. A richer schema means registering more
+# terms here, not editing extractor dicts; automated induction proposals would
+# land as registry changes reviewed into a new release (see issue #46).
 GLINER_CLASSES = (
-    "demo:Technique",
-    "demo:Model",
-    "demo:DataSource",
-    "demo:Organization",
-    "demo:Application",
-    "demo:Concept",
+    (
+        "onto:technique",
+        "technique",
+        "a method or approach such as RAG, retrieval-augmented generation, information retrieval, or web search",
+    ),
+    (
+        "onto:language_model",
+        "language model",
+        "a large language model (LLM) or similar AI model; never a chatbot product, company, or organization",
+    ),
+    (
+        "onto:data_source",
+        "data source",
+        "a document collection, database, website, or training dataset used as an information source",
+    ),
+    (
+        "onto:organization",
+        "organization",
+        "a named company, news outlet, or institution such as Ars Technica; never a model or chatbot",
+    ),
+    ("onto:chatbot", "chatbot", "a conversational chatbot application built on language models"),
+    (
+        "onto:concept",
+        "concept",
+        "an abstract issue, risk, or quality such as hallucinations, transparency, or accuracy",
+    ),
 )
 GLINER_PREDICATES = (
-    "demo:enables",
-    "demo:uses",
-    "demo:retrieves_from",
-    "demo:improves",
-    "demo:reduces",
+    (
+        "onto:enables",
+        "enables",
+        "one entity makes another capable of something",
+        ("onto:technique", "onto:language_model", "onto:chatbot"),
+        ("onto:language_model", "onto:chatbot", "onto:concept", "onto:data_source"),
+    ),
+    (
+        "onto:uses",
+        "uses",
+        "one entity employs another as an instrument or input",
+        ("onto:technique", "onto:language_model", "onto:chatbot"),
+        ("onto:data_source", "onto:concept", "onto:language_model"),
+    ),
+    (
+        "onto:retrieves_from",
+        "retrieves from",
+        "one entity pulls information out of a data source",
+        ("onto:technique", "onto:language_model", "onto:chatbot"),
+        ("onto:data_source",),
+    ),
+    (
+        "onto:improves",
+        "improves",
+        "one entity makes another better",
+        ("onto:technique", "onto:language_model"),
+        ("onto:language_model", "onto:concept", "onto:chatbot"),
+    ),
+    (
+        "onto:reduces",
+        "reduces",
+        "one entity lessens an issue or need",
+        ("onto:technique", "onto:language_model"),
+        ("onto:concept",),
+    ),
 )
-GLINER_CLASS_LABELS = {
-    "demo:Technique": "technique",
-    "demo:Model": "language model",
-    "demo:DataSource": "data source",
-    "demo:Organization": "organization",
-    "demo:Application": "chatbot",
-    "demo:Concept": "concept",
-}
-GLINER_PREDICATE_LABELS = {
-    "demo:enables": "enables",
-    "demo:uses": "uses",
-    "demo:retrieves_from": "retrieves from",
-    "demo:improves": "improves",
-    "demo:reduces": "reduces",
-}
-GLINER_DESCRIPTIONS = {
-    "demo:Technique": (
-        "a method or approach such as RAG, retrieval-augmented generation, "
-        "information retrieval, or web search"
-    ),
-    "demo:Model": (
-        "a large language model (LLM) or similar AI model; never a chatbot "
-        "product, company, or organization"
-    ),
-    "demo:DataSource": (
-        "a document collection, database, website, or training dataset used "
-        "as an information source"
-    ),
-    "demo:Organization": (
-        "a named company, news outlet, or institution such as Ars Technica; "
-        "never a model or chatbot"
-    ),
-    "demo:Application": "a conversational chatbot application built on language models",
-    "demo:Concept": (
-        "an abstract issue, risk, or quality such as hallucinations, transparency, or accuracy"
-    ),
-}
+#: Predicate IDs alone, for index prefilters and the resolved writer profile.
+GLINER_PREDICATE_IDS = tuple(item[0] for item in GLINER_PREDICATES)
 RULE = re.compile(
     r"(?P<technique>retrieval-augmented generation) \(RAG\) is a technique that enables "
     r"(?P<model>large language models)",
@@ -135,18 +157,39 @@ RULE_SCHEMA = ExtractionSchema(
     domains={PREDICATE: ("demo:Technique",)},
     ranges={PREDICATE: ("demo:ModelFamily",)},
 )
-GLINER_SCHEMA = ExtractionSchema(
-    allowed_classes=GLINER_CLASSES,
-    allowed_predicates=GLINER_PREDICATES,
-    domains=dict.fromkeys(GLINER_PREDICATES, ("demo:Technique", "demo:Model", "demo:Application")),
-    ranges={
-        "demo:enables": ("demo:Model", "demo:Application", "demo:Concept", "demo:DataSource"),
-        "demo:uses": ("demo:DataSource", "demo:Concept", "demo:Model"),
-        "demo:retrieves_from": ("demo:DataSource",),
-        "demo:improves": ("demo:Model", "demo:Concept", "demo:Application"),
-        "demo:reduces": ("demo:Concept",),
-    },
-)
+
+
+def gliner_release(now):
+    """Build the versioned registry release the broad schema compiles from."""
+    from synirmos.processing.ontology.models import OntologyClass, OntologyProperty
+    from synirmos.processing.ontology.registry import OntologyRegistry
+
+    registry = OntologyRegistry(updated_at=now)
+    for class_id, name, definition in GLINER_CLASSES:
+        registry, _ = registry.register_class(
+            OntologyClass(class_id=class_id, name=name, definition=definition), at=now
+        )
+    for property_id, name, definition, domains, ranges in GLINER_PREDICATES:
+        registry, _ = registry.register_property(
+            OntologyProperty(
+                property_id=property_id,
+                name=name,
+                definition=definition,
+                domains=domains,
+                ranges=ranges,
+            ),
+            at=now,
+        )
+    return registry.release(GLINER_SCHEMA_RELEASE, at=now, created_by=RUN)
+
+
+def gliner_schema(now):
+    """Compile the registry release into the closed extraction vocabulary."""
+    from synirmos.processing.ontology.compiler import compile_schema
+
+    return compile_schema(gliner_release(now))
+
+
 RULE_SPEC = ArtifactSpec(
     implementation="demo:wikipedia-lead-rule",
     implementation_version="1",
@@ -205,18 +248,21 @@ class LeadExtractor:
         )
 
 
-def build_gliner_extractor(model_id: str, threshold: float, device: str):
+def build_gliner_extractor(now, model_id: str, threshold: float, device: str):
     """Build the broad-schema GLiNER proposer; torch loads lazily on first propose."""
     from synirmos.extraction.gliner import GlinerExtractor
 
+    release = gliner_release(now)
+    schema = gliner_schema(now)
+    assert release.version == GLINER_SCHEMA_RELEASE
     return GlinerExtractor(
-        GLINER_SCHEMA,
+        schema,
         model_id=model_id,
         device=device,  # "cpu" keeps the demo deterministic on machines with busy GPUs
         threshold=threshold,
-        class_labels=dict(GLINER_CLASS_LABELS),
-        predicate_labels=dict(GLINER_PREDICATE_LABELS),
-        label_descriptions=dict(GLINER_DESCRIPTIONS),
+        class_labels={item.class_id: item.name for item in release.classes},
+        predicate_labels={item.property_id: item.name for item in release.properties},
+        label_descriptions={item.class_id: item.definition for item in release.classes},
     )
 
 
@@ -241,11 +287,11 @@ def ollama_indexer(base_url: str, model: str, dimension: int) -> GraphHybridInde
 def ingest(graph, root, captured, now, *, extractor_name, chunk_characters, **gliner_options):
     """Write lexical nodes, propose broad candidates per chunk, then review and publish."""
     if extractor_name == "gliner":
-        extractor = build_gliner_extractor(**gliner_options)
-        schema, schema_release = GLINER_SCHEMA, GLINER_SCHEMA_RELEASE
+        extractor = build_gliner_extractor(now, **gliner_options)
+        schema, schema_release = extractor.schema, GLINER_SCHEMA_RELEASE
         task_spec, model_spec = extractor.task_spec, extractor.model_spec
         prompt_spec, tools_spec = extractor.prompt_spec, extractor.tools_spec
-        domain_predicates = GLINER_PREDICATES
+        domain_predicates = GLINER_PREDICATE_IDS
     elif extractor_name == "rule":
         extractor = LeadExtractor()
         schema, schema_release = RULE_SCHEMA, RULE_SCHEMA_RELEASE
@@ -490,7 +536,7 @@ def run_demo(
                 chunk_characters=chunk_characters,
                 **gliner_options,
             )
-            domain_predicates = GLINER_PREDICATES if extractor_name == "gliner" else (PREDICATE,)
+            domain_predicates = GLINER_PREDICATE_IDS if extractor_name == "gliner" else (PREDICATE,)
             store = HybridVectorGraphStore(graph, root / "vectors", indexer)
             ledger = BudgetLedger(Budgets())
             generation = store.build(scope, ledger)

@@ -8,12 +8,40 @@ extractor unit tests and verified locally against the pinned asset.
 import json
 import subprocess
 import sys
+from datetime import UTC, datetime
 from html.parser import HTMLParser
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+from importlib.util import module_from_spec, spec_from_file_location
 from pathlib import Path
 from threading import Thread
 
 import pytest
+
+
+def _demo_module():
+    script = Path(__file__).resolve().parents[1] / "document_hybrid_search.py"
+    spec = spec_from_file_location("document_hybrid_search", script)
+    assert spec is not None and spec.loader is not None
+    module = module_from_spec(spec)
+    spec.loader.exec_module(module)
+    return module
+
+
+def test_demo_predicate_filters_match_their_releases():
+    """Pin the live-only bug class: prefilter ID sets must be plain ID strings.
+
+    The subprocess smoke covers the rule path; the GLiNER path needs torch and
+    a checkpoint, so this hermetic check keeps both prefilter ID sets aligned
+    with the releases they filter without running any model.
+    """
+    demo = _demo_module()
+    assert demo.GLINER_PREDICATE_IDS and all(
+        isinstance(item, str) and item.strip() for item in demo.GLINER_PREDICATE_IDS
+    )
+    release = demo.gliner_release(datetime(2026, 11, 29, tzinfo=UTC))
+    assert release.version == demo.GLINER_SCHEMA_RELEASE
+    assert set(demo.GLINER_PREDICATE_IDS) == {item.property_id for item in release.properties}
+    assert demo.PREDICATE in demo.RULE_SCHEMA.allowed_predicates
 
 
 def test_wikipedia_document_to_hybrid_search(tmp_path):

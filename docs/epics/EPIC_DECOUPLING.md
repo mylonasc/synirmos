@@ -56,10 +56,12 @@ channels, graph authorization and cited traversal are separate from this
 text-enrichment slice. No semantic quality claim.
 The [Wikipedia hybrid walk-through](../../examples/onto_kg/document_hybrid_search.py)
 exercises capture, paragraph chunking, reviewed GLiNER2.5 extraction over a
-broad RAG schema (with a narrow rule fallback for the hermetic smoke), and scoped hybrid
+broad RAG schema compiled from a versioned registry release (with a narrow
+rule fallback for the hermetic smoke), and scoped hybrid
 search against real GestaltDB and LanceDB with Ollama embeddings. `record_type`
 prefilters cover entities and relations; the smoke test uses the rule path with
-an HTTP fixture.
+an HTTP fixture. Automated schema induction above the closed vocabulary is
+tracked in [#46](https://github.com/mylonasc/synirmos/issues/46).
 The walk-through exports the full scoped graph and the relation hit's one-hop
 selection in one HTML page, both using the same approved graph snapshot as
 search, not the graph head.
@@ -67,10 +69,11 @@ It uses the Ollama integration for both installed-model digest discovery and
 embedding construction; the HTTP fixture exercises both calls.
 This is a focused smoke example, not #8's final demonstration or evaluation.
 Full local gates with rag/ollama/openai/gliner extras passed: 936 tests
-(1 skipped), 93.56% coverage, 17 ONTO-KG example checks plus notebook suites,
+(1 skipped), 93.56% coverage, 18 ONTO-KG example checks plus notebook suites,
 build and installed-wheel smoke. The walk-through default path also ran live
 against `qwen3-embedding:latest` (512 dims, CPU) with digest discovery and the
-GLiNER small checkpoint on CPU: 3 chunks, 31 entities, 1 relation.
+GLiNER small checkpoint on CPU: 3 chunks, 31 entities, 1 relation, with the
+vocabulary compiled from registry release `demo:rag-schema-v3`.
 
 
 **Evidence baseline:** `b5be279` full gates passed: 859 library tests, 94.18%
