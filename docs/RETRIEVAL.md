@@ -6,6 +6,10 @@ bindings and source evidence. Run
 are explicitly human-curated; this is not extraction/model quality evidence or
 the final public-document demo.
 
+The optional [LanceDB sidecar](LLM_HYBRID_RAG.md) adds hybrid candidate
+ranking for already-scoped corpora. It is not wired into this reference and
+does not replace its scope, policy traversal or citation checks.
+
 ## Authority and composition (breaking API)
 
 The trusted runtime selects an `OntologyContextProvider` and borrowed reader;

@@ -79,6 +79,10 @@ Shared prerequisites remain under #10: #16 needs composed shared-budget recovery
 for ownership and the completion DAG. A notebook or closed issue alone is not
 proof that parent acceptance passed.
 
+The [LLM / hybrid retrieval integration](../LLM_HYBRID_RAG.md) targets `main`
+separately. Its LanceDB sidecar is a reusable index for #4/#7/#29; it does not
+complete their graph integration, measurement or scale acceptance.
+
 ## Required guarantees
 
 - Capture is explicit and bounded; no hidden URL fetching, crawling or code execution.

@@ -7,6 +7,10 @@ available on PyPI.
 
 ### Added
 
+- Thin LangChain chat/embedding factories for OpenAI and Ollama. Optional
+  `rag` extra provides a persistent local LanceDB sidecar with lexical, exact
+  vector and hybrid search, including flexible metadata prefilters. See
+  `docs/LLM_HYBRID_RAG.md` for the authorization and lifecycle boundaries.
 - Opt-in `BasicJereProvider` for joint entity and relation proposals through the
   neutral `Extractor` port. It uses LangChain and LangGraph with an injected,
   consent-gated model and has no default runtime wiring. Cache v3 ignores old

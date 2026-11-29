@@ -45,6 +45,9 @@ Python surface. Float-array property round-trips are storage, not search.
 Keep an `EmbeddingIndex` port: exact search is a bounded small-corpus oracle;
 larger deployments need a measured ANN adapter, potentially a derived sidecar.
 Co-location is a preference, not a reason to force whole-graph vector scans.
+The incoming [LanceDB integration](LLM_HYBRID_RAG.md) implements a separate
+derived sidecar with BM25 and exact vectors on bounded, pre-scoped corpora.
+It does not establish ANN performance or change the GestaltDB findings.
 
 ## Observed costs
 

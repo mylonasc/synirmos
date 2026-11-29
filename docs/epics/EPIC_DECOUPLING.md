@@ -37,8 +37,8 @@ and worker/restart integration remain open.
 | #7, open | Same-pin approved compiled policy, complete-context reference retrieval and actual citations | Recall@k/context-precision metrics logging and indexed retrieval (#29) |
 | #8, open | Offline CC0 vertical, competency answers, citations, old-pin replay and policy flip | Reconcile full final-demo acceptance after prerequisites; no real-model quality claim |
 
-**LLM / hybrid retrieval integration (#4, #7, #29):** separate `llm-hybrid-rag`
-branch targeting `main`. OpenAI and Ollama factories centralize LangChain model
+**LLM / hybrid retrieval integration (#4, #7, #29):** [PR #45](https://github.com/mylonasc/synirmos/pull/45)
+targets `main` from `llm-hybrid-rag`. OpenAI and Ollama factories centralize LangChain model
 construction; production enrichment retains its consent and retry policy.
 The neutral search port and optional local LanceDB sidecar now build and reopen
 entity/relation/chunk projections from an already-scoped snapshot. Real-backend
@@ -47,6 +47,9 @@ predicates before top-k. Graph authorization and cited traversal are unchanged.
 See [the integration guide](../LLM_HYBRID_RAG.md). Next under #4/#7/#29: compose
 with an approved pinned reader, define invalidation/revocation and retention,
 and measure quality/workload targets before choosing ANN or indexed filters.
+The full gate with all three extras passed locally (904 library tests, 93.45%
+coverage, notebook and installed-wheel checks); the disk example ran against
+real LanceDB. No live model or corpus-quality validation was performed.
 
 **Evidence baseline:** `b5be279` full gates passed: 859 library tests, 94.18%
 coverage, three repository-example checks, 15 notebook checks, lint/format,

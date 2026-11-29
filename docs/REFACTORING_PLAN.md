@@ -15,6 +15,7 @@ for ONTO-KG. Completing document seams does not complete this wider roadmap.
 | Documents | Neutral capture, shared Markdown/plain-text parser, deterministic byte-mapped chunking | Full code-parser plugin system and second-language implementation |
 | Graph | One neutral profile/mapper/writer path; repository mappings outside the backend | Provider-neutral identity/projection migration for remaining repository consumers (#20) |
 | Linking/reporting | Neutral link values/scoring; explicit repository specializations and configurable predicates | Remove remaining GitHub DTO assumptions from consumers |
+| Model/search adapters | [OpenAI and Ollama constructors, local hybrid sidecar](LLM_HYBRID_RAG.md) on the integration branch | Scoped graph reader composition and workload evaluation (#4/#7/#29) |
 
 Old APIs may be removed once a more general replacement preserves capabilities.
 Do not maintain parallel legacy implementations or compatibility-only shims.
