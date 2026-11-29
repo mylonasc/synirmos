@@ -157,7 +157,21 @@ Follow `AGENTS.md` for checkpoint, push and technical-debt tracking rules.
   notebook checks, lint/format, metrics/build/wheel smoke. **Committed/pushed.**
   Curated retrieval is not a validated extraction/review or
   final demonstration; resolution/support/publication/runtime acceptance remains.
-- **Next concrete action:** validate/push compiled-policy retrieval, then build conservative resolution and validated reviewed
+- **Next concrete action:** validate/push conservative qualified resolution, then build validated reviewed
++- **Active conservative-resolution repair (#6, R8/R18):** replaced name-derived
++  global IDs with qualified-mention identity; distinct spellings stay distinct
++  until an approved `ReviewDecision` merges them. Pointer-based merges keep home
++  mentions/variants with their entity, reverse without survivor leaks, handle
++  independent/nested/out-of-order cases explicitly, replay idempotently on
++  decision ID and persist via state snapshots. Name overlap is a staged candidate
++  signal, not an automatic merge. Ten ordinary regressions cover distinctness,
++  replay, review enforcement, alias-during-merge reversal, nesting, restart and
++  write idempotence. The persistent unmerge probe now passes with qualified IDs.
++  Support-preserving publication with evidence/polarity/review remains required.
+  Full gates pass: **833 tests / 94.61% coverage**, three repository checks, 15
+  notebooks, lint/format, metrics/build/wheel smoke. **Committed/pushed.**
+  The persistent suite is **15 passed / 0 failed**.
++- **Next concrete action:** validate/push conservative qualified resolution, then build validated reviewed
   publication. Use remaining red probes; finish the actual reviewed vertical
   before claiming PoC completion.
   Repair is authorized by the user's “ok start fixing”; provider scope is unchanged.

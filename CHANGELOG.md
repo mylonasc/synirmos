@@ -45,6 +45,10 @@ available on PyPI.
   `extraction.fakes.CapitalizedMentionFake`; neutral subject composition moves to
   `extraction.subjects`. No old misleading extractor/module aliases remain.
 - **Breaking ontology v3 / retrieval API:** exact native compilation bindings
++- **Breaking qualified resolution v2:** entity identity derives from qualified
++  mention IDs, never names; merges/unmerges require approved `ReviewDecision`,
++  replay idempotently, reverse without alias leaks and persist across restart.
++  Name overlap is a review candidate, not an automatic merge.
   persist with immutable artifacts and final activation. Runtime injects a narrow
   trusted ontology-context provider that verifies policy through the borrowed
   reader's same approved-only grant/pin; caller-authoritative `release=` is

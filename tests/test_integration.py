@@ -140,10 +140,10 @@ def test_synthetic_corpus_passes_indexing_resolution_replay_and_retrieval(tmp_pa
             ):
                 d_writer.write(batch)
         store.prepare_reads()
-        # Resolution + replay: same canonical twice → one node, two mentions; replay adds nothing.
+        # Resolution + replay: same qualified mention twice → one node, two mentions; replay adds nothing.
         mapping = ResolutionMap()
-        ada, _ = mapping.resolve("onto:person", "Ada")
-        assert mapping.resolve("onto:person", "Ada")[0] == ada
+        ada, _ = mapping.resolve("docs:test:ada:1", "onto:person", "Ada")
+        assert mapping.resolve("docs:test:ada:1", "onto:person", "Ada")[0] == ada
         r_writer = store.writer(profile=resolved_mapper.profile, policy=res_policy)
         vis = corpus["captures"][0].revision.timing
         from synirmos.core.graph import Visibility

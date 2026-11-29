@@ -92,6 +92,14 @@ is unmerge-alias handling). Validated extraction, canonical resolution, supports
 reviewed publication, shared recovery, embeddings and the final demo vertical
 remain required and unmerged.
 
+**Qualified-resolution update:** R8/R18 now use qualified-mention identity with
+approved `ReviewDecision` merges, pointer-based reversible alias handling,
+nested/out-of-order rules, idempotent replay and restart snapshots. Ten ordinary
+regressions pass; the persistent unmerge probe passes with qualified IDs. Legacy
+name-derived `canonical_key` and boolean-reviewed APIs are removed.
+Support-preserving reviewed publication with evidence/polarity remains active #6
+acceptance; the persistent suite is now **15 pass / 0 fail**.
+
 - Re-ran `uv run python scripts/check.py`: **644 library tests, 94.40% coverage**,
   three repository-example tests, 15 notebook checks, lint/format, metrics,
   build and installed-wheel smoke all pass. GitHub's listed quality checks pass.

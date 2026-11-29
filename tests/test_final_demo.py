@@ -119,7 +119,11 @@ def test_final_demo_runs_offline_with_cited_evidence_and_policy_change(tmp_path)
             staged.append(store.stage(got))
             for entity in got.entities:
                 started_r = time.perf_counter()
-                mapping.resolve(entity.class_id, entity.name)
+                mapping.resolve(
+                    f"demo:corpus:{chunk.occurrence_id}:{entity.local_key}",
+                    entity.class_id,
+                    entity.name,
+                )
                 resolutions.append(time.perf_counter() - started_r)
     assert staged and all(extractions)
     # Retrieval cites chunk evidence; empty vs in-memory contexts differ explicitly.

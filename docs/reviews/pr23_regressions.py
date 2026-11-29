@@ -246,15 +246,32 @@ def test_journal_failed_write_does_not_lose_event_on_retry(tmp_path, monkeypatch
 
 
 def test_unmerge_restores_alias_added_during_merge():
+    from datetime import UTC, datetime
+
+    from synirmos.core.extraction import ReviewDecision
+    from synirmos.core.graph import ApprovalStatus
     from synirmos.resolution import ResolutionMap
 
+    def approved(decision_id):
+        return ReviewDecision(
+            decision_id=decision_id,
+            actor_id="reviewer",
+            decided_at=datetime(2026, 11, 28, tzinfo=UTC),
+            status=ApprovalStatus.APPROVED,
+            rationale="reviewed",
+        )
+
     resolver = ResolutionMap()
-    a, _ = resolver.resolve("class", "Alice")
-    b, _ = resolver.resolve("class", "Bob Smith")
-    resolver.merge(a, b, reviewed=True)
-    assert resolver.resolve("class", "Bob  Smith")[0] == a
-    resolver.unmerge(a, b)
-    assert resolver.resolve("class", "Bob  Smith")[0] == b
+    a, _ = resolver.resolve("review:test:alice", "class", "Alice")
+    b, _ = resolver.resolve("review:test:bob", "class", "Bob Smith")
+    resolver.merge(a, b, review=approved("merge:1"))
+    assert resolver.resolve("review:test:bob", "class", "Bob  Smith")[0] == a
+    resolver.unmerge(a, b, review=approved("unmerge:1"))
+    assert resolver.resolve("review:test:bob", "class", "Bob  Smith")[0] == b
+    # A new qualified mention with the same spelling stays distinct for review.
+    other, created = resolver.resolve("review:test:bob:second", "class", "Bob Smith")
+    assert created and other not in (a, b)
+    assert other in resolver.candidates("class", "Bob Smith")
 
 
 def test_ontology_loader_returns_exact_release_membership(tmp_path):
