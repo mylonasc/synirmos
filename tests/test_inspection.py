@@ -14,8 +14,9 @@ from synirmos.core.ids import IdFactory
 from synirmos.core.models import EvidenceRef, TimeWindow
 from synirmos.processing.content import ContentIndex, SectionRecord, SnapshotContent
 from synirmos.processing.labeling import TopicAssignment
-from synirmos.processing.linking import LinkRecord, LinkRelation
-from synirmos.reporting.inspection import Inspector
+from synirmos.processing.linking import LinkRecord
+from synirmos.processing.repository.linking import RepositoryLinkVocabulary
+from synirmos.reporting.repository.inspection import Inspector
 from synirmos.reporting.viz import render_slice_svg
 from synirmos.sources.git import (
     BranchObservation,
@@ -201,12 +202,12 @@ def fixture_discovery() -> GitHubDiscovery:
 def link(
     source: str,
     target: str,
-    relation: LinkRelation,
+    relation: str,
     horizon: datetime = NOW,
     label: str = "test link",
 ) -> LinkRecord:
     return LinkRecord(
-        link_id=f"link:{source}:{relation.value}:{target}",
+        link_id=f"link:{source}:{relation}:{target}",
         source_id=source,
         target_id=target,
         relation=relation,
@@ -293,12 +294,12 @@ def fixture_content() -> ContentIndex:
 
 def inspector(horizon: datetime = NOW) -> Inspector:
     links = [
-        link(ids().work_item("github", 11), ids().commit(MERGE), LinkRelation.CLOSED_BY),
-        link(ids().commit(TIP), ids().work_item("github", 10), LinkRelation.MENTIONS),
+        link(ids().work_item("github", 11), ids().commit(MERGE), "CLOSED_BY"),
+        link(ids().commit(TIP), ids().work_item("github", 10), "MENTIONS"),
         link(
             ids().work_item("github", 10),
             ids().file("docs/guide.md"),
-            LinkRelation.RELATED_TO,
+            "RELATED_TO",
             horizon=horizon,
         ),
     ]
@@ -357,6 +358,37 @@ def test_q2_work_items_explaining_changes_with_evidence():
     assert all(trace.info_horizon == NOW for trace in traces)
 
 
+def test_repository_inspection_honors_custom_predicate_roles():
+    base = inspector()
+    vocabulary = RepositoryLinkVocabulary(
+        mentions="ontology:cites",
+        closed_by="ontology:fulfilledBy",
+        related_to="ontology:sharesTopic",
+    )
+    roles = {
+        "MENTIONS": vocabulary.mentions,
+        "CLOSED_BY": vocabulary.closed_by,
+        "RELATED_TO": vocabulary.related_to,
+    }
+    custom = Inspector(
+        index=base.git_index,
+        discovery=base.github_discovery,
+        content=base.content_index,
+        links=[
+            record.model_copy(update={"relation": roles[record.relation]})
+            for record in base.link_records
+        ],
+        info_horizon=NOW,
+        repository_url=REPOSITORY_URL,
+        vocabulary=vocabulary,
+    )
+    assert {trace.relation for trace in custom.work_items_for_commits([MERGE, TIP])} == {
+        vocabulary.closed_by,
+        vocabulary.mentions,
+    }
+    assert custom.files_for_work_item(10, NOW)[0].relation == vocabulary.related_to
+
+
 def test_q3_branches_containing_commits():
     assert inspector().branches_containing(TIP).branches == ("main",)
     assert inspector().branches_containing(ROOT).branches == ("main",)
@@ -384,7 +416,7 @@ def test_q5_files_for_a_work_item_at_a_chosen_time():
 
 def test_q5_resolves_snapshot_targets_to_files():
     base = inspector()
-    snapshot_link = link(ids().work_item("github", 10), "snap:guide", LinkRelation.MENTIONS)
+    snapshot_link = link(ids().work_item("github", 10), "snap:guide", "MENTIONS")
     extended = Inspector(
         index=base.git_index,
         discovery=base.github_discovery,

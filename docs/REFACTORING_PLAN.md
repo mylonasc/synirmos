@@ -4,6 +4,29 @@ Status: proposed architecture and staged migration, with initial platform-port
 scaffolding implemented. This is not a claim that the pipeline is already
 provider-neutral, remote-authoritative, or multi-language.
 
+**User priority revision (2026-11-28):** old Git/GitHub v1 API/implementation
+support may be dropped. Prefer one cleaner, more general replacement with at
+least the existing capabilities, rather than legacy shims or parallel parsers/
+writers. This supersedes preservation/deprecation requirements below where
+they would retain the old implementation solely for compatibility. Tests must
+establish capability parity, provenance, temporal/correction behavior, budgets,
+replay and safe explicit version handling; no silent/destructive user-data
+conversion is authorized. Keep unrelated provider/transport work separately scoped.
+
+The [document/graph/context decoupling epic](epics/EPIC_DECOUPLING.md) adds a
+document-first implementation track for ONTO-KG and JERE. It delivers selected
+neutral-contract, storage-mapping, and pure-parser seams from P1/P4/P5 without
+claiming completion of those phases or requiring all Git/provider migrations
+first. Remote-authoritative Git and the other provider/language phases below
+remain separately scoped; standalone local-text capture is not a fallback
+authority for repository history.
+
+For the released GestaltDB 0.17 baseline, follow the
+[capability/scale review](GESTALTDB_SCALE_REVIEW.md): reuse native scoped readers,
+transactions, history and selected ontology/reasoning capabilities; benchmark
+batching, commit growth, snapshot costs, candidate work and ANN requirements.
+Those are delivery acceptance criteria, not already integrated optimizations.
+
 ## 1. Decisions and scope
 
 1. **GitHub is the first concrete adapter.** Preserve its existing behavior and
@@ -42,9 +65,9 @@ mutating upstream work items, or creating a distributed plugin marketplace.
 | `core/ids.py:IdFactory` | Work items are repository-scoped integers; repository identity is URL-derived | Versioned external identities and explicit association/migration rules |
 | `processing/content.py` | Fetching snapshots, language detection, Markdown parsing, Python AST traversal, and assembly are combined | Pure parser plugins plus a snapshot/content coordinator |
 | `processing/labeling.py` | Accepts `GitHubWorkItem` and embeds `github` in provider-label results | Consume normalized work items and provider-qualified labels |
-| `processing/linking.py` | GitHub URLs, PR fields, numeric references, and graph-write types leak into inference | Integration-specific reference codecs; neutral inference; storage-owned mapping |
-| `storage/graph.py` | `GitHubDiscovery`, GitHub IDs, and PR semantics are hardcoded | Map neutral records, retaining native provider provenance |
-| `reporting/inspection.py` | Public queries expose `GitHubDiscovery` and GitHub-only lookup forms | Provider-neutral projections and explicit external references |
+| `processing/repository/linking.py` | Explicit Git/GitHub reference/PR specialization; neutral values/scoring now live in `processing/linking.py` | Configurable repository role predicates implemented in D1; general document resolution remains #6 |
+| `storage/mappings/repository.py` | Repository DTO mapping remains source-specific, outside neutral backend | D1 neutral mapper/writer convergence implemented; old `storage/graph.py` removed |
+| `reporting/repository/inspection.py` | Explicit repository questions still consume `GitHubDiscovery` | Parameterized role vocabulary implemented; shared provider-neutral projections/external references remain #20 |
 | `runtime/worker.py` | Replayable jobs must survive any new result/schema shapes | Versioned job inputs, parser/config fingerprints, and migration tests |
 
 The existing six responsibility-based packages are a first step, not the end

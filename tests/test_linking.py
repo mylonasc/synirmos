@@ -8,20 +8,27 @@ measured with precision/recall; abstentions are recorded, not invented.
 from __future__ import annotations
 
 from datetime import UTC, datetime
+from itertools import chain
 
 import pytest
 
 from synirmos.core.analysis import AnalysisResult, DecisionStatus, Provenance
+from synirmos.core.graph import GraphWriteBatch
 from synirmos.core.ids import IdFactory
-from synirmos.core.models import EvidenceRef, GraphSettings, LinkingSettings, TimeWindow
+from synirmos.core.models import (
+    CoverageGap,
+    EvidenceRef,
+    GraphSettings,
+    LinkingSettings,
+    TimeWindow,
+)
 from synirmos.processing.labeling import TopicAssignment
-from synirmos.processing.linking import (
-    LinkRelation,
+from synirmos.processing.linking import score_links
+from synirmos.processing.repository.linking import (
+    RepositoryLinkVocabulary,
     infer_topical_links,
-    link_edge_writes,
     resolve_provider_links,
     resolve_textual_links,
-    score_links,
 )
 from synirmos.sources.git import (
     BranchObservation,
@@ -36,7 +43,11 @@ from synirmos.sources.github import (
     PullRequestEvidence,
     RevisionAvailability,
 )
-from synirmos.storage.graph import GraphSink
+from synirmos.storage.backends.gestaltdb import GestaltGraphStore
+from synirmos.storage.batches import iter_write_batches
+from synirmos.storage.mappings.repository import RepositoryMapper
+from synirmos.storage.repository import EDGE_INDEXES, NODE_INDEXES, repository_profile
+from tests.repository_fixtures import writer_policy
 
 UTC = UTC
 NOW = datetime(2026, 9, 20, 12, 0, tzinfo=UTC)
@@ -172,7 +183,7 @@ def test_fixture_text_resolves_exact_explicit_links():
         horizon=NOW,
     )
 
-    triples = {(link.source_id, link.relation.value, link.target_id) for link in report.links}
+    triples = {(link.source_id, link.relation, link.target_id) for link in report.links}
     assert triples == {
         (known[10], "INTENDS_TO_RESOLVE", known[10]),
         (known[10], "MENTIONS", known[12]),
@@ -184,7 +195,7 @@ def test_fixture_text_resolves_exact_explicit_links():
     }
     # Merge-PR mentions are never mistaken for intent.
     assert not any(
-        link.relation is LinkRelation.INTENDS_TO_RESOLVE and link.source_id == ids().commit(C1)
+        link.relation == "INTENDS_TO_RESOLVE" and link.source_id == ids().commit(C1)
         for link in report.links
     )
     # Everything unresolved or foreign is reported, never linked.
@@ -328,7 +339,7 @@ def test_provider_links_capture_closure_and_branch_status():
 
     by_relation = {}
     for link in report.links:
-        by_relation.setdefault(link.relation.value, []).append(link)
+        by_relation.setdefault(link.relation, []).append(link)
 
     closed = by_relation["CLOSED_BY"]
     assert len(closed) == 1
@@ -413,16 +424,36 @@ def test_link_records_convert_to_results_and_graph_writes(tmp_path):
     assert all(result.status is DecisionStatus.ACCEPTED for result in results)
     assert len({result.result_id for result in results}) == len(results)
 
-    writes = link_edge_writes(report.links, run_id=RUN_ID)
-    sink = GraphSink.create(
+    mapper = RepositoryMapper(ids())
+    index, source = fixture_index(), fixture_discovery()
+    known = mapper.entity_ids(index, source)
+    sink = GestaltGraphStore.create(
         GraphSettings(path=str(tmp_path / "graph"), backend="lmdb"),
         run_id=RUN_ID,
         overwrite=True,
+        node_indexes=NODE_INDEXES,
+        edge_indexes=EDGE_INDEXES,
     )
-    summary = sink.write_relationships(writes, analysis_run_id=RUN_ID)
-    assert summary.relationships_written == len(writes)
+    writer = sink.writer(profile=mapper.profile, policy=writer_policy(mapper))
+    projected = chain(
+        mapper.git(index, captured_at=NOW),
+        mapper.github(source, commit_ids=known),
+        mapper.links(report.links, observed_at=NOW, entity_ids=known),
+    )
+    gaps = []
+    for value in iter_write_batches(
+        projected,
+        context=mapper.context(run_id=RUN_ID, capture_id="links:fixture"),
+        payload_size=writer.encoded_payload_bytes,
+    ):
+        if isinstance(value, GraphWriteBatch):
+            writer.write(value)
+        else:
+            assert isinstance(value, CoverageGap)
+            gaps.append(value)
     counts = sink.edge_counts(["CLOSED_BY", "RELATED_TO"])
-    assert counts == {"CLOSED_BY": 1, "RELATED_TO": 2}
+    assert counts == {"CLOSED_BY": 0, "RELATED_TO": 1}
+    assert len(gaps) == 3  # merge mapping + two links reference uncaptured endpoints
     sink.close()
 
 
@@ -464,7 +495,7 @@ def test_topical_inference_links_shared_topics_and_abstains_weakly():
     assert len(report.links) == 1
     link = report.links[0]
     assert (link.source_id, link.target_id) == (item_key, file_key)
-    assert link.relation is LinkRelation.RELATED_TO
+    assert link.relation == "RELATED_TO"
     assert link.confidence == pytest.approx(1 / 3)
     assert "graph-convolution" in link.rationale
     assert {ref.evidence_id for ref in link.evidence} == {"ev:2", "ev:3"}
@@ -531,3 +562,91 @@ def test_linking_settings_load_from_toml():
     assert load_config(TEST_CONFIG).linking.min_inference_score == 0.3
     with pytest.raises(ValueError):
         LinkingSettings(min_inference_score=1.5)
+
+
+def test_specialization_vocabulary_controls_text_provider_and_inference():
+    vocabulary = RepositoryLinkVocabulary(
+        mentions="ontology:cites",
+        intends_to_resolve="ontology:aimsAt",
+        closed_by="ontology:fulfilledBy",
+        related_to="ontology:sharesTopic",
+    )
+    options = dict(ids=ids(), run_id=RUN_ID, horizon=NOW, vocabulary=vocabulary)
+    texts = [(ids().commit(C1), f"Fixes #10; see #11 and {C2} and docs/guide.md", "fixture", None)]
+    arguments = dict(
+        items={10: ids().work_item("github", 10), 11: ids().work_item("github", 11)},
+        commits={C1, C2},
+        files={"docs/guide.md"},
+        repository=REPOSITORY,
+    )
+    report = resolve_textual_links(texts, **options, **arguments)
+    assert {link.relation for link in report.links} == {
+        vocabulary.mentions,
+        vocabulary.intends_to_resolve,
+    }
+    default = resolve_textual_links(texts, **(options | {"vocabulary": None}), **arguments)
+    assert {link.link_id for link in default.links}.isdisjoint(
+        link.link_id for link in report.links
+    )
+    provider = resolve_provider_links(fixture_discovery(), fixture_index(), **options)
+    assert {link.relation for link in provider.links} == {
+        vocabulary.closed_by,
+        vocabulary.related_to,
+    }
+    a = assignment("a", "topic:1", "topic", "ev:1")
+    b = assignment("b", "topic:2", "other", "ev:2")
+    accepted = infer_topical_links({"a": [a]}, {"b": [a]}, **options)
+    assert accepted.links[0].relation == vocabulary.related_to
+    abstained = infer_topical_links(
+        {"a": [a]}, {"b": [a, b]}, settings=LinkingSettings(min_inference_score=0.9), **options
+    )
+    assert abstained.abstained[0].relation == vocabulary.related_to
+    with pytest.raises(ValueError, match="distinct"):
+        RepositoryLinkVocabulary(mentions="same", closed_by="same")
+    with pytest.raises(ValueError):
+        RepositoryLinkVocabulary(mentions=" ")
+
+
+def test_custom_predicate_survives_repository_mapping_profile_and_native_publication(tmp_path):
+    vocabulary = RepositoryLinkVocabulary(mentions="https://example.test/ontology/cites")
+    profile = repository_profile(link_predicates=vocabulary.predicates)
+    assert profile.fingerprint != repository_profile().fingerprint
+    assert profile.mapping != repository_profile().mapping
+    assert profile == repository_profile(link_predicates=tuple(reversed(vocabulary.predicates)))
+    with pytest.raises(ValueError, match="structural"):
+        repository_profile(link_predicates=("MEMBER_OF",))
+    mapper = RepositoryMapper(ids(), profile=profile)
+    index, discovery = fixture_index(), fixture_discovery()
+    report = resolve_textual_links(
+        [(ids().commit(C1), "see #10", "fixture", None)],
+        ids=ids(),
+        items={10: ids().work_item("github", 10)},
+        commits={C1},
+        files=set(),
+        repository=REPOSITORY,
+        run_id=RUN_ID,
+        horizon=NOW,
+        vocabulary=vocabulary,
+    )
+    with GestaltGraphStore.create(
+        GraphSettings(path=str(tmp_path / "graph")),
+        run_id=RUN_ID,
+        node_indexes=NODE_INDEXES,
+        edge_indexes=EDGE_INDEXES,
+    ) as store:
+        writer = store.writer(profile=profile, policy=writer_policy(mapper))
+        known = mapper.entity_ids(index, discovery)
+        for batch in iter_write_batches(
+            chain(
+                mapper.git(index, captured_at=NOW),
+                mapper.github(discovery, commit_ids=known),
+                mapper.links(report.links, observed_at=NOW, entity_ids=known),
+            ),
+            context=mapper.context(run_id=RUN_ID, capture_id="custom"),
+            payload_size=writer.encoded_payload_bytes,
+        ):
+            if isinstance(batch, GraphWriteBatch):
+                writer.write(batch)
+        assert store.neighbors(ids().commit(C1), vocabulary.mentions) == [
+            ids().work_item("github", 10)
+        ]

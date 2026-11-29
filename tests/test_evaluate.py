@@ -8,15 +8,18 @@ claims unmeasured accuracy; quality is scored only on the annotated fixture.
 from __future__ import annotations
 
 from datetime import UTC, datetime
+from itertools import chain
 from pathlib import Path
 
 import httpx
 import pygit2
+import pytest
 
 from synirmos.core.budgets import BudgetLedger
 from synirmos.core.config import load_config
+from synirmos.core.graph import GraphWriteBatch
 from synirmos.core.ids import IdFactory
-from synirmos.core.models import Budgets, GraphSettings, TimeWindow
+from synirmos.core.models import Budgets, CoverageGap, GraphSettings, TimeWindow
 from synirmos.processing.content import ContentExtractor
 from synirmos.processing.labeling import (
     DeterministicLabeler,
@@ -24,12 +27,11 @@ from synirmos.processing.labeling import (
     extract_work_item_features,
     seed_registry,
 )
-from synirmos.processing.linking import (
+from synirmos.processing.linking import score_links
+from synirmos.processing.repository.linking import (
     infer_topical_links,
-    link_edge_writes,
     resolve_provider_links,
     resolve_textual_links,
-    score_links,
 )
 from synirmos.reporting.evaluate import (
     EvaluationReport,
@@ -38,7 +40,7 @@ from synirmos.reporting.evaluate import (
     storage_bytes,
     summarize_ledger,
 )
-from synirmos.reporting.inspection import Inspector
+from synirmos.reporting.repository.inspection import Inspector
 from synirmos.runtime.orchestration import (
     JournalManifest,
     StageRunner,
@@ -53,7 +55,11 @@ from synirmos.sources.github import (
     GitHubDiscoverer,
     GitHubSettings,
 )
-from synirmos.storage.graph import GraphSink, map_discovery, map_git_index
+from synirmos.storage.backends.gestaltdb import GestaltGraphStore
+from synirmos.storage.batches import iter_write_batches
+from synirmos.storage.mappings.repository import RepositoryMapper
+from synirmos.storage.repository import EDGE_INDEXES, NODE_INDEXES
+from tests.repository_fixtures import writer_policy
 
 UTC = UTC
 NOW = datetime(2026, 9, 20, 12, 0, tzinfo=UTC)
@@ -424,7 +430,7 @@ def test_synthetic_end_to_end_pipeline(tmp_path):
         horizon=NOW,
     )
     predicted = [
-        (link.source_id, link.relation.value, link.target_id)
+        (link.source_id, link.relation, link.target_id)
         for link in (*text_report.links, *provider_report.links)
     ]
     expected = [
@@ -440,29 +446,44 @@ def test_synthetic_end_to_end_pipeline(tmp_path):
     assert quality["precision"] == 1.0, quality
 
     with Timer() as timer:
-        git_mapped = map_git_index(index, ids, run_id=RUN_ID)
-        gh_mapped = map_discovery(discovery, ids, run_id=RUN_ID)
-        link_writes = link_edge_writes(
-            [*text_report.links, *provider_report.links, *topical_report.links],
-            run_id=RUN_ID,
+        mapper = RepositoryMapper(ids)
+        entity_ids = mapper.entity_ids(index, discovery)
+        projection = chain(
+            mapper.git(index, captured_at=NOW),
+            mapper.github(discovery, commit_ids=entity_ids),
+            mapper.links(
+                [*text_report.links, *provider_report.links, *topical_report.links],
+                observed_at=NOW,
+                entity_ids=entity_ids,
+            ),
         )
-        sink = GraphSink.create(
+        sink = GestaltGraphStore.create(
             GraphSettings(path=str(tmp_path / "graph"), backend="lmdb"),
             run_id=RUN_ID,
             overwrite=True,
+            node_indexes=NODE_INDEXES,
+            edge_indexes=EDGE_INDEXES,
         )
-        sink.write_entities([*git_mapped.entities, *gh_mapped.entities], analysis_run_id=RUN_ID)
-        sink.write_relationships(
-            [*git_mapped.relationships, *gh_mapped.relationships, *link_writes],
-            analysis_run_id=RUN_ID,
+        writer = sink.writer(profile=mapper.profile, policy=writer_policy(mapper))
+        packed = list(
+            iter_write_batches(
+                projection,
+                context=mapper.context(run_id=RUN_ID, capture_id="synthetic:capture"),
+                limits=writer.limits,
+                payload_size=writer.encoded_payload_bytes,
+            )
         )
-        dup_entities = sink.write_entities(
-            [*git_mapped.entities, *gh_mapped.entities], analysis_run_id=RUN_ID
-        )
+        graph_gaps = [r for r in packed if isinstance(r, CoverageGap)]
+        batches = [r for r in packed if isinstance(r, GraphWriteBatch)]
+        for batch in batches:
+            writer.write(batch)
+        commits_before = len(tuple(sink._db.temporal.iter_temporal_commits()))
+        for batch in batches:
+            writer.write(batch)
     timings["graph"] = timer.seconds
-    assert dup_entities.entities_duplicate == len(git_mapped.entities) + len(gh_mapped.entities)
-    assert sink.label_counts()["Commit"] == 2
-    assert sink.label_counts()["WorkItem"] == 2
+    assert len(tuple(sink._db.temporal.iter_temporal_commits())) == commits_before
+    assert all(gap.code == "graph-endpoint-out-of-selection" for gap in graph_gaps)
+    assert sink.label_counts(("Commit", "WorkItem")) == {"Commit": 2, "WorkItem": 2}
 
     inspector = Inspector(
         index=index,
@@ -517,3 +538,105 @@ def test_synthetic_end_to_end_pipeline(tmp_path):
     assert "synthetic fixture" in text
     sink.close()
     history.close()
+
+
+def test_evaluation_cli_recovers_graph_prefix_from_frozen_capture_without_reobserving(
+    tmp_path, monkeypatch
+):
+    import runpy
+    import sys
+
+    from synirmos.core.graph import WriteLimits
+    from synirmos.storage.backends.gestaltdb_writes import GestaltGraphWriter
+    from tests.support import TEST_CONFIG
+
+    history, shas = build_repo(tmp_path / "checkout")
+    history.close()
+    config = load_config(TEST_CONFIG)
+    repository = config.repository.model_copy(
+        update={
+            "owner": "mylonasc",
+            "name": "tf_gnns",
+            "url": REPOSITORY_URL,
+            "anchor": shas["tip"],
+            "window": WINDOW,
+            "allowed_work_items": (10, 11),
+        }
+    )
+    config = config.model_copy(update={"repository": repository})
+    captured = GitHubDiscoverer(
+        repository,
+        GitHubSettings(),
+        cache=EvidenceCache(tmp_path / "cache"),
+        credentials=GitHubCredentials(),
+        transport=build_transport(),
+        clock=lambda: NOW,
+    ).run()
+    main = runpy.run_path(
+        str(Path(__file__).resolve().parents[1] / "examples/tf_gnns/evaluate.py")
+    )["main"]
+    namespace = main.__globals__
+    monkeypatch.setitem(namespace, "load_config", lambda path: config)
+    monkeypatch.setattr(
+        sys,
+        "argv",
+        [
+            "evaluate",
+            "--checkout",
+            str(tmp_path / "checkout"),
+            "--cache",
+            str(tmp_path / "cache"),
+            "--output",
+            str(tmp_path / "output"),
+        ],
+    )
+    calls = []
+
+    def discovery_once(self):
+        calls.append(True)
+        assert len(calls) == 1, "resume re-observed GitHub instead of loading its capture"
+        return captured
+
+    monkeypatch.setattr(GitHubDiscoverer, "run", discovery_once)
+    pack = namespace["iter_write_batches"]
+
+    def small_batches(items, **kwargs):
+        kwargs["limits"] = WriteLimits(max_records=2)
+        return pack(items, **kwargs)
+
+    monkeypatch.setitem(namespace, "iter_write_batches", small_batches)
+    publish = GestaltGraphWriter.write
+    writes = []
+
+    def interrupt_second(self, batch):
+        writes.append(batch)
+        if len(writes) == 2:
+            raise RuntimeError("interrupt after committed prefix")
+        return publish(self, batch)
+
+    with monkeypatch.context() as guarded:
+        guarded.setattr(GestaltGraphWriter, "write", interrupt_second)
+        with pytest.raises(RuntimeError, match="committed prefix"):
+            main()
+    # Move a mutable branch after capture; resume must not publish this new tip.
+    repo = pygit2.Repository(str(tmp_path / "checkout"))
+    repo.lookup_reference("refs/heads/main").set_target(pygit2.Oid(hex=shas["root"]))
+    repo.free()
+
+    def no_recapture(*args, **kwargs):
+        pytest.fail("resume re-observed Git selection/index")
+
+    monkeypatch.setattr(GitHistory, "select", no_recapture)
+    monkeypatch.setattr(GitHistory, "index", no_recapture)
+    main()
+    mapper = RepositoryMapper(ids=IdFactory(REPOSITORY_URL))
+    with GestaltGraphStore.open(
+        GraphSettings(path=str(tmp_path / "output/graph-neutral-v2")), run_id="inspect"
+    ) as store:
+        assert store.current_node(mapper.ids.branch("main"))["tip_sha"] == shas["tip"]
+        before = len(tuple(store._db.temporal.iter_temporal_commits()))
+    main()  # all stages checkpointed; neither capture nor publication runs again
+    with GestaltGraphStore.open(
+        GraphSettings(path=str(tmp_path / "output/graph-neutral-v2")), run_id="inspect"
+    ) as store:
+        assert len(tuple(store._db.temporal.iter_temporal_commits())) == before

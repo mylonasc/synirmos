@@ -1,0 +1,423 @@
+"""Bounded neutral publication using GestaltDB history and one LMDB transaction.
+
+The owner supplies lifetime; this adapter neither opens/closes a handle nor owns
+an external journal. Audit payloads (including retractions) live in authenticated
+native commit metadata. No parallel temporal engine or idempotence database.
+"""
+
+from __future__ import annotations
+
+import uuid
+from collections.abc import Mapping
+from dataclasses import dataclass, field
+from typing import TYPE_CHECKING
+
+from gestaltdb.graphdb import Edge, GraphDB, Node
+from gestaltdb.versioning import EdgeVersion, EdgeVersionWrite, NodeVersion, NodeVersionWrite
+
+from ...core.contracts import ContractModel, canonical_json
+from ...core.graph import (
+    EntityWrite,
+    GraphProfile,
+    GraphWriteBatch,
+    RelationshipWrite,
+    WriteContext,
+    WriteLimits,
+    WriteOperation,
+)
+from ...core.ports.graph import WriteReceipt
+from ..errors import GraphError, IndexNotReadyError
+from ..profiles import require_capabilities, validate_record
+from ..write_policy import WriteHistoryLimits, WritePolicy, WritePolicyError
+
+if TYPE_CHECKING:
+    from .gestaltdb import GestaltGraphStore
+
+FORMAT = "synirmos-neutral-graph-v1"
+CAPABILITIES = ("temporal", "transaction", "atomic_history_current", "indexes", "json_properties")
+Version = NodeVersion | EdgeVersion
+
+
+class WriteConflictError(GraphError):
+    """A retry key or retained/current payload conflicts with the proposed write."""
+
+
+class WriteLimitError(GraphError):
+    """Application payload/history admission exceeds a caller or writer-owned cap."""
+
+
+def native_version_id(version_key: str) -> str:
+    """Global retry-key UUID: kind, payload and incidental run cannot hide conflicts."""
+    return str(
+        uuid.uuid5(uuid.NAMESPACE_URL, canonical_json({"format": FORMAT, "key": version_key}))
+    )
+
+
+class StoredWrite(ContractModel):
+    """Exact first-publication audit; comparison alone excludes incidental run ID."""
+
+    context: WriteContext
+    write: EntityWrite | RelationshipWrite
+
+    @property
+    def semantic_json(self) -> str:
+        return canonical_json(self.model_dump(mode="json", exclude={"context": {"run_id"}}))
+
+    @property
+    def kind(self) -> str:
+        return "node" if isinstance(self.write, EntityWrite) else "edge"
+
+    @property
+    def logical_id(self) -> str:
+        return (
+            self.write.entity_id
+            if isinstance(self.write, EntityWrite)
+            else self.write.relationship_id
+        )
+
+    @property
+    def version_id(self) -> str:
+        return native_version_id(self.write.intent.version_key)
+
+    def entity(self, *, tombstone: bool = False) -> Node | Edge:
+        write = self.write
+        timing = write.visibility.timing
+        properties = {} if tombstone else write.properties.to_dict()
+        properties.update(
+            prov_format=FORMAT,
+            prov_run_id=self.context.run_id,
+            prov_operation_id=self.context.operation_id,
+            prov_profile_fingerprint=self.context.profile_fingerprint,
+            prov_mapping=self.context.mapping.model_dump(mode="json"),
+            prov_ontology_release=self.context.ontology_release,
+            prov_visibility=write.visibility.model_dump(mode="json"),
+            prov_info_horizon=timing.info_horizon.isoformat(),
+            prov_evidence_ids=list(write.evidence_ids),
+            prov_version_id=self.version_id,
+            prov_operation=write.intent.operation.value,
+        )
+        if isinstance(write, EntityWrite):
+            return Node(
+                self.logical_id, labels=() if tombstone else write.labels, properties=properties
+            )
+        return Edge(
+            self.logical_id,
+            write.source_id,
+            write.target_id,
+            {**properties, "type": write.predicate_id},
+        )
+
+    def native(self) -> NodeVersionWrite | EdgeVersionWrite:
+        write = self.write
+        valid = (write.visibility.timing.valid.start, write.visibility.timing.valid.end)
+        factory = NodeVersionWrite if isinstance(write, EntityWrite) else EdgeVersionWrite
+        if write.intent.operation == WriteOperation.RETRACT:
+            return factory.retraction(self.logical_id, valid=valid, version_id=self.version_id)
+        entity = self.entity()
+        if write.intent.operation == WriteOperation.CORRECT:
+            return factory.correction(
+                entity,
+                supersedes_version_id=write.intent.supersedes_version_id,
+                valid=valid,
+                version_id=self.version_id,
+            )
+        return factory.assertion(entity, valid, version_id=self.version_id)
+
+
+def _entity_json(entity: Node | Edge | None) -> str:
+    if entity is None:
+        return "null"
+    value = {"id": entity.get_id, "properties": entity.properties}
+    if isinstance(entity, Node):
+        value["labels"] = list(entity.labels)
+    else:
+        value.update(source=entity.source, target=entity.target)
+    return canonical_json(value)
+
+
+def _verify_version(audit: StoredWrite, version: Version) -> None:
+    native = audit.native()
+    expected_type = NodeVersion if audit.kind == "node" else EdgeVersion
+    actual = version.node if isinstance(version, NodeVersion) else version.edge
+    expected = None if audit.write.intent.operation == WriteOperation.RETRACT else audit.entity()
+    if (
+        not isinstance(version, expected_type)
+        or version.version_id != audit.version_id
+        or version.logical_id != audit.logical_id
+        or version.operation != native.operation
+        or version.valid != native.valid
+        or version.supersedes_version_id != native.supersedes_version_id
+        or _entity_json(actual) != _entity_json(expected)
+    ):
+        raise WriteConflictError("Native version and its neutral audit payload disagree")
+
+
+@dataclass
+class _Admission:
+    """One transaction's bounded native-history admission and decode reuse."""
+
+    db: GraphDB
+    policy: WritePolicy
+    limits: WriteHistoryLimits
+    audits: dict[str, StoredWrite] = field(default_factory=dict)
+    commits: dict[int, Mapping] = field(default_factory=dict)
+    destinations: dict[tuple[str, str], StoredWrite | None] = field(default_factory=dict)
+    payload_bytes: int = 0
+
+    def audit(self, version: Version) -> StoredWrite:
+        if version.version_id in self.audits:
+            return self.audits[version.version_id]
+        if len(self.audits) >= self.limits.max_versions:
+            raise WriteLimitError("Write admission exceeds max history versions")
+        if version.commit_id not in self.commits:
+            commit = self.db.temporal.get_temporal_commit(version.commit_id)
+            if commit is None:
+                raise WriteConflictError("Missing native commit for retained version")
+            self.commits[version.commit_id] = commit.metadata
+        section = self.commits[version.commit_id].get("synirmos_graph")
+        if not isinstance(section, Mapping) or section.get("format") != FORMAT:
+            raise WriteConflictError(
+                "Unsupported existing graph format; explicit migration required"
+            )
+        intents = section.get("intents")
+        raw = intents.get(version.version_id) if isinstance(intents, Mapping) else None
+        if not isinstance(raw, str):
+            raise WriteConflictError("Missing neutral audit payload")
+        self.payload_bytes += len(raw.encode("utf-8"))
+        if self.payload_bytes > self.limits.max_payload_bytes:
+            raise WriteLimitError("Write admission exceeds max history payload bytes")
+        try:
+            audit = StoredWrite.model_validate_json(raw)
+        except ValueError as exc:
+            raise WriteConflictError("Invalid neutral audit payload") from exc
+        _verify_version(audit, version)
+        self.policy.check(audit.write.visibility)
+        self.audits[version.version_id] = audit
+        return audit
+
+    def destination(self, kind: str, logical_id: str) -> StoredWrite | None:
+        key = (kind, logical_id)
+        if key in self.destinations:
+            return self.destinations[key]
+        versions = (
+            self.db.temporal.iter_node_versions(logical_id)
+            if kind == "node"
+            else self.db.temporal.iter_edge_versions(logical_id)
+        )
+        latest = None
+        # Conservative: authority must cover all retained destination versions,
+        # not just an incoming record that claims a different source/collection.
+        for version in versions:
+            latest = self.audit(version)
+        current = self.db.get_node(logical_id) if kind == "node" else self.db.get_edge(logical_id)
+        expected = None
+        if latest is not None:
+            retract = latest.write.intent.operation == WriteOperation.RETRACT
+            expected = None if retract and kind == "edge" else latest.entity(tombstone=retract)
+        if _entity_json(current) != _entity_json(expected):
+            raise WriteConflictError(
+                "Current projection differs from authenticated destination history"
+            )
+        self.destinations[key] = latest
+        return latest
+
+
+class GestaltGraphWriter:
+    """Borrow a store; publish only supported, policy-admitted LMDB batches.
+
+    Limits apply to serialized application payloads and audited history. Native
+    index/authentication work and on-disk index amplification are not hard-capped
+    RSS/I/O/time guarantees. Database-dependent admission/publication shares one
+    native scope; pure input/profile checks precede it.
+    """
+
+    def __init__(
+        self,
+        owner: GestaltGraphStore,
+        *,
+        profile: GraphProfile,
+        policy: WritePolicy,
+        limits: WriteLimits | None = None,
+        history_limits: WriteHistoryLimits | None = None,
+    ) -> None:
+        owner._ensure_open("borrow the neutral writer")
+        db = owner._db
+        if (
+            db.manifest.get("backend", {}).get("name") != "lmdb"
+            or not db.store.supports_transactions
+        ):
+            raise GraphError(
+                "Atomic neutral publication is supported only on verified LMDB backends"
+            )
+        self._owner = owner
+        self.profile = GraphProfile.model_validate(profile.model_dump(mode="json"))
+        self.policy = WritePolicy.model_validate(policy.model_dump(mode="json"))
+        self.limits = WriteLimits.model_validate((limits or WriteLimits()).model_dump(mode="json"))
+        self.history_limits = WriteHistoryLimits.model_validate(
+            (history_limits or WriteHistoryLimits()).model_dump(mode="json")
+        )
+        require_capabilities(self.profile, CAPABILITIES)
+
+    def _validate(self, batch: GraphWriteBatch) -> tuple[StoredWrite, ...]:
+        self._owner._ensure_open("publish a neutral batch")
+        self._owner._check_run(batch.context.run_id)
+        if batch.context.profile_fingerprint != self.profile.fingerprint:
+            raise WriteConflictError(
+                "Write context profile fingerprint differs from writer profile"
+            )
+        if batch.context.mapping != self.profile.mapping:
+            raise WriteConflictError("Write context mapping differs from writer profile")
+        if batch.context.ontology_release != self.policy.ontology_release:
+            raise WritePolicyError("Write context ontology release differs from trusted policy")
+        writes = tuple(
+            StoredWrite(context=batch.context, write=w)
+            for w in (*batch.entities, *batch.relationships)
+        )
+        if len(writes) > self.limits.max_records:
+            raise WriteLimitError("Write batch exceeds writer max_records")
+        if len(batch.model_dump_json().encode("utf-8")) > self.limits.max_payload_bytes:
+            raise WriteLimitError("Write batch exceeds writer max_payload_bytes")
+        destinations = [(w.kind, w.logical_id) for w in writes]
+        if len(set(destinations)) != len(destinations):
+            raise WriteConflictError("One batch cannot write the same logical destination twice")
+        for audit in writes:
+            validate_record(audit.write, self.profile)
+            self.policy.check(audit.write.visibility)
+        return writes
+
+    def _fresh(self, writes: tuple[StoredWrite, ...], admission: _Admission) -> list[StoredWrite]:
+        horizon = admission.db.temporal.sequence()[0]
+        existing = (
+            admission.db.temporal.get_versions_through_batch(
+                [audit.version_id for audit in writes], horizon
+            )
+            if horizon
+            else {}
+        )
+        fresh = []
+        for audit in writes:
+            previous = admission.destination(audit.kind, audit.logical_id)
+            found = existing.get(audit.version_id)
+            if found is not None:
+                if not isinstance(found, (NodeVersion, EdgeVersion)):
+                    raise WriteConflictError(
+                        "Retry key is occupied by a different native entity kind"
+                    )
+                if admission.audit(found).semantic_json != audit.semantic_json:
+                    raise WriteConflictError("Retry key has conflicting payload or provenance")
+                continue  # Never replay an old mutable projection over newer data.
+            if audit.write.intent.operation == WriteOperation.RETRACT:
+                if previous is None or self._domain(previous) != self._domain(audit):
+                    raise WriteConflictError("Retraction must retain the last destination payload")
+            fresh.append(audit)
+        return fresh
+
+    @staticmethod
+    def _domain(audit: StoredWrite) -> str:
+        return canonical_json(
+            audit.write.model_dump(mode="json", exclude={"intent", "visibility", "evidence_ids"})
+        )
+
+    @staticmethod
+    def _endpoints(fresh: list[StoredWrite], admission: _Admission) -> None:
+        proposed = {audit.logical_id: audit for audit in fresh if audit.kind == "node"}
+        for audit in fresh:
+            if not isinstance(audit.write, RelationshipWrite):
+                continue
+            previous = admission.destination("edge", audit.logical_id)
+            if previous is not None:
+                for endpoint in (previous.write.source_id, previous.write.target_id):
+                    admission.destination("node", endpoint)
+            if audit.write.intent.operation == WriteOperation.RETRACT:
+                continue
+            for endpoint in (audit.write.source_id, audit.write.target_id):
+                node = proposed.get(endpoint) or admission.destination("node", endpoint)
+                if node is None or node.write.intent.operation == WriteOperation.RETRACT:
+                    raise WritePolicyError("Relationship endpoint is missing or retracted")
+
+    @staticmethod
+    def _encoded_bytes(db: GraphDB, fresh: list[StoredWrite], metadata: dict) -> int:
+        payload_bytes = len(canonical_json(metadata).encode("utf-8"))
+        for audit in fresh:
+            retract = audit.write.intent.operation == WriteOperation.RETRACT
+            entity = audit.entity(tombstone=retract)
+            serialize = db.serialize_node_value if audit.kind == "node" else db.serialize_edge_value
+            # History and current payload copies, except payload-free retractions.
+            payload_bytes += len(serialize(entity)) * (1 if retract else 2)
+        return payload_bytes
+
+    def _metadata(self, writes: list[StoredWrite], context: WriteContext) -> dict:
+        return {
+            "synirmos_graph": {
+                "format": FORMAT,
+                "intents": {a.version_id: a.model_dump_json() for a in writes},
+            },
+            "principal_id": self.policy.principal_id,
+            "authorization_fingerprint": self.policy.authorization_fingerprint,
+            "run_id": context.run_id,
+        }
+
+    def encoded_payload_bytes(self, batch: GraphWriteBatch) -> int:
+        """Exact conservative application-byte admission used by the packer.
+
+        Assume every intent is fresh; no database reads, writes or index repair.
+        Native envelope/index amplification remains outside this serialization cap.
+        """
+        self._owner._ensure_open("size a neutral batch")
+        writes = [
+            StoredWrite(context=batch.context, write=w)
+            for w in (*batch.entities, *batch.relationships)
+        ]
+        return self._encoded_bytes(self._owner._db, writes, self._metadata(writes, batch.context))
+
+    @staticmethod
+    def _publish(db: GraphDB, fresh: list[StoredWrite], metadata: dict, byte_limit: int) -> None:
+        if GestaltGraphWriter._encoded_bytes(db, fresh, metadata) > byte_limit:
+            raise WriteLimitError("Encoded native payload/metadata exceeds max_payload_bytes")
+        db.temporal.commit_versions([audit.native() for audit in fresh], metadata=metadata)
+        for audit in fresh:
+            retract = audit.write.intent.operation == WriteOperation.RETRACT
+            if audit.kind == "node":
+                # Native node deletion cascades to incident edges. A label-free
+                # tombstone avoids modifying unrelated/out-of-grant assertions.
+                db.put_node(audit.entity(tombstone=retract))
+            elif retract:
+                db.delete_edge(audit.logical_id)
+            else:
+                db.put_edge(audit.entity())
+
+    def _check_indexes(self, db: GraphDB) -> None:
+        if db.stale_indexes():
+            raise IndexNotReadyError(
+                "Neutral publication requires the explicit prepare_reads() barrier"
+            )
+        statistics = db.index_statistics()
+        for index in self.profile.indexes:
+            names = statistics.get(f"indexed_{index.entity_kind}_properties", ())
+            if index.property_name not in names:
+                raise IndexNotReadyError(
+                    f"Required profile index is not declared: {index.property_name}"
+                )
+
+    def write(self, batch: GraphWriteBatch) -> WriteReceipt:
+        # Revalidate copies too: model_copy()/construct() are not trusted admission.
+        batch = GraphWriteBatch.model_validate(batch.model_dump(mode="json"))
+        writes = self._validate(batch)
+        if writes:
+            with self._owner._db.transaction() as db:
+                self._check_indexes(db)
+                admission = _Admission(db, self.policy, self.history_limits)
+                fresh = self._fresh(writes, admission)
+                self._endpoints(fresh, admission)
+                if fresh:
+                    metadata = self._metadata(fresh, batch.context)
+                    self._publish(
+                        db,
+                        fresh,
+                        metadata,
+                        min(self.limits.max_payload_bytes, batch.limits.max_payload_bytes),
+                    )
+        return WriteReceipt(
+            operation_id=batch.context.operation_id,
+            version_keys=tuple(a.write.intent.version_key for a in writes),
+        )

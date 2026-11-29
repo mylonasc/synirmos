@@ -301,36 +301,46 @@ is invented for it.
 
 ## GestaltDB temporal graph persistence
 
-`GraphSink` is the single writer: it owns the database handle, stamps every
-version with provenance (`prov_run_id`, origin event, information horizon,
-evidence IDs), and records the run in each temporal commit's metadata:
+`GestaltGraphStore` owns the database handle; its borrowed neutral writer checks
+an explicit profile and trusted write policy, preserving source times/evidence
+and atomically publishing bounded history/current batches on LMDB:
 
 ```python
-from synirmos.storage.graph import GraphSink, map_discovery, map_git_index
+from synirmos.core.graph import GraphWriteBatch
+from synirmos.storage.backends.gestaltdb import GestaltGraphStore
+from synirmos.storage.batches import iter_write_batches
+from synirmos.storage.mappings.repository import RepositoryMapper
+from synirmos.storage.repository import NODE_INDEXES, EDGE_INDEXES
 
-mapped = map_git_index(index, ids, run_id=run_id)
-sink = GraphSink.create(config.graph, run_id=run_id, overwrite=True)
-sink.write_entities(mapped.entities, analysis_run_id=run_id, defer_indexes=True)
-sink.write_relationships(mapped.relationships, analysis_run_id=run_id)
-sink.close()
+mapper = RepositoryMapper(ids)  # proposed by default, not publication approval
+with GestaltGraphStore.create(config.graph, run_id=run_id,
+                             node_indexes=NODE_INDEXES, edge_indexes=EDGE_INDEXES) as store:
+    writer = store.writer(profile=mapper.profile, policy=trusted_policy)
+    for value in iter_write_batches(
+        mapper.git(index, captured_at=captured_at),
+        context=mapper.context(run_id=run_id, capture_id=capture_id),
+        payload_size=writer.encoded_payload_bytes,
+    ):
+        if isinstance(value, GraphWriteBatch):
+            writer.write(value)
+        else:
+            gaps.append(value)  # missing endpoints stay explicit
 ```
 
-`map_git_index` emits `Commit`, `Snapshot`, `File`, and `Branch` entities with
+`RepositoryMapper.git` emits `Commit`, `Snapshot`, `File`, and `Branch` entities with
 `PARENT_COMMIT`, `MEMBER_OF`, `OF_FILE`, and `TIP_OF` relationships;
-`map_discovery` emits `WorkItem` and `ProviderLabel` entities with `HAS_LABEL`,
+`RepositoryMapper.github` emits `WorkItem` and `ProviderLabel` entities with `HAS_LABEL`,
 `CHILD_OF`, and `MERGED_AS` relationships. Out-of-scope parents and hierarchy
-edges are skipped, never invented.
+edges produce explicit gaps, never invented endpoints. Standalone documents use
+the same writer with their own profile; no repository configuration is required.
 
-Version IDs are deterministic UUIDs, so ingesting the same batch twice is
-idempotent: the driver rejects the duplicate ID and the sink skips it after
-verifying the stored payload. Corrections (`correct_entity`,
-`correct_relationship`) append superseding versions; old evidence is retained
-and readable via `node_history` and `node_as_of`. The mutable current
-projection (`current_node`, `find_nodes`, `neighbors`) is rebuildable by
-replaying the journal into a fresh database. Bulk loads use `defer_indexes`;
-every read path rebuilds stale indexes first, since the driver refuses
-temporal and indexed queries while they are stale. `GraphSettings` (`[graph]`
-section) sets the path, backend, overwrite flag, and LMDB map size.
+Version UUIDs derive from global intent keys. Exact replay adds no commits and
+cannot rewind newer projections; conflicting reuse fails. Corrections/retractions
+use explicit `VersionIntent` values. Reads never repair indexes: the writer calls
+`prepare_reads()` when necessary. Convenience valid-time/current reads are not
+authorized scoped context readers (D3). See [storage migration notes](docs/STORAGE_PROFILES.md)
+and the [executable D1 notebook](examples/onto_kg/notebooks/D1_graph_profiles.ipynb)
+for policy issuance, source clocks, bounds and breaking API/store-format decisions.
 
 ## Topic registry and deterministic labeling
 
@@ -427,14 +437,16 @@ for accepted optional usage.
 
 ## Evidence-backed cross-entity linking
 
-`linking.py` resolves textual references (`#123`, `owner/repo#123`, issue/PR
+`processing/linking.py` defines domain-neutral link values and exact triple
+scoring with arbitrary predicate IDs. The specialization
+`processing/repository/linking.py` resolves textual references (`#123`, `owner/repo#123`, issue/PR
 URLs, commit SHAs, known file paths) and provider relationships (merged PRs,
 head/base branches) against known entities only. Unresolved numbers, foreign
 repositories, unknown or ambiguous SHAs, and deleted branches are reported as
 references, never invented into links:
 
 ```python
-from synirmos.processing.linking import (
+from synirmos.processing.repository.linking import (
     infer_topical_links,
     resolve_provider_links,
     resolve_textual_links,
@@ -445,27 +457,29 @@ provider_report = resolve_provider_links(discovery, index, ids=ids, ...)
 topic_report = infer_topical_links(item_topics, file_topics, ids=ids, ...)
 ```
 
-Relations stay distinct: `MENTIONS` (textual reference), `INTENDS_TO_RESOLVE`
+Default repository relations stay distinct: `MENTIONS` (textual reference), `INTENDS_TO_RESOLVE`
 (fix/close/resolve intent, never inferred from `Merge pull request` lines),
 `CLOSED_BY` (provider closure: merged PR to merge commit, with squash
 evidence as `merge_style: non-head` and no invented ancestry), and
 `RELATED_TO` (scored inference: shared derived topics, branch association).
 Weak topical overlap abstains with its score instead of linking.
-`LinkRecord.to_result()` wraps each link as an analysis envelope, and
-`link_edge_writes()` maps accepted links to single-writer relationship
-writes. `score_links()` measures precision/recall over annotated fixtures.
+`LinkRecord.to_result()` wraps each link as an analysis envelope (not write
+approval), and `RepositoryMapper.links()` maps it to neutral write intents.
+All repository entry points accept `RepositoryLinkVocabulary`; custom predicate
+IDs must also be declared in `repository_profile(link_predicates=...)`.
+Neutral `score_links()` measures precision/recall over annotated fixtures.
 `LinkingSettings` (`[linking]` section) sets the inference score floor.
 
 ## Inspection queries and visualization
 
-`Inspector` answers the six user-visible questions from adapter outputs —
+The repository-specialized `Inspector` answers six questions from adapter outputs —
 no database, no network — with horizon and coverage attached to every
 answer: commit-range changes, work-item traces with evidence, branch
 containment, topic timelines (emergence then recurrence), files and sections
 for a work item at a chosen time, and attribution for labels and links:
 
 ```python
-from synirmos.reporting.inspection import Inspector
+from synirmos.reporting.repository.inspection import Inspector
 
 inspector = Inspector(
     index=index, discovery=discovery, content=content, links=links,
