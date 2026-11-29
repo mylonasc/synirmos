@@ -239,6 +239,28 @@ def test_empty_context_and_graph_context_are_interchangeable_for_grounding():
     assert memory.entities == ()
 
 
+def test_legacy_schema_versions_fail_closed_not_reinterpreted():
+    import pytest
+
+    from synirmos.extraction.schema import ExtractionSchema
+
+    with pytest.raises(ValueError, match="schema_version"):
+        ExtractionSchema.model_validate(
+            {
+                "schema_version": 1,
+                "allowed_classes": [PERSON],
+                "allowed_predicates": [WORKS],
+                "domains": {WORKS: [PERSON]},
+                "ranges": {WORKS: [ORG]},
+            }
+        )
+    with pytest.raises(ValueError, match="class alternatives must be a mapping"):
+        ExtractionSchema(domains=[(WORKS, (PERSON,))])
+    current = schema()
+    assert current.schema_version == 2
+    assert current.fingerprint == schema().fingerprint
+
+
 def test_extraction_has_no_agent_storage_or_model_imports():
     code = "import sys\nfrom synirmos.extraction.fakes import CapitalizedMentionFake\nfrom synirmos.extraction.schema import ExtractionSchema\nfor name in sys.modules:\n    assert not name.startswith(('synirmos.storage', 'synirmos.processing', 'synirmos.sources.git', 'synirmos.sources.github', 'langchain_openai')), name\n"
     root = Path(__file__).resolve().parents[1]

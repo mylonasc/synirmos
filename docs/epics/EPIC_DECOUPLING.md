@@ -183,10 +183,27 @@ Follow `AGENTS.md` for checkpoint, push and technical-debt tracking rules.
   lists and approves. Full gates pass: **839 tests / 94.33% coverage**, three
   repository checks, 15 notebook checks, probes **15/15**, lint/format,
   metrics/build/wheel smoke. Validated; commit/push follows this update.
-- **Next concrete action (user-requested decoupling-first):** audit open
-  decoupling issues #14, #15, #16, #17 (plus parent #10) against sections 7–9
-  acceptance in dependency order, then continue through #2–#8. Record per-issue
-  remaining acceptance and evidence; do not close issues or merge PR #23.
+- **Decoupling audit (user-requested, in dependency order):**
+  - #14 (D3): acceptance maps to ordinary conformance tests — in-memory/backend
+    parity, future-invisible/older-wins, collection/approval/endpoint filtering,
+    staged-excluded, truncation-vs-empty, cache identity, pinned-view concurrent
+    writes (`tests/test_context.py`, `test_read_sessions.py`,
+    `test_context_paging.py`, `test_knowledge_contracts.py`: 79 passed; D3
+    notebook executes). No new gap found; full-gate reconfirmation pending.
+  - #15 (D4): identical standalone/repository APIs, interchangeable contexts,
+    custom predicates, fake-model closed tests and rejected-never-written are
+    covered (`tests/test_extraction.py`, D4 notebook). Added legacy schema-v2
+    rejection test (v1 payloads/list-maps fail closed, never reinterpreted).
+    Remaining: explicit `ParsingContext` adapter coordination — the facade and
+    agent stages live on `jere-feature` under #9 by design and must consume the
+    neutral subject/profile/composition path rather than being duplicated here.
+  - #16 (D5), #17 (D6): audit next; docstring projection stays explicitly deferred
+    to #36 and is not a silent gap.
+  - Parent #10 stays open as the prerequisite track; no issues closed, PR #23
+    unmerged.
+- **Next concrete action:** verify #16/#17 acceptance evidence (runtime
+  composition, budgets/replay, synthetic integration/workload gates), then
+  continue through #2–#8.
   Repair is authorized by the user's “ok start fixing”; provider scope is unchanged.
 
 - **PoC priority revision (2026-11-28):** the user needs the first decoupled
