@@ -40,14 +40,15 @@ in Jupyter; the notebook also shows how to export HTML or SVG.
 
 Notebooks assume the `synirmos` package is installed (this repo, editable)
 and only use the standard library plus the library itself unless the
-notebook header says otherwise. With Jupyter available:
+notebook header says otherwise. Run them from the repository root (or from
+`examples/onto_kg/notebooks/`). With Jupyter available:
 
 ```bash
 uv run --with jupyter jupyter lab examples/onto_kg/notebooks/
 ```
 
 Every notebook is also executable as a plain script: concatenate its code
-cells in order and run with `uv run python`.
+cells in order and run with `uv run python` from the repository root.
 
 The automated offline path requires no Jupyter extra and runs existing notebook
 code cells in order in fresh processes, including in the full quality gate:

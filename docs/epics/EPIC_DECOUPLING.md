@@ -1,8 +1,8 @@
 # EPIC: Source-neutral documents, storage and context
 
 Architectural prerequisite **#10** of [ONTO-KG #1](EPIC_ONTO_KG.md).
-Shared implementation: `onto-kg-feature`; agent implementation: `jere-feature`
-under #9. Backend: GestaltDB **0.17.0**, verified on LMDB.
+Shared implementation and the opt-in agent implementation (#9) are on `main`.
+Backend: GestaltDB **0.17.0**, verified on LMDB.
 
 ## Execution status — update during delivery
 
@@ -37,19 +37,20 @@ and worker/restart integration remain open.
 | #7, open | Same-pin approved compiled policy, complete-context reference retrieval and actual citations | Recall@k/context-precision metrics logging and indexed retrieval (#29) |
 | #8, open | Offline CC0 vertical, competency answers, citations, old-pin replay and policy flip | Reconcile full final-demo acceptance after prerequisites; no real-model quality claim |
 
-**Evidence baseline:** `b5be279` full gates passed: 859 library tests, 94.18%
-coverage, three repository-example checks, 15 notebook checks, lint/format,
-metrics, build and installed-wheel smoke. Persistent review probes last passed
-15/15; see the [review register](../reviews/PR23_CORRECTNESS_REVIEW.md).
-These are recorded results, not a new verification run or performance SLO.
+**Evidence baseline (2026-11-29, notebook-consistency checkpoint):** full gates
+passed: 883 library tests, 93.31% coverage, three repository-example checks,
+16 notebook checks, lint/format, metrics, build and installed-wheel smoke.
+Persistent review probes last passed 15/15; see the
+[review register](../reviews/PR23_CORRECTNESS_REVIEW.md). These are recorded
+results, not a new verification run or performance SLO.
 
 **Documentation cleanup:** current architecture/open-work summaries replace
 checkpoint diaries; technical guides retain guarantees and migration details.
 Added a documentation index, corrected notebook/import references and linked the
-original review from a compact findings register. JERE's epic is cleaned on its
-own branch. No implementation scope, dependency edge, issue or merge state changed.
+original review from a compact findings register. No implementation scope,
+dependency edge, issue or merge state changed.
 Verified: local Markdown links/anchors and `git diff --check`; full gates pass
-(859 tests/94.18%, three repository checks, 15 notebooks, build/wheel smoke);
+(859 tests/94.18%, three repository checks, 16 notebooks, build/wheel smoke);
 independent review probes pass 15/15. This is a documentation-only checkpoint;
 PR #23 subsequently merged as a foundation checkpoint.
 
@@ -59,8 +60,8 @@ failure and duplicate-delivery tests plus D5 notebook coverage; then complete
 
 **Tracked debt:** #19 remote-authoritative Git capture; #20 provider-neutral
 repository consumers; #29 ANN/index strategy; #36 source-mapped docstring
-projection. Review debts #24/#25/#27/#28/#30–#35/#37/#38 remain open until PR #23
-merges under their terms. Debt is not a waiver of required slice acceptance.
+projection. Review debts #24/#25/#27/#28/#30–#35/#37/#38 remain open until their
+terms are met. Debt is not a waiver of required slice acceptance.
 
 ## 1. Purpose and scope
 
@@ -106,7 +107,7 @@ approved release -> schema/profile    scoped reader -> context/exposure
 | `sources/` | Explicit capture and pure captured-text projections | Extraction, hidden crawling, ontology decisions |
 | `parsing/` | Structure, original-byte maps, deterministic chunking | Git traversal, DB handles, models, target-code execution |
 | `context/` | Read/select through neutral scoped ports | Authorization issuance, graph mutation, handle lifetime |
-| `processing/agentic/` on `jere-feature` | Model/tool loop; unapproved proposals | Canonical IDs, lossy predicate folding, publication |
+| `processing/agentic/` (opt-in, #9) | Model/tool loop; unapproved proposals | Canonical IDs, lossy predicate folding, publication |
 | `extraction/`, `staging/`, `resolution/` | Admissibility, durable review, conservative identity | Treating schema conformity as factual truth |
 | `storage/` | Profiles, mappings, native transactions/history/index readiness | Source acquisition or merge approval |
 | `runtime/` | Inject resources/policy/budgets; compose replay and publication | A monolithic universal context object |
@@ -207,7 +208,7 @@ isolation, evidence, corrections/replay and resource-lifetime failures explicit.
 | #6 | Qualified conservative resolution, reviewed reversible merges, distinct supports, idempotent publication and retraction |
 | #7 | Approved same-pin ontology policy, scoped retrieval/citations, quality/cost metrics and indexed-work strategy |
 | #8 | Sole final public-document demonstration; licensing, context comparisons, cited answers and measured findings |
-| #9 | JERE prompts, tools, model plumbing, exposure adapter, evaluation and agent runtime wiring on `jere-feature` |
+| #9 | JERE prompts, tools, model plumbing, exposure adapter, evaluation and agent runtime wiring |
 | Refactoring P1/P4/P5 | Only document-relevant seams here; full provider/Git/language migration stays separately scoped |
 
 No full OWL/SHACL, new hosting providers or autonomous publication. Do not add

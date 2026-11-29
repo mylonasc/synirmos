@@ -35,7 +35,7 @@ The full operation retains ontology release/profile/exposure identity.
 evidence/supports to the graph; see [resolution/publication](RESOLUTION.md).
 Published-fact retraction remains #6 work.
 
-## Verification and branch boundary
+## Verification
 
 `tests/test_guided_extraction.py` covers validation, staging, retry identity and
 review transitions. `tests/test_extraction_seam.py` covers the generic seam and
@@ -43,8 +43,10 @@ import boundary. The offline example
 `examples/onto_kg/notebooks/03_guided_extraction.ipynb` validates, stages, replays,
 lists and approves without a model/network.
 
-`BasicJereProvider` exists on `jere-feature`; its flat vocabulary and neutral port
-match this seam by source/contract inspection. Stub coverage does not establish
-executed combined-branch integration or real-model extraction quality. See the
+The opt-in `BasicJereProvider` on `main` implements the same port with a flat,
+schema-derived vocabulary. `examples/onto_kg/notebooks/07_jere_to_kg.ipynb` and
+`tests/test_jere_publication.py` execute provider → validation → review →
+publication offline. That is fixture evidence: it does not establish real-model
+extraction quality or default runtime wiring, both of which remain #9. See the
 [extraction boundary](EXTRACTION_BOUNDARY.md) and the epic's
 [current status](epics/EPIC_DECOUPLING.md#execution-status--update-during-delivery).

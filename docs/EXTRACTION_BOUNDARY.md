@@ -28,16 +28,18 @@ checks do not prove the claim is true.
 
 ## Implementations and limits
 
-- **This branch:** `extraction.fakes.CapitalizedMentionFake` is a deterministic
-  test fixture. It assigns classes by mention order and chooses compatible
-  relations; capitalization, a compatible predicate and matching quote bytes are
-  not semantic grounding. Saved match coordinates preserve evidence offsets even
-  with repeated/overlapping names, Unicode, BOM and CRLF.
-- **`jere-feature` / #9:** `BasicJereProvider` implements the same port using
+- **Deterministic fixture:** `extraction.fakes.CapitalizedMentionFake` is a
+  deterministic test fixture. It assigns classes by mention order and chooses
+  compatible relations; capitalization, a compatible predicate and matching quote
+  bytes are not semantic grounding. Saved match coordinates preserve evidence
+  offsets even with repeated/overlapping names, Unicode, BOM and CRLF.
+- **Opt-in agent (#9):** `BasicJereProvider` implements the same port using
   LangChain `create_agent` and `StructuredTool`, supplied vocabulary and
-  exposure-backed context. It mints no canonical IDs and folds no predicates.
-  Current cross-branch checks compare source/contracts and exercise a stub;
-  they do not execute a combined JERE-to-publication pipeline.
+  exposure-backed context. It mints no canonical IDs and folds no predicates. It
+  is constructed explicitly; the default pipeline does not invoke it.
+  `tests/test_jere_publication.py` and `examples/onto_kg/notebooks/07_jere_to_kg.ipynb`
+  execute provider → validation → review → publication offline with a scripted
+  model. This is integration fixture evidence, not real-model quality.
 
 The former `DeterministicExtractor` module/name is removed without aliases.
 Use `extraction.subjects` for neutral subject composition. Extraction-schema v1
