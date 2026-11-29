@@ -166,18 +166,33 @@ runtime caller.
 
 ## 5. Open questions (for iteration)
 
-1. Relation vocabulary: keep folding `DEFINES`/`PART_OF` into
-   `RELATED_TO`, or extend the neutral link vocabulary?
-2. Entity identity for `FILE`/`SYMBOL` kinds: reuse canonical
-   `IdFactory.file`/symbol IDs instead of `jere-entity` IDs?
-3. Tool-calling models: rely on JSON-in-text (current, fake-testable) or
-   adopt `bind_tools` when available, with JSON fallback?
+Resolved 2026-11-29 by the neutral re-implementation:
+
+1. ~~Relation vocabulary: fold structural relations into `RELATED_TO`?~~ No —
+   predicates pass through verbatim from a caller-supplied vocabulary;
+   domain/range stays downstream.
+2. ~~Entity identity: reuse canonical `IdFactory` IDs?~~ No — the provider
+   mints no canonical IDs; only caller-local keys plus `reuse_entity_id`
+   for already-exposed entities. Resolution stays downstream.
+3. ~~Tool-calling models: JSON-in-text or `bind_tools`?~~ Both: native tool
+   calls via `bind_tools` drive the loop; the final proposal stays a JSON
+   object so validation failures carry domain-specific feedback.
 4. Second provider: a stricter/cheaper variant, or a reviewer-critic over
-   the basic provider's proposals?
+   the basic provider's proposals? Still open.
 
 ## 6. Iteration hooks
 
 - The seams to iterate on are `ParsingContext` implementations, prompt
-  versions, tool sets, and the relation vocabulary — all additive.
-- `extract()`'s signature is stable; framework wiring (Stage 6) can land
-  without touching the provider core.
+  versions, tool sets, and the caller-supplied vocabulary — all additive.
+- `propose(operation, *, run_id)` is the stable neutral entry point; framework
+  wiring (Stage 6) can land without touching the provider core.
+
+## 7. Execution status (jere-feature)
+
+- 2026-11-29: synced with merged `main` (D0/D1 contracts), re-implemented the
+  provider on neutral contracts (`66c53ce`), then replaced the hand-rolled
+  loop with `create_agent` + `StructuredTool` (`86b6255`). Full gates pass
+  (549 tests, 92.60% coverage, notebooks, build, wheel smoke). Pushed, not
+  merged. Closed #15 with evidence-mapped verification; #9 stays open for
+  Stages 1–6 follow-ups. No canonical IDs, no predicate folding, no graph
+  writes from the agent path.
