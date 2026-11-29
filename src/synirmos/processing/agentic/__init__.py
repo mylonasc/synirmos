@@ -1,12 +1,13 @@
-"""Agentic processing: LangChain-backed analyzers and their shared plumbing.
+"""Agentic extraction: LangChain-backed analyzers and their shared plumbing.
 
-Concrete agent implementations live here (for example the basic JERE
-provider). Scattered LangChain helpers now delegate to
-:mod:`synirmos.processing.agentic.common` so caching, consent gates, model
-checks, and token estimates have a single owner.
+The JERE provider proposes neutral candidates for one
+:class:`~synirmos.core.extraction.ExtractionOperation`: caller-local keys,
+a caller-supplied closed vocabulary, polarity, and byte-verified evidence
+spans. It mints no canonical IDs and performs no domain/range inference;
+admissibility, resolution, and approval stay downstream.
 """
 
-from .basic_jere_provider import BasicJereProvider
+from .basic_jere_provider import BasicJereProvider, ProposalReport
 from .common import (
     AgentCache,
     AgentConsentError,
@@ -19,18 +20,15 @@ from .common import (
     require_consent,
     strip_fences,
 )
-from .jere_models import (
-    JERE_METHOD,
-    JERE_METHOD_VERSION,
-    JERE_SCHEMA_VERSION,
-    JereEntityKind,
-    JereEntityProposal,
-    JereProposal,
-    JereRelationKind,
-    JereRelationProposal,
-    link_relation_for,
+from .evidence_spans import evidence_span_for, locate_quote
+from .parsing_context import (
+    EntityView,
+    ExposureParsingContext,
+    InMemoryParsingContext,
+    ParsingContext,
+    RelationView,
 )
-from .parsing_context import EntityView, InMemoryParsingContext, ParsingContext, RelationView
+from .vocabulary import ProposerVocabulary
 
 __all__ = [
     "AgentCache",
@@ -39,21 +37,17 @@ __all__ = [
     "AgentModelError",
     "BasicJereProvider",
     "EntityView",
+    "ExposureParsingContext",
     "InMemoryParsingContext",
-    "JERE_METHOD",
-    "JERE_METHOD_VERSION",
-    "JERE_SCHEMA_VERSION",
-    "JereEntityKind",
-    "JereEntityProposal",
-    "JereProposal",
-    "JereRelationKind",
-    "JereRelationProposal",
     "ParsingContext",
+    "ProposalReport",
+    "ProposerVocabulary",
     "RelationView",
     "cache_key",
     "check_model",
     "estimate_tokens",
-    "link_relation_for",
+    "evidence_span_for",
+    "locate_quote",
     "parse_json_object",
     "require_consent",
     "strip_fences",

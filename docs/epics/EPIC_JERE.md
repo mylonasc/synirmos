@@ -28,9 +28,10 @@ New package `src/synirmos/processing/agentic/`:
 | --- | --- |
 | `agentic/__init__.py` | Re-exports; declares agentic as owner of agent plumbing |
 | `agentic/common.py` | **Single owner** of consent gates, model checks, token estimates, JSON parsing, cache keys, file-backed `AgentCache` |
-| `agentic/parsing_context.py` | `ParsingContext` protocol (read-only, bounded, horizon-filtered) + `InMemoryParsingContext` for tests/offline |
-| `agentic/jere_models.py` | `JereProposal` / entity / relation schemas, `JereEntityKind`, `JereRelationKind`, `link_relation_for` mapping onto the shared link vocabulary |
-| `agentic/basic_jere_provider.py` | `BasicJereProvider`: bounded tool loop over a `ParsingContext`, grounding, cache, budgets, `AnalysisResult(kind="jere")` envelopes, `Labeler`/`RelationshipResolver` adapters |
+| `agentic/parsing_context.py` | `ParsingContext` protocol (read-only, bounded, horizon-filtered) + `InMemoryParsingContext` for tests/offline + `ExposureParsingContext` neutral adapter |
+| `agentic/vocabulary.py` | Caller-supplied closed vocabulary (`ProposerVocabulary`); membership checks only, no domain/range engine |
+| `agentic/evidence_spans.py` | Exact quote-to-byte-span mapping; ambiguous/missing quotes fail closed |
+| `agentic/basic_jere_provider.py` | `BasicJereProvider` v2: implements the neutral `Extractor` port against D0 contracts; bounded tool loop, exposure-validated grounding, cache, budgets, `ProposalReport` diagnostics |
 
 Consolidation (no behavior change, full suite green):
 
@@ -40,8 +41,8 @@ Consolidation (no behavior change, full suite green):
   all 352 tests keep passing. README/example/worker imports are untouched.
 
 Tests: `tests/test_jere_basic.py` (acceptance, cache, tool round-trip,
-empty-subject fast path, grounding rejection, budget exhaustion, adapters,
-context accessors).
+empty-subject fast path, grounding rejection, budget exhaustion, exposure
+validation, quote/span mapping, vocabulary enforcement, context accessors).
 
 ## 3. Core design
 
@@ -56,51 +57,53 @@ class ParsingContext(Protocol):
 ```
 
 - **Read-only by construction**: agents propose; they never mutate state.
-- **Horizon-filtered by the implementation**: only `info_horizon <=`
-  decision-horizon state is visible (enforced in constructors, e.g. the
-  future graph-backed context filters `GraphSink` reads via `*_as_of`).
+- **Exposure-validated**: `ExposureParsingContext` only exposes records that
+  match the operation's exposure receipts (identity, version, payload
+  fingerprint); anything else fails closed at construction.
 - **Bounded everywhere**: every accessor takes a `limit`; prompts and
   observations are truncated (`JERE_MAX_CONTEXT_CHARS`,
   `JERE_MAX_OBSERVATION_CHARS`).
 
-### 3.2 Agent loop (`BasicJereProvider.extract`)
+### 3.2 Agent loop (`BasicJereProvider.propose`)
 
 ```text
-subject + context digest → cache lookup (hit: return, no budget spent)
+operation + run_id → cache lookup (hit: return, no budget spent)
   → empty subject? abstain deterministically (no LLM call)
-  → per attempt (settings.max_attempts):
-       build history [system, subject + entity/relation snapshot + schema]
+  → per attempt (settings.max_attempts, profile max_model_calls):
+       build history [system, subject + entity/relation snapshot + vocabulary]
        loop (max_tool_steps + 1 model calls):
          reserve_llm → invoke → parse JSON
-           tool_call? → dispatch against context (bounded, errors become
+           tool_call? → dispatch against exposure context (bounded, errors become
                         observations, malformed calls are retried) → continue
-           final JSON? → validate JereProposal + grounding → accept/abstain
+           final JSON? → validate candidates + grounding + byte spans → propose
            invalid? → feedback message → retry
-  → exhausted? abstain with reason (never cached)
+  → exhausted? abstain with empty candidates (never cached)
 ```
 
 - **Tools** (prompt-described, provider-dispatched, no framework needed):
   `search_entities`, `get_entity`, `list_relations`, `neighbors`.
-- **Grounding**: relation endpoints must be declared entity keys, observed
-  entity IDs, or the subject itself; entity/relation counts are capped
-  (32/64). Failures are retried, then abstained.
-- **Identity**: new entities get deterministic `stable_id("jere-entity", …)`
-  IDs via the injected `IdFactory`; repository scoping stays identical to
-  every other adapter.
-- **Envelope**: `AnalysisResult(kind="jere", method="jere-basic")` with full
-  `Provenance` (model, prompt/schema versions, estimated/actual tokens),
-  `tool_steps`, `context_hash`, cached flag, and reason strings.
-- **Protocols**: `label()` / `resolve()` adapt `extract()` to the existing
-  `Labeler` / `RelationshipResolver` protocols (context dict carries
-  `parsing_context` + `evidence`), so future orchestration wiring needs no
-  provider changes.
+- **Grounding**: relation endpoints must be declared entity keys or exposed
+  entity IDs referenced through an explicit reuse entry; entity/relation counts
+  are capped (32/64). Failures are retried, then abstained.
+- **Identity**: the provider mints no canonical IDs — proposals carry
+  caller-local keys only (`reuse_entity_id` only for already-exposed IDs).
+  Resolution stays downstream.
+- **Vocabulary**: the prompt lists caller-supplied allowed classes/predicates
+  verbatim; unknown values fail the attempt (no RELATED_TO-style folding).
+  Domain/range admissibility stays downstream in validation.
+- **Evidence**: every quote must occur exactly once in the subject text and is
+  mapped to original bytes; ambiguous or missing quotes fail the attempt.
+  Cache identity binds model, prompt, vocabulary, and the full operation ID;
+  validation failures and budget exhaustion are never cached.
 
 ### 3.3 Why `langchain-core` only
 
 The loop is a small explicit ReAct over `BaseChatModel.invoke`, testable
 with `GenericFakeChatModel`. No `langchain`/`langgraph` dependency is
 added; if we later adopt `create_agent`, only `_run_agent` changes — the
-schemas, context, grounding, cache, and envelope stay.
+vocabulary, exposure validation, grounding, cache, and budget rules stay.
+The provider emits neutral `ExtractionCandidates`, not agent envelopes;
+`AnalysisResult` composition (if needed) belongs to the runtime caller.
 
 ## 4. Staged implementation plan
 
@@ -125,20 +128,21 @@ schemas, context, grounding, cache, and envelope stay.
 
 - Move `build_chat_model` provider logic behind an `agentic/models.py`
   factory; `enrichment.build_chat_model` becomes a thin wrapper.
-- Unify `Enricher._envelope` / `BasicJereProvider._envelope` via a common
-  envelope helper in `agentic/common.py`.
-- Acceptance: zero duplicated cache/envelope/parse logic (`grep`);
+- Acceptance: zero duplicated cache/parse logic (`grep`);
   architecture test extended to assert `enrichment` imports agent
   plumbing only from `processing.agentic`.
+- (Superseded 2026-11-29: envelope unification is moot — the re-implemented
+  provider emits neutral `ExtractionCandidates`, not `AnalysisResult`
+  envelopes.)
 
-### Stage 4 — Graph-backed ParsingContext
+### Stage 4 — Exposure-backed context (done via neutral ports)
 
-- `GraphParsingContext`: read-only adapter over `GraphSink` current +
-  `*_as_of(horizon)` projections (entities, relations, neighbors).
-- Horizon enforcement moves into the implementation (filter by
-  `valid_from`/`info_horizon`); `InMemoryParsingContext` stays for tests.
-- Acceptance: horizon tests (future state invisible), parity test
-  in-memory vs graph-backed on a fixture graph.
+- `ExposureParsingContext`: read-only adapter over host-delivered neutral
+  records validated against exposure receipts (identity, version, payload).
+  The agent never reads stores directly; horizon/scope enforcement stays in
+  the runtime's scoped reader. `InMemoryParsingContext` stays for tests.
+- Acceptance: exposure-mismatch tests (unexposed/tampered records refused),
+  parity of tool behavior across both context implementations.
 
 ### Stage 5 — Evaluation harness
 
