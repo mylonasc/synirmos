@@ -51,12 +51,29 @@ NOW = datetime(2026, 9, 20, 12, 0, tzinfo=UTC)
 TIMING = RevisionTiming(valid=ValidInterval(start=NOW), observed_at=NOW, info_horizon=NOW)
 
 
-def fake_model(*contents: str) -> GenericFakeChatModel:
-    return GenericFakeChatModel(messages=iter([AIMessage(content=c) for c in contents]))
+class ScriptedChatModel(GenericFakeChatModel):
+    """Fake chat model with native tool binding for agent tests."""
+
+    def bind_tools(self, tools, **kwargs):
+        return self
 
 
-def cycling_model(*contents: str) -> GenericFakeChatModel:
-    return GenericFakeChatModel(messages=itertools.cycle([AIMessage(content=c) for c in contents]))
+def fake_model(*contents: str) -> ScriptedChatModel:
+    return ScriptedChatModel(messages=iter([AIMessage(content=c) for c in contents]))
+
+
+def fake_tool_model(*messages: AIMessage) -> ScriptedChatModel:
+    return ScriptedChatModel(messages=iter(messages))
+
+
+def cycling_model(*contents: str) -> ScriptedChatModel:
+    return ScriptedChatModel(messages=itertools.cycle([AIMessage(content=c) for c in contents]))
+
+
+def tool_call(name: str, args: dict, call_id: str = "call-1") -> AIMessage:
+    return AIMessage(
+        content="", tool_calls=[{"name": name, "args": args, "id": call_id, "type": "tool_call"}]
+    )
 
 
 def vocabulary(
@@ -472,9 +489,6 @@ def test_tool_round_trip_can_reference_observed_entities(tmp_path):
     operation, _ = exposed_operation(
         tmp_path, "Training covers sparse training.", (known,), source="extract:test"
     )
-    tool_call = json.dumps(
-        {"tool_call": {"name": "search_entities", "args": {"query": "sparse", "limit": 5}}}
-    )
     final = json.dumps(
         {
             "entities": [
@@ -495,15 +509,93 @@ def test_tool_round_trip_can_reference_observed_entities(tmp_path):
     # The operation profile binds the default test vocabulary; rebuild it for Topic.
     profile = operation.profile.model_copy(update={"schema_fingerprint": vocab.fingerprint})
     operation = operation.model_copy(update={"profile": profile})
-    the_provider, _ = provider(
-        fake_model(tool_call, final), tmp_path, vocab=vocab, known_entities=(known,)
+    model = fake_tool_model(
+        tool_call("search_entities", {"query": "sparse", "limit": 5}),
+        AIMessage(content=final),
     )
+    the_provider, _ = provider(model, tmp_path, vocab=vocab, known_entities=(known,))
 
     got = the_provider.propose(operation, run_id="run:1")
 
     assert got.entities[0].reuse_entity_id == "topic:sparse"
     assert the_provider.report.tool_steps == 1
     assert the_provider.invocations == 2
+
+
+def test_invalid_tool_arguments_become_model_feedback_not_crashes(tmp_path):
+    vis = visibility()
+    known = EntityRecord(
+        entity_id="topic:sparse",
+        version_id="v1",
+        labels=("Topic",),
+        properties=Properties({"name": "sparse training"}),
+        visibility=vis,
+        evidence_ids=(),
+    )
+    operation, _ = exposed_operation(
+        tmp_path, "Training covers sparse training.", (known,), source="extract:test"
+    )
+    vocab = vocabulary(classes=("Topic",), predicates=("relatedTo",))
+    profile = operation.profile.model_copy(update={"schema_fingerprint": vocab.fingerprint})
+    operation = operation.model_copy(update={"profile": profile})
+    final = json.dumps(
+        {
+            "entities": [
+                {
+                    "key": "e0",
+                    "name": "sparse training",
+                    "class_id": "Topic",
+                    "evidence_quotes": ["sparse training"],
+                    "reuse": "topic:sparse",
+                }
+            ],
+            "relations": [],
+            "abstained": False,
+            "rationale": "Recovered after tool error.",
+        }
+    )
+    model = fake_tool_model(
+        tool_call("search_entities", {"query": "sparse", "limit": 0}),
+        AIMessage(content=final),
+    )
+    the_provider, _ = provider(model, tmp_path, vocab=vocab, known_entities=(known,))
+
+    got = the_provider.propose(operation, run_id="run:1")
+
+    assert got.entities[0].reuse_entity_id == "topic:sparse"
+    assert the_provider.report.tool_steps == 1
+    assert the_provider.invocations == 2
+
+
+def test_unknown_tool_names_fail_closed_with_feedback(tmp_path):
+    operation, _ = operation_for()
+    model = fake_tool_model(
+        tool_call("invent_tool", {"query": "x"}),
+        AIMessage(
+            content=json.dumps(
+                {"entities": [], "relations": [], "abstained": True, "rationale": "No usable tool."}
+            )
+        ),
+    )
+    the_provider, _ = provider(model, tmp_path)
+
+    got = the_provider.propose(operation, run_id="run:1")
+
+    assert got.entities == () and got.relations == ()
+
+
+def test_tool_step_budget_is_enforced(tmp_path):
+    operation, _ = operation_for()
+    model = fake_tool_model(
+        tool_call("search_entities", {"query": "Ada"}),
+        AIMessage(content=valid_proposal()),
+    )
+    the_provider, _ = provider(model, tmp_path, max_tool_steps=0, max_attempts=1)
+
+    got = the_provider.propose(operation, run_id="run:1")
+
+    assert got.entities == () and got.relations == ()
+    assert "tool step budget" in (the_provider.report.reason or "")
 
 
 def test_budget_exhaustion_returns_empty_candidates(tmp_path):

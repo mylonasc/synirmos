@@ -31,7 +31,7 @@ New package `src/synirmos/processing/agentic/`:
 | `agentic/parsing_context.py` | `ParsingContext` protocol (read-only, bounded, horizon-filtered) + `InMemoryParsingContext` for tests/offline + `ExposureParsingContext` neutral adapter |
 | `agentic/vocabulary.py` | Caller-supplied closed vocabulary (`ProposerVocabulary`); membership checks only, no domain/range engine |
 | `agentic/evidence_spans.py` | Exact quote-to-byte-span mapping; ambiguous/missing quotes fail closed |
-| `agentic/basic_jere_provider.py` | `BasicJereProvider` v2: implements the neutral `Extractor` port against D0 contracts; bounded tool loop, exposure-validated grounding, cache, budgets, `ProposalReport` diagnostics |
+| `agentic/basic_jere_provider.py` | `BasicJereProvider` v2: implements the neutral `Extractor` port against D0 contracts; `create_agent` tool loop over `StructuredTool`s with a budget middleware; exposure-validated grounding; cache; `ProposalReport` diagnostics |
 
 Consolidation (no behavior change, full suite green):
 
@@ -96,14 +96,20 @@ operation + run_id → cache lookup (hit: return, no budget spent)
   Cache identity binds model, prompt, vocabulary, and the full operation ID;
   validation failures and budget exhaustion are never cached.
 
-### 3.3 Why `langchain-core` only
+### 3.3 Agent framework: `create_agent` + `StructuredTool`
 
-The loop is a small explicit ReAct over `BaseChatModel.invoke`, testable
-with `GenericFakeChatModel`. No `langchain`/`langgraph` dependency is
-added; if we later adopt `create_agent`, only `_run_agent` changes — the
-vocabulary, exposure validation, grounding, cache, and budget rules stay.
-The provider emits neutral `ExtractionCandidates`, not agent envelopes;
-`AnalysisResult` composition (if needed) belongs to the runtime caller.
+The tool loop is LangChain's `create_agent` over caller-supplied
+`StructuredTool` definitions (`langchain` + `langgraph`, bounded
+`>=1.0,<2`; still no model providers or community stacks). Tools carry
+pydantic arg schemas, so malformed calls fail closed with feedback instead
+of ad-hoc parsing. A small `wrap_model_call` middleware charges the shared
+`BudgetLedger` per model call; validation of the final proposal stays in the
+provider so failures carry domain-specific feedback, and a bounded outer
+retry loop turns repeated failures into abstention with a reason.
+`create_react_agent` (langgraph.prebuilt) and the hand-rolled dispatcher it
+replaces are not used. The provider emits neutral `ExtractionCandidates`,
+not agent envelopes; `AnalysisResult` composition (if needed) belongs to the
+runtime caller.
 
 ## 4. Staged implementation plan
 
@@ -120,8 +126,8 @@ The provider emits neutral `ExtractionCandidates`, not agent envelopes;
 
 - Add tools: `get_entity_details` (spans/sections/symbols),
   `text_search` over subject-adjacent content, `candidate_relations`.
-- Tool specs as data (`TOOL_SPECS` with JSON schemas) shared by prompt
-  rendering and dispatch validation.
+- Tool specs derive from the `StructuredTool` definitions (shared by prompt
+  rendering and dispatch validation); no separate spec registry.
 - Acceptance: fake-model tests per tool; unknown/malformed-arg cases.
 
 ### Stage 3 — Finish the consolidation (agentic owns all agent code)
