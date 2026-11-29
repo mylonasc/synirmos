@@ -100,6 +100,14 @@ name-derived `canonical_key` and boolean-reviewed APIs are removed.
 Support-preserving reviewed publication with evidence/polarity remains active #6
 acceptance; the persistent suite is now **15 pass / 0 fail**.
 
+**Support-preserving publication update:** R13 now has `ResolvedMapper` v2 with
+evidence IDs, polarity, review provenance and assertion/statement identity, plus
+a `publish_approved` composer enforcing APPROVED reviews, schema/byte
+re-validation, qualified resolution, evidence publication and idempotent replay.
+Five focused regressions cover the cited vertical, replay, rejection, tampering
+and review gating. Full gates pass (850 tests, 94.16%). Published-fact
+retraction remains later #6 work.
+
 **Staging/validation update:** R19 now has operation/payload-identity staging v2
 with merged run lineage, bounded paging, integrity checks and durable guarded
 reviews; `validate_proposal` enforces schema/byte trust boundaries (seven focused

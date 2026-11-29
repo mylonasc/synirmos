@@ -234,8 +234,10 @@ Follow `AGENTS.md` for checkpoint, push and technical-debt tracking rules.
   enforces APPROVED reviews, schema/byte re-validation, qualified resolution,
   evidence publication and idempotent replay. Five focused regressions cover the
   cited vertical, replay, rejection, tampering and review gating; in-tree
-  scaffolding and the hand-built retrieval edge are migrated. Full gates and
-  checkpoint push are next. Published-fact retraction remains later #6 work.
+  scaffolding and the hand-built retrieval edge are migrated. Full gates
+  pass: **850 tests / 94.16% coverage**, three repository checks, 15 notebook
+  checks, probes **15/15**, lint/format, metrics/build/wheel smoke.
+  **Committed/pushed as 9235ccb.** Published-fact retraction remains later #6 work.
 - **Next concrete action:** validate/push the publication checkpoint, then
   continue through #2–#8 (final demo vertical).
   Repair is authorized by the user's “ok start fixing”; provider scope is unchanged.
