@@ -60,9 +60,12 @@ search against real GestaltDB and LanceDB with Ollama embeddings. `record_type`
 prefilters cover entities and relations; the smoke test uses an HTTP fixture.
 The walk-through exports a one-hop neighborhood of the relation hit using
 the same approved graph snapshot as search, not the graph head.
+It uses the Ollama integration for both installed-model digest discovery and
+embedding construction; the HTTP fixture exercises both calls.
 This is a focused smoke example, not #8's final demonstration or evaluation.
-Full local gates with all three extras passed: 911 tests, 93.45% coverage,
-16 notebook checks, build and installed-wheel smoke.
+Full local gates with all three extras passed: 913 tests, 93.46% coverage,
+17 ONTO-KG example checks, build and installed-wheel smoke. The walk-through
+also ran against live `qwen3-embedding:latest` with digest discovery.
 
 
 **Evidence baseline:** `b5be279` full gates passed: 859 library tests, 94.18%

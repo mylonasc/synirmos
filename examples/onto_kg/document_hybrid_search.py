@@ -7,7 +7,6 @@ from hashlib import sha256
 from pathlib import Path
 from tempfile import TemporaryDirectory
 
-import httpx
 from gestaltdb.viz.api import VizOptions, visualize_nodes_edges
 
 from synirmos.core.budgets import BudgetLedger
@@ -133,24 +132,15 @@ class LeadExtractor:
 
 def ollama_indexer(base_url: str, model: str, dimension: int) -> GraphHybridIndexer:
     """Identify the installed model by digest, not just its mutable tag."""
-    base_url = base_url.rstrip("/")
-    response = httpx.get(f"{base_url}/api/tags", timeout=10)
-    response.raise_for_status()
-    installed = next((entry for entry in response.json()["models"] if entry["name"] == model), None)
-    if installed is None:
-        raise ValueError(
-            f"Model {model!r} is not installed on {base_url}; use ollama list or ollama pull"
-        )
-    if "capabilities" in installed and "embedding" not in installed["capabilities"]:
-        raise ValueError(f"Model {model!r} does not advertise embedding support")
+    installed = ollama.get_installed_model(model, base_url=base_url, require_capability="embedding")
     options = {"dimensions": dimension, "num_gpu": 0}
     embedder = ollama.build_embedding_model(
-        model, base_url=base_url, client_kwargs={"timeout": 180}, keep_alive=60, **options
+        installed.name, base_url=base_url, client_kwargs={"timeout": 180}, keep_alive=60, **options
     )
     config = IndexerConfig(
         provider="ollama",
-        model=model,
-        model_revision=installed["digest"],
+        model=installed.name,
+        model_revision=installed.digest,
         model_options_fingerprint=json_fingerprint(options),
         dimension=dimension,
         projection=DEFAULT_PROJECTION,
@@ -405,9 +395,9 @@ def run_demo(indexer: GraphHybridIndexer, graph_output: Path) -> None:
 
 def main() -> None:
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("--base-url", default="http://127.0.0.1:11434")
+    parser.add_argument("--base-url", default=ollama.DEFAULT_BASE_URL)
     parser.add_argument(
-        "--model", default="qwen3-embedding:latest", help="Installed Ollama name with tag"
+        "--model", default="qwen3-embedding:latest", help="Installed Ollama model name"
     )
     parser.add_argument(
         "--dimension", default=512, type=int, help="Requested embedding output dimension"

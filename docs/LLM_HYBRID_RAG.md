@@ -21,6 +21,14 @@ chat = openai.build_chat_model("gpt-4.1-mini", temperature=0, max_retries=0)
 embedder = ollama.build_embedding_model("nomic-embed-text", base_url="http://localhost:11434")
 ```
 
+For index provenance, `ollama.list_installed_models()` and
+`ollama.get_installed_model(name, require_capability="embedding")` expose the
+installed name, digest, and capabilities when advertised. These explicit
+catalog calls do not load models or make inference requests. Use the returned
+digest for `IndexerConfig.model_revision`, as the Wikipedia example does. This
+records the observed revision; avoid changing the tag during a run. OpenAI's
+factory does not invent an equivalent digest for hosted models.
+
 Repository enrichment's settings-based factory delegates to these wrappers
 and still requires explicit consent. Set `provider = "ollama"` with an Ollama
 model to select its default local endpoint, or inject a wrapper-created chat
