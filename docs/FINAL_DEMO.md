@@ -16,8 +16,10 @@ flip; new pins traverse nothing once `contextualizing` is off. Compare
 empty/collection/graph contexts; rejected staging and future/proposed records
 never leak into scoped answers. Real-model reruns are opt-in with consent/cost
 limits; scripted replies and hash embeddings do not establish real quality.
-See `examples/onto_kg/notebooks/06_final_demo.ipynb` (executes the full path on
-a disposable store) and `tests/test_final_demo.py`.
+See `examples/onto_kg/notebooks/06_final_demo.ipynb` (a staged, explained
+walkthrough of the full path on a disposable store, closing with two GestaltDB
+views of the approved pinned read — the reviewed facts, then the document/chunk/
+mention layer that supports them) and `tests/test_final_demo.py`.
 
 Recorded findings: cited answers carry byte-verified chunk/entity quotes with
 source spans; policy flips are data-driven; exact replays add no commits;

@@ -44,6 +44,16 @@ Persistent review probes last passed 15/15; see the
 [review register](../reviews/PR23_CORRECTNESS_REVIEW.md). These are recorded
 results, not a new verification run or performance SLO.
 
+**Final-demo notebook (#8 evidence shape, not acceptance):** `06_final_demo.ipynb`
+is now a staged walkthrough — capture, frozen ontology release, byte-mapped chunks,
+validate/stage/approve, layered writes and support-preserving publication, cited
+answers, two GestaltDB views of the approved pinned read (the reviewed facts, then
+the supporting document/chunk/mention layer),
+then old-pin replay and the `contextualizing` policy flip. Earlier notebook slices
+were retitled to the canonical slice numbers and the offline notebook harness now
+executes notebooks from the repository root with a Jupyter-like `sys.argv`, so
+path assumptions fail in the gate rather than in a user's kernel.
+
 **Documentation cleanup:** current architecture/open-work summaries replace
 checkpoint diaries; technical guides retain guarantees and migration details.
 Added a documentation index, corrected notebook/import references and linked the
