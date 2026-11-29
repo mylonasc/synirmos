@@ -113,10 +113,24 @@ Follow `AGENTS.md` for checkpoint, push and technical-debt tracking rules.
   Focused compilation/conformance tests and notebook checks pass. Full gates pass:
   **784 tests / 94.64% coverage**, three repository checks, 15 notebooks,
   lint/format, metrics/build/wheel smoke. Review suite remains **11 passed /
-  4 failed**. Validated; commit/push follows this update. Durable compilation-binding activation, same-pin
+  4 failed**. **Committed/pushed as e887ebf**. Durable compilation-binding activation, same-pin
   retrieval policy and reviewed publication remain active required acceptance.
-- **Next concrete action:** validate/push ontology consistency/native compiler,
-  then bind compilation/policy to exact activation and build validated reviewed
+- **Active bounded-runtime/fake repair (#16/#15, R10/R12):** one bounded
+  standalone page now exposes continuation, partial status and explicit gaps.
+  Run-v2 cursors bind frozen source/selection/limits plus parsing/chunking
+  configuration/library identity and reject changed resumes. Normal regressions
+  exercise multi-page frozen restart/retry and config/data tampering. Relation
+  quotes use saved matched coordinates, not substring lookup, including overlapping
+  names/Unicode/BOM/CRLF. Renamed the proposer to explicit `CapitalizedMentionFake`
+  under `extraction.fakes`, moved neutral subject composition to `extraction.subjects`
+  and migrated in-tree consumers without compatibility aliases. Fake semantics
+  are still unsuitable as validation or proof of #5/#15 delivery. Focused checks
+  pass; persistent suite now **13 passed / 2 failed**. Full gates pass:
+  **804 tests / 94.65% coverage**, three repository checks, 15 notebooks,
+  lint/format, metrics/build/wheel smoke. Validated; commit/push follows this update.
+  This does not complete cumulative run/budget recovery or the reviewed vertical.
+- **Next concrete action:** validate/push bounded run/fake repairs, then bind
+  compilation/policy to exact activation and build validated reviewed
   publication. Use remaining red probes; finish the actual reviewed vertical
   before claiming PoC completion.
   Repair is authorized by the user's “ok start fixing”; provider scope is unchanged.

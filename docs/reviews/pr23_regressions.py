@@ -312,9 +312,9 @@ def test_retrieval_rejects_future_unapproved_release():
 
 
 def test_relation_evidence_uses_matched_offsets_not_substring_search():
-    from synirmos.extraction.deterministic import DeterministicExtractor
+    from synirmos.extraction.fakes import CapitalizedMentionFake
     from tests.test_extraction import operation_for, schema
 
     operation, _ = operation_for(text="Annabel met Ann")
-    got = DeterministicExtractor(schema()).propose(operation, run_id="r")
+    got = CapitalizedMentionFake(schema()).propose(operation, run_id="r")
     assert got.relations[0].evidence[0].quote == "Annabel met Ann"

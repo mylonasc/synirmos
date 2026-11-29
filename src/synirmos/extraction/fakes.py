@@ -1,10 +1,14 @@
-"""Deterministic grounded proposals; no model, agent or graph-write authority."""
+"""Explicit test fake: capitalized mentions and arbitrary compatible relations.
+
+Matching quote bytes is not semantic support. Never treat this fake's class or
+relation choices (including negation) as extraction/validation acceptance.
+"""
 
 from __future__ import annotations
 
 import re
 
-from ..core.documents import DocumentRevision, SourceSpan
+from ..core.documents import SourceSpan
 from ..core.extraction import (
     EntityCandidate,
     EvidenceSpan,
@@ -13,28 +17,9 @@ from ..core.extraction import (
     ExtractionSubject,
     RelationCandidate,
 )
-from ..core.graph import Visibility
 from .schema import ExtractionSchema
 
 _CAPITAL = re.compile(r"\b[A-Z][\w\-]*\b")
-
-
-def subject_for_span(
-    revision: DocumentRevision,
-    span: SourceSpan,
-    text: str,
-    visibility: Visibility,
-    *,
-    chunk_occurrence_id: str | None = None,
-) -> ExtractionSubject:
-    """Compose one subject; caller retains original bytes for verification."""
-    return ExtractionSubject(
-        revision=revision,
-        span=span,
-        text=text,
-        visibility=visibility,
-        chunk_occurrence_id=chunk_occurrence_id,
-    )
 
 
 def _byte_span(subject: ExtractionSubject, start_char: int, end_char: int) -> SourceSpan:
@@ -48,8 +33,8 @@ def _byte_span(subject: ExtractionSubject, start_char: int, end_char: int) -> So
     )
 
 
-class DeterministicExtractor:
-    """Propose capitalized mentions with schema-constrained classes/predicates."""
+class CapitalizedMentionFake:
+    """Test wiring only; schema-compatible output is not semantic validation."""
 
     def __init__(self, schema: ExtractionSchema) -> None:
         self._schema = schema
@@ -92,8 +77,8 @@ class DeterministicExtractor:
             first, second = entities[0], entities[1]
             predicate = _compatible_predicate(self._schema, first.class_id, second.class_id)
             if predicate is not None:
-                start = subject.text.index(first.name)
-                end = subject.text.index(second.name) + len(second.name)
+                start = names[0][1]
+                end = names[1][2]
                 span = _byte_span(subject, start, end)
                 relations.append(
                     RelationCandidate(

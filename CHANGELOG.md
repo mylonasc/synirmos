@@ -38,6 +38,12 @@ available on PyPI.
   sets deny all classes; the superseded registry dictionary compiler is removed.
   A bounded native GestaltDB compiler returns exact application/schema/native
   bindings and explicitly reports extraction-only domain/range alternatives.
+- Standalone document runs expose partial status/gaps and configuration/frozen-
+  source-bound continuation instead of silently omitting later capture pages.
+  Relation spans retain saved match offsets for overlapping names and Unicode.
+  **Breaking names:** the deterministic proposer is explicitly
+  `extraction.fakes.CapitalizedMentionFake`; neutral subject composition moves to
+  `extraction.subjects`. No old misleading extractor/module aliases remain.
 
 ### Added
 

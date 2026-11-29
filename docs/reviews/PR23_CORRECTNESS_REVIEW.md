@@ -68,6 +68,18 @@ Full gates pass (784 tests, 94.64%). Durable binding activation and same-pin
 retrieval policy remain active #3/#7 acceptance; the four persistent red probes
 are unchanged and the real reviewed/cited vertical is still incomplete.
 
+**Run/fake repair update:** R10 now exposes page continuation, PARTIAL/gaps and
+configuration/frozen-source-bound resumable run tokens; ordinary tests cover
+multi-page frozen restart/retry and changed configurations/captures. R12 uses
+saved regex match coordinates for overlapping-name/Unicode/BOM/CRLF relation
+spans. The proposer/module are replaced by explicit
+`extraction.fakes.CapitalizedMentionFake`; neutral subject composition moves to
+`extraction.subjects`, without compatibility aliases. This is not semantic
+validation or full D5 budget recovery. Full gates pass (804 tests, 94.65%);
+persistent probes **13 pass / 2 fail** (unmerge aliases and untrusted retrieval
+policy). Other required vertical/runtime/embedding findings still apply even
+where the small persistent suite has no probe.
+
 - Re-ran `uv run python scripts/check.py`: **644 library tests, 94.40% coverage**,
   three repository-example tests, 15 notebook checks, lint/format, metrics,
   build and installed-wheel smoke all pass. GitHub's listed quality checks pass.

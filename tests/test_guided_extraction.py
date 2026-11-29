@@ -10,8 +10,9 @@ from synirmos.core.extraction import ExtractionOperation, ExtractionProfile
 from synirmos.core.graph import ApprovalStatus, ScopeGrant, ScopeRequest, SnapshotPin, Visibility
 from synirmos.core.models import CoverageGap, CoverageStatus, GraphSettings
 from synirmos.core.temporal import ReadPoint, RevisionTiming, ValidInterval
-from synirmos.extraction.deterministic import DeterministicExtractor, subject_for_span
+from synirmos.extraction.fakes import CapitalizedMentionFake
 from synirmos.extraction.schema import ExtractionSchema
+from synirmos.extraction.subjects import subject_for_span
 from synirmos.parsing.text import TextParser
 from synirmos.processing.ontology.compiler import compile_schema
 from synirmos.processing.ontology.models import OntologyClass, OntologyProperty
@@ -96,7 +97,7 @@ def test_conforming_proposal_staged_with_ontology_version_and_never_written(tmp_
     schema = compile_schema(release_v1())
     assert schema.allowed_classes == (ORG, PERSON) or set(schema.allowed_classes) == {PERSON, ORG}
     operation, captured = operation_for("Ada works at Acme", schema)
-    got = DeterministicExtractor(schema).propose(operation, run_id="run:1")
+    got = CapitalizedMentionFake(schema).propose(operation, run_id="run:1")
     assert got.entities and got.relations
     assert got.operation.profile.ontology_release == "v1"
     for item in (*got.entities, *got.relations):
@@ -123,7 +124,7 @@ def test_violations_become_gaps_and_rejected_candidates_never_stage(tmp_path):
         ranges={WORKS: (PERSON,)},
     )
     operation, captured = operation_for("Ada works at Acme", reversed_schema)
-    got = DeterministicExtractor(reversed_schema).propose(operation, run_id="run:1")
+    got = CapitalizedMentionFake(reversed_schema).propose(operation, run_id="run:1")
     assert got.entities and got.relations == ()
     gap = CoverageGap(
         code="onto-domain-range-violation",
@@ -143,4 +144,4 @@ def test_violations_become_gaps_and_rejected_candidates_never_stage(tmp_path):
         handle.write("\n")
     assert len(reopened.list()) == 1
     with pytest.raises(ValueError, match="fingerprint mismatch"):
-        DeterministicExtractor(schema).propose(operation, run_id="run:1")
+        CapitalizedMentionFake(schema).propose(operation, run_id="run:1")

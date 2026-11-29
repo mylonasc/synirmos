@@ -11,7 +11,8 @@ from synirmos.core.contracts import SourceKey, json_fingerprint
 from synirmos.core.documents import TextDocument
 from synirmos.core.graph import ApprovalStatus
 from synirmos.core.temporal import RevisionTiming, ValidInterval
-from synirmos.extraction.deterministic import DeterministicExtractor, subject_for_span
+from synirmos.extraction.fakes import CapitalizedMentionFake
+from synirmos.extraction.subjects import subject_for_span
 from synirmos.parsing.chunking import ChunkingSettings, LangChainChunker
 from synirmos.processing.ontology.compiler import compile_schema
 from synirmos.processing.ontology.models import OntologyClass, OntologyProperty
@@ -113,7 +114,7 @@ def test_final_demo_runs_offline_with_cited_evidence_and_policy_change(tmp_path)
                 subject=subject, profile=profile, exposure=ExposureSet(scope=scope, contexts=())
             )
             started = time.perf_counter()
-            got = DeterministicExtractor(schema).propose(operation, run_id="demo")
+            got = CapitalizedMentionFake(schema).propose(operation, run_id="demo")
             extractions.append((time.perf_counter() - started, got))
             staged.append(store.stage(got))
             for entity in got.entities:

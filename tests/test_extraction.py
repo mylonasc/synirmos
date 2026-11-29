@@ -20,8 +20,9 @@ from synirmos.core.graph import (
     Visibility,
 )
 from synirmos.core.temporal import ReadPoint, RevisionTiming, ValidInterval
-from synirmos.extraction.deterministic import DeterministicExtractor, subject_for_span
+from synirmos.extraction.fakes import CapitalizedMentionFake
 from synirmos.extraction.schema import ExtractionSchema
+from synirmos.extraction.subjects import subject_for_span
 from synirmos.parsing.text import TextParser
 from synirmos.sources.text_document import capture_text
 
@@ -114,14 +115,14 @@ def operation_for(text="Ada works at Acme", schema_value=None, source="extract:t
 
 def test_person_organization_and_custom_predicate_under_supplied_schema():
     operation, captured = operation_for()
-    got = DeterministicExtractor(schema()).propose(operation, run_id="run:1")
+    got = CapitalizedMentionFake(schema()).propose(operation, run_id="run:1")
     assert [e.class_id for e in got.entities] == [PERSON, ORG]
     assert got.relations[0].predicate_id == WORKS
     for item in (*got.entities, *got.relations):
         for evidence in item.evidence:
             evidence.verify(captured.data)
     assert got.status == ApprovalStatus.PROPOSED
-    retry = DeterministicExtractor(schema()).propose(operation, run_id="run:retry")
+    retry = CapitalizedMentionFake(schema()).propose(operation, run_id="run:retry")
     assert retry.operation.operation_id == got.operation.operation_id
     assert [e.candidate_id for e in retry.entities] == [e.candidate_id for e in got.entities]
     custom = schema(
@@ -129,7 +130,7 @@ def test_person_organization_and_custom_predicate_under_supplied_schema():
         allowed_predicates=("https://example.test/relatedTo",),
     )
     custom_op, custom_captured = operation_for(text="Alpha meets Beta", schema_value=custom)
-    custom_got = DeterministicExtractor(custom).propose(custom_op, run_id="run:1")
+    custom_got = CapitalizedMentionFake(custom).propose(custom_op, run_id="run:1")
     assert custom_got.relations[0].predicate_id == "https://example.test/relatedTo"
     for item in (*custom_got.entities, *custom_got.relations):
         for evidence in item.evidence:
@@ -140,7 +141,7 @@ def test_repository_origin_text_uses_identical_api():
     operation, captured = operation_for(
         text="Ada reviews Acme docs", source="repo:docs", key="commit:1"
     )
-    got = DeterministicExtractor(schema()).propose(operation, run_id="run:1")
+    got = CapitalizedMentionFake(schema()).propose(operation, run_id="run:1")
     assert got.entities and got.relations
     for item in (*got.entities, *got.relations):
         for evidence in item.evidence:
@@ -153,9 +154,9 @@ def test_invented_ids_unsupported_claims_and_cache_invalidation_fail_closed():
         return type(value).model_validate(value.model_dump() | updates)
 
     operation, captured = operation_for()
-    extractor = DeterministicExtractor(schema())
+    extractor = CapitalizedMentionFake(schema())
     with pytest.raises(ValueError, match="fingerprint mismatch"):
-        DeterministicExtractor(schema(allowed_classes=(PERSON,))).propose(operation, run_id="run:1")
+        CapitalizedMentionFake(schema(allowed_classes=(PERSON,))).propose(operation, run_id="run:1")
     bad = extractor.propose(operation, run_id="run:1")
     hidden = changed(bad.entities[0], reuse_entity_id="entity:hidden")
     with pytest.raises(Exception, match="actually have been exposed"):
@@ -173,7 +174,7 @@ def test_invented_ids_unsupported_claims_and_cache_invalidation_fail_closed():
         exposure=limited_operation.exposure,
     )
     assert (
-        len(DeterministicExtractor(limited_schema).propose(limited, run_id="run:1").entities) == 1
+        len(CapitalizedMentionFake(limited_schema).propose(limited, run_id="run:1").entities) == 1
     )
 
 
@@ -189,16 +190,16 @@ def test_schema_rejects_unknown_classes_predicates_and_domain_range():
         schema().check_predicate(WORKS, ORG, ORG)
     with pytest.raises(ValueError, match="range excludes"):
         schema().check_predicate(WORKS, PERSON, PERSON)
-    assert DeterministicExtractor(schema()).schema.fingerprint == schema().fingerprint
+    assert CapitalizedMentionFake(schema()).schema.fingerprint == schema().fingerprint
     empty = schema(allowed_classes=(), allowed_predicates=())
     operation, _ = operation_for()
     profile = operation.profile.model_copy(update={"schema_fingerprint": empty.fingerprint})
     empty_op = ExtractionOperation(
         subject=operation.subject, profile=profile, exposure=operation.exposure
     )
-    assert DeterministicExtractor(empty).propose(empty_op, run_id="run:1").entities == ()
+    assert CapitalizedMentionFake(empty).propose(empty_op, run_id="run:1").entities == ()
     dup_op, dup_captured = operation_for(text="Ada meets Ada and Acme")
-    dup_got = DeterministicExtractor(schema()).propose(dup_op, run_id="run:1")
+    dup_got = CapitalizedMentionFake(schema()).propose(dup_op, run_id="run:1")
     assert [e.name for e in dup_got.entities] == ["Ada", "Acme"]
     for item in (*dup_got.entities, *dup_got.relations):
         for evidence in item.evidence:
@@ -206,7 +207,7 @@ def test_schema_rejects_unknown_classes_predicates_and_domain_range():
     incompatible = schema(domains={WORKS: (ORG,)})
     incompatible_op, _ = operation_for(schema_value=incompatible)
     assert (
-        DeterministicExtractor(incompatible).propose(incompatible_op, run_id="run:1").relations
+        CapitalizedMentionFake(incompatible).propose(incompatible_op, run_id="run:1").relations
         == ()
     )
     tiny_limits_op, _ = operation_for()
@@ -219,7 +220,7 @@ def test_schema_rejects_unknown_classes_predicates_and_domain_range():
         subject=tiny_limits_op.subject, profile=tiny_profile, exposure=tiny_limits_op.exposure
     )
     with pytest.raises(ValueError, match="evidence exceeds"):
-        DeterministicExtractor(schema()).propose(tiny, run_id="run:1")
+        CapitalizedMentionFake(schema()).propose(tiny, run_id="run:1")
 
 
 def test_empty_context_and_graph_context_are_interchangeable_for_grounding():
@@ -239,7 +240,7 @@ def test_empty_context_and_graph_context_are_interchangeable_for_grounding():
 
 
 def test_extraction_has_no_agent_storage_or_model_imports():
-    code = "import sys\nfrom synirmos.extraction.deterministic import DeterministicExtractor\nfrom synirmos.extraction.schema import ExtractionSchema\nfor name in sys.modules:\n    assert not name.startswith(('synirmos.storage', 'synirmos.processing', 'synirmos.sources.git', 'synirmos.sources.github', 'langchain_openai')), name\n"
+    code = "import sys\nfrom synirmos.extraction.fakes import CapitalizedMentionFake\nfrom synirmos.extraction.schema import ExtractionSchema\nfor name in sys.modules:\n    assert not name.startswith(('synirmos.storage', 'synirmos.processing', 'synirmos.sources.git', 'synirmos.sources.github', 'langchain_openai')), name\n"
     root = Path(__file__).resolve().parents[1]
     subprocess.run(
         [sys.executable, "-c", code],

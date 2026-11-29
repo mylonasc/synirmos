@@ -25,6 +25,26 @@ envelopes are versioned and never reinterpret old jobs. Full worker/job
 versioning and docstring-specific mappings remain active D5 work, not silent
 debt.
 
+## Explicit bounded-page continuation
+
+`run_standalone(source, config, continuation=None)` processes one source page,
+not the whole selection regardless of budget. `DocumentRun.continuation`,
+`gaps` and computed `status` make omitted pages explicit; a truncated capture
+returns `document-run-truncated` rather than successful-looking completeness.
+Resume by passing that token with the **same frozen source/configuration**.
+
+Run-v2 tokens wrap the source's immutable manifest/selection/limit token and
+bind parsing settings/library identity, chunker artifact, byte limits and the
+run format. Changed source data, selection, settings or limits are rejected;
+exact frozen restart/retry produces the same page/artifacts. `config_fingerprint`
+is retained on the result. Empty explicit selections are COMPLETE.
+
+This repairs page omission, not cumulative job execution/budget persistence.
+Each invocation still uses its declared page allowance. Runtime must persist a
+shared ledger/continuation before resuming and own graph/journal replay; #16
+remains open. Mapping and result tuples remain bounded by page settings, not
+streaming/RSS/time guarantees or general D2/D5 acceptance.
+
 ## Correctness repair: local jobs and journal persistence
 
 Document job **v2** is a breaking envelope/storage change. Only five typed

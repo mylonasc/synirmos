@@ -9,12 +9,14 @@ agent, Git or network).
 
 ## Proposals, not publication
 
-`DeterministicExtractor` is a **test fake**, not semantic extraction acceptance.
+`CapitalizedMentionFake` in `extraction.fakes` is a **test fake**, not semantic extraction acceptance.
 It implements the `Extractor` port without model calls,
 canonical writes or approval. Subjects compose revision, byte span, decoded text
 and visibility; the caller retains original bytes for verification. Mentions use
 capitalized tokens with first-occurrence evidence; relations link the first two
-mentions with the first domain/range-compatible predicate. Classes, predicates
+mentions with the first domain/range-compatible predicate. Relation evidence uses
+the already captured regex match offsets, never a second ambiguous substring
+search (including overlapping names, Unicode prefixes, BOM and CRLF). Classes, predicates
 and domain/range alternatives come from `ExtractionSchema`; mismatched schema
 fingerprints fail. Capitalization/order do not establish that a quote supports
 the proposed type/relation (including negation); the fake must not authorize
@@ -32,3 +34,9 @@ entity resolution stay in #5/#6 and D5; the agent prompt/tool factory stays in
 actual cited vertical remain required; fake results, matching quote bytes and
 green scaffolding tests do not establish them. Real-model quality, full formats
 and token accounting need concrete adapters, not silent options.
+
+**Breaking names:** the misleading `DeterministicExtractor` and its module are
+removed, without compatibility aliases. Neutral `subject_for_span` lives in
+`extraction.subjects`, independent of any proposer. In-tree consumers explicitly
+import the fake. This separation/offset repair is not completion of #5/#15 or
+proof that a compatible predicate is supported by the cited sentence.
