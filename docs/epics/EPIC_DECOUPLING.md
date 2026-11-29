@@ -204,7 +204,18 @@ Follow `AGENTS.md` for checkpoint, push and technical-debt tracking rules.
     ordinary projection regressions pass). Docstring projection stays explicitly
     deferred to #36 and is not a silent gap. Remaining: runtime shared recovery
     (shared budget ledger persistence across composed runs/failures).
-  - #17 (D6): audit next.
+  - #17 (D6): synthetic corpus passes ontology-guided indexing, resolution,
+    replay and scoped retrieval (`tests/test_integration.py`, now with an
+    explicit staged/proposed/future leakage test); repository example checks
+    unchanged; installed-wheel and notebook execution in CI; characterization
+    benchmarks report timings without SLO claims. D6 notebook now runs the
+    composed path itself (index, resolve, idempotent replay, cited retrieval,
+    policy flip via tag change is covered by notebook 05, future-decoy
+    exclusion). Remaining: workload/SLO targets and broader backend coverage
+    before any scale-readiness claim (per plan, characterization only).
+    Full gates pass: **845 tests / 94.30% coverage**, three repository checks, 15
+    notebook checks, probes **15/15**, lint/format, metrics/build/wheel smoke.
+    Validated; commit/push follows this update.
   - Parent #10 stays open as the prerequisite track; no issues closed, PR #23
     unmerged.
 - **Next concrete action:** verify #16/#17 acceptance evidence (runtime

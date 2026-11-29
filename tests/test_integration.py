@@ -214,6 +214,207 @@ def test_synthetic_corpus_passes_indexing_resolution_replay_and_retrieval(tmp_pa
             assert got["citations"] == [] and got["status"] == "partial"
 
 
+def test_synthetic_corpus_excludes_staged_proposed_and_future_knowledge(tmp_path):
+    """Staged, unapproved and future-horizon records must not leak into scoped retrieval."""
+    from datetime import timedelta
+
+    from synirmos.core.context import ExposureSet
+    from synirmos.core.extraction import ExtractionOperation, ExtractionProfile
+    from synirmos.core.graph import ScopeGrant, ScopeRequest, SnapshotPin, Visibility
+    from synirmos.core.temporal import ReadPoint
+    from synirmos.extraction.fakes import CapitalizedMentionFake
+    from synirmos.extraction.subjects import subject_for_span
+    from synirmos.extraction.validation import validate_proposal
+    from synirmos.staging.store import StagingStore
+
+    corpus = build_corpus(tmp_path)
+    LATER = NOW + timedelta(days=1)
+    timing = corpus["timing"]
+    vis = Visibility(
+        source_instance="docs:test",
+        collection_ids=("docs:test:col",),
+        approval=ApprovalStatus.APPROVED,
+        timing=timing,
+    )
+    capture = next(c for c in corpus["captures"] if c.revision.document.key.native_key == "one")
+    parsed = corpus["parsed"]["one"]
+    subject = subject_for_span(capture.revision, parsed.text_span, parsed.text, vis)
+    point = ReadPoint(valid_time=NOW, info_horizon=NOW)
+    pin = SnapshotPin(
+        database_id="test:db",
+        snapshot_id="s:1",
+        provenance_fingerprint=json_fingerprint("p"),
+        graph_profile_fingerprint=json_fingerprint("g"),
+        point=point,
+        ontology_release="v1",
+    )
+    scope = ScopeGrant(
+        principal_id="u",
+        authorization_fingerprint=json_fingerprint("a"),
+        snapshot=pin,
+        collection_ids=("docs:test:col",),
+        source_instances=("docs:test",),
+    ).restrict(ScopeRequest(point=point))
+    profile = ExtractionProfile(
+        task=_spec("task"),
+        model=_spec("model"),
+        prompt=_spec("prompt"),
+        tools=_spec("tools"),
+        schema_fingerprint=corpus["schema"].fingerprint,
+        ontology_release="v1",
+    )
+    operation = ExtractionOperation(
+        subject=subject, profile=profile, exposure=ExposureSet(scope=scope, contexts=())
+    )
+    proposed = CapitalizedMentionFake(corpus["schema"]).propose(operation, run_id="run:leak")
+    valid, gaps = validate_proposal(proposed, corpus["schema"], capture.data)
+    assert gaps == ()
+    store = StagingStore(tmp_path / "staging.jsonl")
+    assert store.stage(valid)
+    assert store.list()[0][0]["reviews"] == ()
+
+    document_mapper = DocumentMapper("docs:test", approval=ApprovalStatus.APPROVED)
+    ontology_mapper = OntologyMapper()
+    resolved_mapper = ResolvedMapper()
+    policy = WritePolicy(
+        principal_id="t",
+        authorization_fingerprint=json_fingerprint("p"),
+        source_instances=(
+            document_mapper.source_instance,
+            ontology_mapper.source_instance,
+            resolved_mapper.source_instance,
+        ),
+        collection_ids=(
+            document_mapper.collection_id,
+            ontology_mapper.collection_id,
+            resolved_mapper.collection_id,
+        ),
+        approvals=(ApprovalStatus.APPROVED,),
+    )
+    with GestaltGraphStore.create(
+        GraphSettings(path=str(tmp_path / "g")), run_id="t", node_indexes=("prov_run_id",)
+    ) as db:
+        writer = db.writer(profile=ontology_mapper.profile, policy=policy)
+        context = ontology_mapper.context(run_id="t", capture_id="v1")
+        for batch in iter_write_batches(
+            ontology_mapper.project(corpus["release"]),
+            context=context,
+            payload_size=writer.encoded_payload_bytes,
+        ):
+            writer.write(batch)
+        leak_policy = WritePolicy(
+            principal_id="t",
+            authorization_fingerprint=json_fingerprint("p"),
+            source_instances=policy.source_instances,
+            collection_ids=policy.collection_ids,
+            approvals=(ApprovalStatus.APPROVED, ApprovalStatus.PROPOSED),
+        )
+        future_vis = Visibility(
+            source_instance=resolved_mapper.source_instance,
+            collection_ids=(resolved_mapper.collection_id,),
+            approval=ApprovalStatus.APPROVED,
+            timing=timing.model_copy(
+                update={
+                    "valid": timing.valid.model_copy(update={"start": LATER}),
+                    "observed_at": LATER,
+                    "info_horizon": LATER,
+                }
+            ),
+        )
+        assert "Mallory" not in {e.name for e in valid.entities}
+        db.prepare_reads()
+        ready = db.writer(profile=resolved_mapper.profile, policy=policy)
+        leak_writer = db.writer(profile=resolved_mapper.profile, policy=leak_policy)
+        leak_context = resolved_mapper.context(run_id="t", capture_id="op:future")
+        for batch in iter_write_batches(
+            [
+                resolved_mapper.entity(
+                    "entity:mallory",
+                    "onto:person",
+                    "Mallory",
+                    ontology_version="v1",
+                    operation_id="op:future",
+                    visibility=future_vis,
+                ),
+            ],
+            context=leak_context,
+            payload_size=ready.encoded_payload_bytes,
+        ):
+            ready.write(batch)
+        for batch in iter_write_batches(
+            [
+                resolved_mapper.entity(
+                    "entity:zed",
+                    "onto:person",
+                    "Zed",
+                    ontology_version="v1",
+                    operation_id="op:proposed",
+                    visibility=r_vis_proposed(resolved_mapper),
+                ),
+            ],
+            context=leak_context,
+            payload_size=leak_writer.encoded_payload_bytes,
+        ):
+            leak_writer.write(batch)
+        db.prepare_reads()
+        point_now = ReadPoint(valid_time=NOW, info_horizon=NOW)
+        pin_now = GestaltReadSessionFactory(db).pin(
+            graph_profile_fingerprint=resolved_mapper.profile.fingerprint,
+            point=point_now,
+        )
+        grant_now = ScopeGrant(
+            principal_id="u",
+            authorization_fingerprint=json_fingerprint("a"),
+            snapshot=pin_now,
+            collection_ids=(
+                resolved_mapper.collection_id,
+                document_mapper.collection_id,
+                ontology_mapper.collection_id,
+            ),
+            source_instances=(
+                resolved_mapper.source_instance,
+                document_mapper.source_instance,
+                ontology_mapper.source_instance,
+            ),
+            approvals=(ApprovalStatus.APPROVED,),
+        )
+        scope_now = grant_now.restrict(ScopeRequest(point=point_now))
+        with GestaltReadSessionFactory(db).open(scope_now) as session:
+            got = retrieve(
+                "Mallory Zed Ada",
+                scope_now,
+                reader=session.reader,
+                ontology=GraphOntologyContextProvider(),
+            )
+            assert "entity:mallory" not in got["entity_ids"]
+            assert "entity:zed" not in got["entity_ids"]
+            assert all("Mallory" not in c["quote"] for c in got["citations"])
+            assert all("Zed" not in c["quote"] for c in got["citations"])
+
+
+def r_vis_proposed(resolved_mapper):
+    from synirmos.core.graph import Visibility
+    from synirmos.core.temporal import RevisionTiming, ValidInterval
+
+    timing = RevisionTiming(valid=ValidInterval(start=NOW), observed_at=NOW, info_horizon=NOW)
+    return Visibility(
+        source_instance=resolved_mapper.source_instance,
+        collection_ids=(resolved_mapper.collection_id,),
+        approval=ApprovalStatus.PROPOSED,
+        timing=timing,
+    )
+
+
+def _spec(name):
+    from synirmos.core.contracts import ArtifactSpec
+
+    return ArtifactSpec(
+        implementation=f"test:{name}",
+        implementation_version="1",
+        config_fingerprint=json_fingerprint({}),
+    )
+
+
 def test_integration_characterizes_work_without_claiming_slo(tmp_path):
     import time
 

@@ -65,6 +65,12 @@ available on PyPI.
 
 ### Added
 
+- Pure repository document-view projections (`sources/projections.py`): captured
+  commit messages, work-item bodies and repository paths map to stable
+  `TextDocument` identities with `OriginReference` bindings; no I/O, network or
+  clock reads. Docstring projection remains deferred to #36.
+### Added
+
 - Initial D2 explicit bytes/text/root-confined file captures, frozen bounded
   source pages/read handles, shared Markdown/plain-text parsing with original-
   byte spans and a narrowly scoped LangChain recursive-split adapter. A minimal
