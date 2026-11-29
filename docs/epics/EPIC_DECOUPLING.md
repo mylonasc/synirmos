@@ -190,13 +190,19 @@ Follow `AGENTS.md` for checkpoint, push and technical-debt tracking rules.
     writes (`tests/test_context.py`, `test_read_sessions.py`,
     `test_context_paging.py`, `test_knowledge_contracts.py`: 79 passed; D3
     notebook executes). No new gap found; full-gate reconfirmation pending.
-  - #15 (D4): identical standalone/repository APIs, interchangeable contexts,
-    custom predicates, fake-model closed tests and rejected-never-written are
-    covered (`tests/test_extraction.py`, D4 notebook). Added legacy schema-v2
-    rejection test (v1 payloads/list-maps fail closed, never reinterpreted).
-    Remaining: explicit `ParsingContext` adapter coordination — the facade and
-    agent stages live on `jere-feature` under #9 by design and must consume the
-    neutral subject/profile/composition path rather than being duplicated here.
+  - #15 (D4) CLOSED 2026-11-29 with evidence-mapped comment. Neutral boundary
+    (identical standalone/repository APIs, interchangeable contexts, custom
+    predicates, fake-model closed tests, rejected-never-written, legacy schema-v2
+    rejection) was already covered here (`tests/test_extraction.py`, D4
+    notebook). The remaining facade/agent side was re-implemented on
+    `jere-feature` under #9 (sync `1862c40`, neutral re-implementation
+    `66c53ce`, `create_agent`+`StructuredTool` rewrite `86b6255`, epic record
+    `0a9c527`; 16 focused tests, full gates green): `ExposureParsingContext`
+    validates host-delivered records against exposure receipts, the provider
+    mints no canonical IDs and folds no predicates, and all eleven core
+    contracts it touches are byte-identical between `origin/main` and
+    `origin/onto-kg-feature` (verified by diff) — no code merged or
+    duplicated across branches. #9 stays open for staged agent follow-ups.
   - #16 (D5): journal/job/standalone-page/budget-checkpoint evidence verified
     (107 focused tests). Added pure `sources/projections.py` document views for
     captured commit messages, work-item bodies and repository paths with
@@ -274,11 +280,15 @@ Follow `AGENTS.md` for checkpoint, push and technical-debt tracking rules.
   skips, notebooks execute in CI, breaking changes documented). Closure comments
   map each bullet to its evidence. Deliberately left open:
   - #10/#1 parents (children remain), #9 separate tracker.
-  - #15: neutral D4 boundary done + legacy-schema rejection pinned, but the
-    `ParsingContext` compatibility facade requires agent-side coordination on
-    `jere-feature` (no duplication here); closing it would repeat the
-    merge-assumption error via its #5 dependent edge.
-  - #5: own scope implemented, held open by its #15 prerequisite edge.
+  - #15 CLOSED 2026-11-29: neutral D4 boundary done + legacy-schema rejection
+    pinned here; agent-side facade/provider re-implemented on `jere-feature`
+    (`1862c40`/`66c53ce`/`86b6255`/`0a9c527`, 16 focused tests, full gates
+    green) with byte-identical core contracts verified across branches.
+  - #5: own scope implemented (closed vocabulary, byte-verified validation,
+    operation-identity staging, durable reviews, notebook 03); #15 edge now
+    resolved. Remaining: prove the compiled-release → agent-vocabulary seam
+    end-to-end (a composition test would need both branches' modules, so this
+    needs an explicit cross-branch check, not a silent assumption).
   - #4: ANN strategy, index/snapshot/deletion identity, workload/SLO (#29).
   - #6: published-fact retraction.
   - #7: recall@k/context-precision metrics logging, indexed retrieval (#29).
