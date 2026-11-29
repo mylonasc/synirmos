@@ -19,7 +19,8 @@ shared composed recovery (#16) and the parent epics remain open.
 **JERE walkthrough (#9, PR #39):** `07_jere_to_kg.ipynb` runs the actual provider
 with scripted replies, stages and explicitly approves a fictional relation,
 and verifies the published triple and source quote in a temporary LMDB graph.
-The notebook is covered by the offline execution gate; real-model evaluation
+The walkthrough renders the approved pinned read with GestaltDB’s offline
+visualizer; it does not query the graph from the viewer. Real-model evaluation
 and worker/restart integration remain open.
 
 | Track | Current capability | Remaining acceptance |
