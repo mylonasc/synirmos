@@ -12,8 +12,10 @@ downstream exactly as for every other implementer.
   import time; the checkpoint backend is loaded lazily and injectable).
 - Tests: `tests/test_gliner_extractor.py` (offline stub backend by default;
   real checkpoint opt-in, CPU-pinned).
-- Notebook: `examples/onto_kg/notebooks/08_gliner_extractor.ipynb` (offline,
-  stub backend; real-model snippet in markdown only).
+- Notebook: `examples/onto_kg/notebooks/08_gliner_extractor.ipynb` runs the
+  real 74M checkpoint on CPU. In environments without the extra (the offline
+  notebook gate), the cells detect the missing package and print installation
+  guidance instead of simulating a model run.
 
 ## Installing
 

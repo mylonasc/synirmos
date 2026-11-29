@@ -33,8 +33,10 @@ keeps torch out of the core install; the module never imports torch at import
 time. Conformance is pinned offline by an injected stub backend; the real 74M
 `fastino/gliner2.5-small-v1` checkpoint test is opt-in (`model` marker plus
 `SYNIRMOS_MODEL_TESTS=1`) and CPU-pinned — GPU support is planned (device
-`auto`, CUDA-only fp16 `quantize`) but unverified on this machine. Offline
-notebook: `08_gliner_extractor.ipynb`. This closes the “no model-free
+`auto`, CUDA-only fp16 `quantize`) but unverified on this machine. Notebook
+`08_gliner_extractor.ipynb` runs the real 74M checkpoint on CPU; where the
+extra is absent it prints install guidance instead of simulating a model run,
+keeping the offline notebook gate hermetic. This closes the “no model-free
 production Extractor” gap on the neutral path; corpus extraction quality and
 GPU validation remain unmeasured.
 
