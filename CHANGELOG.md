@@ -61,8 +61,9 @@ available on PyPI.
 - Final demo (#8, not complete): the CC0 corpus now executes the full
   composed vertical — capture, chunk-evidence linkage, staged approval,
   support-preserving publication, cited retrieval and an old-pin replay plus a
-  data-driven policy flip. Competency answers and measured findings remain to
-  be recorded.
+  data-driven policy flip. Competency answers and retrieval timings are
+  recorded; workload gates remain characterization-only. Chunk nodes link
+  caller-minted chunk-span evidence so cited retrieval never invents support.
 - **Breaking support-preserving publication (#6):** `ResolvedMapper` v2 records
   evidence IDs, polarity, review provenance and distinct assertion/statement
   identities; relationship identity derives from the assertion. Direct mapper

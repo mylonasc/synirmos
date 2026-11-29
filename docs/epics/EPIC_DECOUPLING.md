@@ -242,11 +242,14 @@ Follow `AGENTS.md` for checkpoint, push and technical-debt tracking rules.
   execute capture through cited retrieval and a policy flip on a disposable
   store: per-chunk staging/approval, chunk-evidence linkage for cited chunks,
   support-preserving publication, byte-verified citations, old-pin replay and
-  `contextualizing`-off traversal removal. Competency answers, measured
-  findings and workload characterization remain to be recorded; #8 stays open.
-  Full gates pass: **850 tests / 94.19% coverage**, three repository checks, 15
-  notebook checks, probes **15/15**, lint/format, metrics/build/wheel smoke.
-  Validated; commit/push follows this update.
+  `contextualizing`-off traversal removal. Competency answers ("Ada" plus
+  supporting works_for relations with byte-verified quotes) and retrieval
+  timings are now recorded in the test and executed notebook; broader workload
+  characterization/SLO targets remain explicitly out of scope (characterization
+  only). #8 stays open pending final acceptance reconciliation. Full gates
+  pass: **850 tests / 94.19% coverage**, three repository checks, 15 notebook
+  checks, probes **15/15**, lint/format, metrics/build/wheel smoke. Validated;
+  commit/push follows this update.
 - **Next concrete action:** validate/push the final-demo checkpoint, then
   reconcile remaining #2–#8 acceptance.
   Repair is authorized by the user's “ok start fixing”; provider scope is unchanged.

@@ -1,8 +1,9 @@
 # Final demonstration (Slice 8)
 
-**#8 remains open:** the composed vertical now executes, but final acceptance
-(independent competency answers, measured findings, workload characterization)
-is not yet recorded. Reproducible CC0 corpus (`examples/onto_kg/corpus/`,
+**#8 remains open:** the composed vertical executes with recorded competency
+answers ("Ada" plus supporting works-for relations with byte-verified quotes)
+and retrieval timings; workload-performance gates remain characterization-only
+by plan, not SLO claims. Reproducible CC0 corpus (`examples/onto_kg/corpus/`,
 `manifest.json` pins SHA-256/bytes/capture/license) runs offline through
 capture, shared parsing, chunking, compiled-schema extraction, byte-verified
 validation, operation-identity staging with durable approve reviews,

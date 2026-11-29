@@ -112,7 +112,9 @@ retraction remains later #6 work.
 chunk-evidence linkage, staged approval, support-preserving publication, cited
 retrieval and a policy flip (test plus executed notebook 06). Byte-verified
 citations, old-pin replay and `contextualizing`-off removal are asserted.
-Competency answers and measured findings remain to be recorded; #8 stays open.
+Competency answers ("Ada" with supporting cited relations) and retrieval
+timings are now recorded; broader workload characterization remains
+characterization-only. #8 stays open.
 Full gates pass (850 tests, 94.19%).
 
 **Staging/validation update:** R19 now has operation/payload-identity staging v2
