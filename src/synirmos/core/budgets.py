@@ -53,6 +53,16 @@ class BudgetLedger:
         self._check("text_bytes", self.text_bytes, byte_count, self.limits.max_text_bytes)
         self.text_bytes += byte_count
 
+    def reserve_embedding(self, *, text_bytes: int, input_estimate: int) -> None:
+        """Atomically admit one logical model call and its UTF-8 input."""
+        if type(text_bytes) is not int or type(input_estimate) is not int:
+            raise ValueError("embedding costs must be integers")
+        if text_bytes < 0 or input_estimate < 1:
+            raise ValueError("embedding costs must be nonnegative bytes and positive tokens")
+        self._check("text_bytes", self.text_bytes, text_bytes, self.limits.max_text_bytes)
+        self.reserve_llm(input_tokens=input_estimate, output_tokens=0)
+        self.text_bytes += text_bytes
+
     def reserve_llm(
         self,
         *,

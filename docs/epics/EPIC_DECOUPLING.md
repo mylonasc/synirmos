@@ -43,13 +43,13 @@ construction; production enrichment retains its consent and retry policy.
 The neutral search port and optional local LanceDB sidecar now build and reopen
 entity/relation/chunk projections from an already-scoped snapshot. Real-backend
 tests cover lexical, vector and hybrid ranking plus arbitrary nested metadata
-predicates before top-k. Graph authorization and cited traversal are unchanged.
-See [the integration guide](../LLM_HYBRID_RAG.md). Next under #4/#7/#29: compose
-with an approved pinned reader, define invalidation/revocation and retention,
-and measure quality/workload targets before choosing ANN or indexed filters.
-The full gate with all three extras passed locally (904 library tests, 93.45%
-coverage, notebook and installed-wheel checks); the disk example ran against
-real LanceDB. No live model or corpus-quality validation was performed.
+predicates before top-k. The opt-in graph bridge projects a complete approved
+pinned read and resolves hits back to authoritative graph records and evidence;
+embedding calls share the runtime's request/estimated-token/UTF-8 byte ledger.
+See [the integration guide](../LLM_HYBRID_RAG.md). Next under #4/#7/#29: finish
+co-located embedding lineage and revocation/retention, and measure quality and
+workload targets before choosing ANN or indexed filters. Graph authorization and
+cited traversal are unchanged. No live model or semantic quality claim.
 
 **Evidence baseline:** `b5be279` full gates passed: 859 library tests, 94.18%
 coverage, three repository-example checks, 15 notebook checks, lint/format,

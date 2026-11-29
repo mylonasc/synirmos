@@ -89,6 +89,46 @@ are host responsibilities; old sidecars contain the original indexed text.
 There is no migration or rewrite of GestaltDB's co-located vectors. Preserve
 the bounded exact graph reference for its existing workflow.
 
+## Connect an approved graph snapshot
+
+Use `build_graph_hybrid_index` and `search_graph_hybrid_index` from
+`synirmos.retrieval.graph_hybrid` with an active, trusted, approved-only
+`KnowledgeReader`. Each operation admits one complete, gap-free graph context
+under that reader's scope. An incomplete response fails with
+`GraphHybridUnavailable` (gaps and usage); physical-limit errors from the
+reader propagate. It never silently ranks a partial page or falls back to
+lexical retrieval.
+
+```python
+options = dict(reader=session.reader, backend=LanceDBHybridIndex, embedder=embedder,
+               embedding_fingerprint=model_fingerprint, dimension=dimension, ledger=ledger)
+build_graph_hybrid_index(path, **options)
+hits = search_graph_hybrid_index(path, "river habitat", kind="relation", **options)
+for hit in hits:
+    print(hit.record.relationship_id, hit.record.version_id, hit.evidence)
+```
+
+The projection uses chunk text, selected entity text fields and labels, and
+relation predicates with endpoint names or IDs. It records graph/version and
+evidence IDs; it does not independently embed attached evidence quotes or
+serialize arbitrary graph properties into the model input. A search reopens
+only the generation matching the current pin, grant, exact admitted context,
+projection version and embedding fingerprint. Hits are matched to the pinned
+projection; records and attached evidence come from the graph read, not the
+sidecar. An ontology selection, history or grant change requires selecting or
+building the matching generation. This is a bounded reference composition:
+it still admits the complete graph context per operation and does not reduce
+native graph traversal work, issue grants, delete old copies, or construct cited
+answers.
+
+Build and search share the supplied `BudgetLedger` via `BudgetedEmbeddings`.
+Each logical embedding batch/query reserves input UTF-8 bytes, one model call,
+and an estimate of one token per four input bytes (rounded up per text).
+Charges are taken before dispatch and failed provider calls still count.
+Lexical queries do not spend an embedding allowance. This does not meter SDK
+internal retries or transport batching, and estimated tokens are not actual
+provider token counts. Hosts still own consent and retention policy.
+
 ## Verification and remaining work
 
 Run the real local LanceDB example without live models:
@@ -100,7 +140,9 @@ uv run --extra rag --extra openai --extra ollama python scripts/check.py
 
 Tests use real LanceDB and fixture embeddings, and construct both provider SDKs
 without network calls. No live model inference, semantic quality benchmark, or
-ANN performance claim is made. Scoped graph projection/reader wiring, approved
-policy traversal, citation revalidation, automatic invalidation/deletion,
-retrieval quality/latency, and evidence for indexed-filter/ANN adoption remain
-under #4/#7/#29. Search hits are candidate context, not citations or answers.
+ANN performance claim is made. The pinned graph integration is exercised by
+`pytest tests/test_graph_hybrid.py` against real GestaltDB and LanceDB. Exact
+fixture recall and embedding accounting are not semantic or scale evidence.
+Full co-located vector lineage, automated revocation/retention, approved-policy
+traversal and answers, and evidence for ANN/indexed-filter adoption remain under
+#4/#7/#29. Search hits are candidate context, not citations or answers.
