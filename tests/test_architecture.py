@@ -41,6 +41,7 @@ MODULES = {
     "fakes": "extraction",
     "subjects": "extraction",
     "schema": "extraction",
+    "validation": "extraction",
     "repository.content": "processing",
     "enrichment": "processing",
     "labeling": "processing",

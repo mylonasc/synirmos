@@ -157,23 +157,36 @@ Follow `AGENTS.md` for checkpoint, push and technical-debt tracking rules.
   notebook checks, lint/format, metrics/build/wheel smoke. **Committed/pushed.**
   Curated retrieval is not a validated extraction/review or
   final demonstration; resolution/support/publication/runtime acceptance remains.
-- **Next concrete action:** validate/push conservative qualified resolution, then build validated reviewed
-+- **Active conservative-resolution repair (#6, R8/R18):** replaced name-derived
-+  global IDs with qualified-mention identity; distinct spellings stay distinct
-+  until an approved `ReviewDecision` merges them. Pointer-based merges keep home
-+  mentions/variants with their entity, reverse without survivor leaks, handle
-+  independent/nested/out-of-order cases explicitly, replay idempotently on
-+  decision ID and persist via state snapshots. Name overlap is a staged candidate
-+  signal, not an automatic merge. Ten ordinary regressions cover distinctness,
-+  replay, review enforcement, alias-during-merge reversal, nesting, restart and
-+  write idempotence. The persistent unmerge probe now passes with qualified IDs.
-+  Support-preserving publication with evidence/polarity/review remains required.
+- **Active conservative-resolution repair (#6, R8/R18):** replaced name-derived
+  global IDs with qualified-mention identity; distinct spellings stay distinct
+  until an approved `ReviewDecision` merges them. Pointer-based merges keep home
+  mentions/variants with their entity, reverse without survivor leaks, handle
+  independent/nested/out-of-order cases explicitly, replay idempotently on
+  decision ID and persist via state snapshots. Name overlap is a staged candidate
+  signal, not an automatic merge. Ten ordinary regressions cover distinctness,
+  replay, review enforcement, alias-during-merge reversal, nesting, restart and
+  write idempotence. The persistent unmerge probe now passes with qualified IDs.
+  Support-preserving publication with evidence/polarity/review remains required.
   Full gates pass: **833 tests / 94.61% coverage**, three repository checks, 15
-  notebooks, lint/format, metrics/build/wheel smoke. **Committed/pushed.**
+  notebooks, lint/format, metrics/build/wheel smoke. **Committed/pushed as 83f7f0d.**
   The persistent suite is **15 passed / 0 failed**.
-+- **Next concrete action:** validate/push conservative qualified resolution, then build validated reviewed
-  publication. Use remaining red probes; finish the actual reviewed vertical
-  before claiming PoC completion.
+- **Active staging/validation repair (#5/#15, R19):** staging v2 derives identity
+  from operation/payload, excluding incidental run IDs; retries merge run lineage
+  into one row instead of duplicating. Bounded paging, record-integrity checks,
+  symlink refusal and atomic run-lineage/review rewrites are enforced. Reviews are
+  durable guarded transitions (proposed→approved/rejected, approved→retracted,
+  rejected→approved) with duplicate/illegal-transition rejection.
+  `validate_proposal` rechecks schema admissibility and exact evidence bytes at
+  the trust boundary (violations become gaps, byte mismatches fail closed).
+  Seven focused regressions cover idempotence, paging/bounds, lifecycle,
+  corruption/symlink refusal and validation; notebook 03 stages, replays,
+  lists and approves. Full gates pass: **839 tests / 94.33% coverage**, three
+  repository checks, 15 notebook checks, probes **15/15**, lint/format,
+  metrics/build/wheel smoke. Validated; commit/push follows this update.
+- **Next concrete action (user-requested decoupling-first):** audit open
+  decoupling issues #14, #15, #16, #17 (plus parent #10) against sections 7–9
+  acceptance in dependency order, then continue through #2–#8. Record per-issue
+  remaining acceptance and evidence; do not close issues or merge PR #23.
   Repair is authorized by the user's “ok start fixing”; provider scope is unchanged.
 
 - **PoC priority revision (2026-11-28):** the user needs the first decoupled

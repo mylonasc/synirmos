@@ -5,20 +5,21 @@ from datetime import UTC, datetime
 import pytest
 
 from synirmos.core.contracts import SourceKey, json_fingerprint
-from synirmos.core.documents import TextDocument
-from synirmos.core.extraction import ExtractionOperation, ExtractionProfile
+from synirmos.core.documents import ContentMismatchError, TextDocument
+from synirmos.core.extraction import ExtractionOperation, ExtractionProfile, ReviewDecision
 from synirmos.core.graph import ApprovalStatus, ScopeGrant, ScopeRequest, SnapshotPin, Visibility
 from synirmos.core.models import CoverageGap, CoverageStatus, GraphSettings
 from synirmos.core.temporal import ReadPoint, RevisionTiming, ValidInterval
 from synirmos.extraction.fakes import CapitalizedMentionFake
 from synirmos.extraction.schema import ExtractionSchema
 from synirmos.extraction.subjects import subject_for_span
+from synirmos.extraction.validation import validate_proposal
 from synirmos.parsing.text import TextParser
 from synirmos.processing.ontology.compiler import compile_schema
 from synirmos.processing.ontology.models import OntologyClass, OntologyProperty
 from synirmos.processing.ontology.registry import OntologyRegistry
 from synirmos.sources.text_document import capture_text
-from synirmos.staging.store import StagingStore
+from synirmos.staging.store import StagingError, StagingStore
 
 NOW = datetime(2026, 11, 28, tzinfo=UTC)
 TIMING = RevisionTiming(valid=ValidInterval(start=NOW), observed_at=NOW, info_horizon=NOW)
@@ -105,7 +106,9 @@ def test_conforming_proposal_staged_with_ontology_version_and_never_written(tmp_
             evidence.verify(captured.data)
     store = StagingStore(tmp_path / "staging.jsonl")
     staged_id = store.stage(got)
-    assert staged_id and len(store.list()) == 1
+    page, continuation = store.list()
+    assert staged_id and len(page) == 1 and continuation is None
+    assert page[0]["run_ids"] == ("run:1",)
     # Staging never publishes to the graph; separate test asserts graph counts unchanged.
     from synirmos.storage.backends.gestaltdb import GestaltGraphStore
 
@@ -138,10 +141,135 @@ def test_violations_become_gaps_and_rejected_candidates_never_stage(tmp_path):
 
     empty = ExtractionCandidates(operation=got.operation, run_id="run:1")
     store.stage(empty, gaps=(gap,))
-    assert store.list()[0]["gaps"][0]["code"] == "onto-domain-range-violation"
+    page, continuation = store.list()
+    assert page[0]["gaps"][0].code == "onto-domain-range-violation"
+    assert continuation is None
     reopened = StagingStore(tmp_path / "staging.jsonl")
     with reopened.path.open("a", encoding="utf-8") as handle:
         handle.write("\n")
-    assert len(reopened.list()) == 1
+    assert len(reopened.list()[0]) == 1
     with pytest.raises(ValueError, match="fingerprint mismatch"):
         CapitalizedMentionFake(schema).propose(operation, run_id="run:1")
+
+
+def _review(decision_id, status):
+    return ReviewDecision(
+        decision_id=decision_id,
+        actor_id="reviewer:test",
+        decided_at=NOW,
+        status=status,
+        rationale="reviewed",
+    )
+
+
+def test_staging_identity_excludes_run_id_and_merges_lineage(tmp_path):
+    from synirmos.staging.store import StagingStore
+
+    schema = compile_schema(release_v1())
+    operation, _ = operation_for("Ada works at Acme", schema)
+    first = CapitalizedMentionFake(schema).propose(operation, run_id="run:1")
+    retry = CapitalizedMentionFake(schema).propose(operation, run_id="run:2")
+    assert retry.operation.operation_id == first.operation.operation_id
+    store = StagingStore(tmp_path / "staging.jsonl")
+    first_id = store.stage(first)
+    assert store.stage(retry) == first_id
+    page, continuation = store.list()
+    assert len(page) == 1 and continuation is None
+    assert page[0]["run_ids"] == ("run:1", "run:2")
+    assert store.get(first_id)["staged_id"] == first_id
+
+
+def test_staging_distinguishes_payloads_and_pages_with_bounds(tmp_path):
+    from synirmos.core.extraction import ExtractionCandidates
+
+    schema = compile_schema(release_v1())
+    operation, _ = operation_for("Ada works at Acme", schema)
+    got = CapitalizedMentionFake(schema).propose(operation, run_id="run:1")
+    store = StagingStore(tmp_path / "staging.jsonl")
+    kept = store.stage(got)
+    other_gap = CoverageGap(
+        code="other",
+        status=CoverageStatus.PARTIAL,
+        message="other",
+        source="extraction",
+    )
+    empty = ExtractionCandidates(operation=got.operation, run_id="run:1")
+    other = store.stage(empty, gaps=(other_gap,))
+    assert other != kept
+    page, continuation = store.list(limit=1, offset=0)
+    assert len(page) == 1 and continuation == 1
+    page2, continuation2 = store.list(limit=1, offset=1)
+    assert len(page2) == 1 and continuation2 is None
+    with pytest.raises(StagingError):
+        store.list(limit=0)
+    with pytest.raises(StagingError):
+        store.get("missing")
+
+
+def test_staging_review_lifecycle_is_durable_and_guarded(tmp_path):
+    schema = compile_schema(release_v1())
+    operation, _ = operation_for("Ada works at Acme", schema)
+    got = CapitalizedMentionFake(schema).propose(operation, run_id="run:1")
+    store = StagingStore(tmp_path / "staging.jsonl")
+    staged_id = store.stage(got)
+    with pytest.raises(StagingError, match="review requires"):
+        store.review(staged_id, "approved")
+    approved = store.review(staged_id, _review("d1", ApprovalStatus.APPROVED))
+    assert [r.decision_id for r in approved["reviews"]] == ["d1"]
+    with pytest.raises(StagingError, match="duplicate review"):
+        store.review(staged_id, _review("d1", ApprovalStatus.RETRACTED))
+    with pytest.raises(StagingError, match="not allowed"):
+        store.review(staged_id, _review("d2", ApprovalStatus.APPROVED))
+    retracted = store.review(staged_id, _review("d2", ApprovalStatus.RETRACTED))
+    assert [r.status for r in retracted["reviews"]] == [
+        ApprovalStatus.APPROVED,
+        ApprovalStatus.RETRACTED,
+    ]
+    reopened = StagingStore(tmp_path / "staging.jsonl")
+    assert [r.decision_id for r in reopened.get(staged_id)["reviews"]] == ["d1", "d2"]
+    with pytest.raises(StagingError, match="not allowed"):
+        reopened.review(staged_id, _review("d3", ApprovalStatus.APPROVED))
+
+
+def test_staging_rejects_corrupt_records_and_symlinks(tmp_path):
+    schema = compile_schema(release_v1())
+    operation, _ = operation_for("Ada works at Acme", schema)
+    got = CapitalizedMentionFake(schema).propose(operation, run_id="run:1")
+    store = StagingStore(tmp_path / "staging.jsonl")
+    staged_id = store.stage(got)
+    with store.path.open("a", encoding="utf-8") as handle:
+        handle.write("not json\n")
+    with pytest.raises(StagingError, match="not JSON"):
+        store.list()
+    store.path.write_text(
+        store.path.read_text(encoding="utf-8").splitlines()[0] + "\n", encoding="utf-8"
+    )
+    assert store.get(staged_id)["staged_id"] == staged_id
+    link = tmp_path / "link.jsonl"
+    link.symlink_to(store.path)
+    with pytest.raises(StagingError, match="symlink"):
+        StagingStore(link)
+
+
+def test_validate_proposal_splits_violations_and_verifies_bytes():
+    schema = compile_schema(release_v1())
+    operation, captured = operation_for("Ada works at Acme", schema)
+    got = CapitalizedMentionFake(schema).propose(operation, run_id="run:1")
+    valid, gaps = validate_proposal(got, schema, captured.data)
+    assert gaps == () and len(valid.entities) == len(got.entities)
+    reversed_schema = ExtractionSchema(
+        allowed_classes=(PERSON, ORG),
+        allowed_predicates=(WORKS,),
+        domains={WORKS: (ORG,)},
+        ranges={WORKS: (PERSON,)},
+    )
+    bad_first = got.entities[0].model_copy(update={"class_id": "unknown"})
+    mutated = got.model_copy(update={"entities": (bad_first, *got.entities[1:])})
+    valid, gaps = validate_proposal(mutated, schema, captured.data)
+    assert valid.entities == got.entities[1:]
+    assert valid.relations == () and gaps
+    assert all(g.code == "extraction-schema-violation" for g in gaps)
+    with pytest.raises(ValueError, match="fingerprint mismatch"):
+        validate_proposal(got, reversed_schema, captured.data)
+    with pytest.raises(ContentMismatchError):
+        validate_proposal(got, schema, b"changed")

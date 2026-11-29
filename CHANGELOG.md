@@ -38,6 +38,12 @@ available on PyPI.
   sets deny all classes; the superseded registry dictionary compiler is removed.
   A bounded native GestaltDB compiler returns exact application/schema/native
   bindings and explicitly reports extraction-only domain/range alternatives.
+- **Breaking staging v2 / extraction validation:** staged identity excludes
+  incidental run IDs (retries merge run lineage into one row); bounded paging,
+  record-integrity checks, symlink refusal and atomic lineage/review rewrites.
+  Reviews are durable guarded transitions with duplicate/illegal-transition
+  rejection. `validate_proposal` rechecks schema admissibility and exact evidence
+  bytes (violations become gaps, byte mismatches fail closed).
 - Standalone document runs expose partial status/gaps and configuration/frozen-
   source-bound continuation instead of silently omitting later capture pages.
   Relation spans retain saved match offsets for overlapping names and Unicode.
@@ -45,10 +51,6 @@ available on PyPI.
   `extraction.fakes.CapitalizedMentionFake`; neutral subject composition moves to
   `extraction.subjects`. No old misleading extractor/module aliases remain.
 - **Breaking ontology v3 / retrieval API:** exact native compilation bindings
-+- **Breaking qualified resolution v2:** entity identity derives from qualified
-+  mention IDs, never names; merges/unmerges require approved `ReviewDecision`,
-+  replay idempotently, reverse without alias leaks and persist across restart.
-+  Name overlap is a review candidate, not an automatic merge.
   persist with immutable artifacts and final activation. Runtime injects a narrow
   trusted ontology-context provider that verifies policy through the borrowed
   reader's same approved-only grant/pin; caller-authoritative `release=` is
@@ -56,6 +58,10 @@ available on PyPI.
   or ranking a truncated prefix. Citations contain actual source evidence
   quotes/spans; uncited records are explicitly partial, never cited entity IDs.
   The retrieval notebook now executes a native curated/pinned/tag-flip example.
+- **Breaking qualified resolution v2:** entity identity derives from qualified
+  mention IDs, never names; merges/unmerges require approved `ReviewDecision`,
+  replay idempotently, reverse without alias leaks and persist across restart.
+  Name overlap is a review candidate, not an automatic merge.
 
 ### Added
 

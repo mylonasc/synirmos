@@ -100,6 +100,12 @@ name-derived `canonical_key` and boolean-reviewed APIs are removed.
 Support-preserving reviewed publication with evidence/polarity remains active #6
 acceptance; the persistent suite is now **15 pass / 0 fail**.
 
+**Staging/validation update:** R19 now has operation/payload-identity staging v2
+with merged run lineage, bounded paging, integrity checks and durable guarded
+reviews; `validate_proposal` enforces schema/byte trust boundaries (seven focused
+regressions, notebook 03 exercises stage/replay/list/approve). Full-gate evidence
+and checkpoint push follow; #5/#15 remain open.
+
 - Re-ran `uv run python scripts/check.py`: **644 library tests, 94.40% coverage**,
   three repository-example tests, 15 notebook checks, lint/format, metrics,
   build and installed-wheel smoke all pass. GitHub's listed quality checks pass.
