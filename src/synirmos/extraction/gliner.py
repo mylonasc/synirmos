@@ -1,0 +1,596 @@
+"""GLiNER2.5 as a model-free local implementation of the ``Extractor`` port.
+
+This is the production-track alternative to the test fake and the LLM agent:
+open-weight GLiNER2.5 boundary checkpoints (``fastino/gliner2.5-*``) propose
+entities and relations locally, with no external API and no per-turn model
+loop. The torch backend is optional; importing this module never imports it.
+Loading a checkpoint needs the ``gliner`` extra, and the neutral contracts are
+unchanged: proposals stay unapproved, schema-closed, and byte-grounded, and
+admissibility, resolution and approval remain downstream.
+
+The caller's :class:`~synirmos.extraction.schema.ExtractionSchema` is the
+vocabulary. Ontology IDs such as ``onto:works_for`` are projected to natural
+GLiNER labels (``works_for``) through an explicit, collision-checked round
+trip; unknown backend labels are dropped, never mapped into the graph.
+Character offsets are mapped to original-byte spans through the subject's
+decoded text, so evidence verification is exact for Unicode input.
+
+Device policy is explicit: ``device="cpu"`` stays on CPU, ``"auto"`` selects
+CUDA/MPS when torch reports them available. fp16 ``quantize`` is CUDA-only
+(accepted for the eventual GPU deployment path), and long subjects use the
+checkpoint's overlapping-chunk helpers with globally remapped spans.
+"""
+
+from __future__ import annotations
+
+import re
+from collections.abc import Callable, Mapping
+from dataclasses import dataclass
+from importlib import metadata
+from typing import Any
+
+from ..core.contracts import ArtifactSpec, json_fingerprint
+from ..core.documents import SourceSpan
+from ..core.extraction import (
+    EntityCandidate,
+    EvidenceSpan,
+    ExtractionCandidates,
+    ExtractionOperation,
+    RelationCandidate,
+)
+from .schema import ExtractionSchema
+
+GLINER_IMPLEMENTATION = "synirmos:extraction/gliner2"
+GLINER_TASK_VERSION = "1"
+GLINER_IMPLEMENTATION_VERSION = "1"
+
+#: Default production checkpoint (multilingual, 287M parameters, mDeBERTa-v3-base).
+DEFAULT_MODEL_ID = "fastino/gliner2.5-multi-v1"
+#: Smallest family checkpoint (74M, DeBERTa-v3-xsmall, English): the CPU test target.
+CPU_TEST_MODEL_ID = "fastino/gliner2.5-small-v1"
+
+DEVICES = ("auto", "cpu", "cuda", "mps")
+WORD_SPLITTERS = ("whitespace", "char")
+
+#: Rough characters-per-token proxy; estimates are budgets, never hard limits.
+_CHARS_PER_TOKEN = 4
+#: Strips namespace prefixes/paths: "onto:person" -> "person".
+_NAMESPACE_PREFIX = re.compile(r"^(?:[\w.\-]+://)?(?:[\w.\-]+[:/])+")
+
+
+def _distribution_version() -> str:
+    try:
+        return metadata.version("gliner2")
+    except metadata.PackageNotFoundError:
+        return "not-installed"
+
+
+def _default_loader(
+    model_id: str,
+    *,
+    device: str,
+    quantize: bool,
+    compile_model: bool,
+    word_splitter: str,
+) -> Any:
+    try:
+        from gliner2 import AutoExtractor
+    except ImportError as exc:  # pragma: no cover - only without the optional extra
+        raise RuntimeError(
+            "GLiNER checkpoint loading requires the optional 'gliner' extra "
+            "(uv sync --extra gliner); install it or pass backend/loader explicitly"
+        ) from exc
+    return AutoExtractor.from_pretrained(
+        model_id,
+        map_location=device,
+        quantize=quantize,
+        compile=compile_model,
+        word_splitter=word_splitter,
+    )
+
+
+def _resolve_device(device: str) -> str:
+    if device != "auto":
+        return device
+    try:
+        import torch
+    except ImportError as exc:  # pragma: no cover - only without the optional extra
+        raise RuntimeError(
+            "device='auto' requires the optional 'gliner' extra to probe accelerators; "
+            "pass device='cpu' or install it"
+        ) from exc
+    if torch.cuda.is_available():
+        return "cuda"
+    mps = getattr(getattr(torch, "backends", None), "mps", None)
+    if mps is not None and mps.is_available():
+        return "mps"
+    return "cpu"
+
+
+def derive_label(entity_id: str) -> str:
+    """Project a namespaced ontology ID to a natural GLiNER label.
+
+    Deterministic and local-name preserving (``onto:person`` -> ``person``,
+    ``http://x.org/ns/person`` -> ``person``). The extractor verifies the round
+    trip is collision-free and raises instead of guessing when it is not.
+    """
+
+    label = _NAMESPACE_PREFIX.sub("", entity_id).strip()
+    return label or entity_id.strip()
+
+
+def _build_labels(
+    ids: tuple[str, ...], overrides: Mapping[str, str] | None, kind: str
+) -> tuple[dict[str, str], dict[str, str]]:
+    forward: dict[str, str] = {}
+    reverse: dict[str, str] = {}
+    for entity_id in ids:
+        override = (overrides or {}).get(entity_id)
+        label = derive_label(entity_id) if override is None else override.strip()
+        if not label:
+            raise ValueError(f"{kind} {entity_id!r} cannot project to a nonblank GLiNER label")
+        if label.casefold() in reverse:
+            other = reverse[label.casefold()]
+            raise ValueError(
+                f"GLiNER label {label!r} collides between {kind}s {other!r} and {entity_id!r}"
+            )
+        forward[entity_id] = label
+        reverse[label.casefold()] = entity_id
+    return forward, reverse
+
+
+@dataclass
+class GlinerProposalReport:
+    """Diagnostics for the last proposal; candidates stay the only authority."""
+
+    abstained: bool = False
+    reason: str | None = None
+    backend_calls: int = 0
+    long_document: bool = False
+    entities_seen: int = 0
+    relations_seen: int = 0
+    dropped_off_schema: int = 0
+    dropped_ungrounded: int = 0
+    dropped_low_confidence: int = 0
+    dropped_dangling: int = 0
+    truncated: int = 0
+
+
+def _null_spec(name: str) -> ArtifactSpec:
+    return ArtifactSpec(
+        implementation=f"{GLINER_IMPLEMENTATION}/{name}",
+        implementation_version="0",
+        config_fingerprint=json_fingerprint({}),
+    )
+
+
+class GlinerExtractor:
+    """Grounded local GLiNER2.5 proposals for one neutral operation.
+
+    Exactly one backend call happens per non-abstained ``propose``; token and
+    call limits cause deterministic abstention, never partial guesses. There is
+    no prompt, no tool loop and no graph-write authority.
+    """
+
+    name = "gliner2"
+    version = GLINER_IMPLEMENTATION_VERSION
+
+    def __init__(
+        self,
+        schema: ExtractionSchema,
+        *,
+        model_id: str = DEFAULT_MODEL_ID,
+        device: str = "auto",
+        threshold: float = 0.3,
+        word_splitter: str = "whitespace",
+        quantize: bool = False,
+        compile_model: bool = False,
+        long_above_chars: int = 6000,
+        long_chunk_words: int = 384,
+        long_chunk_overlap: int = 64,
+        max_relation_evidence_chars: int = 400,
+        class_labels: Mapping[str, str] | None = None,
+        predicate_labels: Mapping[str, str] | None = None,
+        label_descriptions: Mapping[str, str] | None = None,
+        backend: Any | None = None,
+        loader: Callable[..., Any] | None = None,
+    ) -> None:
+        if not isinstance(schema, ExtractionSchema):
+            raise TypeError("GlinerExtractor requires an ExtractionSchema")
+        if not isinstance(model_id, str) or not model_id.strip():
+            raise ValueError("GlinerExtractor requires a nonblank model_id")
+        if device not in DEVICES:
+            raise ValueError(f"device must be one of {DEVICES}")
+        if not 0.0 <= threshold <= 1.0:
+            raise ValueError("threshold must be within [0, 1]")
+        if word_splitter not in WORD_SPLITTERS:
+            raise ValueError(f"word_splitter must be one of {WORD_SPLITTERS}")
+        if quantize and device not in ("cuda", "auto"):
+            raise ValueError("fp16 quantization is only supported on CUDA devices")
+        if long_above_chars < 1 or long_chunk_words < 1:
+            raise ValueError("long-document chunking parameters are inconsistent")
+        if not 0 <= long_chunk_overlap < long_chunk_words:
+            raise ValueError("chunk overlap must fit inside the chunk window")
+        if max_relation_evidence_chars < 1:
+            raise ValueError("max_relation_evidence_chars must be positive")
+        self._schema = schema
+        self.model_id = model_id.strip()
+        self.device = device
+        self.threshold = threshold
+        self.word_splitter = word_splitter
+        self.quantize = quantize
+        self.compile_model = compile_model
+        self._long_above_chars = long_above_chars
+        self._long_chunk_words = long_chunk_words
+        self._long_chunk_overlap = long_chunk_overlap
+        self._max_relation_evidence_chars = max_relation_evidence_chars
+        self._class_to_label, self._label_to_class = _build_labels(
+            schema.allowed_classes, class_labels, "class"
+        )
+        self._pred_to_label, self._label_to_pred = _build_labels(
+            schema.allowed_predicates, predicate_labels, "predicate"
+        )
+        descriptions = dict(label_descriptions or {})
+        unknown = sorted(set(descriptions) - set(self._class_to_label))
+        if unknown:
+            raise ValueError(f"label_descriptions for classes outside the schema: {unknown}")
+        self._descriptions = descriptions
+        self._backend = backend
+        self._loader = loader or _default_loader
+        self._report = GlinerProposalReport()
+        if backend is not None:
+            self._check_backend(backend)
+
+    # -- profile identity ------------------------------------------------------
+
+    @property
+    def schema(self) -> ExtractionSchema:
+        return self._schema
+
+    @property
+    def report(self) -> GlinerProposalReport:
+        return self._report
+
+    @property
+    def task_spec(self) -> ArtifactSpec:
+        """Decoding identity: vocabulary projection, threshold and chunking."""
+
+        return ArtifactSpec(
+            implementation=GLINER_IMPLEMENTATION,
+            implementation_version=GLINER_TASK_VERSION,
+            config_fingerprint=json_fingerprint(
+                {
+                    "threshold": self.threshold,
+                    "class_labels": [[k, v] for k, v in sorted(self._class_to_label.items())],
+                    "predicate_labels": [[k, v] for k, v in sorted(self._pred_to_label.items())],
+                    "label_descriptions": [[k, v] for k, v in sorted(self._descriptions.items())],
+                    "long_above_chars": self._long_above_chars,
+                    "long_chunk_words": self._long_chunk_words,
+                    "long_chunk_overlap": self._long_chunk_overlap,
+                    "max_relation_evidence_chars": self._max_relation_evidence_chars,
+                }
+            ),
+        )
+
+    @property
+    def model_spec(self) -> ArtifactSpec:
+        """Checkpoint and runtime placement identity."""
+
+        return ArtifactSpec(
+            implementation=f"gliner2:{self.model_id}",
+            implementation_version=_distribution_version(),
+            config_fingerprint=json_fingerprint(
+                {
+                    "device": self.device,
+                    "quantize": self.quantize,
+                    "compile": self.compile_model,
+                    "word_splitter": self.word_splitter,
+                }
+            ),
+        )
+
+    @property
+    def prompt_spec(self) -> ArtifactSpec:
+        """GLiNER has no prompt; declaring it null keeps profile identity honest."""
+
+        return _null_spec("no-prompt")
+
+    @property
+    def tools_spec(self) -> ArtifactSpec:
+        """GLiNER has no tool loop; declaring it null keeps profile identity honest."""
+
+        return _null_spec("no-tools")
+
+    # -- neutral entry point ---------------------------------------------------
+
+    def propose(self, operation: ExtractionOperation, *, run_id: str) -> ExtractionCandidates:
+        """Propose grounded candidates via one backend call; empty means abstained."""
+
+        if not isinstance(run_id, str) or not run_id.strip():
+            raise ValueError("propose requires a nonblank run_id")
+        if operation.profile.schema_fingerprint != self._schema.fingerprint:
+            raise ValueError("Extraction schema fingerprint mismatch; rebuild the operation")
+        report = GlinerProposalReport()
+        self._report = report
+        subject = operation.subject
+        limits = operation.profile.limits
+        text = subject.text
+        if not text.strip():
+            report.abstained, report.reason = True, "empty subject text"
+            return ExtractionCandidates(operation=operation, run_id=run_id)
+        if not self._class_to_label and not self._pred_to_label:
+            report.abstained, report.reason = True, "schema vocabulary is empty"
+            return ExtractionCandidates(operation=operation, run_id=run_id)
+        if limits.max_model_calls < 1:
+            report.abstained, report.reason = True, "no model calls allowed"
+            return ExtractionCandidates(operation=operation, run_id=run_id)
+        if limits.max_entities == 0 and limits.max_relations == 0:
+            report.abstained, report.reason = True, "candidate limits are zero"
+            return ExtractionCandidates(operation=operation, run_id=run_id)
+        encoding = subject.revision.encoding
+        estimated_tokens = (len(text.encode(encoding)) + _CHARS_PER_TOKEN - 1) // _CHARS_PER_TOKEN
+        if estimated_tokens > limits.max_input_tokens:
+            report.abstained, report.reason = True, "subject exceeds input-token budget"
+            return ExtractionCandidates(operation=operation, run_id=run_id)
+        backend = self._ensure_backend()
+        result = self._run_backend(backend, text, report)
+        entities, relations = self._translate(result, operation, report)
+        return ExtractionCandidates(
+            operation=operation, run_id=run_id, entities=entities, relations=relations
+        )
+
+    # -- backend plumbing ------------------------------------------------------
+
+    def _check_backend(self, backend: Any) -> None:
+        if not hasattr(backend, "extract") or not hasattr(backend, "create_schema"):
+            raise TypeError("GLiNER backend must expose create_schema() and extract()")
+
+    def _ensure_backend(self) -> Any:
+        if self._backend is None:
+            device = _resolve_device(self.device)
+            self._backend = self._loader(
+                self.model_id,
+                device=device,
+                quantize=self.quantize,
+                compile_model=self.compile_model,
+                word_splitter=self.word_splitter,
+            )
+            self._check_backend(self._backend)
+        return self._backend
+
+    def _gliner_schema(self, backend: Any) -> Any:
+        gliner_schema = backend.create_schema()
+        if self._class_to_label:
+            labels = sorted(set(self._class_to_label.values()))
+            described = {
+                label: self._descriptions.get(self._label_to_class[label.casefold()], label)
+                for label in labels
+            }
+            gliner_schema = gliner_schema.entities(described)
+        if self._pred_to_label:
+            gliner_schema = gliner_schema.relations(sorted(set(self._pred_to_label.values())))
+        return gliner_schema
+
+    def _run_backend(
+        self, backend: Any, text: str, report: GlinerProposalReport
+    ) -> Mapping[str, Any]:
+        gliner_schema = self._gliner_schema(backend)
+        call = {"threshold": self.threshold, "include_spans": True, "include_confidence": True}
+        if len(text) > self._long_above_chars:
+            extract_long = getattr(backend, "extract_long", None)
+            if extract_long is None:
+                raise RuntimeError(
+                    "subject exceeds the single-window limit and this backend "
+                    "does not provide extract_long"
+                )
+            report.long_document = True
+            report.backend_calls += 1
+            return extract_long(
+                text,
+                gliner_schema,
+                chunk_size=self._long_chunk_words,
+                chunk_overlap=self._long_chunk_overlap,
+                **call,
+            )
+        report.backend_calls += 1
+        return backend.extract(text, gliner_schema, **call)
+
+    # -- proposal translation (pure, backend-independent) ----------------------
+
+    def _translate(
+        self,
+        result: Mapping[str, Any],
+        operation: ExtractionOperation,
+        report: GlinerProposalReport,
+    ) -> tuple[tuple[EntityCandidate, ...], tuple[RelationCandidate, ...]]:
+        subject = operation.subject
+        limits = operation.profile.limits
+        raw = result if isinstance(result, dict) else {}
+        raw_entities = raw.get("entities") or {}
+        raw_relations = raw.get("relation_extraction") or {}
+
+        mentions: list[tuple[str, str, int, int]] = []
+        for label, items in raw_entities.items():
+            class_id = self._label_to_class.get(str(label).casefold())
+            if class_id is None:
+                report.dropped_off_schema += len(items or ())
+                continue
+            for item in items or ():
+                report.entities_seen += 1
+                grounded = self._grounded_span(item, subject.text, report)
+                if grounded is not None:
+                    mentions.append((class_id, str(item["text"]), grounded[0], grounded[1]))
+
+        mentions.sort(key=lambda row: (row[0], row[2], row[3], row[1]))
+        groups: dict[tuple[str, str], list[tuple[int, int]]] = {}
+        order: list[tuple[str, str]] = []
+        for class_id, mention_text, start, end in mentions:
+            key = (class_id, mention_text)
+            if key not in groups and len(groups) >= limits.max_entities:
+                report.truncated += 1
+                continue
+            if key not in groups:
+                groups[key] = []
+                order.append(key)
+            if (start, end) not in groups[key]:
+                groups[key].append((start, end))
+
+        entities: list[EntityCandidate] = []
+        local_key: dict[tuple[str, str], str] = {}
+        evidence_budget = limits.max_evidence_spans
+        for index, group_key in enumerate(order[: limits.max_entities]):
+            spans = sorted(groups[group_key])
+            usable = spans[: max(0, evidence_budget)]
+            if not usable:
+                report.truncated += 1
+                continue
+            evidence_budget -= len(usable)
+            local_key[group_key] = f"e{index}"
+            entities.append(
+                EntityCandidate(
+                    operation_id=operation.operation_id,
+                    local_key=f"e{index}",
+                    name=group_key[1],
+                    class_id=group_key[0],
+                    evidence=tuple(self._evidence(subject, start, end) for start, end in usable),
+                )
+            )
+
+        relations: list[RelationCandidate] = []
+        relation_index = 0
+        for predicate_label, items in raw_relations.items():
+            predicate_id = self._label_to_pred.get(str(predicate_label).casefold())
+            if predicate_id is None:
+                report.dropped_off_schema += len(items or ())
+                continue
+            for item in items or ():
+                report.relations_seen += 1
+                relation = self._relation(
+                    item,
+                    predicate_id,
+                    f"r{relation_index}",
+                    operation,
+                    subject,
+                    groups,
+                    local_key,
+                    report,
+                )
+                relation_index += 1
+                if relation is not None:
+                    relations.append(relation)
+
+        relations.sort(
+            key=lambda row: (
+                row.predicate_id,
+                row.subject_key,
+                row.object_key,
+                row.evidence[0].span.start,
+            )
+        )
+        if len(relations) > limits.max_relations:
+            report.truncated += len(relations) - limits.max_relations
+        kept: list[RelationCandidate] = []
+        for relation in relations[: limits.max_relations]:
+            if evidence_budget < 1:
+                report.truncated += 1
+                continue
+            evidence_budget -= 1
+            kept.append(relation)
+        return tuple(entities), tuple(kept)
+
+    def _grounded_span(
+        self, item: Any, text: str, report: GlinerProposalReport
+    ) -> tuple[int, int] | None:
+        if not isinstance(item, dict) or "start" not in item or "end" not in item:
+            report.dropped_ungrounded += 1
+            return None
+        if not self._above_threshold(item.get("confidence")):
+            report.dropped_low_confidence += 1
+            return None
+        start, end = item["start"], item["end"]
+        claimed = item.get("text")
+        if not isinstance(start, int) or not isinstance(end, int) or start < 0 or end > len(text):
+            report.dropped_ungrounded += 1
+            return None
+        slice_text = text[start:end]
+        if not slice_text or (isinstance(claimed, str) and claimed != slice_text):
+            report.dropped_ungrounded += 1
+            return None
+        return start, end
+
+    def _above_threshold(self, confidence: Any) -> bool:
+        return not (isinstance(confidence, (int, float)) and confidence < self.threshold)
+
+    def _relation(
+        self,
+        item: Any,
+        predicate_id: str,
+        local_key_name: str,
+        operation: ExtractionOperation,
+        subject: Any,
+        groups: dict[tuple[str, str], list[tuple[int, int]]],
+        local_key: dict[tuple[str, str], str],
+        report: GlinerProposalReport,
+    ) -> RelationCandidate | None:
+        if not isinstance(item, dict):
+            report.dropped_ungrounded += 1
+            return None
+        if not self._above_threshold(item.get("confidence")):
+            report.dropped_low_confidence += 1
+            return None
+        head, tail = item.get("head"), item.get("tail")
+        head_span = self._grounded_span(head, subject.text, report)
+        tail_span = self._grounded_span(tail, subject.text, report)
+        if head_span is None or tail_span is None:
+            return None
+        lo = min(head_span[0], tail_span[0])
+        hi = max(head_span[1], tail_span[1])
+        if hi - lo > self._max_relation_evidence_chars:
+            report.dropped_ungrounded += 1
+            return None
+        head_key = self._endpoint(head, groups, local_key)
+        tail_key = self._endpoint(tail, groups, local_key)
+        if head_key is None or tail_key is None or head_key == tail_key:
+            report.dropped_dangling += 1
+            return None
+        return RelationCandidate(
+            operation_id=operation.operation_id,
+            local_key=local_key_name,
+            subject_key=head_key,
+            predicate_id=predicate_id,
+            object_key=tail_key,
+            evidence=(self._evidence(subject, lo, hi),),
+        )
+
+    def _endpoint(
+        self,
+        endpoint: Mapping[str, Any],
+        groups: dict[tuple[str, str], list[tuple[int, int]]],
+        local_key: dict[tuple[str, str], str],
+    ) -> str | None:
+        for group_key, spans in groups.items():
+            key = local_key.get(group_key)
+            if key and (endpoint["start"], endpoint["end"]) in spans:
+                return key
+        matches = [
+            key
+            for (class_id, text_value), key in local_key.items()
+            if text_value == endpoint.get("text")
+        ]
+        return matches[0] if len(matches) == 1 else None
+
+    def _evidence(self, subject: Any, start_char: int, end_char: int) -> EvidenceSpan:
+        encoding = subject.revision.encoding
+        prefix = len(subject.text[:start_char].encode(encoding))
+        length = len(subject.text[start_char:end_char].encode(encoding))
+        span = SourceSpan(
+            revision_id=subject.span.revision_id,
+            content=subject.span.content,
+            start=subject.span.start + prefix,
+            end=subject.span.start + prefix + length,
+        )
+        return EvidenceSpan(
+            span=span,
+            quote=subject.text[start_char:end_char],
+            encoding=encoding,
+        )
