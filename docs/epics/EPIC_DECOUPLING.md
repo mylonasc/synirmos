@@ -32,7 +32,7 @@ and worker/restart integration remain open.
 | #5, closed | Schema/byte validation, durable staging/reviews; actual JERE provider exercised through reviewed publication offline | Runtime wiring and real-model evaluation remain #9 |
 | D5 / #16, open | Frozen resumable document pages, safe v2 jobs, durable journal append, pure repository-text projections | Shared budget/continuation recovery across composed execution, failures and duplicate delivery; docstrings explicitly deferred to #36 |
 | D6 / #17, open | Synthetic indexing/resolution/replay/cited retrieval; leakage, notebook and installed-wheel checks | Full workload matrix, declared targets and honest reporting of unmet measurements/backend scope |
-| #4, open | Lexical graph, co-located identified vectors, true cosine, explicit search admission | Measured ANN strategy; index/model/snapshot/access/deletion identity; workload/SLO targets (#29) |
+| #4, open | Lexical graph, ID-linked external vectors, true cosine, explicit search admission | Managed physical retention and workload/SLO targets (#29/#17) |
 | #6, open | Qualified resolution, reviewed reversible merges, distinct supports/polarity, idempotent approved publication | Retraction of already-published facts |
 | #7, open | Same-pin approved compiled policy, complete-context reference retrieval and actual citations | Recall@k/context-precision metrics logging and indexed retrieval (#29) |
 | #8, open | Offline CC0 vertical, competency answers, citations, old-pin replay and policy flip | Reconcile full final-demo acceptance after prerequisites; no real-model quality claim |
@@ -48,12 +48,15 @@ pinned read and resolves hits back to authoritative graph records and evidence;
 embedding calls share the runtime's request/estimated-token/UTF-8 byte ledger.
 Opt-in IVF ANN and separate FTS/embedding text projections now work on sealed
 LanceDB versions. #29's crossover benchmark is deferred; no scale claim.
-See [the integration guide](../LLM_HYBRID_RAG.md). Next under #4/#7/#29: finish
-co-located embedding lineage and revocation/retention. Native graph-vector
+The configured indexer and HybridVectorGraphStore now own external vector
+lineage, generation-qualified references and persisted logical retirement;
+new chunk writes omit vectors. See [the integration guide](../LLM_HYBRID_RAG.md).
+Next under #4/#7/#29: deployment revocation/physical retention. Native graph-vector
 channels, graph authorization and cited traversal are separate from this
 text-enrichment slice. No live model or semantic quality claim.
-Full local gates with all three extras passed: 911 tests, 93.50% coverage,
+Full local gates with all three extras passed: 911 tests, 93.45% coverage,
 16 notebook checks, build and installed-wheel smoke.
+
 
 **Evidence baseline:** `b5be279` full gates passed: 859 library tests, 94.18%
 coverage, three repository-example checks, 15 notebook checks, lint/format,

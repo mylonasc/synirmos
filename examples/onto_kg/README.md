@@ -9,7 +9,7 @@ fake proposals/hash embeddings are not real-model quality evidence.
 | --- | --- | --- |
 | `00_ontology_registry.ipynb` | 0 (#2) | Metamodel, registry evolution, validation, releases |
 | `01_ontology_in_graph.ipynb` | 1 (#3) | Persisting the ontology in GestaltDB, schema compiler |
-| `02_lexical_embeddings.ipynb` | 2 (#4) | Chunk layer, co-located embeddings, honest bounded search |
+| `02_lexical_embeddings.ipynb` | 2 (#4) | Chunk layer and bounded exact-search reference; vectors stay out of the graph |
 | `03_guided_extraction.ipynb` | 3 (#5) | Schema-guided fake proposals, validation, staging and review |
 | `04_resolution.ipynb` | 4 (#6) | Entity resolution + idempotent writer |
 | `05_dynamic_retrieval.ipynb` | 5 (#7) | Data-driven retrieval demo |

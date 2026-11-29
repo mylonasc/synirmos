@@ -44,10 +44,16 @@ _ITEM_FIELDS = ("item_id", "kind", "text", "embedding_text", "metadata")
 _KIND_FILTERS = {kind: f"kind = '{kind}'" for kind in ("entity", "relation", "chunk")}
 
 
-class _Manifest(ContractModel):
-    schema_version: Literal[2] = 2
+class LanceDBGeneration(ContractModel):
+    """Serializable Lance manifest: recipe, scope/projection identity, native version."""
+
+    schema_version: Literal[3] = 3
     identity: IndexIdentity
     table_version: int = Field(strict=True, gt=0)
+
+    @property
+    def generation_id(self) -> str:
+        return self.identity.generation_id
 
 
 def _dependencies() -> tuple[lancedb, pa]:
@@ -200,7 +206,7 @@ class LanceDBHybridIndex(HybridIndex):
                     replace=False,
                     num_partitions=max(2, math.isqrt(len(rows))),
                 )
-            manifest = _Manifest(identity=identity, table_version=table.version)
+            manifest = LanceDBGeneration(identity=identity, table_version=table.version)
             table.tags.create(_READY_TAG, manifest.table_version)
             (staged / _MANIFEST).write_text(manifest.model_dump_json(), encoding="utf-8")
             cls.open(staged, identity, embedder)  # verify readiness before publishing
@@ -208,10 +214,15 @@ class LanceDBHybridIndex(HybridIndex):
         return cls.open(path, identity, embedder)
 
     @classmethod
+    def describe(cls, path: Path) -> LanceDBGeneration:
+        """Read the sealed manifest without opening LanceDB or authorizing access."""
+        return LanceDBGeneration.model_validate_json((path / _MANIFEST).read_bytes())
+
+    @classmethod
     def open(cls, path: Path, identity: IndexIdentity, embedder: EmbeddingModel) -> Self:
         lancedb, pa = _dependencies()
         path = path.absolute()
-        manifest = _Manifest.model_validate_json((path / _MANIFEST).read_bytes())
+        manifest = cls.describe(path)
         if manifest.identity != identity:
             raise ValueError("index identity mismatch; select or build the expected generation")
         table = lancedb.connect(path).open_table(_TABLE)
@@ -244,6 +255,15 @@ class LanceDBHybridIndex(HybridIndex):
             ):
                 raise ValueError("index is missing complete cosine ANN coverage")
         return cls(table, identity, embedder, count)
+
+    def lookup(self, item_id: str) -> IndexItem | None:
+        if not self._count:
+            return None
+        rows = self._table.search().select(list(_ITEM_FIELDS)).limit(self._count).to_arrow()
+        import pyarrow.compute as pc
+
+        matching = rows.filter(pc.equal(rows["item_id"], item_id)).to_pylist()
+        return _item(matching[0]) if matching else None
 
     def _prefilter(
         self, kind: ItemKind | None, metadata_filter: MetadataFilter | None

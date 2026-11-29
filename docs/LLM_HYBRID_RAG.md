@@ -93,8 +93,8 @@ directories; the format is not an authenticated archive, encrypted store or
 crash-durability contract. Rebuild into a new path after projection, model,
 approval or access changes. Switching readers and securely retiring stale copies
 are host responsibilities; old sidecars contain the original indexed text.
-There is no migration or rewrite of GestaltDB's co-located vectors. Preserve
-the bounded exact graph reference for its existing workflow.
+Existing graph history is not rewritten. The new document writer does not
+write vectors on chunks. Rebuild old sidecars at a new path.
 
 ### LanceDB versions and retention
 
@@ -115,22 +115,36 @@ versions, and backups remains the host's responsibility.
 
 ## Connect an approved graph snapshot
 
-Use `build_graph_hybrid_index` and `search_graph_hybrid_index` from
-`synirmos.retrieval.graph_hybrid` with an active, trusted, approved-only
-`KnowledgeReader`. Each operation admits one complete, gap-free graph context
-under that reader's scope. An incomplete response fails with
-`GraphHybridUnavailable` (gaps and usage); physical-limit errors from the
-reader propagate. It never silently ranks a partial page or falls back to
-lexical retrieval.
+Use `GraphHybridIndexer` with a JSON-round-trippable `IndexerConfig`, and
+`HybridVectorGraphStore` to own scoped generation selection. The configuration
+records provider, model, model revision, options fingerprint, dimension,
+metric, ANN choice and the versioned projection specification. Inject the
+matching live embedder/projector at runtime; neither credentials nor code is
+serialized, and the adapter does not attest to the provider's actual weights.
+The public LanceDB `describe()` interface reads the recipe, graph identity and
+native table version, but does not grant read access.
 
 ```python
-options = dict(reader=session.reader, backend=LanceDBHybridIndex, embedder=embedder,
-               embedding_fingerprint=model_fingerprint, dimension=dimension, ledger=ledger)
-build_graph_hybrid_index(path, **options)
-hits = search_graph_hybrid_index(path, "river habitat", kind="relation", **options)
+config = IndexerConfig(
+    provider="ollama", model="nomic-embed-text", model_revision=model_revision,
+    model_options_fingerprint=options_fingerprint, dimension=dimension,
+    projection=DEFAULT_PROJECTION,
+)
+indexer = GraphHybridIndexer(config, LanceDBHybridIndex, embedder)
+owner = HybridVectorGraphStore(graph, vector_root, indexer)
+generation = owner.build(scope, ledger)
+hits = owner.search(scope, generation.generation_id, "river habitat", kind="relation", ledger=ledger)
 for hit in hits:
-    print(hit.record.relationship_id, hit.record.version_id, hit.evidence)
+    print(hit.record.relationship_id, hit.evidence, hit.reference.model_dump_json())
+    assert owner.resolve(scope, hit.reference, ledger=ledger) == hit.record
 ```
+
+Each operation admits one complete, gap-free, approved-only graph selection.
+An incomplete response fails with `GraphHybridUnavailable` (gaps and usage);
+physical-limit errors propagate. There is no implicit rebuild or lexical fallback.
+Chunks contain no vector or embedding model properties. The generation/item IDs
+form the link to LanceDB independently of graph writes, so one chunk can belong
+to multiple recipe/scope generations without mutating its graph record.
 
 The projection uses chunk text, selected entity text fields and labels, and
 relation predicates with endpoint names or IDs. It records graph/version and
@@ -145,8 +159,8 @@ it still admits the complete graph context per operation and does not reduce
 native graph traversal work, issue grants, delete old copies, or construct cited
 answers.
 
-For richer indexing, pass the same trusted, deterministic `text_projection`
-to build and search. It receives the admitted `ContextResult`, current record,
+For richer indexing, configure the indexer with a trusted, deterministic
+`text_projection` and an explicit versioned projection specification. It receives the admitted `ContextResult`, current record,
 and default text, and returns `GraphIndexText(lexical=…, embedding=…)`. For
 example, follow visible `MENTIONS` links from a chunk and append the endpoints'
 descriptions to FTS, embedding input, or both. The rendered output is part of
@@ -168,6 +182,24 @@ Lexical queries do not spend an embedding allowance. This does not meter SDK
 internal retries or transport batching, and estimated tokens are not actual
 provider token counts. Hosts still own consent and retention policy.
 
+### Invalidation and retirement
+
+The generation ID hashes the exact graph scope (including pin, ontology and
+grant), the admitted record versions and rendered projection, and the recipe.
+A changed graph input, access scope, pin or configuration selects a different
+ID. The owner checks the requested ID before opening the sidecar or calling
+an embedding model. For an explicit historical replay, the original scope
+must still be authorized and its generation must not be retired.
+
+`owner.retire(generation_id)` persists a tombstone in the owner's root. Search,
+resolve and build reject that ID even after reopening the owner. This is a
+trusted administrative action, not automatic detection of access revocation.
+Use one live owner per private root; the implementation does not coordinate
+multiple processes or govern direct filesystem access. Logical retirement does
+not erase LanceDB files or backups. Physical deletion and retention policies
+remain deployment responsibilities. Do not remove tombstones when removing
+retired data if the retired IDs must stay blocked.
+
 ## Verification and remaining work
 
 Run the real local LanceDB example without live models:
@@ -182,7 +214,7 @@ without network calls. No live model inference, semantic quality benchmark, or
 ANN performance claim is made. The pinned graph integration is exercised by
 `pytest tests/test_graph_hybrid.py` against real GestaltDB and LanceDB. Exact
 fixture recall and embedding accounting are not semantic or scale evidence.
-Full co-located vector lineage, automated revocation/retention, and approved-
+Automated revocation orchestration, physical retention/erasure, and approved-
 policy traversal and answers remain under #4/#7/#29. ANN support is verified
 functionally; benchmarking an exact-to-ANN crossover is deferred and is not a
 gate for this integration. Search hits are candidate context, not answers.

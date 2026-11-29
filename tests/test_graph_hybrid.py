@@ -1,3 +1,5 @@
+from dataclasses import replace
+
 import pytest
 
 from synirmos.core.budgets import BudgetExceeded, BudgetLedger
@@ -5,16 +7,17 @@ from synirmos.core.contracts import json_fingerprint
 from synirmos.core.graph import ApprovalStatus
 from synirmos.core.limits import ReadLimits
 from synirmos.core.models import Budgets
-from synirmos.core.ports.knowledge import ReadSessionClosedError
 from synirmos.embeddings.budgeted import BudgetedEmbeddings
 from synirmos.embeddings.hash import hash_embedding
+from synirmos.embeddings.hybrid import IndexerConfig, VectorReference
 from synirmos.integrations.lancedb import LanceDBHybridIndex
 from synirmos.retrieval.graph_hybrid import (
+    DEFAULT_PROJECTION,
+    GraphHybridIndexer,
     GraphHybridUnavailable,
     GraphIndexText,
-    build_graph_hybrid_index,
-    search_graph_hybrid_index,
 )
+from synirmos.storage.hybrid import HybridVectorGraphStore, StaleIndexError
 from synirmos.storage.readers import GestaltReadSessionFactory
 from tests.test_retrieval_policy import BODY, curated_graph
 from tests.test_retrieval_policy import store as store_fixture
@@ -36,67 +39,68 @@ class HashModel:
         return list(hash_embedding(text))
 
 
-def _options(ledger, model):
-    return dict(
-        backend=LanceDBHybridIndex,
-        embedder=model,
-        embedding_fingerprint=json_fingerprint("hash-v1"),
-        dimension=32,
-        ledger=ledger,
+def _indexer(model, projection=None):
+    spec = (
+        DEFAULT_PROJECTION
+        if projection is None
+        else DEFAULT_PROJECTION.model_copy(update={"implementation": "fixture:enriched"})
     )
+    config = IndexerConfig(
+        provider="fixture",
+        model="hash",
+        model_revision="1",
+        model_options_fingerprint=json_fingerprint({}),
+        dimension=32,
+        projection=spec,
+    )
+    assert IndexerConfig.model_validate_json(config.model_dump_json()) == config
+    return GraphHybridIndexer(config, LanceDBHybridIndex, model, projection)
 
 
 def test_pinned_graph_roundtrip_returns_native_records_and_evidence(graph_store, tmp_path):
     pytest.importorskip("lancedb")
     _, _, scope = curated_graph(graph_store)
-    factory = GestaltReadSessionFactory(graph_store)
-    path = tmp_path / "generation"
     ledger, model = BudgetLedger(Budgets(max_llm_requests=2)), HashModel()
-    options = _options(ledger, model)
-    with factory.open(scope) as session:
-        identity = build_graph_hybrid_index(path, reader=session.reader, **options)
-        assert identity.scope_fingerprint == scope.fingerprint
-        exact_fixture_query = "ada\nonto:works_for\nacme"
-        hits = search_graph_hybrid_index(
-            path,
-            exact_fixture_query,
-            reader=session.reader,
-            mode="vector",
-            kind="relation",
-            top_k=1,
-            **options,
-        )
-        assert len(hits) == 1 and hits[0].record.relationship_id == "works"
-        assert hits[0].score == pytest.approx(1.0)
-        evidence = hits[0].evidence[0]
-        assert evidence.evidence_id == "ev"
-        assert evidence.span.extract(BODY) == BODY
-        assert evidence.properties.to_dict()["quote"].encode() == BODY
-        assert exact_fixture_query in model.documents
-        assert ledger.text_bytes == sum(
-            len(text.encode()) for text in model.documents + model.queries
-        )
-        with pytest.raises(BudgetExceeded, match="llm_requests"):
-            search_graph_hybrid_index(path, "Ada", reader=session.reader, **options)
-        assert model.queries == [exact_fixture_query]
-        assert (
-            search_graph_hybrid_index(
-                path,
-                "ada",
-                reader=session.reader,
-                mode="lexical",
-                kind="entity",
-                metadata_filter=lambda m: m["graph_id"] == "ada",
-                **options,
-            )[0].record.entity_id
-            == "ada"
-        )
-        reader = session.reader
-    with pytest.raises(ReadSessionClosedError):
-        search_graph_hybrid_index(path, "ada", reader=reader, **options)
+    indexer = _indexer(model)
+    owner = HybridVectorGraphStore(graph_store, tmp_path, indexer)
+    descriptor = owner.build(scope, ledger)
+    identity = descriptor.identity
+    key = identity.generation_id
+    assert identity.scope_fingerprint == scope.fingerprint
+    assert identity.configuration == indexer.config
+    assert type(descriptor).model_validate_json(descriptor.model_dump_json()) == descriptor
+    assert owner.build(scope, ledger) == descriptor and ledger.llm_requests == 1
+    exact_fixture_query = "ada\nonto:works_for\nacme"
+    hits = owner.search(
+        scope, key, exact_fixture_query, ledger=ledger, mode="vector", kind="relation", top_k=1
+    )
+    assert len(hits) == 1 and hits[0].record.relationship_id == "works"
+    assert hits[0].score == pytest.approx(1.0)
+    evidence = hits[0].evidence[0]
+    assert evidence.evidence_id == "ev"
+    assert evidence.span.extract(BODY) == BODY
+    assert evidence.properties.to_dict()["quote"].encode() == BODY
+    ref = VectorReference.model_validate_json(hits[0].reference.model_dump_json())
+    assert owner.resolve(scope, ref, ledger=ledger) == hits[0].record
+    with pytest.raises(KeyError):
+        owner.resolve(scope, ref.model_copy(update={"item_id": "missing"}), ledger=ledger)
+    assert ledger.text_bytes == sum(len(text.encode()) for text in model.documents + model.queries)
+    with pytest.raises(BudgetExceeded, match="llm_requests"):
+        owner.search(scope, key, "Ada", ledger=ledger)
+    assert (
+        owner.search(
+            scope,
+            key,
+            "ada",
+            ledger=ledger,
+            mode="lexical",
+            kind="entity",
+            metadata_filter=lambda m: m["graph_id"] == "ada",
+        )[0].record.entity_id
+        == "ada"
+    )
 
-    # The graph data may be unchanged, but a different ontology selection or grant
-    # must not silently reuse generation A or send a new query to its provider.
+    factory = GestaltReadSessionFactory(graph_store)
     new_release_pin = factory.pin(
         point=scope.snapshot.point,
         graph_profile_fingerprint=scope.snapshot.graph_profile_fingerprint,
@@ -107,25 +111,40 @@ def test_pinned_graph_roundtrip_returns_native_records_and_evidence(graph_store,
         scope.model_copy(update={"authorization_fingerprint": json_fingerprint("new grant")}),
         scope.model_copy(update={"snapshot": new_release_pin}),
     ):
-        with factory.open(changed) as session, pytest.raises(ValueError, match="identity mismatch"):
-            search_graph_hybrid_index(path, "ada", reader=session.reader, **options)
+        with pytest.raises(StaleIndexError, match="scope or recipe"):
+            owner.search(changed, key, "ada", ledger=ledger)
+    changed_indexer = replace(
+        indexer, config=indexer.config.model_copy(update={"model_revision": "2"})
+    )
+    with pytest.raises(StaleIndexError, match="scope or recipe"):
+        HybridVectorGraphStore(graph_store, tmp_path, changed_indexer).resolve(
+            scope, ref, ledger=ledger
+        )
     assert model.queries == [exact_fixture_query]
+    owner.retire(key)
+    assert (tmp_path / key.removeprefix("sha256:")).is_dir()
+    restarted = HybridVectorGraphStore(graph_store, tmp_path, indexer)
+    restarted.retire(key)
+    with pytest.raises(StaleIndexError, match="retired"):
+        restarted.resolve(scope, ref, ledger=ledger)
+    with pytest.raises(StaleIndexError, match="retired"):
+        restarted.build(scope, ledger)
 
 
 def test_incomplete_or_unapproved_graph_admission_precedes_sidecar_and_model(graph_store, tmp_path):
     _, _, scope = curated_graph(graph_store)
-    factory = GestaltReadSessionFactory(graph_store)
     model = HashModel()
-    options = _options(BudgetLedger(Budgets()), model)
-    path = tmp_path / "must-not-exist"
+    ledger = BudgetLedger(Budgets())
+    root = tmp_path / "must-not-exist"
+    owner = HybridVectorGraphStore(graph_store, root, _indexer(model))
     constrained = scope.model_copy(update={"limits": ReadLimits(max_results=2)})
-    with factory.open(constrained) as session, pytest.raises(GraphHybridUnavailable) as failure:
-        build_graph_hybrid_index(path, reader=session.reader, **options)
+    with pytest.raises(GraphHybridUnavailable) as failure:
+        owner.build(constrained, ledger)
     assert failure.value.gaps and failure.value.usage.results == 2
     unauthorized = scope.model_copy(update={"approvals": (ApprovalStatus.PROPOSED,)})
-    with factory.open(unauthorized) as session, pytest.raises(ValueError, match="approved-only"):
-        build_graph_hybrid_index(path, reader=session.reader, **options)
-    assert not model.documents and not path.exists()
+    with pytest.raises(ValueError, match="approved-only"):
+        owner.build(unauthorized, ledger)
+    assert not model.documents and not root.exists()
 
 
 def test_embedding_budget_is_atomic_across_bytes_and_estimated_tokens():
@@ -156,8 +175,7 @@ def test_graph_connected_text_can_enrich_each_channel_independently(graph_store,
     pytest.importorskip("lancedb")
     _, _, scope = curated_graph(graph_store)
     model = HashModel()
-    options = _options(BudgetLedger(Budgets()), model)
-    path = tmp_path / "enriched"
+    ledger = BudgetLedger(Budgets())
 
     def enrich(context, record, text):
         if getattr(record, "entity_id", None) != "chunk":
@@ -174,27 +192,13 @@ def test_graph_connected_text_can_enrich_each_channel_independently(graph_store,
             f"{text}\nconnections {' '.join(names)}", f"mentioned {' '.join(names)}"
         )
 
-    with GestaltReadSessionFactory(graph_store).open(scope) as session:
-        build_graph_hybrid_index(path, reader=session.reader, text_projection=enrich, **options)
-        assert "mentioned ada" in model.documents
-        hits = search_graph_hybrid_index(
-            path,
-            "connections",
-            reader=session.reader,
-            text_projection=enrich,
-            kind="chunk",
-            mode="lexical",
-            **options,
+    owner = HybridVectorGraphStore(graph_store, tmp_path, _indexer(model, enrich))
+    key = owner.build(scope, ledger).identity.generation_id
+    assert "mentioned ada" in model.documents
+    hits = owner.search(scope, key, "connections", ledger=ledger, kind="chunk", mode="lexical")
+    assert [hit.record.entity_id for hit in hits] == ["chunk"]
+    assert not owner.search(scope, key, "mentioned", ledger=ledger, kind="chunk", mode="lexical")
+    with pytest.raises(StaleIndexError, match="scope or recipe"):
+        HybridVectorGraphStore(graph_store, tmp_path, _indexer(model)).search(
+            scope, key, "connections", ledger=ledger
         )
-        assert [hit.record.entity_id for hit in hits] == ["chunk"]
-        assert not search_graph_hybrid_index(
-            path,
-            "mentioned",
-            reader=session.reader,
-            text_projection=enrich,
-            kind="chunk",
-            mode="lexical",
-            **options,
-        )
-        with pytest.raises(ValueError, match="identity mismatch"):
-            search_graph_hybrid_index(path, "connections", reader=session.reader, **options)

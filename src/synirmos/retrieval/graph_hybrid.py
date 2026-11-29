@@ -6,7 +6,7 @@ from pathlib import Path
 
 from ..core.budgets import BudgetLedger
 from ..core.context import ContextRequest, ContextResult, EvidenceRecord, ResultStatus
-from ..core.contracts import contract_id, json_fingerprint
+from ..core.contracts import ArtifactSpec, contract_id, json_fingerprint
 from ..core.graph import ApprovalStatus, EntityRecord, RelationshipRecord
 from ..core.models import CoverageGap, CoverageStatus
 from ..core.ports.knowledge import KnowledgeReader
@@ -14,16 +14,22 @@ from ..embeddings.budgeted import BudgetedEmbeddings
 from ..embeddings.hybrid import (
     EmbeddingModel,
     HybridIndex,
+    IndexerConfig,
     IndexIdentity,
     IndexItem,
     ItemKind,
     MetadataFilter,
     SearchMode,
-    VectorSearch,
+    VectorReference,
 )
 
 GraphRecord = EntityRecord | RelationshipRecord
 _PROJECTION = "graph-hybrid-v1"
+DEFAULT_PROJECTION = ArtifactSpec(
+    implementation="synirmos.retrieval.graph_hybrid:default",
+    implementation_version="1",
+    config_fingerprint=json_fingerprint({}),
+)
 
 
 @dataclass(frozen=True)
@@ -38,6 +44,7 @@ GraphTextProjection = Callable[[ContextResult, GraphRecord, str], GraphIndexText
 
 @dataclass(frozen=True)
 class GraphSearchHit:
+    reference: VectorReference
     record: GraphRecord
     evidence: tuple[EvidenceRecord, ...]
     score: float
@@ -127,29 +134,6 @@ def _project(context: ContextResult) -> dict[str, tuple[IndexItem, GraphRecord]]
     return projected
 
 
-def _identity(
-    context: ContextResult,
-    projected: dict[str, tuple[IndexItem, GraphRecord]],
-    *,
-    dimension: int,
-    embedding_fingerprint: str,
-    vector_search: VectorSearch,
-) -> IndexIdentity:
-    return IndexIdentity(
-        scope_fingerprint=context.request.scope.fingerprint,
-        projection_fingerprint=json_fingerprint(
-            [
-                _PROJECTION,
-                context.fingerprint,
-                [item.model_dump(mode="json") for item, _ in projected.values()],
-            ]
-        ),
-        dimension=dimension,
-        embedding_fingerprint=embedding_fingerprint,
-        vector_search=vector_search,
-    )
-
-
 def _project_with_text(context: ContextResult, text_projection: GraphTextProjection | None):
     projected = _project(context)
     if text_projection is not None:
@@ -168,88 +152,107 @@ def _project_with_text(context: ContextResult, text_projection: GraphTextProject
     return projected
 
 
-def build_graph_hybrid_index(
-    path: Path,
-    *,
-    reader: KnowledgeReader,
-    backend: type[HybridIndex],
-    embedder: EmbeddingModel,
-    embedding_fingerprint: str,
-    dimension: int,
-    ledger: BudgetLedger,
-    vector_search: VectorSearch = "exact",
-    text_projection: GraphTextProjection | None = None,
-) -> IndexIdentity:
-    """Build a new sidecar from one admitted graph read, under the shared ledger."""
-    context = _read(reader)
-    projected = _project_with_text(context, text_projection)
-    identity = _identity(
-        context,
-        projected,
-        dimension=dimension,
-        embedding_fingerprint=embedding_fingerprint,
-        vector_search=vector_search,
-    )
-    backend.build(
-        path,
-        identity,
-        [item for item, _ in projected.values()],
-        BudgetedEmbeddings(embedder, ledger),
-    )
-    return identity
+@dataclass(frozen=True)
+class PreparedGraphIndex:
+    """Runtime-only admitted records; never deserialize this as authority."""
 
+    identity: IndexIdentity
+    projected: dict[str, tuple[IndexItem, GraphRecord]]
+    evidence: dict[str, EvidenceRecord]
 
-def search_graph_hybrid_index(
-    path: Path,
-    query: str,
-    *,
-    reader: KnowledgeReader,
-    backend: type[HybridIndex],
-    embedder: EmbeddingModel,
-    embedding_fingerprint: str,
-    dimension: int,
-    ledger: BudgetLedger,
-    top_k: int = 10,
-    mode: SearchMode = "hybrid",
-    kind: ItemKind | None = None,
-    metadata_filter: MetadataFilter | None = None,
-    candidate_k: int | None = None,
-    vector_search: VectorSearch = "exact",
-    text_projection: GraphTextProjection | None = None,
-) -> tuple[GraphSearchHit, ...]:
-    """Revalidate generation and return authoritative records/evidence, not sidecar data."""
-    context = _read(reader)
-    projected = _project_with_text(context, text_projection)
-    identity = _identity(
-        context,
-        projected,
-        dimension=dimension,
-        embedding_fingerprint=embedding_fingerprint,
-        vector_search=vector_search,
-    )
-    evidence = {record.evidence_id: record for record in context.evidence}
-    index = backend.open(path, identity, BudgetedEmbeddings(embedder, ledger))
-    hits = index.search(
-        query,
-        top_k=top_k,
-        mode=mode,
-        kind=kind,
-        metadata_filter=metadata_filter,
-        candidate_k=candidate_k,
-    )
-    resolved = []
-    for hit in hits:
-        entry = projected.get(hit.item.item_id)
-        if entry is None or entry[0] != hit.item:
-            raise ValueError("hybrid hit differs from the pinned graph projection")
+    def resolve(self, item: IndexItem) -> tuple[GraphRecord, tuple[EvidenceRecord, ...]]:
+        entry = self.projected.get(item.item_id)
+        if entry is None or entry[0] != item:
+            raise ValueError("hybrid item differs from the pinned graph projection")
         record = entry[1]
-        resolved.append(
-            GraphSearchHit(
-                record,
-                tuple(evidence[key] for key in record.evidence_ids),
-                hit.score,
-                hit.lexical_rank,
-                hit.vector_rank,
+        return record, tuple(self.evidence[key] for key in record.evidence_ids)
+
+
+@dataclass(frozen=True)
+class GraphHybridIndexer:
+    """Configured graph projection and hybrid backend; runtime dependencies are injected."""
+
+    config: IndexerConfig
+    backend: type[HybridIndex]
+    embedder: EmbeddingModel
+    text_projection: GraphTextProjection | None = None
+
+    def __post_init__(self) -> None:
+        if (self.config.projection == DEFAULT_PROJECTION) != (self.text_projection is None):
+            raise ValueError(
+                "supply an explicitly versioned projection spec with a custom projector"
             )
+
+    def prepare(self, reader: KnowledgeReader) -> PreparedGraphIndex:
+        context = _read(reader)
+        projected = _project_with_text(context, self.text_projection)
+        identity = IndexIdentity(
+            scope_fingerprint=context.request.scope.fingerprint,
+            projection_fingerprint=json_fingerprint(
+                [
+                    _PROJECTION,
+                    context.fingerprint,
+                    [item.model_dump(mode="json") for item, _ in projected.values()],
+                ]
+            ),
+            dimension=self.config.dimension,
+            embedding_fingerprint=self.config.embedding_fingerprint,
+            vector_search=self.config.vector_search,
+            configuration=self.config,
         )
-    return tuple(resolved)
+        return PreparedGraphIndex(identity, projected, {r.evidence_id: r for r in context.evidence})
+
+    def build(self, path: Path, prepared: PreparedGraphIndex, ledger: BudgetLedger) -> None:
+        self._check(prepared)
+        self.backend.build(
+            path,
+            prepared.identity,
+            [item for item, _ in prepared.projected.values()],
+            BudgetedEmbeddings(self.embedder, ledger),
+        )
+
+    def open(self, path: Path, prepared: PreparedGraphIndex, ledger: BudgetLedger) -> HybridIndex:
+        self._check(prepared)
+        return self.backend.open(path, prepared.identity, BudgetedEmbeddings(self.embedder, ledger))
+
+    def _check(self, prepared: PreparedGraphIndex) -> None:
+        if prepared.identity.configuration != self.config:
+            raise ValueError("prepared graph configuration differs from the indexer")
+
+    def search(
+        self,
+        index: HybridIndex,
+        prepared: PreparedGraphIndex,
+        query: str,
+        *,
+        top_k: int = 10,
+        mode: SearchMode = "hybrid",
+        kind: ItemKind | None = None,
+        metadata_filter: MetadataFilter | None = None,
+        candidate_k: int | None = None,
+    ) -> tuple[GraphSearchHit, ...]:
+        self._check(prepared)
+        hits = index.search(
+            query,
+            top_k=top_k,
+            mode=mode,
+            kind=kind,
+            metadata_filter=metadata_filter,
+            candidate_k=candidate_k,
+        )
+        resolved = []
+        for hit in hits:
+            record, evidence = prepared.resolve(hit.item)
+            resolved.append(
+                GraphSearchHit(
+                    VectorReference(
+                        generation_id=prepared.identity.generation_id, item_id=hit.item.item_id
+                    ),
+                    record,
+                    evidence,
+                    hit.score,
+                    hit.lexical_rank,
+                    hit.vector_rank,
+                )
+            )
+        return tuple(resolved)

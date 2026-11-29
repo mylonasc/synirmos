@@ -6,14 +6,34 @@ from dataclasses import dataclass
 from pathlib import Path
 from typing import Annotated, Literal, Protocol, Self
 
-from pydantic import Field, JsonValue
+from pydantic import Field, JsonValue, model_validator
 
-from ..core.contracts import SHA256, ContractModel, NonBlank
+from ..core.contracts import SHA256, ArtifactSpec, ContractModel, NonBlank, json_fingerprint
 
 ItemKind = Literal["entity", "relation", "chunk"]
 SearchMode = Literal["lexical", "vector", "hybrid"]
 VectorSearch = Literal["exact", "ann"]
 MetadataFilter = Callable[[Mapping[str, JsonValue]], bool]
+VectorDimension = Annotated[int, Field(strict=True, gt=0, le=16384)]
+
+
+class IndexerConfig(ContractModel):
+    """Serializable recipe; no credentials, runtime handles, or callables."""
+
+    provider: NonBlank
+    model: NonBlank
+    model_revision: NonBlank
+    model_options_fingerprint: SHA256
+    dimension: VectorDimension
+    projection: ArtifactSpec
+    metric: Literal["cosine"] = "cosine"
+    vector_search: VectorSearch = "exact"
+
+    @property
+    def embedding_fingerprint(self) -> str:
+        return json_fingerprint(
+            self.model_dump(mode="json", exclude={"projection", "vector_search"})
+        )
 
 
 class IndexIdentity(ContractModel):
@@ -22,8 +42,31 @@ class IndexIdentity(ContractModel):
     scope_fingerprint: SHA256
     projection_fingerprint: SHA256
     embedding_fingerprint: SHA256
-    dimension: Annotated[int, Field(strict=True, gt=0, le=16384)]
+    dimension: VectorDimension
     vector_search: VectorSearch = "exact"
+    configuration: IndexerConfig | None = None
+
+    @model_validator(mode="after")
+    def recipe_matches_identity(self) -> Self:
+        config = self.configuration
+        if config is not None and (
+            self.dimension != config.dimension
+            or self.vector_search != config.vector_search
+            or self.embedding_fingerprint != config.embedding_fingerprint
+        ):
+            raise ValueError("index identity disagrees with its embedding recipe")
+        return self
+
+    @property
+    def generation_id(self) -> str:
+        return json_fingerprint(self.model_dump(mode="json"))
+
+
+class VectorReference(ContractModel):
+    """A generation-qualified pointer to a sidecar item, not an access grant."""
+
+    generation_id: SHA256
+    item_id: NonBlank
 
 
 class IndexItem(ContractModel):
@@ -70,6 +113,10 @@ class HybridIndex(ABC):
     @abstractmethod
     def open(cls, path: Path, identity: IndexIdentity, embedder: EmbeddingModel) -> Self:
         """Reopen only the expected generation, without embedding documents again."""
+
+    @abstractmethod
+    def lookup(self, item_id: str) -> IndexItem | None:
+        """Fetch an item by ID from this already-authorized generation."""
 
     @abstractmethod
     def search(

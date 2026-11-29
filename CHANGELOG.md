@@ -7,6 +7,10 @@ available on PyPI.
 
 ### Added
 
+- `HybridVectorGraphStore` owns configured graph-to-LanceDB generations and
+  persisted logical retirement. **Breaking:** new chunk writes no longer accept
+  vectors or embedding model arguments; use generation-qualified sidecar IDs.
+  Rebuild pre-v3 sidecars at a new path; existing graph history is unchanged.
 - Thin LangChain chat/embedding factories for OpenAI and Ollama. Optional
   `rag` extra provides a persistent local LanceDB sidecar with lexical, exact
   vector and hybrid search, including flexible metadata prefilters. See

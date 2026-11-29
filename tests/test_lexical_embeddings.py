@@ -1,4 +1,4 @@
-"""Slice 2 lexical+embedding layer: co-located vectors with a bounded brute-force index."""
+"""Slice 2 lexical+embedding layer: graph text and a bounded brute-force reference."""
 
 from synirmos.embeddings.hash import cosine_similarity, hash_embedding
 from synirmos.embeddings.index import BruteForceEmbeddingIndex
@@ -92,7 +92,7 @@ def test_brute_force_index_recalls_bounded_corpus_and_enforces_budgets():
         raise AssertionError("expected dimension error")
 
 
-def test_co_located_embeddings_roundtrip_through_neutral_writes(tmp_path):
+def test_chunks_roundtrip_through_neutral_writes_without_vectors(tmp_path):
     from datetime import UTC, datetime
 
     from synirmos.core.contracts import SourceKey, json_fingerprint
@@ -122,12 +122,6 @@ def test_co_located_embeddings_roundtrip_through_neutral_writes(tmp_path):
             captured.revision, captured.data
         )
     )
-    embeddings = {
-        chunk.occurrence_id: hash_embedding(
-            captured.data[chunk.span.start : chunk.span.end].decode(), dimension=8
-        )
-        for chunk in chunks
-    }
     mapper = DocumentMapper("embed:test", approval=ApprovalStatus.APPROVED)
     policy = WritePolicy(
         principal_id="t",
@@ -141,40 +135,12 @@ def test_co_located_embeddings_roundtrip_through_neutral_writes(tmp_path):
     ) as store:
         writer = store.writer(profile=mapper.profile, policy=policy)
         context = mapper.context(run_id="t", capture_id="embed")
-        items = list(
-            mapper.project(
-                captured.revision,
-                parsed,
-                chunks,
-                captured.data,
-                embeddings=embeddings,
-                embedding_model="hash-v1",
-            )
-        )
-        try:
-            list(
-                mapper.project(
-                    captured.revision, parsed, chunks, captured.data, embeddings=embeddings
-                )
-            )
-        except ValueError:
-            pass
-        else:
-            raise AssertionError("expected model-identity error")
+        items = mapper.project(captured.revision, parsed, chunks, captured.data)
         for batch in iter_write_batches(
             items, context=context, payload_size=writer.encoded_payload_bytes
         ):
             assert isinstance(batch, GraphWriteBatch)
             writer.write(batch)
         stored = store.current_node(chunks[0].occurrence_id)
-        assert stored["embedding"] == list(embeddings[chunks[0].occurrence_id])
-        assert stored["embedding_model"] == "hash-v1"
+        assert "embedding" not in stored and "embedding_model" not in stored
         assert stored["text"] == captured.data[chunks[0].span.start : chunks[0].span.end].decode()
-        index = BruteForceEmbeddingIndex(dimension=8)
-        for chunk in chunks:
-            index.add(
-                chunk.occurrence_id, tuple(store.current_node(chunk.occurrence_id)["embedding"])
-            )
-        assert index.search(hash_embedding("Ada", dimension=8), top_k=1).hits[0][0] in {
-            c.occurrence_id for c in chunks
-        }
