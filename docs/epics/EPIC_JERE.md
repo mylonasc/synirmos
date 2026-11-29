@@ -1,8 +1,9 @@
 # EPIC: Joint entity-and-relation extraction (JERE)
 
-Tracker **#9**, open. Implementation: `jere-feature`, pushed and unmerged.
-Shared ONTO-KG contracts and the reference publication pipeline are on `main`
-via PR #23. See [the decoupling epic](EPIC_DECOUPLING.md) for shared follow-ups.
+Tracker **#9**, open. The opt-in provider (PR #39) and the shared ONTO-KG
+contracts and publication pipeline (PR #23) are on `main`; #9 remains open for
+evaluation, richer tools, prompts and production runtime wiring. See
+[the decoupling epic](EPIC_DECOUPLING.md) for shared follow-ups.
 
 ## Goal and boundary
 
@@ -100,13 +101,12 @@ A second provider/reviewer agent is not an agreed delivery requirement.
 
 ## Execution status and next action
 
-Updated 2026-11-29: `jere-feature` includes merged ONTO-KG foundations. Ready
-for focused review as an explicitly constructed provider; no default runtime
-wiring or automatic calls. Dispatch limits, cache lineage and approved
-publication have 24 focused offline cases. Next: review/CI for the provider PR,
-then prompt/settings goldens and an evaluation harness under #9. Production
-runtime wiring additionally needs #16; it is not part of this PR.
+Updated 2026-11-29: the provider is merged on `main` and remains explicitly
+constructed, with no default runtime wiring or automatic calls. Dispatch limits,
+cache lineage and approved publication have focused offline cases. Next:
+prompt/settings goldens and an evaluation harness under #9. Production runtime
+wiring additionally needs #16; it is not part of the provider PR.
 
-Full local gate: 883 library tests (93.31% coverage), three repository checks,
-15 notebooks, lint/format, build and wheel smoke passed. The 15 independent
-PR #23 regression probes also pass against the combined branch.
+Current gate on `main`: 883 library tests (93.31% coverage), three repository
+checks, 16 notebooks, lint/format, build and wheel smoke. The 15 independent
+PR #23 regression probes also pass.

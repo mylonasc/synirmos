@@ -1,9 +1,10 @@
 # EPIC: Ontology-driven knowledge graphs, documents first
 
-Parent **#1**, open. Implementation: `onto-kg-feature`; PR #23 is unmerged.
-Read [the decoupling epic](EPIC_DECOUPLING.md) for the live execution status,
-shared architecture, acceptance and dependency gates. JERE belongs to #9 on
-`jere-feature`; its code is not part of this branch.
+Parent **#1**, open. The document-first foundation (PR #23) and the opt-in JERE
+provider (PR #39) are on `main`; merging did not close the slices or parent
+epics. Read [the decoupling epic](EPIC_DECOUPLING.md) for the live execution
+status, shared architecture, acceptance and dependency gates. JERE evaluation
+and runtime wiring remain under #9.
 
 ## Goal
 
@@ -43,9 +44,10 @@ Use one neutral storage path backed by GestaltDB 0.17 transactions/history.
   admission/completeness; hash embeddings are test fakes, not semantic evidence.
 - **Extraction:** `Extractor.propose` returns unapproved neutral candidates.
   Schema-derived allow-lists pass IDs verbatim; byte/schema validation, durable
-  staging and guarded reviews are outside the agent. The JERE provider exists
-  separately; current seam evidence is source/contract comparison and a stub,
-  not an executed combined-branch pipeline.
+  staging and guarded reviews are outside the agent. The opt-in JERE provider is
+  on `main`; `07_jere_to_kg.ipynb` and `tests/test_jere_publication.py` execute
+  provider → validation → review → publication offline. That is fixture
+  evidence, not real-model quality or default runtime wiring.
 - **Resolution/publication:** qualified mentions stay distinct until reviewed
   merges; merge state is reversible and restartable. `publish_approved` rechecks
   bytes/schema/review and persists distinct supports, polarity, evidence and
@@ -61,7 +63,8 @@ Use one neutral storage path backed by GestaltDB 0.17 transactions/history.
 ## Slices and open work
 
 Notebooks are in `examples/onto_kg/notebooks/`. Status is tracker status as of
-2026-11-29; closed slices may contain unmerged implementation in PR #23.
+2026-11-29; merged implementation does not by itself satisfy the open slices or
+the parent epics.
 
 | Slice / issue | Status | Acceptance focus / open points | Notebook |
 | --- | --- | --- | --- |

@@ -13,8 +13,9 @@ fake proposals/hash embeddings are not real-model quality evidence.
 | `03_guided_extraction.ipynb` | 3 (#5) | Schema-guided fake proposals, validation, staging and review |
 | `04_resolution.ipynb` | 4 (#6) | Entity resolution + idempotent writer |
 | `05_dynamic_retrieval.ipynb` | 5 (#7) | Data-driven retrieval demo |
-| `06_final_demo.ipynb` | 6 (#8) | CC0 capture-to-publication vertical, cited answers, old-pin replay and policy flip |
+| `06_final_demo.ipynb` | 6 (#8) | Staged CC0 walkthrough: capture, ontology, chunks, review, publication, cited answers, three GestaltDB views (facts, supporting layer, reviewed identity merge), old-pin replay and policy flip |
 | [`07_jere_to_kg.ipynb`](notebooks/07_jere_to_kg.ipynb) | JERE (#9) | Propose and review a fact, then inspect the published graph and source quote in GestaltDB’s interactive viewer |
+| [`08_gliner_extractor.ipynb`](notebooks/08_gliner_extractor.ipynb) | Extractor port | Runs the real 74M GLiNER2.5 checkpoint on CPU through the same propose/validate seam (needs the optional `gliner` extra; without it the cells print install guidance rather than fake output) |
 
 All listed notebooks exist and are executed by the offline notebook test suite.
 Passing them is evidence for their fixtures, not completion of all epic acceptance.
@@ -75,22 +76,25 @@ the original narrow lead-pattern smoke, which needs no torch. `--chunk-character
 | `D6_integration.ipynb` | Synthetic indexing, resolution, replay and cited retrieval; workload matrix still open |
 
 See [the documentation index](../../docs/README.md) for contracts, limitations
-and migration guides. The JERE walkthrough needs no API keys and writes only
-to a temporary local graph. Its final cell displays the approved graph inline
-in Jupyter; the notebook also shows how to export HTML or SVG.
+and migration guides. The JERE and final-demo walkthroughs need no API keys and
+write only to a temporary local graph. Their final cells display the approved,
+pinned read inline in Jupyter; both also show how to export HTML or SVG. The
+viewer only receives materialized approved nodes and edges — it never queries the
+store and never shows staged, unapproved candidates.
 
 ## Running
 
 Notebooks assume the `synirmos` package is installed (this repo, editable)
 and only use the standard library plus the library itself unless the
-notebook header says otherwise. With Jupyter available:
+notebook header says otherwise. Run them from the repository root (or from
+`examples/onto_kg/notebooks/`). With Jupyter available:
 
 ```bash
 uv run --with jupyter jupyter lab examples/onto_kg/notebooks/
 ```
 
 Every notebook is also executable as a plain script: concatenate its code
-cells in order and run with `uv run python`.
+cells in order and run with `uv run python` from the repository root.
 
 The automated offline path requires no Jupyter extra and runs existing notebook
 code cells in order in fresh processes, including in the full quality gate:

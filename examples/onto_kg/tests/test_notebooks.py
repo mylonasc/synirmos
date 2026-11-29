@@ -1,4 +1,8 @@
-"""Execute shipped plain-Python notebook cells, offline, without a Jupyter extra."""
+"""Execute shipped plain-Python notebook cells, offline, without a Jupyter extra.
+
+Notebooks run from the repository root with a Jupyter-like ``sys.argv`` so that
+path assumptions fail here instead of in a user's kernel.
+"""
 
 from __future__ import annotations
 
@@ -27,13 +31,14 @@ def test_expected_notebooks_exist():
 
 
 @pytest.mark.parametrize("notebook", NOTEBOOKS, ids=lambda path: path.stem)
-def test_notebook_code_cells_execute_in_order(notebook, tmp_path):
+def test_notebook_code_cells_execute_in_order(notebook):
     code = """
 import json
 import sys
 from pathlib import Path
 
 path = Path(sys.argv[1])
+sys.argv = ["/venv/bin/ipykernel_launcher.py", "-f", "/tmp/kernel.json"]
 notebook = json.loads(path.read_text(encoding="utf-8"))
 namespace = {"__name__": "__main__"}
 count = 0
@@ -49,7 +54,7 @@ print(f"Executed {count} cells: {path.name}")
 """
     subprocess.run(
         [sys.executable, "-c", code, str(notebook)],
-        cwd=tmp_path,
+        cwd=ROOT,
         env={**os.environ, "PYTHONPATH": str(ROOT / "src")},
         check=True,
         timeout=60,

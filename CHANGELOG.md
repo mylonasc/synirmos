@@ -7,6 +7,13 @@ available on PyPI.
 
 ### Added
 
+- Optional `gliner` extra and `extraction.gliner.GlinerExtractor`: a model-free
+  local GLiNER2.5 checkpoint (default `fastino/gliner2.5-multi-v1`) implementing
+  the same neutral `Extractor` port with closed-vocabulary label projection,
+  byte-grounded spans and deterministic budget abstention. Device-aware CPU/MPS/CUDA
+  loading; fp16 quantize restricted to CUDA. Offline conformance tests use an
+  injected stub; real-checkpoint tests are opt-in and CPU-pinned. See
+  `docs/EXTRACTION_GLINER.md` and `examples/onto_kg/notebooks/08_gliner_extractor.ipynb`.
 - `HybridVectorGraphStore` owns configured graph-to-LanceDB generations and
   persisted logical retirement. **Breaking:** new chunk writes no longer accept
   vectors or embedding model arguments; use generation-qualified sidecar IDs.
@@ -15,16 +22,9 @@ available on PyPI.
   `rag` extra provides a persistent local LanceDB sidecar with lexical, exact
   vector and hybrid search, including flexible metadata prefilters. See
   `docs/LLM_HYBRID_RAG.md` for the authorization and lifecycle boundaries.
-- Opt-in `BasicJereProvider` for joint entity and relation proposals through the
-  neutral `Extractor` port. It uses LangChain and LangGraph with an injected,
-  consent-gated model and has no default runtime wiring. Cache v3 ignores old
-  development cache entries without migrating them. See `docs/epics/EPIC_JERE.md`.
-- Local GLiNER2.5 extraction backend (`GlinerExtractor`, behind the optional
-  `gliner` extra) implementing the neutral `Extractor` port: one backend call
-  per operation, closed-vocabulary projection with collision checks, byte-grounded
-  evidence, and deterministic budget abstention. The Wikipedia hybrid-search demo
-  uses it by default over a broad RAG schema (`--extractor rule` keeps the narrow
-  lead-pattern smoke without torch).
+- The Wikipedia hybrid-search demo (`examples/onto_kg/document_hybrid_search.py`)
+  proposes its broad RAG schema with the local GLiNER2.5 checkpoint by default
+  (`--extractor rule` keeps the narrow lead-pattern smoke without torch).
 
 ### Fixed
 
