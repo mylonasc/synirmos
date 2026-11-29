@@ -56,8 +56,14 @@ class DocumentMapper:
         chunks: Sequence[ChunkOccurrence],
         data: bytes,
         embeddings: dict[str, tuple[float, ...]] | None = None,
+        *,
+        embedding_model: str | None = None,
     ) -> Iterator[MappingItem]:
-        items = list(self._project(revision, parsed, tuple(chunks), data, embeddings or {}))
+        if embeddings and not (isinstance(embedding_model, str) and embedding_model.strip()):
+            raise ValueError("stored vectors require an explicit embedding model identity")
+        items = list(
+            self._project(revision, parsed, tuple(chunks), data, embeddings or {}, embedding_model)
+        )
         return iter(items)
 
     def _project(
@@ -67,6 +73,7 @@ class DocumentMapper:
         chunks: tuple[ChunkOccurrence, ...],
         data: bytes,
         embeddings: dict[str, tuple[float, ...]],
+        embedding_model: str | None,
     ) -> Iterator[MappingItem]:
         if revision.revision_id != parsed.revision_id or revision.content != parsed.content:
             raise ValueError("Parsed document must bind this exact revision")
@@ -139,7 +146,7 @@ class DocumentMapper:
             }
             if chunk.occurrence_id in embeddings:
                 properties["embedding"] = list(embeddings[chunk.occurrence_id])
-                properties["embedding_model"] = "hash-v1"
+                properties["embedding_model"] = embedding_model
             entities.append(
                 self._write(
                     EntityValue(

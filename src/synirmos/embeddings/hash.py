@@ -23,6 +23,11 @@ def hash_embedding(text: str, *, dimension: int = 32) -> tuple[float, ...]:
 
 
 def cosine_similarity(a: tuple[float, ...], b: tuple[float, ...]) -> float:
+    """True cosine similarity; zero vectors and mismatches fail explicitly."""
     if len(a) != len(b):
         raise ValueError("embedding dimensions must match")
-    return sum(x * y for x, y in zip(a, b, strict=True))
+    norm_a = math.sqrt(sum(x * x for x in a))
+    norm_b = math.sqrt(sum(y * y for y in b))
+    if norm_a == 0 or norm_b == 0:
+        raise ValueError("cosine similarity is undefined for zero vectors")
+    return sum(x * y for x, y in zip(a, b, strict=True)) / (norm_a * norm_b)

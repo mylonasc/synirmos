@@ -218,8 +218,17 @@ Follow `AGENTS.md` for checkpoint, push and technical-debt tracking rules.
     Validated; commit/push follows this update.
   - Parent #10 stays open as the prerequisite track; no issues closed, PR #23
     unmerged.
-- **Next concrete action:** verify #16/#17 acceptance evidence (runtime
-  composition, budgets/replay, synthetic integration/workload gates), then
+- **Active embedding-honesty repair (#4, R21/R22/R23):** true cosine with
+  zero-vector/dimension failures; explicit admitted/complete search outcomes
+  instead of silent prefix top-k; caller-supplied stored model identity with
+  anonymous vectors refused. Focused regressions and notebook 02 cover
+  normalization, explicit truncation and model binding. Full gates pass:
+  **845 tests / 94.31% coverage**, three repository checks, 15 notebook checks,
+  probes **15/15**, lint/format, metrics/build/wheel smoke. Validated;
+  commit/push follows this update. Measured ANN strategy, index/snapshot/
+  deletion identity and workload/SLO targets remain required (#29 is not a
+  waiver); #4 stays open.
+- **Next concrete action:** validate/push the embedding-honesty checkpoint, then
   continue through #2–#8.
   Repair is authorized by the user's “ok start fixing”; provider scope is unchanged.
 

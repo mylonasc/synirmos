@@ -13,6 +13,15 @@ def test_hash_embeddings_are_deterministic_normalized_and_versioned():
         != hash_embedding("Ada works at Acme", dimension=16)[:8]
     )
     assert abs(cosine_similarity(first, first) - 1.0) < 1e-9
+    assert cosine_similarity((100.0, 0.0), (1.0, 0.0)) == 1.0
+    assert cosine_similarity((3.0, 4.0), (6.0, 8.0)) == 1.0
+    for bad in ((0.0, 0.0), (0.0,) * 9):
+        try:
+            cosine_similarity(bad, bad)
+        except ValueError:
+            pass
+        else:
+            raise AssertionError("expected zero-vector error")
     try:
         hash_embedding("x", dimension=0)
     except ValueError:
@@ -40,12 +49,18 @@ def test_brute_force_index_recalls_bounded_corpus_and_enforces_budgets():
         raise AssertionError("expected duplicate error")
     # Recall@k = 1.0 against itself (brute-force oracle on the bounded fixture).
     for key, text in corpus.items():
-        assert index.search(hash_embedding(text, dimension=8), top_k=1)[0][0] == key
+        outcome = index.search(hash_embedding(text, dimension=8), top_k=1)
+        assert outcome.hits[0][0] == key
+        assert outcome.complete and outcome.admitted == 3
     # Hand-labeled: Ada query ranks the Ada chunk first.
-    assert index.search(hash_embedding("Ada", dimension=8), top_k=3)[0][0] in {"a", "b"}
-    assert len(index.search(hash_embedding("Ada", dimension=8), top_k=2)) == 2
-    # Budgets bound work; mismatches fail explicitly.
-    assert len(index.search(hash_embedding("Ada", dimension=8), top_k=3, budget=2)) == 2
+    assert index.search(hash_embedding("Ada", dimension=8), top_k=3).hits[0][0] in {"a", "b"}
+    assert len(index.search(hash_embedding("Ada", dimension=8), top_k=2).hits) == 2
+    # Budgets bound admission explicitly instead of silently returning partial top-k.
+    partial = index.search(hash_embedding("Ada", dimension=8), top_k=3, budget=2)
+    assert len(partial.hits) == 2
+    assert partial.admitted == 2 and partial.complete is False
+    whole = index.search(hash_embedding("Ada", dimension=8), top_k=3, budget=3)
+    assert whole.complete and whole.admitted == 3
     for kwargs in ({"top_k": 0}, {"budget": -1}):
         try:
             index.search(
@@ -63,6 +78,12 @@ def test_brute_force_index_recalls_bounded_corpus_and_enforces_budgets():
         pass
     else:
         raise AssertionError("expected dimension error")
+    try:
+        index.search((0.0,) * 8, top_k=1)
+    except ValueError:
+        pass
+    else:
+        raise AssertionError("expected zero-query error")
     try:
         index.add("d", hash_embedding("x", dimension=16))
     except ValueError:
@@ -121,8 +142,25 @@ def test_co_located_embeddings_roundtrip_through_neutral_writes(tmp_path):
         writer = store.writer(profile=mapper.profile, policy=policy)
         context = mapper.context(run_id="t", capture_id="embed")
         items = list(
-            mapper.project(captured.revision, parsed, chunks, captured.data, embeddings=embeddings)
+            mapper.project(
+                captured.revision,
+                parsed,
+                chunks,
+                captured.data,
+                embeddings=embeddings,
+                embedding_model="hash-v1",
+            )
         )
+        try:
+            list(
+                mapper.project(
+                    captured.revision, parsed, chunks, captured.data, embeddings=embeddings
+                )
+            )
+        except ValueError:
+            pass
+        else:
+            raise AssertionError("expected model-identity error")
         for batch in iter_write_batches(
             items, context=context, payload_size=writer.encoded_payload_bytes
         ):
@@ -137,6 +175,6 @@ def test_co_located_embeddings_roundtrip_through_neutral_writes(tmp_path):
             index.add(
                 chunk.occurrence_id, tuple(store.current_node(chunk.occurrence_id)["embedding"])
             )
-        assert index.search(hash_embedding("Ada", dimension=8), top_k=1)[0][0] in {
+        assert index.search(hash_embedding("Ada", dimension=8), top_k=1).hits[0][0] in {
             c.occurrence_id for c in chunks
         }

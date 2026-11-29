@@ -65,6 +65,12 @@ available on PyPI.
 
 ### Added
 
+- **Breaking embedding honesty fixes (#4):** `cosine_similarity` computes true
+  cosine and rejects zero vectors; brute-force `search` returns explicit
+  hits/admitted/complete instead of silently scanning an insertion-order prefix;
+  stored chunk vectors require a caller-supplied `embedding_model` identity.
+### Added
+
 - Pure repository document-view projections (`sources/projections.py`): captured
   commit messages, work-item bodies and repository paths map to stable
   `TextDocument` identities with `OriginReference` bindings; no I/O, network or

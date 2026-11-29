@@ -7,6 +7,15 @@ from dataclasses import dataclass, field
 from .hash import cosine_similarity
 
 
+@dataclass(frozen=True)
+class SearchOutcome:
+    """Explicit admission outcome; a truncated prefix is never ordinary top-k."""
+
+    hits: tuple[tuple[str, float], ...]
+    admitted: int
+    complete: bool
+
+
 @dataclass
 class BruteForceEmbeddingIndex:
     dimension: int
@@ -24,14 +33,22 @@ class BruteForceEmbeddingIndex:
 
     def search(
         self, query: tuple[float, ...], *, top_k: int, budget: int | None = None
-    ) -> list[tuple[str, float]]:
-        if top_k < 1:
-            raise ValueError("top_k must be positive")
+    ) -> SearchOutcome:
+        """Score an explicitly admitted prefix; report whether admission was whole-corpus."""
+        if type(top_k) is not int or top_k < 1:
+            raise ValueError("top_k must be a positive integer")
         if len(query) != self.dimension:
             raise ValueError("query dimension mismatch")
-        limit = len(self._ids) if budget is None else min(len(self._ids), budget)
-        if budget is not None and budget < 0:
-            raise ValueError("budget must be nonnegative")
-        scored = [(self._ids[i], cosine_similarity(query, self._vectors[i])) for i in range(limit)]
+        if budget is None:
+            admitted = len(self._ids)
+        else:
+            if type(budget) is not int or budget < 0:
+                raise ValueError("budget must be a nonnegative integer")
+            admitted = min(len(self._ids), budget)
+        scored = [
+            (self._ids[i], cosine_similarity(query, self._vectors[i])) for i in range(admitted)
+        ]
         scored.sort(key=lambda item: (-item[1], item[0]))
-        return scored[:top_k]
+        return SearchOutcome(
+            hits=tuple(scored[:top_k]), admitted=admitted, complete=admitted == len(self._ids)
+        )
