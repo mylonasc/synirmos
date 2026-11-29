@@ -58,11 +58,27 @@ class DocumentMapper:
         embeddings: dict[str, tuple[float, ...]] | None = None,
         *,
         embedding_model: str | None = None,
+        chunk_evidence_ids: dict[str, tuple[str, ...]] | None = None,
     ) -> Iterator[MappingItem]:
+        """Project one revision; caller-supplied chunk evidence is linked verbatim.
+
+        Evidence records themselves are published separately (EvidenceMapper);
+        this only references already-verified IDs. Without them, chunks keep the
+        revision's evidence IDs (possibly empty); cited retrieval then reports
+        them as uncited rather than inventing support.
+        """
         if embeddings and not (isinstance(embedding_model, str) and embedding_model.strip()):
             raise ValueError("stored vectors require an explicit embedding model identity")
         items = list(
-            self._project(revision, parsed, tuple(chunks), data, embeddings or {}, embedding_model)
+            self._project(
+                revision,
+                parsed,
+                tuple(chunks),
+                data,
+                embeddings or {},
+                embedding_model,
+                chunk_evidence_ids or {},
+            )
         )
         return iter(items)
 
@@ -74,6 +90,7 @@ class DocumentMapper:
         data: bytes,
         embeddings: dict[str, tuple[float, ...]],
         embedding_model: str | None,
+        chunk_evidence_ids: dict[str, tuple[str, ...]],
     ) -> Iterator[MappingItem]:
         if revision.revision_id != parsed.revision_id or revision.content != parsed.content:
             raise ValueError("Parsed document must bind this exact revision")
@@ -154,7 +171,9 @@ class DocumentMapper:
                         labels=("Chunk",),
                         properties=Properties(properties),
                         visibility=visibility,
-                        evidence_ids=revision.evidence_ids,
+                        evidence_ids=tuple(
+                            chunk_evidence_ids.get(chunk.occurrence_id, revision.evidence_ids)
+                        ),
                     )
                 )
             )

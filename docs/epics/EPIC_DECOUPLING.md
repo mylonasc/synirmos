@@ -238,8 +238,17 @@ Follow `AGENTS.md` for checkpoint, push and technical-debt tracking rules.
   pass: **850 tests / 94.16% coverage**, three repository checks, 15 notebook
   checks, probes **15/15**, lint/format, metrics/build/wheel smoke.
   **Committed/pushed as 9235ccb.** Published-fact retraction remains later #6 work.
-- **Next concrete action:** validate/push the publication checkpoint, then
-  continue through #2–#8 (final demo vertical).
+- **Active final-demo vertical repair (#8, R14):** the CC0 test/notebook now
+  execute capture through cited retrieval and a policy flip on a disposable
+  store: per-chunk staging/approval, chunk-evidence linkage for cited chunks,
+  support-preserving publication, byte-verified citations, old-pin replay and
+  `contextualizing`-off traversal removal. Competency answers, measured
+  findings and workload characterization remain to be recorded; #8 stays open.
+  Full gates pass: **850 tests / 94.19% coverage**, three repository checks, 15
+  notebook checks, probes **15/15**, lint/format, metrics/build/wheel smoke.
+  Validated; commit/push follows this update.
+- **Next concrete action:** validate/push the final-demo checkpoint, then
+  reconcile remaining #2–#8 acceptance.
   Repair is authorized by the user's “ok start fixing”; provider scope is unchanged.
 
 - **PoC priority revision (2026-11-28):** the user needs the first decoupled
