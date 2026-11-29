@@ -85,8 +85,8 @@ search, not the graph head.
 It uses the Ollama integration for both installed-model digest discovery and
 embedding construction; the HTTP fixture exercises both calls.
 This is a focused smoke example, not #8's final demonstration or evaluation.
-Full local gates with rag/ollama/openai/gliner extras passed: 936 tests
-(1 skipped), 93.56% coverage, 18 ONTO-KG example checks plus notebook suites,
+Full local gates with rag/ollama/openai/gliner extras passed: 938 tests
+(1 skipped), 93.56% coverage, 19 ONTO-KG example checks plus notebook suites,
 build and installed-wheel smoke. The walk-through default path also ran live
 against `qwen3-embedding:latest` (512 dims, CPU) with digest discovery and the
 GLiNER small checkpoint on CPU: 3 chunks, 31 entities, 1 relation, with the
