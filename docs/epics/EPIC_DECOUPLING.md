@@ -10,10 +10,18 @@ Updated 2026-11-29. This is the current progress record, not a changelog.
 Keep completed capabilities, remaining acceptance, evidence and the next action
 here; use Git history and issue/PR discussions for checkpoint chronology.
 
-**Delivery:** D0/D1 are merged. Later shared work is pushed in **PR #23, open
-and unmerged**. Its correctness findings have repair coverage, but that is not
-merge approval or completion of the parent epics. JERE is pushed separately;
-neither branch is implicitly integrated with the other.
+**Delivery:** D0/D1 and the document-first foundation (PR #23) are on `main`.
+That merge does not complete the parent epics. The opt-in JERE provider is
+reviewed separately under [#9](EPIC_JERE.md); it is not on `main` yet.
+The combined branch passed 883 library tests (93.31% coverage), including the
+actual provider's offline publication cases. Next for #9: provider PR review
+and CI. Shared composed recovery (#16) remains open.
+
+**JERE walkthrough (#9, PR #39):** `07_jere_to_kg.ipynb` runs the actual provider
+with scripted replies, stages and explicitly approves a fictional relation,
+and verifies the published triple and source quote in a temporary LMDB graph.
+The notebook is covered by the offline execution gate; real-model evaluation
+and worker/restart integration remain open.
 
 | Track | Current capability | Remaining acceptance |
 | --- | --- | --- |
@@ -21,7 +29,7 @@ neither branch is implicitly integrated with the other.
 | D3 / #14, closed | Native pinned scoped readers, evidence loading, dependency-closed paging; empty/in-memory/graph contexts | No native hard physical-work guarantee; larger indexed workloads remain #7/#17 |
 | D4 / #15, closed | Neutral subject/profile/candidate/exposure boundary; JERE adaptation on its own branch | #9 still owns prompt/tool/evaluation/runtime stages |
 | #2/#3, closed | Consistent immutable ontology releases, artifact I/O, exact v3 membership/activation and real native compilation bindings | Full OWL/SHACL is not in scope |
-| #5, closed | Schema/byte validation, durable staging/reviews; neutral allow-list/profile/runner seam | Current cross-branch evidence is contract/source comparison plus a stub, not an executed combined JERE-to-publication test |
+| #5, closed | Schema/byte validation, durable staging/reviews; neutral allow-list/profile/runner seam | `jere-feature` exercises the actual provider through reviewed publication offline; runtime wiring/real-model evaluation remain #9 |
 | D5 / #16, open | Frozen resumable document pages, safe v2 jobs, durable journal append, pure repository-text projections | Shared budget/continuation recovery across composed execution, failures and duplicate delivery; docstrings explicitly deferred to #36 |
 | D6 / #17, open | Synthetic indexing/resolution/replay/cited retrieval; leakage, notebook and installed-wheel checks | Full workload matrix, declared targets and honest reporting of unmet measurements/backend scope |
 | #4, open | Lexical graph, co-located identified vectors, true cosine, explicit search admission | Measured ANN strategy; index/model/snapshot/access/deletion identity; workload/SLO targets (#29) |
@@ -43,7 +51,7 @@ own branch. No implementation scope, dependency edge, issue or merge state chang
 Verified: local Markdown links/anchors and `git diff --check`; full gates pass
 (859 tests/94.18%, three repository checks, 15 notebooks, build/wheel smoke);
 independent review probes pass 15/15. This is a documentation-only checkpoint;
-PR #23 remains unmerged.
+PR #23 subsequently merged as a foundation checkpoint.
 
 **Next implementation action:** finish #16 shared-ledger recovery with restart,
 failure and duplicate-delivery tests plus D5 notebook coverage; then complete
