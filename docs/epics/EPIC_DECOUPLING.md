@@ -1,10 +1,11 @@
 # EPIC: Decouple sources, graph storage, and context for document-first ONTO-KG
 
-Status: D0/D1 merged; D2–D6 plus Slices 0/1/4/5/7/8 delivered in un-merged PR #23
-and treated as merge-assumed (#13–#17 and #2/#3/#5–#8 closed with review debts
-#24/#25/#27/#28/#30–#35/#37 open); remaining: D5 docstrings (#36), #4 embeddings
-(#29, #4 open), #1/#10 parents. The PR is left un-merged for user review.
-Audit date: 2026-11-28. Implementation branch: `onto-kg-feature` for shared
+Status: **correctness review failed; PR #23 requires changes and remains unmerged.**
+D0/D1 are merged. D2 has substantial implemented capture/parser/chunker work;
+later merge-assumed completion claims are superseded by the 2026-11-29 review
+below. Closed issue states/review debts do not establish acceptance. #1/#10 remain
+open; do not treat the complete decoupled ONTO-KG PoC as delivered.
+Audit date: 2026-11-29. Implementation branch: `onto-kg-feature` for shared
 ONTO-KG foundations; JERE-agent changes remain on `jere-feature` under #9.
 Backend baseline: released GestaltDB **0.17.0**. See the
 [capability/scale review](../GESTALTDB_SCALE_REVIEW.md) for tagged evidence,
@@ -13,9 +14,34 @@ synirmos integration. Performance recommendations below are not measured SLOs.
 
 ## Execution status — update during delivery
 
-Last updated: 2026-11-28. This section is the live progress record; historical
+Last updated: 2026-11-29. This section is the live progress record; historical
 audit tables below retain their original date and are not current issue status.
 Follow `AGENTS.md` for checkpoint, push and technical-debt tracking rules.
+
+- **Correctness-review override (2026-11-29, user-requested):** reviewed the only
+  open PR, #23, at `772eea4` against its expanded 94-file implementation and the
+  acceptance in sections 7–9. **Changes required, not approval.** See
+  [the full review](../reviews/PR23_CORRECTNESS_REVIEW.md) and the independently
+  invoked [15 failing regression probes](../reviews/pr23_regressions.py).
+  Existing full gates still pass (644 tests/94.40%, 15 notebook checks, build/
+  wheel smoke); they miss snapshot/pinning and retraction failures, false physical
+  budgets, broken dependency/pagination handling, mixed ontology releases, journal
+  retry data loss and job-path escape. Broader local review found 30 failing
+  adversarial probes. No production-code changes, issue-state changes or merges
+  were made during review.
+- **Completion correction:** prior entries below record historical implementation
+  checkpoints, not verified current acceptance. The final-demo test never writes
+  or retrieves a graph, and its notebook only prints a hardcoded dictionary.
+  JERE adaptation, persistent validation/review/publication/support composition,
+  exact release membership, cited evidence assembly and source-neutral runtime
+  recovery remain unfinished. Review-debt issues are not permission to defer
+  these requirements. Recommend reopening #14, #2–#8 and #15–#17 against existing
+  acceptance rather than creating duplicate optional-debt issues.
+- **Next concrete action:** fix the journal-loss/job-path defects, then replace
+  current-key/commit-integer reads with an authentic native pinned session and
+  correct source-horizon/evidence/dependency handling. Use the review probes as
+  red tests; finish the actual reviewed vertical before claiming PoC completion.
+  This review does not begin that implementation work or broaden provider scope.
 
 - **PoC priority revision (2026-11-28):** the user needs the first decoupled
   ONTO-KG PoC by **2026-11-29**. Absolute priority is removal of Git/GitHub
@@ -32,10 +58,10 @@ Follow `AGENTS.md` for checkpoint, push and technical-debt tracking rules.
   review, corrections/replay and regression gates are never deferred for speed.
   Slice completion/DAG remain unchanged unless an explicit reviewed scope change
   is recorded; a first PoC is not full D0–D6 acceptance or scale certification.
-- **Active stage D5/#16 (D2–D4 merge-assumed):** PR #23 is open/un-merged and now
-  covers D2–D4 plus D5 checkpoints (journal, events, run composition); per user
-  instruction treat it as merged-as-is. Thin standalone/combined runs are
-  implemented/verified; envelopes/job versioning remain active. No broad rewrite.
+- **Historical implementation stage (superseded by review above):** PR #23 grew
+  from D2 to later D/ONTO-KG checkpoints under the merge-assumption instruction.
+  That allowed continued work without manual merge; it did not waive correctness
+  or prove the later slice acceptance.
 - **D1 merge reconciliation:** the user merged PR #22 as `919d405` on
   2026-11-28. The feature branch fast-forwarded to that merge, preserving D2
   changes and user reference/swap files. D1 code is now merged with its recorded
@@ -243,11 +269,11 @@ Follow `AGENTS.md` for checkpoint, push and technical-debt tracking rules.
   coverage; validators are split by responsibility. All 85 new contract tests
   also pass in an isolated Pydantic 2.8.2 environment. `git diff --check` passes.
   No legacy IDs, existing public APIs or dependency floors change.
-- **Next concrete action:** validate/commit/push the D2 capture/chunk increment,
+- **Historical next action (superseded):** validate/commit/push the D2 capture/chunk increment,
   then extract/reuse structural parsing and migrate repository consumers. D2/#13
   proceeds after accepted D0; D3 is now unblocked by merged D1. No extra
   broad planning phase or parallel v1 compatibility implementation is needed.
-- **Remaining:** D2 and D3; complete #2 before dependent feature sign-off;
+- **Historical remaining work (see review override):** D2 and D3; complete #2 before dependent feature sign-off;
   #3/#4 → D4/#5 → #6; D5 and #7 → D6 → final #8, honoring the exact prerequisites
   in section 9 rather than adding a whole-epic dependency.
 - **Tracking reconciled:** #2 was reopened on 2026-11-28 after PR #18's accidental
