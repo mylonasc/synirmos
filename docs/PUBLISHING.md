@@ -69,5 +69,3 @@ run avoids publishing based on an unrelated or stale workflow result.
   a new version-bump push from an available baseline.
 - A published version is immutable: use a new version for fixes. `skip-existing`
   supports interrupted upload retries, not replacing artifacts on PyPI.
-
-No version has been bumped or uploaded merely by adding this configuration.

@@ -1,39 +1,38 @@
 # ONTO-KG worked example: ontology-driven KG over documents
 
-Consumer-style demonstration of `docs/epics/EPIC_ONTO_KG.md`, tracked in
-parent issue #1 (slices #2–#8). Each slice adds one narrative notebook
-under `notebooks/`:
+Offline consumer-style examples of the [ONTO-KG feature](../../docs/epics/EPIC_ONTO_KG.md)
+and its [source-neutral seams](../../docs/epics/EPIC_DECOUPLING.md).
+Notebooks use disposable stores, synthetic inputs or the pinned CC0 corpus;
+fake proposals/hash embeddings are not real-model quality evidence.
 
 | Notebook | Slice | Content |
 | --- | --- | --- |
 | `00_ontology_registry.ipynb` | 0 (#2) | Metamodel, registry evolution, validation, releases |
 | `01_ontology_in_graph.ipynb` | 1 (#3) | Persisting the ontology in GestaltDB, schema compiler |
-| `02_lexical_chunks.ipynb` | 2 (#4) | Chunk layer, co-located embeddings, index port |
-| `03_guided_extraction.ipynb` | 3 (#5) | Ontology-guided JERE extraction + staging |
+| `02_lexical_embeddings.ipynb` | 2 (#4) | Chunk layer, co-located embeddings, honest bounded search |
+| `03_guided_extraction.ipynb` | 3 (#5) | Schema-guided fake proposals, validation, staging and review |
 | `04_resolution.ipynb` | 4 (#6) | Entity resolution + idempotent writer |
 | `05_dynamic_retrieval.ipynb` | 5 (#7) | Data-driven retrieval demo |
+| `06_final_demo.ipynb` | 6 (#8) | CC0 capture-to-publication vertical, cited answers, old-pin replay and policy flip |
 
-Only notebook 00 and the D0/D1 checkpoints below currently exist; the other rows are
-planned slice artifacts, not shipped examples. Notebook 00 demonstrates the
-scaffold, not all of #2's remaining artifact/merge acceptance.
+All listed notebooks exist and are executed by the offline notebook test suite.
+Passing them is evidence for their fixtures, not completion of all epic acceptance.
 
 ## Architectural prerequisites
 
-`notebooks/D0_contracts.ipynb` accompanies the neutral-contract slice D0/#11:
-qualified document/revision identity, content sharing versus collection/access
-identity, original UTF-8/CRLF byte spans, source validity versus observed/justified
-knowledge time, chunk content versus occurrences, bounded source pages, trusted
-scope intersection, actual exposure/shared budgets, and retry-stable unapproved
-extraction/assertion values. It is not capture/parsing/storage/agent implementation.
-See `docs/{DOCUMENT,GRAPH_CONTEXT,EXTRACTION}_CONTRACTS.md` for the specifications
-and `docs/epics/EPIC_DECOUPLING.md` for verified progress and later slice ownership.
+| Notebook | Seam |
+| --- | --- |
+| `D0_contracts.ipynb` | Qualified identities, independent clocks, byte spans, scope/exposure/budget and retry contracts |
+| `D1_graph_profiles.ipynb` | Profile composition, trusted policy, bounded atomic batches, corrections/replay and index readiness |
+| `D2_text_sources.ipynb` | Explicit capture, shared parsing, source maps, deterministic chunks and lexical writes |
+| `D3_context_providers.ipynb` | Interchangeable contexts, native pins, scoped evidence and exposure |
+| `D4_extraction_profiles.ipynb` | Neutral subject/profile/context proposal boundary |
+| `D5_standalone_and_composed.ipynb` | Standalone pages, repository projections and composition; shared recovery still open |
+| `D6_integration.ipynb` | Synthetic indexing, resolution, replay and cited retrieval; workload matrix still open |
 
-`notebooks/D1_graph_profiles.ipynb` walks through the implemented D1/#12
-checkpoints: lineage-bound profile composition, validation/conflicts, reviewed
-migration plans, source-independent storage, finite trusted write policy, neutral
-atomic batches, retry/correction/reopen behavior, explicit index readiness and
-borrowed writer lifetime. Repository consumer convergence/removal is still pending;
-the notebook does **not** establish full D1 or scoped D3 reader acceptance.
+See [the documentation index](../../docs/README.md) for contracts, limitations
+and migration guides. JERE agent implementation remains on `jere-feature`; these
+shared-branch notebooks do not execute a combined JERE integration.
 
 ## Running
 

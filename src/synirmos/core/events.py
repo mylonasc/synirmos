@@ -16,6 +16,7 @@ class EventKind(StrEnum):
     COMMIT = "commit"
     WORK_ITEM_OBSERVED = "work-item-observed"
     WORK_ITEM_EVENT = "work-item-event"
+    DOCUMENT_OBSERVED = "document-observed"
 
 
 class IngestEvent(FrozenModel):

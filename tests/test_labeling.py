@@ -14,16 +14,7 @@ from synirmos.core.analysis import DecisionStatus
 from synirmos.core.ids import IdFactory
 from synirmos.core.models import LabelingSettings
 from synirmos.core.protocols import Labeler
-from synirmos.processing.content import (
-    CodeDocument,
-    CodeSymbol,
-    ImportRecord,
-    MarkdownDocument,
-    MarkdownHeading,
-    MarkdownLink,
-    ParsedContent,
-    SnapshotContent,
-)
+from synirmos.parsing.markdown import MarkdownDocument, MarkdownHeading, MarkdownLink
 from synirmos.processing.labeling import (
     ContentFeatures,
     DeterministicLabeler,
@@ -31,6 +22,13 @@ from synirmos.processing.labeling import (
     extract_snapshot_features,
     extract_work_item_features,
     seed_registry,
+)
+from synirmos.processing.repository.content import (
+    CodeDocument,
+    CodeSymbol,
+    ImportRecord,
+    ParsedContent,
+    SnapshotContent,
 )
 from synirmos.sources.github import GitHubWorkItem, RevisionAvailability
 

@@ -31,7 +31,7 @@ from ..core.analysis import AnalysisResult, DecisionStatus, Provenance, TopicDec
 from ..core.ids import IdFactory
 from ..core.models import EvidenceRef, FrozenModel, LabelingSettings, ensure_utc
 from ..sources.github import GitHubWorkItem
-from .content import ParsedContent, SnapshotContent
+from .repository.content import ParsedContent, SnapshotContent
 
 __all__ = [
     "CandidateTopic",

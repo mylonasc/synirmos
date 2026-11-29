@@ -24,8 +24,8 @@ from synirmos.core.contracts import json_fingerprint
 from synirmos.core.graph import ApprovalStatus, GraphWriteBatch
 from synirmos.core.ids import IdFactory
 from synirmos.core.models import LLMSettings, ensure_utc
-from synirmos.processing.content import ContentExtractor
 from synirmos.processing.enrichment import Enricher, EnrichmentCache, build_chat_model
+from synirmos.processing.repository.content import ContentExtractor
 from synirmos.reporting.evaluate import (
     EvaluationReport,
     Timer,

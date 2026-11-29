@@ -1,0 +1,20 @@
+{
+  "captured_at": "2026-11-28T00:00:00+00:00",
+  "corpus": "synirmos-onto-kg-demo-v1",
+  "files": {
+    "actors.md": {
+      "bytes": 79,
+      "sha256": "f82c38a29086999a5ea847006525a2b90ae3a0e17d234e36b21a60f657658365"
+    },
+    "guide.md": {
+      "bytes": 138,
+      "sha256": "7345b8cb1a9959734b7847eec752f989a33d4a24b3d124b7f8b94049ff373149"
+    },
+    "policy.md": {
+      "bytes": 136,
+      "sha256": "763c813388e5b1dd9cf64b8396f5929dca6ab2a1f3bd6af6f7b80ab91c60c8e2"
+    }
+  },
+  "license": "CC0-1.0",
+  "license_url": "https://creativecommons.org/publicdomain/zero/1.0/"
+}

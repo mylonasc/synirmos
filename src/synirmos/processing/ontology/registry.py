@@ -93,11 +93,17 @@ class OntologyRegistry(FrozenModel):
         ):
             raise ValueError(f"Ontology property {item.name!r} already exists; use an alias")
         for class_id in (*item.domains, *item.ranges):
-            if next((c for c in self.classes if c.class_id == class_id), None) is None:
+            cls = next((c for c in self.classes if c.class_id == class_id), None)
+            if cls is None:
                 raise ValueError(f"Unknown domain/range class {class_id!r}")
+            if cls.status is not OntologyStatus.ACTIVE:
+                raise ValueError(f"Domain/range class {class_id!r} is not active")
         for parent_id in item.parent_ids:
-            if next((p for p in self.properties if p.property_id == parent_id), None) is None:
+            parent = next((p for p in self.properties if p.property_id == parent_id), None)
+            if parent is None:
                 raise ValueError(f"Unknown parent property {parent_id!r}")
+            if parent.status is not OntologyStatus.ACTIVE:
+                raise ValueError(f"Parent property {parent_id!r} is not active")
         return (
             self.model_copy(
                 update={
@@ -164,6 +170,74 @@ class OntologyRegistry(FrozenModel):
 
         return self._with_status("properties", property_id, OntologyStatus.DEPRECATED, at)
 
+    def merge_classes(
+        self, class_ids: Sequence[str], name: str, *, at: datetime
+    ) -> tuple[OntologyRegistry, OntologyClass]:
+        """Fold duplicate classes into one canonical class; absorbed IDs stay resolvable.
+
+        Absorbed classes become RETIRED with their names preserved as aliases on
+        the survivor. Collisions, unknown IDs and already-retired members fail.
+        """
+
+        clean = name.strip()
+        if not clean:
+            raise ValueError("Ontology class names must not be blank")
+        if self.lookup_class(clean) is not None:
+            raise ValueError(f"Ontology class {clean!r} already exists; use an alias")
+        members = []
+        for class_id in dict.fromkeys(class_ids):
+            member = next((c for c in self.classes if c.class_id == class_id), None)
+            if member is None:
+                raise ValueError(f"Unknown ontology class {class_id!r}")
+            if member.status is not OntologyStatus.ACTIVE:
+                raise ValueError(f"Merge references non-active class {class_id!r}")
+            members.append(member)
+        if len(members) < 2:
+            raise ValueError("Merging requires at least two distinct active classes")
+        from .models import class_id_for
+
+        survivor_id = class_id_for(clean)
+        if self.lookup_class(survivor_id) is not None:
+            raise ValueError(f"Ontology class ID {survivor_id!r} already exists")
+        absorbed = {m.class_id for m in members}
+
+        def rewritten(ids):
+            return tuple(sorted({survivor_id if i in absorbed else i for i in ids}))
+
+        survivor = OntologyClass(
+            class_id=survivor_id,
+            name=clean,
+            definition="; ".join(d for d in (m.definition for m in members) if d),
+            parent_ids=tuple(
+                sorted({p for m in members for p in m.parent_ids if p not in absorbed})
+            ),
+            aliases=tuple(sorted({a for m in members for a in (*m.aliases, m.name, m.class_id)})),
+        )
+        classes = []
+        for item in self.classes:
+            if item.class_id in absorbed:
+                item = item.model_copy(update={"status": OntologyStatus.RETIRED})
+            else:
+                item = item.model_copy(update={"parent_ids": rewritten(item.parent_ids)})
+            classes.append(item)
+        classes.append(survivor)
+        return (
+            self.model_copy(
+                update={
+                    "version": self.version + 1,
+                    "classes": tuple(classes),
+                    "properties": tuple(
+                        p.model_copy(
+                            update={"domains": rewritten(p.domains), "ranges": rewritten(p.ranges)}
+                        )
+                        for p in self.properties
+                    ),
+                    "updated_at": ensure_utc(at),
+                }
+            ),
+            survivor,
+        )
+
     def subclasses_of(self, class_id: str) -> tuple[str, ...]:
         """Return ``class_id`` plus all transitive subclasses (active only)."""
 
@@ -206,31 +280,35 @@ class OntologyRegistry(FrozenModel):
             or obj.status is not OntologyStatus.ACTIVE
         ):
             return False
-        return self._side_ok(prop.domains, subject_class_id) and self._side_ok(
-            prop.ranges, object_class_id
-        )
+        return subject_class_id in self.allowed_classes_for(
+            property_id, "domains"
+        ) and object_class_id in self.allowed_classes_for(property_id, "ranges")
 
-    def compile_schema(self) -> dict[str, object]:
-        """Emit the closed extraction vocabulary for the active release."""
-
-        return {
-            "version": self.version,
-            "classes": [
-                {"class_id": c.class_id, "name": c.name, "definition": c.definition}
-                for c in self.active_classes()
-            ],
-            "properties": [
-                {
-                    "property_id": p.property_id,
-                    "name": p.name,
-                    "definition": p.definition,
-                    "domains": list(p.domains),
-                    "ranges": list(p.ranges),
-                    "contextualizing": p.contextualizing,
+    def allowed_classes_for(self, property_id: str, side: str) -> tuple[str, ...]:
+        """Finite closed-vocabulary alternatives, intersected across property parents."""
+        if side not in {"domains", "ranges"}:
+            raise ValueError("constraint side must be domains or ranges")
+        active = {p.property_id: p for p in self.active_properties()}
+        if property_id not in active:
+            return ()
+        allowed = {c.class_id for c in self.active_classes()}
+        pending, seen = [property_id], set()
+        while pending:
+            current = pending.pop()
+            if current in seen:
+                continue
+            seen.add(current)
+            if current not in active:
+                raise ValueError("active property references an inactive/unknown parent")
+            prop = active[current]
+            constraints = getattr(prop, side)
+            if constraints:
+                permitted = {
+                    child for parent in constraints for child in self.subclasses_of(parent)
                 }
-                for p in self.active_properties()
-            ],
-        }
+                allowed.intersection_update(permitted)
+            pending.extend(prop.parent_ids)
+        return tuple(sorted(allowed))
 
     def release(
         self, version: str, *, at: datetime, created_by: str, supersedes: str | None = None
@@ -249,7 +327,7 @@ class OntologyRegistry(FrozenModel):
             ),
         }
         canonical = json.dumps(payload, sort_keys=True, separators=(",", ":"))
-        return OntologyRelease(
+        release = OntologyRelease(
             version=version,
             fingerprint=hashlib.sha256(canonical.encode()).hexdigest(),
             classes=self.active_classes(),
@@ -258,16 +336,12 @@ class OntologyRegistry(FrozenModel):
             created_by=created_by,
             supersedes=supersedes,
         )
+        from .artifacts import validate_release
+
+        validate_release(release)
+        return release
 
     # -- internals -----------------------------------------------------
-    def _side_ok(self, allowed: Sequence[str], actual: str) -> bool:
-        if not allowed:
-            return True
-        for class_id in allowed:
-            if actual in self.subclasses_of(class_id):
-                return True
-        return False
-
     def _with_status(
         self, field: str, item_id: str, status: OntologyStatus, at: datetime
     ) -> tuple[OntologyRegistry, OntologyClass | OntologyProperty]:

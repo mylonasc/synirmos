@@ -1,6 +1,6 @@
-# D0 checkpoint: document identity and time contracts
+# Document identity and time contracts
 
-Document/time portion of #11; these primitives alone are **not all of D0**. Imports live in
+Imports live in
 `synirmos.core.contracts`, `core.documents`, `core.temporal`, and
 `core.ports.documents`. These modules use only the standard library, Pydantic,
 and existing core values. They do not implement capture, parsing, storage,
@@ -39,7 +39,7 @@ Capturing the same bytes later creates another observation/revision, while
 retaining the logical document and reusable content identities. Replay must use
 the original captured timestamps, not a fresh clock. Native revision IDs do not
 override captured content or metadata integrity. No name-based canonical entity
-identity or retry-safe assertion identity is introduced by this checkpoint.
+identity or retry-safe assertion identity is defined by these document values.
 
 ## Three clocks, not one
 
@@ -68,8 +68,8 @@ resolve supersession, or pin a database**. Do not filter only the latest version
 and assume an older eligible version cannot exist.
 
 Storage adapters must separately pin a native DB horizon and enforce the
-application knowledge cutoff when importing/replaying historical evidence. D0's
-remaining scope/session contracts and D3 implement that boundary; these values
+application knowledge cutoff when importing/replaying historical evidence.
+[Scoped readers](CONTEXT_READERS.md) implement that boundary; these values
 do not synthesize database commit times from source timestamps.
 
 ## Bytes, occurrences and source maps
@@ -86,8 +86,9 @@ authenticate evidence or establish access merely from a digest/ID.
 
 Decoded/normalized text, Markdown heading removal, overlap and escaped docstrings
 may require multiple source spans/maps. A parser must provide those mappings
-explicitly; this checkpoint introduces only the contiguous primitive, not a
-source-map implementation. LangChain character offsets/`Document` metadata and
+explicitly; this contract defines the contiguous primitive. See
+[text parsing/chunking](TEXT_PIPELINE.md) for concrete source maps.
+LangChain character offsets/`Document` metadata and
 ambiguous substring searches are not original-byte provenance.
 
 ## Bounded ports and outcomes
@@ -107,11 +108,11 @@ ambiguous substring searches are not original-byte provenance.
   content raises explicitly; changed bytes raise `ContentMismatchError`. Never
   fetch a live original or use empty bytes to conceal failure.
 - Protocols are structural contracts, not implementations or security wrappers.
-  Adapters own enforcement and resource cleanup; D2 will supply actual text/file
-  capture and reader conformance. No repository settings are required by these
+   Adapters own enforcement and resource cleanup; `sources/text_document.py`
+   supplies text/file capture and reader conformance. No repository settings are required by these
   ports, and neither grants parsing or graph mutation authority.
 
-## Verification and remaining work
+## Verification and related contracts
 
 `tests/test_document_contracts.py` covers qualification/collision cases, identical
 bytes from distinct sources, multi-collection membership, capture retries,
@@ -123,17 +124,12 @@ to the wire representation or derivation rules, including in minimum-version tes
 ports and relative/absolute imports) and imports the new modules in a fresh
 process to detect accidental implementation dependency loading.
 
-`examples/onto_kg/notebooks/D0_contracts.ipynb` demonstrates these distinctions
-with assertions. `uv run pytest examples/onto_kg/tests -q` executes it and
-notebook 00 in fresh processes, in cell order, without Jupyter or model access;
-the full `scripts/check.py` gate includes this regression suite. The installed-
-wheel smoke also imports the new nested ports and exercises content/identity
-values outside the source checkout.
+`examples/onto_kg/notebooks/D0_contracts.ipynb` demonstrates these distinctions.
+`uv run pytest examples/onto_kg/tests -q` executes the notebooks in fresh
+processes, in cell order, without Jupyter or model access; `scripts/check.py`
+includes this suite and installed-wheel smoke tests.
 
-The subsequent D0 increments define graph/profile/scope/write values, trusted
-grant intersection, context/exposure results, read-session lifecycle, extraction
-candidate/assertion/retry identity and physical-work capability outcomes in
-`GRAPH_CONTEXT_CONTRACTS.md` and `EXTRACTION_CONTRACTS.md`. These document primitives
-alone do not implement those boundaries or their concrete adapters. Consult the
-epic execution status for verified delivery rather than inferring completion
-from this initial checkpoint's presence.
+See [graph/context contracts](GRAPH_CONTEXT_CONTRACTS.md) for grants, complete
+results, budgets and read-session ownership, and
+[extraction contracts](EXTRACTION_CONTRACTS.md) for candidate/assertion/retry
+identity. Pure values specify these boundaries; adapters enforce them.

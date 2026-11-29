@@ -1,9 +1,9 @@
-# D0: extraction, evidence and assertion contracts
+# Extraction, evidence and assertion contracts
 
-These additive `synirmos.core.extraction` values complete the neutral extraction
-boundary of #11; they do not implement JERE, ontology compilation, a resolver,
-reviewer workflow, or canonical graph publication. Those remain D4/#15 and
-#3/#5/#6/#9. Existing analysis/result IDs and repository APIs are not changed.
+`synirmos.core.extraction` defines neutral values, not an agent, resolver,
+reviewer workflow or graph publisher. Concrete composition is described in
+[the extraction boundary](EXTRACTION_BOUNDARY.md) and
+[reviewed publication](RESOLUTION.md).
 
 ## Inputs and trust
 
@@ -15,7 +15,7 @@ and exact decoding. A syntactically valid subject is not a proof that the host
 verified bytes/access: runtime must do so before model dispatch and revalidate
 cached proposals at publication boundaries.
 
-The v1 subject is contiguous original text. D2's adapters/source maps must handle
+The v1 subject is contiguous original text. Parser adapters/source maps must handle
 normalized/transformed input explicitly rather than assign guessed original
 offsets. `EvidenceSpan` represents a **claimed** nonempty exact original quote;
 its verification checks the full content digest/length, source bytes and declared
@@ -102,8 +102,8 @@ subject/quote integrity, retry/run/telemetry separation, full ontology IDs,
 candidate structure, contradictory supports, review timing and JSON round-trips.
 Core import tripwires include all new modules/ports in a fresh process.
 
-No persisted legacy envelope/hash is reinterpreted and no new runtime dependency
-is added. The JSON-property adapter also passes imports, schema and round-trip
-checks with Pydantic 2.8.2, the declared minimum series. D1–D5 must adopt these
-contracts incrementally with compatibility adapters; their conformance and real
-backend/model behavior are not implied by pure value tests.
+No persisted legacy envelope/hash is reinterpreted. The JSON-property adapter
+also has import/schema/round-trip coverage with Pydantic 2.8.2, the minimum
+series. Adapter conformance and real backend/model behavior are not implied by
+pure value tests; migrate consumers to the neutral path rather than maintain
+compatibility-only implementations.

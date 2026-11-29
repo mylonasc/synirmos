@@ -5,8 +5,120 @@ available on PyPI.
 
 ## [Unreleased]
 
+### Fixed
+
+- Confined document-job I/O to descriptor-anchored, symlink-refusing hashed
+  filenames with strict full-envelope/identity checks and atomic conflict-safe
+  concurrent submission. **Breaking:** document-job v2 replaces v1; no implicit
+  migration or modification of existing files. See `docs/RUNTIME_COMPOSITION.md`.
+- Journal append failures now durably roll back before retry and only commit
+  deduplication state after fsync. Failed rollback requires inspection/reopen;
+  same-size external changes and crash-incomplete tails are rejected.
+- Scoped reads now own native MVCC/temporal views, discover historical IDs from
+  that same prefix, and apply authenticated neutral retraction horizons.
+  **Breaking:** reader/pin v2 requires adapter-issued explicit-horizon pins;
+  invented/unverified pins fail instead of silently reading latest. Unsupported
+  physical guarantees are refused before session opening; unknown work is not
+  reported as zero. See `docs/CONTEXT_READERS.md` for scope/cost boundaries.
+- Context pages now keep evidence/endpoints together, return only the remaining
+  final page and bind cursors to full selection payloads. Memory context chooses
+  temporal winners before querying; graph receipts include selector identity.
+  A neutral temporal evidence mapping supports scoped evidence reads and explicit
+  gaps for unavailable dependencies. Old context-provider cursors must be restarted.
+- **Breaking ontology storage/profile v2:** immutable, source/release-qualified
+  artifacts and exact member manifests precede final activation. Scoped loading
+  rejects incomplete/mixed/mutated releases and honors explicit activation pins;
+  creator/introduction metadata is preserved. Global retired-member projections
+  are removed. Existing v1 graph data is not converted or reinterpreted; see
+  `docs/ONTOLOGY_PERSISTENCE.md` for explicit reconstruction and remaining gates.
+- Ontology merges now rewrite dependent class/property references before release;
+  self-aliases are accepted without allowing cross-owner collisions. Closed
+  constraint compilation preserves subclasses and inherited property constraints.
+  **Breaking:** extraction-schema v2 has deeply immutable maps and explicit empty
+  sets deny all classes; the superseded registry dictionary compiler is removed.
+  A bounded native GestaltDB compiler returns exact application/schema/native
+  bindings and explicitly reports extraction-only domain/range alternatives.
+- **Breaking staging v2 / extraction validation:** staged identity excludes
+  incidental run IDs (retries merge run lineage into one row); bounded paging,
+  record-integrity checks, symlink refusal and atomic lineage/review rewrites.
+  Reviews are durable guarded transitions with duplicate/illegal-transition
+  rejection. `validate_proposal` rechecks schema admissibility and exact evidence
+  bytes (violations become gaps, byte mismatches fail closed).
+- Standalone document runs expose partial status/gaps and configuration/frozen-
+  source-bound continuation instead of silently omitting later capture pages.
+  Relation spans retain saved match offsets for overlapping names and Unicode.
+  **Breaking names:** the deterministic proposer is explicitly
+  `extraction.fakes.CapitalizedMentionFake`; neutral subject composition moves to
+  `extraction.subjects`. No old misleading extractor/module aliases remain.
+- **Breaking ontology v3 / retrieval API:** exact native compilation bindings
+  persist with immutable artifacts and final activation. Runtime injects a narrow
+  trusted ontology-context provider that verifies policy through the borrowed
+  reader's same approved-only grant/pin; caller-authoritative `release=` is
+  removed. One complete bounded context is reused rather than repeatedly scanned
+  or ranking a truncated prefix. Citations contain actual source evidence
+  quotes/spans; uncited records are explicitly partial, never cited entity IDs.
+  The retrieval notebook now executes a native curated/pinned/tag-flip example.
+- Final demo (#8, not complete): the CC0 corpus now executes the full
+  composed vertical — capture, chunk-evidence linkage, staged approval,
+  support-preserving publication, cited retrieval and an old-pin replay plus a
+  data-driven policy flip. Competency answers and retrieval timings are
+  recorded; workload gates remain characterization-only. Chunk nodes link
+  caller-minted chunk-span evidence so cited retrieval never invents support.
+- **Breaking support-preserving publication (#6):** `ResolvedMapper` v2 records
+  evidence IDs, polarity, review provenance and distinct assertion/statement
+  identities; relationship identity derives from the assertion. Direct mapper
+  calls cannot substitute for `runtime/publication.py::publish_approved`, which
+  gates on an APPROVED review, re-validates schema/bytes and resolves qualified
+  mentions. In-tree scaffolding now passes explicit assertion IDs; the hand-built
+  retrieval edge is replaced by a configured domain predicate.
+- **Breaking qualified resolution v2:** entity identity derives from qualified
+  mention IDs, never names; merges/unmerges require approved `ReviewDecision`,
+  replay idempotently, reverse without alias leaks and persist across restart.
+  Name overlap is a review candidate, not an automatic merge.
+
 ### Added
 
+- **Breaking embedding honesty fixes (#4):** `cosine_similarity` computes true
+  cosine and rejects zero vectors; brute-force `search` returns explicit
+  hits/admitted/complete instead of silently scanning an insertion-order prefix;
+  stored chunk vectors require a caller-supplied `embedding_model` identity.
+### Added
+
+- Pure repository document-view projections (`sources/projections.py`): captured
+  commit messages, work-item bodies and repository paths map to stable
+  `TextDocument` identities with `OriginReference` bindings; no I/O, network or
+  clock reads. Docstring projection remains deferred to #36.
+### Added
+
+- Initial D2 explicit bytes/text/root-confined file captures, frozen bounded
+  source pages/read handles, shared Markdown/plain-text parsing with original-
+  byte spans and a narrowly scoped LangChain recursive-split adapter. A minimal
+  lexical Document→Section→Chunk projection reuses the neutral writer; see the
+  D2 notebook and `docs/TEXT_PIPELINE.md`.
+- Scoped empty/in-memory/graph context providers with pinned history prefixes;
+  see the D3 notebook and `docs/CONTEXT_READERS.md`.
+- Neutral extraction schema plus deterministic grounded proposals with identical
+  standalone/repository APIs; see the D4 notebook and `docs/EXTRACTION_BOUNDARY.md`.
+- Thin standalone/combined run composition with single-writer journals,
+  document observed events and versioned job envelopes; docstring projection
+  deferred to #36; see the D5 notebook and `docs/RUNTIME_COMPOSITION.md`.
+- Ontology releases persist as versioned graph data with horizon-enforced active
+  reads and retired supersessions; `compile_schema` emits the closed vocabulary;
+  see the Slice 1 notebook and `docs/ONTOLOGY_PERSISTENCE.md`.
+- Guided extraction stages compiled-schema proposals with byte-verified evidence;
+  see the Slice 5 notebook and `docs/GUIDED_EXTRACTION.md`. Full worker/job
+  versioning remains active, not silent debt.
+- Conservative resolution with alias-preserving merge/unmerge and operation-bound
+  idempotent writes; see the Slice 4 notebook and `docs/RESOLUTION.md`.
+- Tag-driven retrieval with lexical entry, MENTIONS hop and contextualizing
+  traversal; vectors deferred to #29; see the Slice 7 notebook and `docs/RETRIEVAL.md`.
+- Lexical chunk layer with co-located hash embeddings and bounded brute-force
+  index; ANN/scale deferred; see the Slice 4 notebook and `docs/LEXICAL_EMBEDDINGS.md`.
+- Reproducible CC0 final demo with pinned corpus, cited answers and policy flip;
+  see the Slice 8 notebook and `docs/FINAL_DEMO.md`.
+- Ontology artifact I/O, merges and consistency validation; see Slice 0 notebook.
+- Synthetic integration gate with indexed/resolved/replayed/scoped retrieval and
+  characterization-only benchmarks; see the D6 notebook and `docs/INTEGRATION_GATE.md`.
 - Python 3.11–3.13 CI with linting, formatting, coverage, complexity and
   maintainability reports, package builds, and installed-wheel checks.
 - PyPI trusted publishing through `publish-pypi.yml`, gated on passing CI and

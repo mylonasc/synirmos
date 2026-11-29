@@ -15,9 +15,11 @@ import re
 from datetime import datetime
 from enum import StrEnum
 
+from ...core.contracts import SHA256, ArtifactSpec, ContractModel, NonBlank
 from ...core.models import FrozenModel
 
 __all__ = [
+    "CompilationBinding",
     "ONTOLOGY_ID_PATTERN",
     "OntologyClass",
     "OntologyProperty",
@@ -100,3 +102,15 @@ class OntologyRelease(FrozenModel):
     created_at: datetime
     created_by: str = ""
     supersedes: str | None = None
+
+
+class CompilationBinding(ContractModel):
+    """Serializable exact application/native linkage; no native framework types."""
+
+    release_fingerprint: NonBlank
+    release_artifact_fingerprint: SHA256
+    extraction_schema_fingerprint: SHA256
+    native_revision: SHA256
+    native_profile: NonBlank
+    mapping: ArtifactSpec
+    extraction_only_constraints: tuple[NonBlank, ...] = ()

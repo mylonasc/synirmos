@@ -1,17 +1,12 @@
-# D1 storage/profile migration
+# Neutral storage, profiles and migration
 
-Status: D1/#12 repository convergence is implemented/verified, pending delivery
-and review. Neutral transactional publication is the only Synirmos graph write
-path. The
+Neutral transactional publication is the only Synirmos graph write path. The
 `examples/onto_kg/notebooks/D1_graph_profiles.ipynb` executes the implemented
 profile, policy, batch, retry/correction, readiness, borrowed-lifetime and
 synthetic repository projection seams.
 
-**User priority revision (2026-11-28):** the v1 API/implementation may be dropped
-in favor of a cleaner, more general replacement that is at least as capable.
-The intermediate facade is now removed. Breaking formats/identities below are
-explicit, never silently applied to existing user stores. This supersedes earlier
-compatibility/removal promises.
+The v1 facade is removed. Breaking formats/identities below require explicit
+recapture/reprojection; they are never silently applied to existing user stores.
 
 ## Breaking API and repository migration
 
@@ -23,10 +18,10 @@ Repository logical IDs remain source-qualified v1 IDs; mapper/profile version 2
 and complete neutral payloads determine new intent keys, not incidental run IDs.
 Do not append these values to graph-v1 stores: use a separately selected new
 store and explicitly recapture/reproject evidence. No old user data is converted.
-History convenience methods now return native `NodeVersion`/`EdgeVersion` values
+History convenience methods return native `NodeVersion`/`EdgeVersion` values
 (e.g. `version.node.properties`), not the removed graph-v1 record wrappers.
 
-Implementation homes now separate responsibilities:
+Implementation homes separate responsibilities:
 
 - `core/graph.py`: shared immutable neutral values and write contracts.
 - `storage/mappings/repository.py`: streaming `RepositoryMapper` specialization.
@@ -46,8 +41,8 @@ to `repository_profile(link_predicates=...)`, then inject that profile into the
 mapper. Predicate choices participate in mapping/profile/intent identity. The
 repository inspector moved to `reporting/repository/inspection.py` and accepts
 the same vocabulary. No aliases under the former general module are retained.
-This is not a claim that document canonical resolution is implemented (#6), or
-that other repository consumers are fully neutral (#20).
+Document canonical resolution is separate (see [resolution](RESOLUTION.md));
+remaining provider-neutral repository consumer work is tracked in #20.
 
 ### Source clocks, endpoints and bounded recovery
 
@@ -98,13 +93,10 @@ and exact duplicates do not. Consumers must use the **returned** `profile.mappin
 and `profile.fingerprint` when constructing `WriteContext`, not the original
 composer descriptor. Neutral contracts are unchanged.
 
-This corrects the unshipped first D1 checkpoint's composition identity; recompute
-any experimental composed descriptors created with `25e50c7`/`0bc5ddd` before
-using them in a new neutral write context. Do not reinterpret already persisted
-identities or rewrite legacy history. No neutral writer had shipped at those
-checkpoints.
+Recompute experimental descriptors that predate composition-v1; never
+reinterpret persisted identities or rewrite history under a new descriptor.
 
-Migration plans now describe required/reserved-property and capability changes,
+Migration plans describe required/reserved-property and capability changes,
 mapping changes, profile-ID changes and version changes as well as labels,
 predicates, indexes and identity schemes. Mapping/constraint changes always
 require review, even if no declaration is dropped. Removed labels/predicates/
