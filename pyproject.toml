@@ -30,6 +30,7 @@ Issues = "https://github.com/mylonasc/synirmos/issues"
 
 [project.optional-dependencies]
 openai = ["langchain-openai>=0.2,<2"]
+ollama = ["langchain-ollama>=1,<2"]
 test = ["pytest>=8,<10"]
 
 [dependency-groups]

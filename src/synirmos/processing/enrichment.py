@@ -24,6 +24,7 @@ from pydantic import Field, field_validator
 from ..core.analysis import AnalysisResult, DecisionStatus, Provenance
 from ..core.budgets import BudgetExceeded, BudgetLedger
 from ..core.models import CoverageGap, CoverageStatus, FrozenModel, LLMSettings, ensure_utc
+from ..integrations.llm_providers import ollama, openai
 from .agentic.common import (
     AgentCache,
     AgentConsentError,
@@ -109,33 +110,23 @@ class LLMLinkProposal(FrozenModel):
 
 
 def build_chat_model(settings: LLMSettings) -> BaseChatModel:
-    """Build the documented real provider model for ``settings``.
-
-    Only ``openai`` is wired (via the ``openai`` extra,
-    ``langchain-openai``); anything else must be injected directly so no
-    unreviewed provider path can run quietly.
-    """
+    """Apply enrichment consent/retry policy before choosing a provider."""
 
     require_consent(settings)
-    if settings.provider != "openai":
+    provider = {"openai": openai, "ollama": ollama}.get(settings.provider)
+    if provider is None:
         raise EnrichmentModelError(
             f"Unsupported provider {settings.provider!r}; inject a BaseChatModel directly instead"
         )
+    options = {"max_retries": 0} if provider is openai else {}
     try:
-        from langchain_openai import ChatOpenAI
-    except ImportError as exc:
-        raise EnrichmentModelError(
-            "langchain-openai is not installed; install the synirmos "
-            "'openai' extra to use the documented OpenAI configuration"
-        ) from exc
-    try:
-        return ChatOpenAI(
-            model=settings.model,
-            temperature=settings.temperature,
-            max_retries=0,  # retries are budgeted explicitly by the Enricher
+        return provider.build_chat_model(
+            settings.model, temperature=settings.temperature, **options
         )
+    except ImportError as exc:
+        raise EnrichmentModelError(str(exc)) from exc
     except Exception as exc:
-        raise EnrichmentModelError(f"Could not construct ChatOpenAI: {exc}") from exc
+        raise EnrichmentModelError(f"Could not construct {settings.provider} chat model") from exc
 
 
 def _cache_key(

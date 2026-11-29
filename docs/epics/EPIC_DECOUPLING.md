@@ -37,6 +37,14 @@ and worker/restart integration remain open.
 | #7, open | Same-pin approved compiled policy, complete-context reference retrieval and actual citations | Recall@k/context-precision metrics logging and indexed retrieval (#29) |
 | #8, open | Offline CC0 vertical, competency answers, citations, old-pin replay and policy flip | Reconcile full final-demo acceptance after prerequisites; no real-model quality claim |
 
+**LLM / hybrid retrieval integration (#4, #7, #29):** separate `llm-hybrid-rag`
+branch targeting `main`. OpenAI and Ollama factories centralize LangChain model
+construction; production enrichment retains its consent and retry policy.
+Next: a neutral search port and optional local LanceDB sidecar over one
+already-scoped snapshot, with entity/relation projections, lexical and vector
+ranking, and reopen validation. Graph authorization and cited traversal stay
+with the existing scoped readers.
+
 **Evidence baseline:** `b5be279` full gates passed: 859 library tests, 94.18%
 coverage, three repository-example checks, 15 notebook checks, lint/format,
 metrics, build and installed-wheel smoke. Persistent review probes last passed
