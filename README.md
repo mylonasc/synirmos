@@ -1,42 +1,52 @@
 # Synirmos
 
-**Evidence-backed repository-history analysis.**
+**Build temporal knowledge graphs from source evidence.**
 
-Synirmos is a standalone Python framework for indexing Git history, source code,
-documentation, and GitHub work items, then tracing how they connect over time.
-It keeps source evidence, normalized events, and derived analysis distinct so
-you can inspect not just what changed, but why a label or relationship was
-assigned and what information was available at the time.
+Synirmos is a Python framework for ontology-driven knowledge graph construction
+and graph-guided retrieval. It stores claims and their supporting evidence in a
+temporal labeled property graph backed by
+[GestaltDB](https://github.com/mylonasc/gestaltdb). It distinguishes when a claim
+was valid from when its evidence was available, so a historical query does not
+silently use information learned later.
 
-- Select bounded history by commit anchor and time window, with historical
-  baseline snapshots and explicit coverage gaps.
-- Extract Markdown structure and Python symbols without executing repository code.
-- Capture and replay GitHub evidence for issues, pull requests, labels, and hierarchy.
-- Assign topics and resolve cross-entity links deterministically, with optional
-  LangChain-based LLM enrichment.
-- Inspect changes, work-item traces, branch containment, and topic timelines;
-  persist temporal graphs and render evidence-linked visualizations.
+## Build a graph from your sources
 
-[GestaltDB](https://github.com/mylonasc/gestaltdb) is the current temporal graph
-storage backend, not the scope of the project. Git indexing, content extraction,
-labeling, linking, and in-memory inspection can be used without opening a graph
-database. GitHub is the currently implemented work-item provider.
+1. **Capture and parse.** Supply UTF-8 plain text or Markdown as text, bytes,
+   or explicitly selected files. Parsing and chunking preserve references to the
+   original bytes and require no repository, graph database, or model.
+2. **Define the ontology and review proposals.** The ontology describes the
+   entities and relationships the application accepts; it does not control
+   syntax parsing. Validate proposed claims against the schema and source bytes,
+   then review them before publishing. Published claims retain their evidence
+   and review provenance.
+3. **Retrieve cited context.** The reference retriever uses lexical matching to
+   find starting points, then follows ontology-selected relationships within
+   the same pinned graph view and returns supporting source quotes.
 
-See the [project specification](PROJECT_SPEC.md) for architecture, temporal
-semantics, safety, and scope. Both the uv/Python distribution and import package
-are named `synirmos`.
+The pipeline is source-neutral, not a universal importer. PDFs, APIs, databases,
+and event streams need adapters that preserve source identity, evidence, access
+scope, and observation time. Text-producing adapters can feed the document
+pipeline; structured records can be mapped to graph writes under a trusted
+policy without turning them into prose for a model.
 
-## Documents and ontology-driven graphs
+Start with the [offline document walkthrough](examples/onto_kg/notebooks/06_final_demo.ipynb)
+or the [documentation index](docs/README.md). The walkthrough uses fixtures;
+it does not demonstrate real-model accuracy or production-scale retrieval.
+The optional JERE agent is in [PR #39](https://github.com/mylonasc/synirmos/pull/39),
+not on `main` yet.
 
-The `onto-kg-feature` branch also provides explicit document capture, pure
-Markdown/plain-text parsing and chunking, scoped context, reviewed graph
-publication and cited ontology-policy retrieval. This work is in **PR #23,
-unmerged**; JERE agent code remains separately on `jere-feature`.
+## Repository and SDLC specialization
 
-Start with the [documentation index](docs/README.md),
-[current implementation/open work](docs/epics/EPIC_DECOUPLING.md)
-and [offline notebooks](examples/onto_kg/README.md). Fixture fakes and hash
-embeddings do not establish real-model quality or deployment scale.
+The repository pipeline analyzes Git history, source code, documentation, and
+GitHub issues and pull requests. It reads captured blobs, parses Python and
+Markdown without executing target code, and links commits, files, topics, and
+work items with evidence. Use the [repository setup](#analyze-your-own-repository)
+or the [`tf_gnns` example](examples/tf_gnns/README.md) to produce an inspection
+report and SVG. The inspection workflow can run without a graph database; the
+shared writer is available for temporal persistence.
+
+See the [project specification](PROJECT_SPEC.md) for architecture and guarantees,
+and the [decoupling epic](docs/epics/EPIC_DECOUPLING.md) for open work.
 
 ## Development
 
@@ -120,6 +130,7 @@ src/synirmos/
   extraction/  # neutral schema/profile/validation seam and explicit test fakes
   staging/     # durable candidates, gaps and guarded reviews
   resolution/  # qualified identities and reviewed reversible merges
+  retrieval/   # ontology-guided traversal and cited context
   processing/  # repository content, ontology, topics, enrichment and linking
   storage/     # GestaltDB persistence and backend capability checks
   runtime/     # journal/replay orchestration and worker processes

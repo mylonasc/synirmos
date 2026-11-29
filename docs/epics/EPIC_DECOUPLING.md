@@ -10,10 +10,11 @@ Updated 2026-11-29. This is the current progress record, not a changelog.
 Keep completed capabilities, remaining acceptance, evidence and the next action
 here; use Git history and issue/PR discussions for checkpoint chronology.
 
-**Delivery:** D0/D1 are merged. Later shared work is pushed in **PR #23, open
-and unmerged**. Its correctness findings have repair coverage, but that is not
-merge approval or completion of the parent epics. JERE is pushed separately;
-neither branch is implicitly integrated with the other.
+**Delivery:** D0/D1 and the document-first foundation (PR #23) are on `main`.
+The repository README now leads with source-neutral KG construction and cited
+retrieval; repository and SDLC analysis is a specialization. This is a
+documentation change, not new adapter or runtime support. The parent epics
+remain open, and the opt-in JERE provider is separate in PR #39.
 
 | Track | Current capability | Remaining acceptance |
 | --- | --- | --- |
@@ -42,8 +43,8 @@ original review from a compact findings register. JERE's epic is cleaned on its
 own branch. No implementation scope, dependency edge, issue or merge state changed.
 Verified: local Markdown links/anchors and `git diff --check`; full gates pass
 (859 tests/94.18%, three repository checks, 15 notebooks, build/wheel smoke);
-independent review probes pass 15/15. This is a documentation-only checkpoint;
-PR #23 remains unmerged.
+independent review probes pass 15/15. These checks accompanied the documentation
+cleanup before PR #23 merged.
 
 **Next implementation action:** finish #16 shared-ledger recovery with restart,
 failure and duplicate-delivery tests plus D5 notebook coverage; then complete
