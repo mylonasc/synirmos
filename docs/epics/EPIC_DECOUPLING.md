@@ -255,8 +255,9 @@ Follow `AGENTS.md` for checkpoint, push and technical-debt tracking rules.
   reference rewriting, releases immutable, TOML/JSON round-trip, `validate_triple`
   and immutable v2 `compile_schema` with inheritance, native compiler bindings,
   exact v3 membership/activation with complete-output admission, and same-pin
-  compiled policy (ontology suites: 45 passed; notebooks 00/01 execute). Issues
-  stay open pending final acceptance reconciliation; no closures or merges.
+  compiled policy (ontology suites: 45 passed; notebooks 00/01 execute).
+  **#2 and #3 closed 2026-11-29** with bullet-mapped evidence comments after a
+  no-skip verification; review debts #28/#34 stay open until PR #23 merges.
 - **Slice reconciliation (#4, #5, #7):** verified without code changes —
   #4 lexical chunks/co-located vectors/true-cosine/explicit admission/model
   identity (honesty repairs done; ANN strategy, index/snapshot/deletion
@@ -266,7 +267,28 @@ Follow `AGENTS.md` for checkpoint, push and technical-debt tracking rules.
   03 executes validate/stage/replay/list/approve; #7 same-pin approved policy,
   one complete admitted context, actual cited evidence, explicit truncation
   refusal, tag-flip behavior (notebook 05 executes). Focused suites: 38 passed.
-  Issues stay open; no closures or merges.
+  #14 closed 2026-11-29 with bullet-mapped evidence (review debt #25 stays open
+  until PR #23 merges); #4/#5/#7 stay open as recorded below.
+- **Issue audit (user-requested, 2026-11-29):** closed #2, #3 and #14 after
+  verifying every acceptance bullet against in-branch evidence (tests green, no
+  skips, notebooks execute in CI, breaking changes documented). Closure comments
+  map each bullet to its evidence. Deliberately left open:
+  - #10/#1 parents (children remain), #9 separate tracker.
+  - #15: neutral D4 boundary done + legacy-schema rejection pinned, but the
+    `ParsingContext` compatibility facade requires agent-side coordination on
+    `jere-feature` (no duplication here); closing it would repeat the
+    merge-assumption error via its #5 dependent edge.
+  - #5: own scope implemented, held open by its #15 prerequisite edge.
+  - #4: ANN strategy, index/snapshot/deletion identity, workload/SLO (#29).
+  - #6: published-fact retraction.
+  - #7: recall@k/context-precision metrics logging, indexed retrieval (#29).
+  - #16: runtime shared budget recovery; docstrings deferred to #36.
+  - #17: full workload matrix (characterization only so far).
+  - #8: final acceptance reconciliation.
+  - Review debts #24/#25/#27/#28/#30–#35/#37/#38 stay open until PR #23 merges
+    per their terms; #29/#36 are genuine deferrals; #19/#20 untouched.
+  PR #23 remains open and unmerged; no closing directives were added to any
+  commit.
 - **Next concrete action:** continue with remaining #6 published-fact retraction
   vs #8 workload/characterization write-up, or pause for user review.
   Repair is authorized by the user's “ok start fixing”; provider scope is unchanged.
