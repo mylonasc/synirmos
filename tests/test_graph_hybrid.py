@@ -11,6 +11,7 @@ from synirmos.embeddings.hash import hash_embedding
 from synirmos.integrations.lancedb import LanceDBHybridIndex
 from synirmos.retrieval.graph_hybrid import (
     GraphHybridUnavailable,
+    GraphIndexText,
     build_graph_hybrid_index,
     search_graph_hybrid_index,
 )
@@ -149,3 +150,51 @@ def test_bad_costs_cannot_refund_shared_embedding_budget():
         with pytest.raises(ValueError, match="embedding costs"):
             ledger.reserve_embedding(text_bytes=size, input_estimate=tokens)
     assert ledger.text_bytes == ledger.llm_requests == 0
+
+
+def test_graph_connected_text_can_enrich_each_channel_independently(graph_store, tmp_path):
+    pytest.importorskip("lancedb")
+    _, _, scope = curated_graph(graph_store)
+    model = HashModel()
+    options = _options(BudgetLedger(Budgets()), model)
+    path = tmp_path / "enriched"
+
+    def enrich(context, record, text):
+        if getattr(record, "entity_id", None) != "chunk":
+            return GraphIndexText(text)
+        neighbors = {
+            r.target_id
+            for r in context.relationships
+            if r.predicate_id == "MENTIONS" and r.source_id == record.entity_id
+        }
+        names = sorted(
+            e.properties.to_dict()["name"] for e in context.entities if e.entity_id in neighbors
+        )
+        return GraphIndexText(
+            f"{text}\nconnections {' '.join(names)}", f"mentioned {' '.join(names)}"
+        )
+
+    with GestaltReadSessionFactory(graph_store).open(scope) as session:
+        build_graph_hybrid_index(path, reader=session.reader, text_projection=enrich, **options)
+        assert "mentioned ada" in model.documents
+        hits = search_graph_hybrid_index(
+            path,
+            "connections",
+            reader=session.reader,
+            text_projection=enrich,
+            kind="chunk",
+            mode="lexical",
+            **options,
+        )
+        assert [hit.record.entity_id for hit in hits] == ["chunk"]
+        assert not search_graph_hybrid_index(
+            path,
+            "mentioned",
+            reader=session.reader,
+            text_projection=enrich,
+            kind="chunk",
+            mode="lexical",
+            **options,
+        )
+        with pytest.raises(ValueError, match="identity mismatch"):
+            search_graph_hybrid_index(path, "connections", reader=session.reader, **options)

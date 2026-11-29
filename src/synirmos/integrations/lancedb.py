@@ -8,7 +8,7 @@ import os
 from collections.abc import Sequence
 from pathlib import Path
 from tempfile import TemporaryDirectory
-from typing import TYPE_CHECKING, Self
+from typing import TYPE_CHECKING, Literal, Self
 
 from pydantic import Field
 
@@ -38,11 +38,14 @@ _EMBED_BATCH_SIZE = 32
 _RRF_K = 60
 _TABLE = "items"
 _MANIFEST = "generation.json"
-_ITEM_FIELDS = ("item_id", "kind", "text", "metadata")
+_READY_TAG = "synirmos-ready"
+_ANN_INDEX = "synirmos_vector_ann"
+_ITEM_FIELDS = ("item_id", "kind", "text", "embedding_text", "metadata")
 _KIND_FILTERS = {kind: f"kind = '{kind}'" for kind in ("entity", "relation", "chunk")}
 
 
 class _Manifest(ContractModel):
+    schema_version: Literal[2] = 2
     identity: IndexIdentity
     table_version: int = Field(strict=True, gt=0)
 
@@ -89,7 +92,13 @@ def _project(items: Sequence[IndexItem], dimension: int) -> list[dict]:
             + 4 * dimension
             + sum(
                 len(value.encode("utf-8"))
-                for value in (item.item_id, item.kind, item.text, metadata)
+                for value in (
+                    item.item_id,
+                    item.kind,
+                    item.text,
+                    item.embedding_text or "",
+                    metadata,
+                )
             )
         )
         if size > _MAX_PAYLOAD_BYTES:
@@ -100,6 +109,7 @@ def _project(items: Sequence[IndexItem], dimension: int) -> list[dict]:
                 item_id=item.item_id,
                 kind=item.kind,
                 text=item.text,
+                embedding_text=item.embedding_text,
                 metadata=metadata,
             )
         )
@@ -109,7 +119,7 @@ def _project(items: Sequence[IndexItem], dimension: int) -> list[dict]:
 def _write_vectors(table: LanceTable, rows: list[dict], embedder: EmbeddingModel, dim: int) -> None:
     for offset in range(0, len(rows), _EMBED_BATCH_SIZE):
         batch = rows[offset : offset + _EMBED_BATCH_SIZE]
-        vectors = embedder.embed_documents([row["text"] for row in batch])
+        vectors = embedder.embed_documents([row["embedding_text"] or row["text"] for row in batch])
         if len(vectors) != len(batch):
             raise ValueError("embedding provider returned the wrong number of document vectors")
         table.add(
@@ -125,6 +135,7 @@ def _item(row: dict) -> IndexItem:
         item_id=row["item_id"],
         kind=row["kind"],
         text=row["text"],
+        embedding_text=row["embedding_text"],
         metadata=json.loads(row["metadata"]),
     )
 
@@ -145,7 +156,7 @@ def _fuse(lexical: list[dict], vector: list[dict], top_k: int) -> tuple[SearchHi
 
 
 class LanceDBHybridIndex(HybridIndex):
-    """Search a sealed local Lance table (BM25, exact cosine, or rank fusion)."""
+    """Search a sealed Lance version (BM25, exact or IVF cosine, or rank fusion)."""
 
     def __init__(
         self, table: LanceTable, identity: IndexIdentity, embedder: EmbeddingModel, count: int
@@ -168,6 +179,10 @@ class LanceDBHybridIndex(HybridIndex):
         if os.path.lexists(path):
             raise FileExistsError(f"index path already exists: {path}")
         rows = _project(items, identity.dimension)
+        if identity.vector_search == "ann" and len(rows) < 2:
+            raise ValueError(
+                "ANN requires at least two items; explicitly select exact search instead"
+            )
         path.parent.mkdir(parents=True, exist_ok=True)
         with TemporaryDirectory(dir=path.parent, prefix=".synirmos-rag-") as temporary:
             staged = Path(temporary) / "generation"
@@ -177,7 +192,16 @@ class LanceDBHybridIndex(HybridIndex):
             _write_vectors(table, rows, embedder, identity.dimension)
             if rows:
                 table.create_fts_index("text", use_tantivy=False)
+            if identity.vector_search == "ann":
+                table.create_index(
+                    metric="cosine",
+                    index_type="IVF_FLAT",
+                    name=_ANN_INDEX,
+                    replace=False,
+                    num_partitions=max(2, math.isqrt(len(rows))),
+                )
             manifest = _Manifest(identity=identity, table_version=table.version)
+            table.tags.create(_READY_TAG, manifest.table_version)
             (staged / _MANIFEST).write_text(manifest.model_dump_json(), encoding="utf-8")
             cls.open(staged, identity, embedder)  # verify readiness before publishing
             staged.rename(path)
@@ -195,6 +219,11 @@ class LanceDBHybridIndex(HybridIndex):
             pa, identity.dimension
         ):
             raise ValueError("index table version or schema mismatch")
+        if table.tags.list().get(_READY_TAG, {}).get("version") != manifest.table_version:
+            raise ValueError(
+                "index readiness tag does not match the sealed version; rebuild at a new path"
+            )
+        # Numeric checkout remains independent of subsequent edits to the tag.
         table.checkout(manifest.table_version)
         count = table.count_rows()
         if count > _MAX_ITEMS:
@@ -203,6 +232,17 @@ class LanceDBHybridIndex(HybridIndex):
             i.index_type == "FTS" and i.columns == ["text"] for i in table.list_indices()
         ):
             raise ValueError("index is missing its full-text index")
+        if identity.vector_search == "ann":
+            stats = table.index_stats(_ANN_INDEX)
+            if not (
+                any(i.name == _ANN_INDEX and i.columns == ["vector"] for i in table.list_indices())
+                and stats
+                and stats.index_type == "IVF_FLAT"
+                and stats.distance_type == "cosine"
+                and stats.num_indexed_rows == count
+                and stats.num_unindexed_rows == 0
+            ):
+                raise ValueError("index is missing complete cosine ANN coverage")
         return cls(table, identity, embedder, count)
 
     def _prefilter(
@@ -277,7 +317,12 @@ class LanceDBHybridIndex(HybridIndex):
             )
         if mode != "lexical":
             embedding = _normalized(self._embedder.embed_query(text), self._identity.dimension)
-            query = self._table.search(embedding).distance_type("cosine").bypass_vector_index()
+            query = self._table.search(embedding).distance_type("cosine")
+            query = (
+                query.nprobes(1)
+                if self._identity.vector_search == "ann"
+                else query.bypass_vector_index()
+            )
             vector = self._rank(query, prefilter, limit, "_distance")
         if mode == "hybrid":
             return _fuse(lexical, vector, top_k)

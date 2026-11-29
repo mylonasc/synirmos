@@ -1,5 +1,6 @@
 """Bounded projection and hit resolution through a trusted, borrowed graph reader."""
 
+from collections.abc import Callable
 from dataclasses import dataclass
 from pathlib import Path
 
@@ -18,10 +19,21 @@ from ..embeddings.hybrid import (
     ItemKind,
     MetadataFilter,
     SearchMode,
+    VectorSearch,
 )
 
 GraphRecord = EntityRecord | RelationshipRecord
 _PROJECTION = "graph-hybrid-v1"
+
+
+@dataclass(frozen=True)
+class GraphIndexText:
+    lexical: str
+    embedding: str | None = None
+
+
+# Trusted pure policy: derive text only from the admitted context. No hidden I/O.
+GraphTextProjection = Callable[[ContextResult, GraphRecord, str], GraphIndexText]
 
 
 @dataclass(frozen=True)
@@ -116,14 +128,44 @@ def _project(context: ContextResult) -> dict[str, tuple[IndexItem, GraphRecord]]
 
 
 def _identity(
-    context: ContextResult, *, dimension: int, embedding_fingerprint: str
+    context: ContextResult,
+    projected: dict[str, tuple[IndexItem, GraphRecord]],
+    *,
+    dimension: int,
+    embedding_fingerprint: str,
+    vector_search: VectorSearch,
 ) -> IndexIdentity:
     return IndexIdentity(
         scope_fingerprint=context.request.scope.fingerprint,
-        projection_fingerprint=json_fingerprint([_PROJECTION, context.fingerprint]),
+        projection_fingerprint=json_fingerprint(
+            [
+                _PROJECTION,
+                context.fingerprint,
+                [item.model_dump(mode="json") for item, _ in projected.values()],
+            ]
+        ),
         dimension=dimension,
         embedding_fingerprint=embedding_fingerprint,
+        vector_search=vector_search,
     )
+
+
+def _project_with_text(context: ContextResult, text_projection: GraphTextProjection | None):
+    projected = _project(context)
+    if text_projection is not None:
+        for key, (item, record) in projected.items():
+            text = text_projection(context, record, item.text)
+            projected[key] = (
+                IndexItem(
+                    item_id=key,
+                    kind=item.kind,
+                    text=text.lexical,
+                    embedding_text=text.embedding,
+                    metadata=item.metadata,
+                ),
+                record,
+            )
+    return projected
 
 
 def build_graph_hybrid_index(
@@ -135,14 +177,23 @@ def build_graph_hybrid_index(
     embedding_fingerprint: str,
     dimension: int,
     ledger: BudgetLedger,
+    vector_search: VectorSearch = "exact",
+    text_projection: GraphTextProjection | None = None,
 ) -> IndexIdentity:
     """Build a new sidecar from one admitted graph read, under the shared ledger."""
     context = _read(reader)
-    identity = _identity(context, dimension=dimension, embedding_fingerprint=embedding_fingerprint)
+    projected = _project_with_text(context, text_projection)
+    identity = _identity(
+        context,
+        projected,
+        dimension=dimension,
+        embedding_fingerprint=embedding_fingerprint,
+        vector_search=vector_search,
+    )
     backend.build(
         path,
         identity,
-        [item for item, _ in _project(context).values()],
+        [item for item, _ in projected.values()],
         BudgetedEmbeddings(embedder, ledger),
     )
     return identity
@@ -163,11 +214,19 @@ def search_graph_hybrid_index(
     kind: ItemKind | None = None,
     metadata_filter: MetadataFilter | None = None,
     candidate_k: int | None = None,
+    vector_search: VectorSearch = "exact",
+    text_projection: GraphTextProjection | None = None,
 ) -> tuple[GraphSearchHit, ...]:
     """Revalidate generation and return authoritative records/evidence, not sidecar data."""
     context = _read(reader)
-    identity = _identity(context, dimension=dimension, embedding_fingerprint=embedding_fingerprint)
-    projected = _project(context)
+    projected = _project_with_text(context, text_projection)
+    identity = _identity(
+        context,
+        projected,
+        dimension=dimension,
+        embedding_fingerprint=embedding_fingerprint,
+        vector_search=vector_search,
+    )
     evidence = {record.evidence_id: record for record in context.evidence}
     index = backend.open(path, identity, BudgetedEmbeddings(embedder, ledger))
     hits = index.search(

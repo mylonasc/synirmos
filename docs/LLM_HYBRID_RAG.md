@@ -37,7 +37,9 @@ of LanceDB and LangChain. `LanceDBHybridIndex` is its local adapter. Items carry
 an application-unique ID, kind (`entity`, `relation`, or `chunk`), full text and
 arbitrary JSON metadata. The text can combine names, descriptions, predicates,
 endpoints and approved evidence excerpts. Only `text` is full-text indexed and
-embedded; explicitly include any metadata values that should also be keywords.
+embedded by default. Supply `embedding_text` for a different model input; it
+is not included in FTS. Include metadata values in `text` if they should be
+keywords as well.
 
 Build an immutable generation at a new local path and reopen using the **same**
 `IndexIdentity` and embedding configuration. Use the exact authorized scope's
@@ -70,7 +72,12 @@ population: neither can authenticate access. Callers must scope rows, endpoints,
 and evidence before indexing, not use a global sidecar then filter the top-k.
 
 - **Lexical:** LanceDB's native BM25 on literal match text; no query embedding.
-- **Vector:** exact cosine over normalized float32 embeddings; no ANN index.
+- **Vector:** exact cosine by default. Set `vector_search="ann"` on
+  `IndexIdentity` (or on both graph build and search) for native cosine
+  `IVF_FLAT`. Builds require at least two items and verify full vector index
+  coverage. ANN searches probe one partition and can miss or return fewer
+  hits, including with filters; no silent fallback. Both modes apply
+  metadata filters before ranking and use normalized float32 embeddings.
 - **Hybrid:** reciprocal-rank fusion (`k=60`) over both candidate lists; a row
   can appear in one or both lists. The default per-leg depth is four times
   `top_k` (capped at 1,000); set `candidate_k` to tune it. The returned score
@@ -88,6 +95,23 @@ approval or access changes. Switching readers and securely retiring stale copies
 are host responsibilities; old sidecars contain the original indexed text.
 There is no migration or rewrite of GestaltDB's co-located vectors. Preserve
 the bounded exact graph reference for its existing workflow.
+
+### LanceDB versions and retention
+
+With LanceDB 0.29.2, writes, FTS creation and ANN creation produced distinct
+table versions in a local probe. The adapter publishes the fully indexed
+version with a `synirmos-ready` tag and records its numeric version in the
+manifest. Reopen verifies the tag and table head, then checks out the numeric
+version. A moved tag or external write is rejected rather than followed.
+This changes the unreleased sidecar format: rebuild earlier generations at a
+new path; no automatic conversion or deletion is performed.
+
+LanceDB exposes version listing, checkout by version/tag, restore, and cleanup
+of older versions. These are storage lifecycle tools, not graph authorization
+or deletion policies. In particular, deleting a row at the head is not proof
+it is gone from retained versions. Do not use restore to recover from grant
+revocation. The adapter does not run cleanup; retiring directories, retained
+versions, and backups remains the host's responsibility.
 
 ## Connect an approved graph snapshot
 
@@ -121,6 +145,21 @@ it still admits the complete graph context per operation and does not reduce
 native graph traversal work, issue grants, delete old copies, or construct cited
 answers.
 
+For richer indexing, pass the same trusted, deterministic `text_projection`
+to build and search. It receives the admitted `ContextResult`, current record,
+and default text, and returns `GraphIndexText(lexical=…, embedding=…)`. For
+example, follow visible `MENTIONS` links from a chunk and append the endpoints'
+descriptions to FTS, embedding input, or both. The rendered output is part of
+the generation fingerprint; keep projection output ordered and bounded, and
+do not fetch out-of-scope neighbors. Tests exercise a chunk enriched from an
+actual pinned neighbor.
+
+This supports embedding **text derived from the graph**, not precomputed
+**graph vectors** yet. For graph embeddings, use a separately identified
+retrieval channel with its own model/training-snapshot fingerprint, dimension,
+metric and matching query encoder (or seed-node lookup). Fuse its ranks with
+text ranks; do not compare vectors from unrelated spaces in one cosine index.
+
 Build and search share the supplied `BudgetLedger` via `BudgetedEmbeddings`.
 Each logical embedding batch/query reserves input UTF-8 bytes, one model call,
 and an estimate of one token per four input bytes (rounded up per text).
@@ -143,6 +182,7 @@ without network calls. No live model inference, semantic quality benchmark, or
 ANN performance claim is made. The pinned graph integration is exercised by
 `pytest tests/test_graph_hybrid.py` against real GestaltDB and LanceDB. Exact
 fixture recall and embedding accounting are not semantic or scale evidence.
-Full co-located vector lineage, automated revocation/retention, approved-policy
-traversal and answers, and evidence for ANN/indexed-filter adoption remain under
-#4/#7/#29. Search hits are candidate context, not citations or answers.
+Full co-located vector lineage, automated revocation/retention, and approved-
+policy traversal and answers remain under #4/#7/#29. ANN support is verified
+functionally; benchmarking an exact-to-ANN crossover is deferred and is not a
+gate for this integration. Search hits are candidate context, not answers.

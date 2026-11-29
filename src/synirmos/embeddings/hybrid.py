@@ -12,6 +12,7 @@ from ..core.contracts import SHA256, ContractModel, NonBlank
 
 ItemKind = Literal["entity", "relation", "chunk"]
 SearchMode = Literal["lexical", "vector", "hybrid"]
+VectorSearch = Literal["exact", "ann"]
 MetadataFilter = Callable[[Mapping[str, JsonValue]], bool]
 
 
@@ -22,6 +23,7 @@ class IndexIdentity(ContractModel):
     projection_fingerprint: SHA256
     embedding_fingerprint: SHA256
     dimension: Annotated[int, Field(strict=True, gt=0, le=16384)]
+    vector_search: VectorSearch = "exact"
 
 
 class IndexItem(ContractModel):
@@ -30,6 +32,7 @@ class IndexItem(ContractModel):
     item_id: NonBlank
     kind: ItemKind
     text: NonBlank
+    embedding_text: NonBlank | None = None
     metadata: dict[str, JsonValue] = Field(default_factory=dict)
 
 

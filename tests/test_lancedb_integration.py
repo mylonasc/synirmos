@@ -196,3 +196,43 @@ def test_build_admission_precedes_model_calls(backend, tmp_path, identity):
         with pytest.raises(ValueError, match=error):
             LanceDBHybridIndex.build(tmp_path / "bad", identity, corpus, model)
     assert not model.batches
+
+
+def test_ann_is_native_versioned_and_prefiltered(backend, tmp_path, identity):
+    identity = identity.model_copy(update={"vector_search": "ann"})
+    rows = [
+        item("excluded", "orchid preferred", eligible=False),
+        item("eligible", "orchid river", eligible=True).model_copy(
+            update={"embedding_text": "preferred embedding only"}
+        ),
+        item("other", "ridge", eligible=False),
+    ]
+    path = tmp_path / "ann"
+    model = FixtureEmbeddings()
+    index = LanceDBHybridIndex.build(path, identity, rows, model)
+    assert model.batches == [["orchid preferred", "preferred embedding only", "ridge"]]
+    assert not index.search("embedding", mode="lexical")
+    reopened = LanceDBHybridIndex.open(path, identity, model)
+    hits = reopened.search("orchid", metadata_filter=lambda m: m["eligible"])
+    assert [hit.item for hit in hits] == [rows[1]]
+    assert (hits[0].lexical_rank, hits[0].vector_rank) == (1, 1)
+    table = backend.connect(path).open_table("items")
+    tag = "synirmos-ready"
+    assert table.tags.list()[tag]["version"] == table.version
+    plan = table.search([1.0, 0.0]).distance_type("cosine").nprobes(1).explain_plan()
+    assert "ANNSubIndex" in plan
+    table.tags.delete(tag)
+    with pytest.raises(ValueError, match="readiness tag"):
+        LanceDBHybridIndex.open(path, identity, model)
+
+
+def test_ann_build_does_not_fall_back_for_tiny_corpus(backend, tmp_path, identity):
+    model = FixtureEmbeddings()
+    with pytest.raises(ValueError, match="ANN requires at least two items"):
+        LanceDBHybridIndex.build(
+            tmp_path / "too-small",
+            identity.model_copy(update={"vector_search": "ann"}),
+            [item("a", "orchid")],
+            model,
+        )
+    assert not model.batches

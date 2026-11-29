@@ -46,11 +46,13 @@ tests cover lexical, vector and hybrid ranking plus arbitrary nested metadata
 predicates before top-k. The opt-in graph bridge projects a complete approved
 pinned read and resolves hits back to authoritative graph records and evidence;
 embedding calls share the runtime's request/estimated-token/UTF-8 byte ledger.
+Opt-in IVF ANN and separate FTS/embedding text projections now work on sealed
+LanceDB versions. #29's crossover benchmark is deferred; no scale claim.
 See [the integration guide](../LLM_HYBRID_RAG.md). Next under #4/#7/#29: finish
-co-located embedding lineage and revocation/retention, and measure quality and
-workload targets before choosing ANN or indexed filters. Graph authorization and
-cited traversal are unchanged. No live model or semantic quality claim.
-Full local gates with the three extras passed: 908 tests, 93.49% coverage,
+co-located embedding lineage and revocation/retention. Native graph-vector
+channels, graph authorization and cited traversal are separate from this
+text-enrichment slice. No live model or semantic quality claim.
+Full local gates with all three extras passed: 911 tests, 93.50% coverage,
 16 notebook checks, build and installed-wheel smoke.
 
 **Evidence baseline:** `b5be279` full gates passed: 859 library tests, 94.18%
