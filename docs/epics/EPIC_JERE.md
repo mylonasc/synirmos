@@ -78,6 +78,10 @@ pending/rejected proposals, and explicit host handling of abstention. Run it
 offline with `uv run pytest tests/test_jere_publication.py -q`. This proves the
 opt-in composition, not real-model accuracy or production scheduling.
 
+See the [JERE-to-KG notebook](../../examples/onto_kg/notebooks/07_jere_to_kg.ipynb)
+for a standalone walkthrough that publishes a fictional fact and reads back its
+exact source quote from a temporary graph. It runs offline without credentials.
+
 ## Open stages and acceptance
 
 | Stage | Remaining work | Acceptance |

@@ -17,6 +17,12 @@ The combined branch passed 883 library tests (93.31% coverage), including the
 actual provider's offline publication cases. Next for #9: provider PR review
 and CI. Shared composed recovery (#16) remains open.
 
+**JERE walkthrough (#9, PR #39):** `07_jere_to_kg.ipynb` runs the actual provider
+with scripted replies, stages and explicitly approves a fictional relation,
+and verifies the published triple and source quote in a temporary LMDB graph.
+The notebook is covered by the offline execution gate; real-model evaluation
+and worker/restart integration remain open.
+
 | Track | Current capability | Remaining acceptance |
 | --- | --- | --- |
 | D0–D2 / #11–#13, closed | Neutral contracts; generic transactional writer/profiles; explicit capture, pure Markdown/plain-text parsing and deterministic byte-mapped chunking | Preserve provenance, capability parity and explicit format boundaries in consumers |
