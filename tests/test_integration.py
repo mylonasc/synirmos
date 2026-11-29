@@ -18,7 +18,7 @@ from synirmos.sources.text_document import TextDocumentSource, capture_text
 from synirmos.storage.backends.gestaltdb import GestaltGraphStore
 from synirmos.storage.batches import iter_write_batches
 from synirmos.storage.mappings.document import DocumentMapper
-from synirmos.storage.mappings.ontology import OntologyMapper
+from synirmos.storage.mappings.ontology import GraphOntologyContextProvider, OntologyMapper
 from synirmos.storage.mappings.resolved import ResolvedMapper
 from synirmos.storage.readers import GestaltReadSessionFactory
 from synirmos.storage.write_policy import WritePolicy
@@ -193,15 +193,25 @@ def test_synthetic_corpus_passes_indexing_resolution_replay_and_retrieval(tmp_pa
             principal_id="u",
             authorization_fingerprint=json_fingerprint("a"),
             snapshot=pin,
-            collection_ids=(resolved_mapper.collection_id, document_mapper.collection_id),
-            source_instances=(resolved_mapper.source_instance, document_mapper.source_instance),
+            collection_ids=(
+                resolved_mapper.collection_id,
+                document_mapper.collection_id,
+                ontology_mapper.collection_id,
+            ),
+            source_instances=(
+                resolved_mapper.source_instance,
+                document_mapper.source_instance,
+                ontology_mapper.source_instance,
+            ),
             approvals=(ApprovalStatus.APPROVED,),
         )
         scope = grant.restrict(ScopeRequest(point=point))
         with GestaltReadSessionFactory(store).open(scope) as session:
-            got = retrieve("Ada", scope, reader=session.reader, release=release)
+            got = retrieve(
+                "Ada", scope, reader=session.reader, ontology=GraphOntologyContextProvider()
+            )
             assert got["chunk_ids"] and got["entity_ids"] == [ada]
-            assert got["citations"]
+            assert got["citations"] == [] and got["status"] == "partial"
 
 
 def test_integration_characterizes_work_without_claiming_slo(tmp_path):

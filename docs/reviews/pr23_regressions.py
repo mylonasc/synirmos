@@ -307,7 +307,7 @@ def test_retrieval_rejects_future_unapproved_release():
             ),
         ),
     )
-    with pytest.raises(ValueError):
+    with pytest.raises(TypeError, match="release"):
         retrieve("q", scope, reader=reader, release=release)
 
 

@@ -44,6 +44,14 @@ available on PyPI.
   **Breaking names:** the deterministic proposer is explicitly
   `extraction.fakes.CapitalizedMentionFake`; neutral subject composition moves to
   `extraction.subjects`. No old misleading extractor/module aliases remain.
+- **Breaking ontology v3 / retrieval API:** exact native compilation bindings
+  persist with immutable artifacts and final activation. Runtime injects a narrow
+  trusted ontology-context provider that verifies policy through the borrowed
+  reader's same approved-only grant/pin; caller-authoritative `release=` is
+  removed. One complete bounded context is reused rather than repeatedly scanned
+  or ranking a truncated prefix. Citations contain actual source evidence
+  quotes/spans; uncited records are explicitly partial, never cited entity IDs.
+  The retrieval notebook now executes a native curated/pinned/tag-flip example.
 
 ### Added
 

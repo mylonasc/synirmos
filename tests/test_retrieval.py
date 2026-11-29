@@ -17,7 +17,7 @@ from synirmos.processing.ontology.registry import OntologyRegistry
 from synirmos.retrieval.retriever import retrieve
 from synirmos.storage.backends.gestaltdb import GestaltGraphStore
 from synirmos.storage.batches import iter_write_batches
-from synirmos.storage.mappings.ontology import OntologyMapper
+from synirmos.storage.mappings.ontology import GraphOntologyContextProvider, OntologyMapper
 from synirmos.storage.mappings.resolved import ResolvedMapper
 from synirmos.storage.write_policy import WritePolicy
 
@@ -26,7 +26,7 @@ T1 = datetime(2026, 11, 20, tzinfo=UTC)
 T2 = datetime(2026, 11, 21, tzinfo=UTC)
 
 
-def test_tag_toggle_flips_context_with_citations(tmp_path):
+def test_tag_toggle_uses_verified_same_pin_policy_and_reports_uncited_fixture(tmp_path):
     from synirmos.core.graph import Visibility
 
     ontology = OntologyMapper()
@@ -166,8 +166,8 @@ def test_tag_toggle_flips_context_with_citations(tmp_path):
                 principal_id="u",
                 authorization_fingerprint=json_fingerprint("a"),
                 snapshot=pin,
-                collection_ids=(resolved.collection_id,),
-                source_instances=(resolved.source_instance,),
+                collection_ids=(resolved.collection_id, ontology.collection_id),
+                source_instances=(resolved.source_instance, ontology.source_instance),
                 approvals=(ApprovalStatus.APPROVED,),
             )
             return grant.restrict(ScopeRequest(point=point))
@@ -191,11 +191,17 @@ def test_tag_toggle_flips_context_with_citations(tmp_path):
         with GestaltReadSessionFactory(store).open(scope_at(NOW, NOW)) as session:
             release = load_active_release(store, onto_scope_at(T1, T1))
             assert compile_schema(release).allowed_predicates == ("onto:works_for",)
-            got = retrieve("Ada", scope_at(NOW, NOW), reader=session.reader, release=release)
+            got = retrieve(
+                "Ada",
+                scope_at(NOW, NOW),
+                reader=session.reader,
+                ontology=GraphOntologyContextProvider(),
+                expected_release_id=ontology.release_id("v1"),
+            )
             assert got["chunk_ids"] == ["chunk:ada"]
             assert got["entity_ids"] == ["entity:ada"]
             assert ("entity:ada", "onto:works_for", "entity:acme") in got["traversed"]
-            assert got["citations"]
+            assert got["citations"] == [] and got["status"] == "partial"
             assert got["metrics"]["traversed_edges"] == 1
         # v2 flips the tag off; same retriever code traverses nothing new.
         registry2, _ = registry.register_property(
@@ -219,7 +225,14 @@ def test_tag_toggle_flips_context_with_citations(tmp_path):
         store.prepare_reads()
         with GestaltReadSessionFactory(store).open(scope_at(NOW, NOW)) as session2:
             release2 = load_active_release(store, onto_scope_at(T2, T2))
-            got2 = retrieve("Ada", scope_at(NOW, NOW), reader=session2.reader, release=release2)
+            assert release2.version == "v2"
+            got2 = retrieve(
+                "Ada",
+                scope_at(NOW, NOW),
+                reader=session2.reader,
+                ontology=GraphOntologyContextProvider(),
+                expected_release_id=ontology.release_id("v2"),
+            )
             assert got2["predicates"] == ()
             assert got2["traversed"] == []
             assert got2["chunk_ids"] == ["chunk:ada"]

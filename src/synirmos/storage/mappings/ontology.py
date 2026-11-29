@@ -22,12 +22,14 @@ from ...core.graph import (
 from ...core.limits import ReadLimitError
 from ...core.temporal import RevisionTiming, ValidInterval
 from ...processing.ontology.artifacts import validate_release
+from ...processing.ontology.context import ApprovedOntologyContext
 from ...processing.ontology.models import OntologyRelease
+from ...processing.ontology.native import NativeOntologyCompiler
 from ..batches import MappingItem
 from ..errors import ReadIntegrityError
 from ..ontology import SUBCLASS_OF, SUBPROPERTY_OF, ontology_profile
 
-FORMAT = "synirmos-ontology-release-v2"
+FORMAT = "synirmos-ontology-release-v3"
 
 
 def _record_fingerprint(record) -> str:
@@ -39,6 +41,9 @@ class OntologyMapper:
     source_instance: str = "ontology:releases"
     approval: ApprovalStatus = ApprovalStatus.APPROVED
     profile: GraphProfile = field(default_factory=ontology_profile)
+    compiler: NativeOntologyCompiler = field(
+        default_factory=NativeOntologyCompiler, repr=False, compare=False
+    )
 
     @property
     def collection_id(self) -> str:
@@ -46,7 +51,7 @@ class OntologyMapper:
 
     def release_id(self, version: str) -> str:
         """Qualified immutable activation identity, also used by explicit release pins."""
-        return contract_id("ontology-release-v2", self.source_instance, version)
+        return contract_id("ontology-release-v3", self.source_instance, version)
 
     def context(self, *, run_id: str, capture_id: str) -> WriteContext:
         return WriteContext(
@@ -67,6 +72,7 @@ class OntologyMapper:
         publication has no activation and therefore cannot become active.
         """
         validate_release(release)
+        compilation = self.compiler.compile(release)
         timing = RevisionTiming(
             valid=ValidInterval(start=release.created_at),
             observed_at=release.created_at,
@@ -87,11 +93,16 @@ class OntologyMapper:
             for v in self._members(release, visibility)
         ]
         artifact = EntityValue(
-            entity_id=contract_id("ontology-artifact-v2", self.source_instance, release.version),
+            entity_id=contract_id("ontology-artifact-v3", self.source_instance, release.version),
             labels=("OntologyArtifact",),
             visibility=visibility,
             properties=Properties(
-                {"format": FORMAT, "release": release.model_dump(mode="json"), "members": members}
+                {
+                    "format": FORMAT,
+                    "release": release.model_dump(mode="json"),
+                    "members": members,
+                    "compilation": compilation.binding.model_dump(mode="json"),
+                }
             ),
         )
         yield self._write(artifact)
@@ -115,7 +126,7 @@ class OntologyMapper:
         )
 
     def _member_id(self, version: str, kind: str, key: str) -> str:
-        return contract_id("ontology-member-v2", self.source_instance, version, kind, key)
+        return contract_id("ontology-member-v3", self.source_instance, version, kind, key)
 
     def _members(self, release, visibility):
         common = {
@@ -188,7 +199,30 @@ def load_active_release(store, scope) -> OntologyRelease:
     from ..readers import GestaltReadSessionFactory
 
     with GestaltReadSessionFactory(store).open(scope) as session:
-        result = session.reader.read(ContextRequest(subject_id="ontology:releases", scope=scope))
+        return GraphOntologyContextProvider().select(reader=session.reader).release
+
+
+class GraphOntologyContextProvider:
+    """Verify exact persisted compilation/policy through a borrowed scoped reader."""
+
+    def __init__(self):
+        self._compiler = NativeOntologyCompiler()
+
+    def select(self, *, reader) -> ApprovedOntologyContext:
+        result = reader.read(ContextRequest(subject_id="ontology:releases", scope=reader.scope))
+        marker = _select_activation(result)
+        release = _load_exact(marker, result)
+        compilation = self._compiler.compile(release)
+        return ApprovedOntologyContext(
+            context=result,
+            release=release,
+            compilation=compilation.binding,
+            activation_id=marker.entity_id,
+        )
+
+
+def _select_activation(result):
+    scope = result.request.scope
     if result.status != ResultStatus.COMPLETE:
         raise ReadLimitError(
             "ontology loading requires a complete scoped selection", usage=result.usage
@@ -206,8 +240,7 @@ def load_active_release(store, scope) -> OntologyRelease:
     newest = [r for r in releases if r.visibility.timing.valid.start == latest_time]
     if len(newest) != 1:
         raise ValueError("ambiguous active ontology release; pin an exact activation ID")
-    marker = newest[0]
-    return _load_exact(marker, result)
+    return newest[0]
 
 
 def _load_exact(marker, result) -> OntologyRelease:

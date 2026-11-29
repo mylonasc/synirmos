@@ -127,10 +127,37 @@ Follow `AGENTS.md` for checkpoint, push and technical-debt tracking rules.
   are still unsuitable as validation or proof of #5/#15 delivery. Focused checks
   pass; persistent suite now **13 passed / 2 failed**. Full gates pass:
   **804 tests / 94.65% coverage**, three repository checks, 15 notebooks,
-  lint/format, metrics/build/wheel smoke. Validated; commit/push follows this update.
+  lint/format, metrics/build/wheel smoke. **Committed/pushed as 8e6270d**.
   This does not complete cumulative run/budget recovery or the reviewed vertical.
-- **Next concrete action:** validate/push bounded run/fake repairs, then bind
-  compilation/policy to exact activation and build validated reviewed
+- **Next policy seam decision (#3/#7):** persist verified compilation bindings
+  in a new explicit ontology storage/profile v3 artifact; do not mutate/reinterpret
+  existing v2 releases. Replace caller-authoritative release objects with a trusted
+  application-injected ontology-context provider that reads/verifies through the
+  borrowed reader's same grant/pin. The neutral retriever must not import storage
+  adapters. A small-corpus retrieval reference will admit one complete bounded
+  context and reuse it, rather than repeat whole-scope scans and ignore paging.
+  Larger indexed retrieval stays unimplemented, not falsely bounded or scale-ready.
+- **Active same-pin compiled-policy repair (#3/#7, R6/R7/R3):** implemented the
+  explicit ontology storage/profile v3 format with persisted exact native binding
+  under activation; v2 records are not overwritten/reinterpreted. A narrow neutral
+  ontology-context port/value contains no storage/native imports. The concrete
+  configured provider verifies complete approved activation/artifact/members and
+  recomputes the native binding through the borrowed reader's exact scope/pin.
+  Caller-authoritative `release=` is removed; approved-only retrieval scopes and
+  optional expected qualified activation IDs are enforced. Reference retrieval
+  reuses one complete bounded context rather than repeated whole-scope scans or
+  partial-page ranking. Citation assembly emits actual scoped evidence quote/
+  span/version references; uncited legacy fixtures are now PARTIAL, not fabricated
+  cited answers. Notebook 05 now executes real native curated writes, citations,
+  old-pin replay and a policy flip instead of inspecting source/hardcoded output.
+  Focused tests pass; persistent probes **14 passed / 1 failed** (the old untrusted
+  release entry now fails as an explicit breaking TypeError, with new ordinary
+  provider/pin/approval/native-tamper tests covering the replacement boundary).
+  Full gates pass: **825 tests / 94.60% coverage**, three repository checks, 15
+  notebook checks, lint/format, metrics/build/wheel smoke. **Committed/pushed.**
+  Curated retrieval is not a validated extraction/review or
+  final demonstration; resolution/support/publication/runtime acceptance remains.
+- **Next concrete action:** validate/push compiled-policy retrieval, then build conservative resolution and validated reviewed
   publication. Use remaining red probes; finish the actual reviewed vertical
   before claiming PoC completion.
   Repair is authorized by the user's “ok start fixing”; provider scope is unchanged.

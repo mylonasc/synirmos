@@ -1,11 +1,11 @@
 # Exact ontology persistence
 
-**#3 is still open:** exact persistence is repaired; native logical compilation
-and end-to-end approved-policy linkage remain required. Run
+**#3 is still open:** exact persistence and compiled-policy linkage are repaired;
+full acceptance reconciliation/vertical delivery remain required. Run
 `examples/onto_kg/notebooks/01_ontology_in_graph.ipynb` offline on a disposable
 store. Green tests are not completion of all ontology acceptance.
 
-## Breaking storage/profile v2
+## Breaking storage/profile v3
 
 The mapper validates the release fingerprint/references before yielding writes.
 All identities are source- and release-qualified; classes/properties/hierarchy
@@ -15,6 +15,8 @@ Publication order through the existing bounded neutral writer is:
 
 1. An immutable `OntologyArtifact`: exact release payload (including creator,
    introduction metadata and supersession) and every member ID/kind/payload hash.
+   It also retains the exact application/schema/native compilation binding,
+   including explicit extraction-only alternatives and mapping identity.
    Its fixed source/version retry key rejects divergent reuse before members.
 2. Every immutable class/property node, then hierarchy edges with already
    published endpoints. A hierarchy removed in v2 is simply not a v2 member;
@@ -30,10 +32,12 @@ if a caller bypassed ordering and published a premature activation. The artifact
 is one whole record and must fit writer record/byte admission. Larger releases
 are explicitly unsupported by that budget, not silently split or scale-certified.
 
-This replaces the old global-member/retired-supersession implementation;
-`retract_removed` is removed. Existing v1 data is neither rewritten nor silently
-loaded as v2. Rebuild trusted original release artifacts into a separately
-selected v2 store, then verify exact round trips before switching consumers.
+This replaces the old global-member/retired-supersession implementation and the
+interim unmerged v2 format without persisted compilation. `retract_removed` is
+removed. Existing v1/v2 data is neither rewritten nor silently loaded as v3;
+v3 uses distinct qualified identities/retry keys. Rebuild trusted original
+release artifacts into a separately selected v3 store, then verify exact round
+trips/compilation before switching consumers. Scoped loading never upgrades data.
 
 ## Scoped exact loading
 
@@ -59,11 +63,11 @@ later publication still returns the old exact release.
 
 `compile_schema` validates exact releases and emits immutable v2 closed
 constraints with subclass and inherited-property conformance.
-`NativeOntologyCompiler` now compiles the selected logical subset through
-GestaltDB and returns an exact application/schema/native binding; see
-`ONTOLOGY_COMPILATION.md`. **Durable binding publication/activation remains an
-active #3 gate**; returning a native plan is not proof it was persisted or used
-by retrieval. Multiple allowed domains/ranges remain extraction alternatives,
+`NativeOntologyCompiler` compiles the selected logical subset through GestaltDB.
+The exact application/schema/native binding is now persisted in the immutable
+v3 artifact and authenticated by activation; the concrete same-pin ontology
+context provider re-derives/checks it before retrieval uses policy. See
+`ONTOLOGY_COMPILATION.md` and `RETRIEVAL.md`. Multiple allowed domains/ranges remain extraction alternatives,
 not multiple conjunctive native axioms. Native entailment never approves an
 extraction or physical entity merge. Full OWL/SHACL and scale certification are
 not goals of this checkpoint.

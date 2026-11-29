@@ -80,6 +80,18 @@ persistent probes **13 pass / 2 fail** (unmerge aliases and untrusted retrieval
 policy). Other required vertical/runtime/embedding findings still apply even
 where the small persistent suite has no probe.
 
+**Compiled-policy retrieval update:** persisted v3 native bindings plus a neutral
+trusted ontology-context provider are verified through the borrowed reader's same
+approved-only scope/pin; caller-authoritative `release=` is removed. One complete
+context is admitted/reused with explicit truncation refusal, single whole-scope
+read, physical-negotiation-first behavior, scoped approved evidence citations
+and exact activation/binding metadata. Curated native writes/citations/pin replay
+and tag flips execute in notebook 05. Full gates pass (825 tests, 94.60%);
+persistent probes **14 pass / 1 fail** (one breaking entry-type probe; remaining
+is unmerge-alias handling). Validated extraction, canonical resolution, supports,
+reviewed publication, shared recovery, embeddings and the final demo vertical
+remain required and unmerged.
+
 - Re-ran `uv run python scripts/check.py`: **644 library tests, 94.40% coverage**,
   three repository-example tests, 15 notebook checks, lint/format, metrics,
   build and installed-wheel smoke all pass. GitHub's listed quality checks pass.

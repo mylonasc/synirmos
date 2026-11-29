@@ -15,13 +15,15 @@ EDGE_TYPES = (SUBCLASS_OF, SUBPROPERTY_OF)
 def ontology_profile() -> GraphProfile:
     return GraphProfile(
         profile_id="synirmos:ontology",
-        version="2",
+        version="3",
         mapping=ArtifactSpec(
             implementation="synirmos.storage.mappings.ontology:OntologyMapper",
-            implementation_version="2",
-            config_fingerprint=json_fingerprint({"ontology": "immutable-exact-release-v2"}),
+            implementation_version="3",
+            config_fingerprint=json_fingerprint(
+                {"ontology": "immutable-exact-compiled-release-v3"}
+            ),
         ),
-        identity_version="ontology-release-qualified-v2-neutral-intents-v1",
+        identity_version="ontology-release-qualified-v3-neutral-intents-v1",
         labels=NODE_LABELS,
         predicates=EDGE_TYPES,
         indexes=tuple(IndexRequirement(entity_kind="node", property_name=p) for p in NODE_INDEXES)

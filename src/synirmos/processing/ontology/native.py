@@ -12,10 +12,10 @@ from gestaltdb.ontology import (
     SubPropertyOf,
 )
 
-from ...core.contracts import SHA256, ArtifactSpec, ContractModel, NonBlank, json_fingerprint
+from ...core.contracts import ArtifactSpec, json_fingerprint
 from ...extraction.schema import ExtractionSchema
 from .compiler import compile_schema
-from .models import OntologyRelease, OntologyStatus
+from .models import CompilationBinding, OntologyRelease, OntologyStatus
 
 NATIVE_MAPPING = ArtifactSpec(
     implementation="synirmos.processing.ontology.native:NativeOntologyCompiler",
@@ -28,18 +28,6 @@ NATIVE_MAPPING = ArtifactSpec(
         }
     ),
 )
-
-
-class CompilationBinding(ContractModel):
-    """Serializable exact application/native linkage, with explicit omitted semantics."""
-
-    release_fingerprint: NonBlank
-    release_artifact_fingerprint: SHA256
-    extraction_schema_fingerprint: SHA256
-    native_revision: SHA256
-    native_profile: NonBlank
-    mapping: ArtifactSpec
-    extraction_only_constraints: tuple[NonBlank, ...] = ()
 
 
 @dataclass(frozen=True)
