@@ -50,6 +50,8 @@ See [the integration guide](../LLM_HYBRID_RAG.md). Next under #4/#7/#29: finish
 co-located embedding lineage and revocation/retention, and measure quality and
 workload targets before choosing ANN or indexed filters. Graph authorization and
 cited traversal are unchanged. No live model or semantic quality claim.
+Full local gates with the three extras passed: 908 tests, 93.49% coverage,
+16 notebook checks, build and installed-wheel smoke.
 
 **Evidence baseline:** `b5be279` full gates passed: 859 library tests, 94.18%
 coverage, three repository-example checks, 15 notebook checks, lint/format,
