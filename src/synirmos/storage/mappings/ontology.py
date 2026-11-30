@@ -296,33 +296,13 @@ def _verify_compilation(marker, records, binding) -> None:
     try:
         props = marker.properties.to_dict()
         if props.get("format") == FORMAT_V4:
-            body = records[props["bundle_id"]].properties.to_dict()
-            stored = {
-                "mapping": body["compiler_mapping"],
-                "native_revision": body["native_revision"],
-                "native_profile": body["native_profile"],
-                "extraction_schema_fingerprint": body["extraction_schema_fingerprint"],
-                "extraction_only_constraints": body["extraction_only_constraints"],
-                "release_fingerprint": body["release_fingerprint"],
-            }
-            actual = {
-                "mapping": binding.mapping.model_dump(mode="json"),
-                "native_revision": binding.native_revision,
-                "native_profile": binding.native_profile,
-                "extraction_schema_fingerprint": binding.extraction_schema_fingerprint,
-                "extraction_only_constraints": list(binding.extraction_only_constraints),
-                "release_fingerprint": binding.release_fingerprint,
-            }
-            if stored != actual:
-                raise ValueError("persisted compilation binding differs from fresh compilation")
+            stored = records[props["bundle_id"]].properties.to_dict()["compilation"]
         elif props.get("format") == FORMAT:
-            stored_binding = CompilationBinding.model_validate(
-                records[props["artifact_id"]].properties.to_dict()["compilation"]
-            )
-            if stored_binding != binding:
-                raise ValueError("persisted compilation binding differs from fresh compilation")
+            stored = records[props["artifact_id"]].properties.to_dict()["compilation"]
         else:
             raise ValueError(f"unsupported ontology storage format: {props.get('format')!r}")
+        if CompilationBinding.model_validate(stored) != binding:
+            raise ValueError("persisted compilation binding differs from fresh compilation")
     except (KeyError, TypeError, ValueError, AttributeError) as exc:
         raise ReadIntegrityError(f"incomplete or inconsistent ontology compilation: {exc}") from exc
 

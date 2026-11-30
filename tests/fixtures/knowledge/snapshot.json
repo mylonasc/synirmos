@@ -1,0 +1,575 @@
+{
+  "created_at": "2026-11-28T00:00:00+00:00",
+  "dataset_sha256": "4e3ed8bd73c9b6891f9c8f8741db54dbef8a70809891f810654282101290cf3c",
+  "evidence": {
+    "ev": {
+      "evidence_id": "ev",
+      "properties": {
+        "quote": "Ada works Acme"
+      },
+      "schema_version": 1,
+      "span": {
+        "content": {
+          "byte_length": 14,
+          "digest": "sha256:54e1fda8b3136d524f19fd14d40f9c316dfbddc9643f57bcdc1f12b6c374003a",
+          "schema_version": 1
+        },
+        "end": 14,
+        "revision_id": "revision:curated",
+        "schema_version": 1,
+        "start": 0
+      },
+      "version_id": "470920e9-2a46-5b58-b213-b2ee54f986e5",
+      "visibility": {
+        "approval": "approved",
+        "collection_ids": [
+          "documents:test:col"
+        ],
+        "schema_version": 1,
+        "source_instance": "documents:test",
+        "timing": {
+          "availability_evidence_ids": [],
+          "info_horizon": "2026-11-28T00:00:00Z",
+          "observed_at": "2026-11-28T00:00:00Z",
+          "schema_version": 1,
+          "valid": {
+            "end": null,
+            "schema_version": 1,
+            "start": "2026-11-28T00:00:00Z"
+          }
+        }
+      }
+    }
+  },
+  "format": "synirmos-knowledge-snapshot/1",
+  "ontology": {
+    "activation_id": "ontology-release-v3:e9d4e786bc30a23d71ed0398d80e03ba98ae1d7fc34e66e7bf40287fd84fc483",
+    "release_fingerprint": "c7ad867fb6071f6236fc83fda739efc7ce8bbef4d13019d9144a9a80d75e4d3d"
+  },
+  "records": {
+    "acme": {
+      "kind": "entity",
+      "record": {
+        "entity_id": "acme",
+        "evidence_ids": [
+          "ev"
+        ],
+        "labels": [
+          "Entity"
+        ],
+        "properties": {
+          "name": "acme",
+          "text": "Ada works Acme"
+        },
+        "schema_version": 1,
+        "version_id": "242dba85-a941-50fb-a5e6-0366d659d4ed",
+        "visibility": {
+          "approval": "approved",
+          "collection_ids": [
+            "documents:test:col"
+          ],
+          "schema_version": 1,
+          "source_instance": "documents:test",
+          "timing": {
+            "availability_evidence_ids": [],
+            "info_horizon": "2026-11-28T00:00:00Z",
+            "observed_at": "2026-11-28T00:00:00Z",
+            "schema_version": 1,
+            "valid": {
+              "end": null,
+              "schema_version": 1,
+              "start": "2026-11-28T00:00:00Z"
+            }
+          }
+        }
+      }
+    },
+    "ada": {
+      "kind": "entity",
+      "record": {
+        "entity_id": "ada",
+        "evidence_ids": [
+          "ev"
+        ],
+        "labels": [
+          "Entity"
+        ],
+        "properties": {
+          "name": "ada",
+          "text": "Ada works Acme"
+        },
+        "schema_version": 1,
+        "version_id": "aef7360e-a4d0-5f71-b9bf-946e50bf5e86",
+        "visibility": {
+          "approval": "approved",
+          "collection_ids": [
+            "documents:test:col"
+          ],
+          "schema_version": 1,
+          "source_instance": "documents:test",
+          "timing": {
+            "availability_evidence_ids": [],
+            "info_horizon": "2026-11-28T00:00:00Z",
+            "observed_at": "2026-11-28T00:00:00Z",
+            "schema_version": 1,
+            "valid": {
+              "end": null,
+              "schema_version": 1,
+              "start": "2026-11-28T00:00:00Z"
+            }
+          }
+        }
+      }
+    },
+    "chunk": {
+      "kind": "entity",
+      "record": {
+        "entity_id": "chunk",
+        "evidence_ids": [
+          "ev"
+        ],
+        "labels": [
+          "Chunk"
+        ],
+        "properties": {
+          "name": "chunk",
+          "text": "Ada works Acme"
+        },
+        "schema_version": 1,
+        "version_id": "280d8a33-14b0-5c69-a017-b62e83e084f0",
+        "visibility": {
+          "approval": "approved",
+          "collection_ids": [
+            "documents:test:col"
+          ],
+          "schema_version": 1,
+          "source_instance": "documents:test",
+          "timing": {
+            "availability_evidence_ids": [],
+            "info_horizon": "2026-11-28T00:00:00Z",
+            "observed_at": "2026-11-28T00:00:00Z",
+            "schema_version": 1,
+            "valid": {
+              "end": null,
+              "schema_version": 1,
+              "start": "2026-11-28T00:00:00Z"
+            }
+          }
+        }
+      }
+    },
+    "mention": {
+      "kind": "relationship",
+      "record": {
+        "evidence_ids": [
+          "ev"
+        ],
+        "predicate_id": "MENTIONS",
+        "properties": {},
+        "relationship_id": "mention",
+        "schema_version": 1,
+        "source_id": "chunk",
+        "target_id": "ada",
+        "version_id": "6e4188a0-06ae-5e2d-8050-abb6113b5768",
+        "visibility": {
+          "approval": "approved",
+          "collection_ids": [
+            "documents:test:col"
+          ],
+          "schema_version": 1,
+          "source_instance": "documents:test",
+          "timing": {
+            "availability_evidence_ids": [],
+            "info_horizon": "2026-11-28T00:00:00Z",
+            "observed_at": "2026-11-28T00:00:00Z",
+            "schema_version": 1,
+            "valid": {
+              "end": null,
+              "schema_version": 1,
+              "start": "2026-11-28T00:00:00Z"
+            }
+          }
+        }
+      }
+    },
+    "ontology-artifact-v3:e9d4e786bc30a23d71ed0398d80e03ba98ae1d7fc34e66e7bf40287fd84fc483": {
+      "kind": "entity",
+      "record": {
+        "entity_id": "ontology-artifact-v3:e9d4e786bc30a23d71ed0398d80e03ba98ae1d7fc34e66e7bf40287fd84fc483",
+        "evidence_ids": [],
+        "labels": [
+          "OntologyArtifact"
+        ],
+        "properties": {
+          "compilation": {
+            "extraction_only_constraints": [],
+            "extraction_schema_fingerprint": "sha256:0d0176087e633848616ac278950ae950563536ef34f42f74297e8e2f43115e43",
+            "mapping": {
+              "config_fingerprint": "sha256:af13a3a87655ee3b3b3554e901586510393426a3bd0a2c1d87bda83470328624",
+              "implementation": "synirmos.processing.ontology.native:NativeOntologyCompiler",
+              "implementation_version": "1",
+              "schema_version": 1
+            },
+            "native_profile": "gestalt-core-v1",
+            "native_revision": "sha256:62d8b471b5964844bd20c601f01eb8742ea0a0bf24a9143df83c926c176b75c8",
+            "release_artifact_fingerprint": "sha256:b640d59f06962f681701c8033bf6a5e22d37c97a0d30b7078a4d31984d51c228",
+            "release_fingerprint": "c7ad867fb6071f6236fc83fda739efc7ce8bbef4d13019d9144a9a80d75e4d3d",
+            "schema_version": 1
+          },
+          "format": "synirmos-ontology-release-v3",
+          "members": [
+            {
+              "fingerprint": "sha256:90698ab5d3714ebc1e852040aef6ee3effbf6c2dfe8ce397662260b72e568af0",
+              "kind": "entity",
+              "record_id": "ontology-member-v3:beab59fcb54c3b299b08f027d57918726ab866304c963e3c9955894af35581d9"
+            },
+            {
+              "fingerprint": "sha256:3052ab0462e5a615c2d7145928a67799acc0e755b186e6bddf662dbba0335f85",
+              "kind": "entity",
+              "record_id": "ontology-member-v3:97ea8e774ccfccdbc03e23b96445abb568d7f26364313da4ffd6b41c49138ace"
+            },
+            {
+              "fingerprint": "sha256:b01d5236217964dfd6ee5de07dbca759b8e9b90282e5b35dd3a7f4ccf08496d9",
+              "kind": "entity",
+              "record_id": "ontology-member-v3:94a93990c812793e599d5ca3e7abf150ccc2a4321f66478a0b268cb65ee8b2c4"
+            }
+          ],
+          "release": {
+            "classes": [
+              {
+                "aliases": [],
+                "class_id": "onto:person",
+                "definition": "",
+                "introduced_in": "v1",
+                "name": "Person",
+                "parent_ids": [],
+                "status": "active"
+              },
+              {
+                "aliases": [],
+                "class_id": "onto:organization",
+                "definition": "",
+                "introduced_in": "v1",
+                "name": "Organization",
+                "parent_ids": [],
+                "status": "active"
+              }
+            ],
+            "created_at": "2026-11-20T00:00:00Z",
+            "created_by": "reviewer:one",
+            "fingerprint": "c7ad867fb6071f6236fc83fda739efc7ce8bbef4d13019d9144a9a80d75e4d3d",
+            "properties": [
+              {
+                "aliases": [],
+                "contextualizing": true,
+                "definition": "",
+                "domains": [
+                  "onto:person"
+                ],
+                "introduced_in": "v1",
+                "name": "worksFor",
+                "parent_ids": [],
+                "property_id": "onto:works_for",
+                "ranges": [
+                  "onto:organization"
+                ],
+                "status": "active"
+              }
+            ],
+            "supersedes": null,
+            "version": "v1"
+          }
+        },
+        "schema_version": 1,
+        "version_id": "31230263-c5bb-5724-bcd7-d2ebc2cfd5f9",
+        "visibility": {
+          "approval": "approved",
+          "collection_ids": [
+            "collection:a16753f8e638a39f5167f7b6dfb13d0c0e5a1edee018021978e078f6223ede9f"
+          ],
+          "schema_version": 1,
+          "source_instance": "ontology:releases",
+          "timing": {
+            "availability_evidence_ids": [],
+            "info_horizon": "2026-11-20T00:00:00Z",
+            "observed_at": "2026-11-20T00:00:00Z",
+            "schema_version": 1,
+            "valid": {
+              "end": null,
+              "schema_version": 1,
+              "start": "2026-11-20T00:00:00Z"
+            }
+          }
+        }
+      }
+    },
+    "ontology-member-v3:94a93990c812793e599d5ca3e7abf150ccc2a4321f66478a0b268cb65ee8b2c4": {
+      "kind": "entity",
+      "record": {
+        "entity_id": "ontology-member-v3:94a93990c812793e599d5ca3e7abf150ccc2a4321f66478a0b268cb65ee8b2c4",
+        "evidence_ids": [],
+        "labels": [
+          "OntologyProperty"
+        ],
+        "properties": {
+          "aliases": [],
+          "contextualizing": true,
+          "definition": "",
+          "domains": [
+            "onto:person"
+          ],
+          "introduced_in": "v1",
+          "name": "worksFor",
+          "parent_ids": [],
+          "property_id": "onto:works_for",
+          "ranges": [
+            "onto:organization"
+          ],
+          "release_fingerprint": "c7ad867fb6071f6236fc83fda739efc7ce8bbef4d13019d9144a9a80d75e4d3d",
+          "release_id": "ontology-release-v3:e9d4e786bc30a23d71ed0398d80e03ba98ae1d7fc34e66e7bf40287fd84fc483",
+          "status": "active"
+        },
+        "schema_version": 1,
+        "version_id": "5bea797a-1001-50f7-a88f-539cd7d05ed3",
+        "visibility": {
+          "approval": "approved",
+          "collection_ids": [
+            "collection:a16753f8e638a39f5167f7b6dfb13d0c0e5a1edee018021978e078f6223ede9f"
+          ],
+          "schema_version": 1,
+          "source_instance": "ontology:releases",
+          "timing": {
+            "availability_evidence_ids": [],
+            "info_horizon": "2026-11-20T00:00:00Z",
+            "observed_at": "2026-11-20T00:00:00Z",
+            "schema_version": 1,
+            "valid": {
+              "end": null,
+              "schema_version": 1,
+              "start": "2026-11-20T00:00:00Z"
+            }
+          }
+        }
+      }
+    },
+    "ontology-member-v3:97ea8e774ccfccdbc03e23b96445abb568d7f26364313da4ffd6b41c49138ace": {
+      "kind": "entity",
+      "record": {
+        "entity_id": "ontology-member-v3:97ea8e774ccfccdbc03e23b96445abb568d7f26364313da4ffd6b41c49138ace",
+        "evidence_ids": [],
+        "labels": [
+          "OntologyClass"
+        ],
+        "properties": {
+          "aliases": [],
+          "class_id": "onto:organization",
+          "definition": "",
+          "introduced_in": "v1",
+          "name": "Organization",
+          "parent_ids": [],
+          "release_fingerprint": "c7ad867fb6071f6236fc83fda739efc7ce8bbef4d13019d9144a9a80d75e4d3d",
+          "release_id": "ontology-release-v3:e9d4e786bc30a23d71ed0398d80e03ba98ae1d7fc34e66e7bf40287fd84fc483",
+          "status": "active"
+        },
+        "schema_version": 1,
+        "version_id": "57c5c6be-198b-516a-8da1-d68cd3d80d9b",
+        "visibility": {
+          "approval": "approved",
+          "collection_ids": [
+            "collection:a16753f8e638a39f5167f7b6dfb13d0c0e5a1edee018021978e078f6223ede9f"
+          ],
+          "schema_version": 1,
+          "source_instance": "ontology:releases",
+          "timing": {
+            "availability_evidence_ids": [],
+            "info_horizon": "2026-11-20T00:00:00Z",
+            "observed_at": "2026-11-20T00:00:00Z",
+            "schema_version": 1,
+            "valid": {
+              "end": null,
+              "schema_version": 1,
+              "start": "2026-11-20T00:00:00Z"
+            }
+          }
+        }
+      }
+    },
+    "ontology-member-v3:beab59fcb54c3b299b08f027d57918726ab866304c963e3c9955894af35581d9": {
+      "kind": "entity",
+      "record": {
+        "entity_id": "ontology-member-v3:beab59fcb54c3b299b08f027d57918726ab866304c963e3c9955894af35581d9",
+        "evidence_ids": [],
+        "labels": [
+          "OntologyClass"
+        ],
+        "properties": {
+          "aliases": [],
+          "class_id": "onto:person",
+          "definition": "",
+          "introduced_in": "v1",
+          "name": "Person",
+          "parent_ids": [],
+          "release_fingerprint": "c7ad867fb6071f6236fc83fda739efc7ce8bbef4d13019d9144a9a80d75e4d3d",
+          "release_id": "ontology-release-v3:e9d4e786bc30a23d71ed0398d80e03ba98ae1d7fc34e66e7bf40287fd84fc483",
+          "status": "active"
+        },
+        "schema_version": 1,
+        "version_id": "7d978196-2e5c-5138-9376-153dbec8bb48",
+        "visibility": {
+          "approval": "approved",
+          "collection_ids": [
+            "collection:a16753f8e638a39f5167f7b6dfb13d0c0e5a1edee018021978e078f6223ede9f"
+          ],
+          "schema_version": 1,
+          "source_instance": "ontology:releases",
+          "timing": {
+            "availability_evidence_ids": [],
+            "info_horizon": "2026-11-20T00:00:00Z",
+            "observed_at": "2026-11-20T00:00:00Z",
+            "schema_version": 1,
+            "valid": {
+              "end": null,
+              "schema_version": 1,
+              "start": "2026-11-20T00:00:00Z"
+            }
+          }
+        }
+      }
+    },
+    "ontology-release-v3:e9d4e786bc30a23d71ed0398d80e03ba98ae1d7fc34e66e7bf40287fd84fc483": {
+      "kind": "entity",
+      "record": {
+        "entity_id": "ontology-release-v3:e9d4e786bc30a23d71ed0398d80e03ba98ae1d7fc34e66e7bf40287fd84fc483",
+        "evidence_ids": [],
+        "labels": [
+          "OntologyRelease"
+        ],
+        "properties": {
+          "artifact_fingerprint": "sha256:1c687b5fc94d2f61325f0858453b054457c0b4f2246260b35ffdeb8e561813e3",
+          "artifact_id": "ontology-artifact-v3:e9d4e786bc30a23d71ed0398d80e03ba98ae1d7fc34e66e7bf40287fd84fc483",
+          "created_at": "2026-11-20T00:00:00+00:00",
+          "format": "synirmos-ontology-release-v3",
+          "version": "v1"
+        },
+        "schema_version": 1,
+        "version_id": "62c914ae-cc15-5627-859b-f442cc5736f4",
+        "visibility": {
+          "approval": "approved",
+          "collection_ids": [
+            "collection:a16753f8e638a39f5167f7b6dfb13d0c0e5a1edee018021978e078f6223ede9f"
+          ],
+          "schema_version": 1,
+          "source_instance": "ontology:releases",
+          "timing": {
+            "availability_evidence_ids": [],
+            "info_horizon": "2026-11-20T00:00:00Z",
+            "observed_at": "2026-11-20T00:00:00Z",
+            "schema_version": 1,
+            "valid": {
+              "end": null,
+              "schema_version": 1,
+              "start": "2026-11-20T00:00:00Z"
+            }
+          }
+        }
+      }
+    },
+    "works": {
+      "kind": "relationship",
+      "record": {
+        "evidence_ids": [
+          "ev"
+        ],
+        "predicate_id": "onto:works_for",
+        "properties": {},
+        "relationship_id": "works",
+        "schema_version": 1,
+        "source_id": "ada",
+        "target_id": "acme",
+        "version_id": "41d62889-698b-5905-b871-a8820698e218",
+        "visibility": {
+          "approval": "approved",
+          "collection_ids": [
+            "documents:test:col"
+          ],
+          "schema_version": 1,
+          "source_instance": "documents:test",
+          "timing": {
+            "availability_evidence_ids": [],
+            "info_horizon": "2026-11-28T00:00:00Z",
+            "observed_at": "2026-11-28T00:00:00Z",
+            "schema_version": 1,
+            "valid": {
+              "end": null,
+              "schema_version": 1,
+              "start": "2026-11-28T00:00:00Z"
+            }
+          }
+        }
+      }
+    }
+  },
+  "scope": {
+    "approvals": [
+      "approved"
+    ],
+    "collection_ids": [
+      "collection:a16753f8e638a39f5167f7b6dfb13d0c0e5a1edee018021978e078f6223ede9f",
+      "documents:test:col"
+    ],
+    "info_horizon": "2026-11-28T00:00:00+00:00",
+    "source_instances": [
+      "ontology:releases",
+      "documents:test"
+    ],
+    "valid_time": "2026-11-28T00:00:00+00:00"
+  },
+  "skipped_rdf_keys": [
+    {
+      "key": "compilation",
+      "record_id": "ontology-artifact-v3:e9d4e786bc30a23d71ed0398d80e03ba98ae1d7fc34e66e7bf40287fd84fc483"
+    },
+    {
+      "key": "members",
+      "record_id": "ontology-artifact-v3:e9d4e786bc30a23d71ed0398d80e03ba98ae1d7fc34e66e7bf40287fd84fc483"
+    },
+    {
+      "key": "release",
+      "record_id": "ontology-artifact-v3:e9d4e786bc30a23d71ed0398d80e03ba98ae1d7fc34e66e7bf40287fd84fc483"
+    },
+    {
+      "key": "aliases",
+      "record_id": "ontology-member-v3:94a93990c812793e599d5ca3e7abf150ccc2a4321f66478a0b268cb65ee8b2c4"
+    },
+    {
+      "key": "domains",
+      "record_id": "ontology-member-v3:94a93990c812793e599d5ca3e7abf150ccc2a4321f66478a0b268cb65ee8b2c4"
+    },
+    {
+      "key": "parent_ids",
+      "record_id": "ontology-member-v3:94a93990c812793e599d5ca3e7abf150ccc2a4321f66478a0b268cb65ee8b2c4"
+    },
+    {
+      "key": "ranges",
+      "record_id": "ontology-member-v3:94a93990c812793e599d5ca3e7abf150ccc2a4321f66478a0b268cb65ee8b2c4"
+    },
+    {
+      "key": "aliases",
+      "record_id": "ontology-member-v3:97ea8e774ccfccdbc03e23b96445abb568d7f26364313da4ffd6b41c49138ace"
+    },
+    {
+      "key": "parent_ids",
+      "record_id": "ontology-member-v3:97ea8e774ccfccdbc03e23b96445abb568d7f26364313da4ffd6b41c49138ace"
+    },
+    {
+      "key": "aliases",
+      "record_id": "ontology-member-v3:beab59fcb54c3b299b08f027d57918726ab866304c963e3c9955894af35581d9"
+    },
+    {
+      "key": "parent_ids",
+      "record_id": "ontology-member-v3:beab59fcb54c3b299b08f027d57918726ab866304c963e3c9955894af35581d9"
+    }
+  ],
+  "snapshot_fingerprint": "sha256:8f6544d6750eeb936b65a120fddec703b88bddde0ab9c52ab46b84d8ac3b7ad9",
+  "snapshot_id": "urn:synirmos:snapshot:4e3ed8bd73c9b6891f9c8f8741db54dbef8a70809891f810654282101290cf3c"
+}
