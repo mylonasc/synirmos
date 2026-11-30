@@ -21,9 +21,11 @@ shared composed recovery (#16) and the parent epics remain open.
 exact release selection, evidence identity/collection scope and explicit
 observation/publication clocks. The #61 follow-up restores verified reads of
 pre-#62 v4 releases and hardens canonical RDF document construction, namespace
-round-trips and parser admission. Focused regressions pass, including the
-historical projection fixture and a separate check on a store written at
-`ca805ef`. Next: review the updated PR and its release gate before promotion.
+round-trips and parser admission. The historical projection fixture and a
+separate check on a store written at `ca805ef` pass. The full local release
+gate passed on the fix (`4d77fe1`): 1,023 tests passed, 2 skipped, 93.38%
+coverage; examples, build and installed-wheel smoke passed. Next: review
+PR #63 and confirm its CI before promotion.
 
 **JERE walkthrough (#9, PR #39):** `07_jere_to_kg.ipynb` runs the actual provider
 with scripted replies, stages and explicitly approves a fictional relation,
