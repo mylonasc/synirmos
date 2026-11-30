@@ -96,8 +96,10 @@ def median_ms(operation, repeats: int = 5) -> float:
     return round(statistics.median(samples), 3)
 
 
-def measure(root: Path, classes: int, properties: int) -> dict:
-    mapper = OntologyMapper()
+def measure(root: Path, classes: int, properties: int, *, format: str = "v3") -> dict:
+    from synirmos.storage.mappings.ontology_bundle import OntologyBundleMapper
+
+    mapper = OntologyBundleMapper() if format == "v4" else OntologyMapper()
     policy = WritePolicy(
         principal_id="baseline",
         authorization_fingerprint=json_fingerprint("policy"),
@@ -117,7 +119,7 @@ def measure(root: Path, classes: int, properties: int) -> dict:
     release_bytes = len(canonical_json(release.model_dump(mode="json")))
 
     with GestaltGraphStore.create(
-        GraphSettings(path=str(root / f"g-{classes}-{properties}")),
+        GraphSettings(path=str(root / f"g-{format}-{classes}-{properties}")),
         run_id="baseline",
         node_indexes=("prov_run_id",),
     ) as store:
@@ -147,6 +149,7 @@ def measure(root: Path, classes: int, properties: int) -> dict:
         # dominate wall time without adding information to a fixture baseline.
         repeats = 5 if max(classes, properties) <= 100 else 1
         return {
+            "format": format,
             "classes": classes,
             "properties": properties,
             "hierarchy_edges": max(classes - 1, 0),
@@ -243,8 +246,12 @@ def main() -> None:
     with tempfile.TemporaryDirectory(prefix="synirmos-ontology-baseline-") as temp:
         root = Path(temp)
         for classes, properties in SCALES:
-            print(f"measuring {classes} classes / {properties} properties", file=sys.stderr)
-            results.append(measure(root, classes, properties))
+            for format in ("v3", "v4"):
+                print(
+                    f"measuring {format} {classes} classes / {properties} properties",
+                    file=sys.stderr,
+                )
+                results.append(measure(root, classes, properties, format=format))
         print("measuring interrupted publication", file=sys.stderr)
         interrupted = measure_interrupted(root)
     print(
