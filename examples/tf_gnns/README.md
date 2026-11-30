@@ -34,6 +34,29 @@ uv run python examples/tf_gnns/runbook.py \
 or LLM calls. Outputs are written to the supplied directory rather than
 overwriting the historical artifacts.
 
+## Interactive viewer export
+
+Build a self-contained offline viewer for the same pinned slice:
+
+```bash
+uv run python examples/tf_gnns/build_viewer.py \
+  --checkout data/tf_gnns \
+  --cache examples/tf_gnns/tests/data \
+  --output examples/tf_gnns/output/viewer
+```
+
+This reuses the runbook collection pipeline (`pipeline.py`: explicit checkout
+plus recorded evidence, no network or model calls) and writes
+`viewer.json` (bounded deterministic payload) plus `viewer.html` (pan/zoom,
+kind and relation filters, text search, time-window control, click-to-focus
+details with evidence and source links; no CDN). Nodes cover commits, files,
+snapshots, sections, code symbols, imports, work items, labels, branches,
+topics, and the repository root; edges cover structural history, provider and
+textual links, and topic assignments. Subject aliases such as
+`workitem:github:11` resolve to their canonical work-item node with the alias
+recorded on the edge. Truncated categories are reported as omissions in the
+payload footer, and historical `artifacts/` are never rewritten.
+
 ## Evaluate and resume
 
 ```bash
