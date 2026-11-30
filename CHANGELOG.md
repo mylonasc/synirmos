@@ -5,6 +5,15 @@ available on PyPI.
 
 ## [Unreleased]
 
+## [0.2.1] - 2026-11-30
+
+### Fixed
+
+- Scope the PyPI publish job to the `pypi` environment so trusted publishing
+  matches the registered pending publisher. No runtime changes. This is the
+  first version published to PyPI; 0.2.0 was versioned in-repo but its
+  distributions never left CI.
+
 ## [0.2.0] - 2026-11-30
 
 ### Added
