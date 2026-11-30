@@ -206,15 +206,19 @@ def load_active_release(store, scope) -> OntologyRelease:
 class GraphOntologyContextProvider:
     """Verify exact persisted compilation/policy through a borrowed scoped reader."""
 
-    def __init__(self):
+    def __init__(self, *, expected_release: OntologyRelease | None = None):
         self._compiler = NativeOntologyCompiler()
+        self._expected_release = expected_release
 
     def select(self, *, reader) -> ApprovedOntologyContext:
         result = reader.read(ContextRequest(subject_id="ontology:releases", scope=reader.scope))
         markers = _select_activations(result)
         marker, release, records = _load_coincident(markers, result)
+        if self._expected_release is not None and release != self._expected_release:
+            raise ReadIntegrityError("selected ontology differs from the expected exact release")
         compilation = self._compiler.compile(release)
-        _verify_compilation(marker, records, compilation.binding)
+        for candidate in markers:
+            _verify_compilation(candidate, records, compilation.binding)
         return ApprovedOntologyContext(
             context=result,
             release=release,
@@ -296,7 +300,25 @@ def _verify_compilation(marker, records, binding) -> None:
     try:
         props = marker.properties.to_dict()
         if props.get("format") == FORMAT_V4:
-            stored = records[props["bundle_id"]].properties.to_dict()["compilation"]
+            body = records[props["bundle_id"]].properties.to_dict()
+            # Stage 3/4 v4 persisted the native/schema projection as flat fields.
+            # Stage 5 added the full binding without changing the format tag.
+            # Authenticate every legacy field against the freshly verified release;
+            # for expanded records also require the full artifact binding to match.
+            flat = {
+                "compiler_mapping": binding.mapping.model_dump(mode="json"),
+                "native_revision": binding.native_revision,
+                "native_profile": binding.native_profile,
+                "extraction_schema_fingerprint": binding.extraction_schema_fingerprint,
+                "extraction_only_constraints": list(binding.extraction_only_constraints),
+            }
+            if any(body[key] != value for key, value in flat.items()):
+                raise ValueError(
+                    "persisted v4 compilation projection differs from fresh compilation"
+                )
+            if "compilation" not in body:
+                return
+            stored = body["compilation"]
         elif props.get("format") == FORMAT:
             stored = records[props["artifact_id"]].properties.to_dict()["compilation"]
         else:

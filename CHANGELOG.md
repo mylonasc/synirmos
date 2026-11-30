@@ -5,6 +5,8 @@ available on PyPI.
 
 ## [Unreleased]
 
+## [0.2.0] - 2026-11-30
+
 ### Added
 
 - Optional `gliner` extra and `extraction.gliner.GlinerExtractor`: a model-free

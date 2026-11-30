@@ -19,4 +19,4 @@ def test_simplified_lifecycle_is_deterministic(tmp_path):
     second = demo.main(tmp_path / "two")
     assert first == second
     assert first["release_fingerprint"]
-    assert first["pair_fingerprint"] != first["release_fingerprint"]
+    assert first["chunk_ids"] and first["quote"] == "Ada holds the artifact."

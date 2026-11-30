@@ -16,12 +16,16 @@ construction and cited retrieval; repository and SDLC analysis is a specializati
 Production JERE wiring and evaluation remain under [#9](EPIC_JERE.md), and
 shared composed recovery (#16) and the parent epics remain open.
 
-**Ontology refactor (#48):** Stages 0–3 are merged; Stage 4 is under review
-in PR #60, now also carrying the #61 hardening (scoped composition, exact
-round-tripping including fingerprint-relevant parent order, bundle preflight,
-canonical publication, persisted compilation checks, immutable verified
-documents). Full gate passes on the branch; #61 stays open until the promotion
-criteria are met on review.
+**Ontology refactor (#48):** Stages 0–5 are merged through PR #62. Stage 6
+(#55) is under review in PR #63. The #64 follow-up fixes durable reopen,
+exact release selection, evidence identity/collection scope and explicit
+observation/publication clocks. The #61 follow-up restores verified reads of
+pre-#62 v4 releases and hardens canonical RDF document construction, namespace
+round-trips and parser admission. The historical projection fixture and a
+separate check on a store written at `ca805ef` pass. The full local release
+gate passed on the fix (`4d77fe1`): 1,023 tests passed, 2 skipped, 93.38%
+coverage; examples, build and installed-wheel smoke passed. Next: review
+PR #63 and confirm its CI before promotion.
 
 **JERE walkthrough (#9, PR #39):** `07_jere_to_kg.ipynb` runs the actual provider
 with scripted replies, stages and explicitly approves a fictional relation,

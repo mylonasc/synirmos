@@ -1,0 +1,143 @@
+{
+  "release": {
+    "classes": [
+      {
+        "aliases": [],
+        "class_id": "onto:artifact",
+        "definition": "",
+        "introduced_in": "v1",
+        "name": "Artifact",
+        "parent_ids": [],
+        "status": "active"
+      }
+    ],
+    "created_at": "2026-11-30T00:00:00Z",
+    "created_by": "legacy-fixture",
+    "fingerprint": "d2e65d7a11c9b548a596ca3ed98bc36ef9ce852eb86faac1d3ecf4c30c0ea982",
+    "properties": [],
+    "supersedes": null,
+    "version": "v1"
+  },
+  "source_commit": "ca805ef",
+  "writes": [
+    {
+      "entity_id": "ontology-bundle-v4:e9d4e786bc30a23d71ed0398d80e03ba98ae1d7fc34e66e7bf40287fd84fc483",
+      "evidence_ids": [],
+      "intent": {
+        "operation": "assert",
+        "schema_version": 1,
+        "supersedes_version_id": null,
+        "version_key": "intent:14dfbeb9be577358f16614b1b667d5d6bb5dc3fad51df938678b05b322bc72ae"
+      },
+      "labels": [
+        "OntologyBundle"
+      ],
+      "properties": {
+        "base_iri": "urn:synirmos:ontology:",
+        "compiler_mapping": {
+          "config_fingerprint": "sha256:af13a3a87655ee3b3b3554e901586510393426a3bd0a2c1d87bda83470328624",
+          "implementation": "synirmos.processing.ontology.native:NativeOntologyCompiler",
+          "implementation_version": "1",
+          "schema_version": 1
+        },
+        "created_at": "2026-11-30T00:00:00+00:00",
+        "created_by": "legacy-fixture",
+        "document": "@prefix owl: <http://www.w3.org/2002/07/owl#> .\n@prefix rdfs: <http://www.w3.org/2000/01/rdf-schema#> .\n\n<urn:synirmos:ontology> a owl:Ontology ;\n    owl:versionInfo \"v1\" .\n\n<urn:synirmos:ontology:artifact> a owl:Class ;\n    rdfs:label \"Artifact\" .\n\n",
+        "extraction_only_constraints": [],
+        "extraction_schema_fingerprint": "sha256:e84f3437a4f0f8542ffa791e8bfc58d9646d61dcfa0ac8decde048e93d1a4454",
+        "format": "synirmos-ontology-release-v4",
+        "manifest": {
+          "base_iri": "urn:synirmos:ontology:",
+          "class_order": [
+            "onto:artifact"
+          ],
+          "classes": {
+            "onto:artifact": {
+              "aliases": [],
+              "definition": "",
+              "introduced_in": "v1",
+              "parent_ids": [],
+              "status": "active"
+            }
+          },
+          "document_sha256": "b0c79d4facfb252e55f907e3e963e4ce442329ad5834a66786b43065932e305d",
+          "exported_at": "2026-11-30T00:00:00+00:00",
+          "format": "synirmos-ontology-policy/1",
+          "manifest_fingerprint": "sha256:52d281e5e0af395ffcc3311cf12c315c3601f26c2fd9cbbff24d0d344b6aa241",
+          "properties": {},
+          "property_order": [],
+          "registry_version": 0,
+          "release_version": "v1",
+          "supersedes": null
+        },
+        "native_profile": "gestalt-core-v1",
+        "native_revision": "sha256:684b260bb9c3ef753bf1c6473907e448bf616dd773e891fbc5985a9b551cfb3a",
+        "release_fingerprint": "d2e65d7a11c9b548a596ca3ed98bc36ef9ce852eb86faac1d3ecf4c30c0ea982",
+        "supersedes": null,
+        "version": "v1"
+      },
+      "schema_version": 1,
+      "visibility": {
+        "approval": "approved",
+        "collection_ids": [
+          "collection:a16753f8e638a39f5167f7b6dfb13d0c0e5a1edee018021978e078f6223ede9f"
+        ],
+        "schema_version": 1,
+        "source_instance": "ontology:releases",
+        "timing": {
+          "availability_evidence_ids": [],
+          "info_horizon": "2026-11-30T00:00:00Z",
+          "observed_at": "2026-11-30T00:00:00Z",
+          "schema_version": 1,
+          "valid": {
+            "end": null,
+            "schema_version": 1,
+            "start": "2026-11-30T00:00:00Z"
+          }
+        }
+      }
+    },
+    {
+      "entity_id": "ontology-release-v4:e9d4e786bc30a23d71ed0398d80e03ba98ae1d7fc34e66e7bf40287fd84fc483",
+      "evidence_ids": [],
+      "intent": {
+        "operation": "assert",
+        "schema_version": 1,
+        "supersedes_version_id": null,
+        "version_key": "intent:66388c58e4e48ec388d5bd732e1a059d99f072b8f88e61529aa5abe86c6c3585"
+      },
+      "labels": [
+        "OntologyRelease"
+      ],
+      "properties": {
+        "bundle_fingerprint": "sha256:55f14a3397bb4cc8146668a494748af1d43749400ca8354565450333f3e548a2",
+        "bundle_id": "ontology-bundle-v4:e9d4e786bc30a23d71ed0398d80e03ba98ae1d7fc34e66e7bf40287fd84fc483",
+        "created_at": "2026-11-30T00:00:00+00:00",
+        "document_sha256": "b0c79d4facfb252e55f907e3e963e4ce442329ad5834a66786b43065932e305d",
+        "format": "synirmos-ontology-release-v4",
+        "manifest_fingerprint": "sha256:52d281e5e0af395ffcc3311cf12c315c3601f26c2fd9cbbff24d0d344b6aa241",
+        "version": "v1"
+      },
+      "schema_version": 1,
+      "visibility": {
+        "approval": "approved",
+        "collection_ids": [
+          "collection:a16753f8e638a39f5167f7b6dfb13d0c0e5a1edee018021978e078f6223ede9f"
+        ],
+        "schema_version": 1,
+        "source_instance": "ontology:releases",
+        "timing": {
+          "availability_evidence_ids": [],
+          "info_horizon": "2026-11-30T00:00:00Z",
+          "observed_at": "2026-11-30T00:00:00Z",
+          "schema_version": 1,
+          "valid": {
+            "end": null,
+            "schema_version": 1,
+            "start": "2026-11-30T00:00:00Z"
+          }
+        }
+      }
+    }
+  ]
+}

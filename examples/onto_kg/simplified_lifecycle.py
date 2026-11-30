@@ -1,9 +1,7 @@
-"""Simplified ontology lifecycle through the Stage 4 composition helpers.
+"""Canonical end-to-end flow: author, publish, ingest, retrieve with citations.
 
-Offline end-to-end: author a tiny ontology, freeze the canonical pair,
-publish the bundle, reload it through a scoped session and compile both
-projections — three helper calls instead of hand-assembled contexts,
-batches, pins, grants and sessions. No models, no network, no user data.
+Offline demonstration of the Stage 6 public API: no models, no network, no
+user data. The host supplies every trust input; the facade only composes.
 """
 
 from datetime import UTC, datetime
@@ -11,96 +9,74 @@ from pathlib import Path
 from tempfile import TemporaryDirectory
 
 from synirmos.core.contracts import json_fingerprint
-from synirmos.core.graph import ScopeGrant, ScopeRequest
-from synirmos.core.temporal import ReadPoint
+from synirmos.core.graph import ApprovalStatus
+from synirmos.core.temporal import ReadPoint, RevisionTiming, ValidInterval
+from synirmos.facade import Synirmos, TrustedAccess
 from synirmos.processing.ontology.document import OntologyDocument
-from synirmos.processing.ontology.models import OntologyClass, OntologyProperty
-from synirmos.processing.ontology.registry import OntologyRegistry
-from synirmos.storage.composition import open_graph_store, publish_items, scoped_session
-from synirmos.storage.mappings.ontology import GraphOntologyContextProvider
+from synirmos.processing.ontology.models import OntologyClass
+from synirmos.storage.mappings.document import DocumentMapper
 from synirmos.storage.mappings.ontology_bundle import OntologyBundleMapper
-from synirmos.storage.readers import GestaltReadSessionFactory
 from synirmos.storage.write_policy import WritePolicy
 
 AT = datetime(2026, 11, 30, tzinfo=UTC)
 
 
-def author_example() -> OntologyDocument:
-    """Build a two-class ontology and freeze the canonical pair."""
-
-    registry = OntologyRegistry(updated_at=AT)
-    registry, _ = registry.register_class(
-        OntologyClass(
-            class_id="onto:artifact",
-            name="Artifact",
-            definition="A preserved item under review.",
-        ),
-        at=AT,
-    )
-    registry, _ = registry.register_class(
-        OntologyClass(
-            class_id="onto:archive",
-            name="Archive",
-            definition="A collection that holds artifacts.",
-        ),
-        at=AT,
-    )
-    registry, _ = registry.register_property(
-        OntologyProperty(
-            property_id="onto:holds",
-            name="HOLDS",
-            definition="Links an archive to an artifact it holds.",
-            domains=("onto:archive",),
-            ranges=("onto:artifact",),
-        ),
-        at=AT,
-    )
-    return OntologyDocument.from_registry(registry, version="v1")
-
-
 def main(path: str | Path) -> dict:
-    """Run the lifecycle against a store at `path`; return the verified outcome."""
+    """Run author → publish → ingest → retrieve; return the cited outcome."""
 
-    mapper = OntologyBundleMapper()
+    point = ReadPoint(valid_time=AT, info_horizon=AT)
+    onto_collection = OntologyBundleMapper().collection_id
+    doc_collection = DocumentMapper("documents:demo").collection_id
     policy = WritePolicy(
         principal_id="demo",
         authorization_fingerprint=json_fingerprint("demo"),
-        source_instances=(mapper.source_instance,),
-        collection_ids=(mapper.collection_id,),
-        approvals=(mapper.approval,),
+        source_instances=("ontology:releases", "documents:demo"),
+        collection_ids=(onto_collection, doc_collection),
+        approvals=(ApprovalStatus.APPROVED,),
     )
-    document = author_example()
-    with open_graph_store(path, profile=mapper.profile, run_id="demo") as store:
-        release = document.release(at=AT, created_by="demo")
-        publish_items(
-            store,
-            mapper.project(release, document=document),
-            mapper=mapper,
+    access = TrustedAccess(
+        principal_id="demo",
+        authorization_fingerprint=json_fingerprint("demo"),
+        source_instances=("ontology:releases", "documents:demo"),
+        collection_ids=(onto_collection, doc_collection),
+    )
+    with Synirmos.open(path, run_id="demo") as kg:
+        registry = kg.ontologies.blank(at=AT)
+        registry, _ = registry.register_class(
+            OntologyClass(class_id="onto:artifact", name="Artifact"), at=AT
+        )
+        document = kg.ontologies.export(
+            OntologyDocument.from_registry(registry, version="v1"),
+            path,
+            "demo",
+        )
+        loaded = kg.ontologies.load(path, "demo")
+        published = kg.ontologies.publish(loaded, at=AT, policy=policy, run_id="demo")
+        assert document[0].exists() and document[1].exists()
+        kg.ingest_text(
+            "guide",
+            "Guide",
+            "Ada holds the artifact.",
+            source_instance="documents:demo",
             policy=policy,
             run_id="demo",
-            capture_id=release.version,
+            timing=RevisionTiming(valid=ValidInterval(start=AT), observed_at=AT, info_horizon=AT),
+            approval=ApprovalStatus.APPROVED,
         )
-        point = ReadPoint(valid_time=AT, info_horizon=AT)
-        # The host issues the grant; a request can only narrow it.
-        grant = ScopeGrant(
-            snapshot=GestaltReadSessionFactory(store).pin(
-                point=point, graph_profile_fingerprint=mapper.profile.fingerprint
-            ),
-            source_instances=(mapper.source_instance,),
-            collection_ids=(mapper.collection_id,),
-            principal_id="demo",
-            authorization_fingerprint=policy.authorization_fingerprint,
+    with Synirmos.open(path) as kg:
+        selected = kg.select_release(
+            activation_id=published.activation_id, access=access, known_at=point
         )
-        with scoped_session(store, grant=grant, request=ScopeRequest(point=point)) as session:
-            selected = GraphOntologyContextProvider().select(reader=session.reader)
-            compiled = selected.compilation
-    assert selected.release == release
-    assert selected.activation_id == mapper.release_id("v1")
+        assert selected == published
+        with kg.session(ontology=selected, access=access, known_at=point) as session:
+            result = session.retrieve("Ada holds")
+    assert result["status"] == "complete" and not result["uncited_record_ids"]
+    [citation] = result["citations"]
     return {
-        "release_fingerprint": release.fingerprint,
-        "pair_fingerprint": document.fingerprint,
-        "schema_fingerprint": compiled.extraction_schema_fingerprint,
-        "native_revision": compiled.native_revision,
+        "release_fingerprint": published.release.fingerprint,
+        "chunk_ids": result["chunk_ids"],
+        "quote": citation["quote"],
+        "evidence_id": citation["evidence_id"],
     }
 
 

@@ -5,6 +5,9 @@ prove the v4 bundle layout (artifact + activation, no members) preserves all
 eight Stage 3 acceptance criteria and stays readable alongside v3 stores.
 """
 
+import json
+from pathlib import Path
+
 import pytest
 
 from synirmos.core.context import ResultStatus
@@ -24,7 +27,7 @@ from synirmos.core.limits import ReadLimits
 from synirmos.core.models import GraphSettings
 from synirmos.core.temporal import ReadPoint, RevisionTiming, ValidInterval
 from synirmos.processing.ontology.document import OntologyDocument
-from synirmos.processing.ontology.models import OntologyProperty
+from synirmos.processing.ontology.models import OntologyProperty, OntologyRelease
 from synirmos.processing.ontology.native import NativeOntologyCompiler
 from synirmos.processing.ontology.registry import OntologyRegistry
 from synirmos.storage.backends.gestaltdb import GestaltGraphStore
@@ -364,6 +367,32 @@ def test_stored_compilation_drift_fails_closed(store, monkeypatch):
     monkeypatch.setattr(native_module.NativeOntologyCompiler, "compile", drifted_compile)
     with pytest.raises(ReadIntegrityError, match="compilation"):
         load_active_release(store, bundle_scope_at(store, mapper, T1, T1))
+
+
+def test_pre_stage5_bundle_survives_store_reopen(tmp_path):
+    # This is the original neutral write projection emitted by ca805ef, not
+    # current records with a field removed. Preserve the old wire payload.
+    fixture = json.loads(
+        (Path(__file__).parent / "fixtures/ontology/pre_stage5_bundle.json").read_text(
+            encoding="utf-8"
+        )
+    )
+    release = OntologyRelease.model_validate(fixture["release"])
+    bundle, marker = tuple(EntityWrite.model_validate(item) for item in fixture["writes"])
+    assert "compilation" not in bundle.properties.to_dict()
+    mapper = OntologyBundleMapper()
+    settings = GraphSettings(path=str(tmp_path / "legacy"))
+    with GestaltGraphStore.create(settings, run_id="t", node_indexes=("prov_run_id",)) as legacy:
+        legacy.writer(profile=mapper.profile, policy=bundle_policy(mapper)).write(
+            GraphWriteBatch(
+                context=mapper.context(run_id="t", capture_id=release.version),
+                entities=(bundle, marker),
+            )
+        )
+        legacy.prepare_reads()
+        scope = bundle_scope_at(legacy, mapper, release.created_at, release.created_at)
+    with GestaltGraphStore.open(settings, run_id="new-run") as upgraded:
+        assert load_active_release(upgraded, scope) == release
 
 
 def test_v3_store_migrates_to_bundle_and_stays_readable(store):
