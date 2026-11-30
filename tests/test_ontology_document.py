@@ -14,7 +14,11 @@ import pytest
 from synirmos.processing.ontology.compiler import compile_schema
 from synirmos.processing.ontology.document import OntologyDocument, load_seed_document
 from synirmos.processing.ontology.models import OntologyClass
-from synirmos.processing.ontology.rdf import DEFAULT_BASE_IRI
+from synirmos.processing.ontology.rdf import (
+    DEFAULT_BASE_IRI,
+    document_canonical_hash,
+    manifest_fingerprint,
+)
 from synirmos.processing.ontology.registry import OntologyRegistry
 from synirmos.processing.ontology.seed import seed_document_ontology
 
@@ -76,6 +80,32 @@ def test_document_write_read_roundtrip(tmp_path):
     back = OntologyDocument.read(tmp_path, "seed")
     assert back == document
     assert back.fingerprint == document.fingerprint
+
+
+def test_public_manifest_and_constructor_input_are_detached(tmp_path):
+    seed = load_seed_document()
+    source = seed.manifest
+    document = OntologyDocument(seed.version, seed.base_iri, seed.document, source)
+    source["classes"].clear()
+    result = document.manifest
+    result["class_order"].clear()
+    result["classes"].clear()
+    assert document.manifest == seed.manifest
+    assert document.fingerprint == seed.fingerprint
+    document.write(tmp_path, "pair")
+    assert OntologyDocument.read(tmp_path, "pair") == seed
+
+
+def test_document_constructor_verifies_metadata_and_rdf_agreement():
+    seed = load_seed_document()
+    with pytest.raises(ValueError, match="metadata does not match"):
+        OntologyDocument("v2", seed.base_iri, seed.document, seed.manifest)
+    manifest = seed.manifest
+    changed = seed.document.replace(b'owl:versionInfo "v1"', b'owl:versionInfo "v2"')
+    manifest["document_sha256"] = document_canonical_hash(changed)
+    manifest["manifest_fingerprint"] = manifest_fingerprint(manifest)
+    with pytest.raises(ValueError, match="version does not match"):
+        OntologyDocument(seed.version, seed.base_iri, changed, manifest)
 
 
 def test_release_projection_is_deterministic():

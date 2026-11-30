@@ -219,15 +219,21 @@ def manifest_fingerprint(manifest: dict) -> str:
     )
 
 
-def _canonical_nt_hash(data: bytes, document_format: str) -> str:
-    """Hash the triple set, not the serialization: Turtle and N-Triples forms
-    of one document verify identically."""
-
+def _parse_graph(data: bytes, document_format: str, limits: RDFReadLimits):
     import rdflib
 
+    if document_format not in ("turtle", "nt", "xml"):
+        raise ValueError(f"unsupported RDF format: {document_format!r}")
+    if len(data) > limits.max_bytes:
+        raise ValueError(f"RDF document exceeds max_bytes={limits.max_bytes}")
     graph = rdflib.Graph()
-    graph.parse(data=data, format=document_format)
-    return graph_canonical_hash(graph)
+    try:
+        graph.parse(data=data, format=document_format)
+    except Exception as exc:
+        raise ValueError(f"invalid RDF document: {exc}") from exc
+    if len(graph) > limits.max_triples:
+        raise ValueError(f"RDF document exceeds max_triples={limits.max_triples}")
+    return graph
 
 
 def graph_canonical_hash(graph) -> str:
@@ -242,10 +248,7 @@ def document_canonical_hash(
 ) -> str:
     """Canonical triple-set hash used to bind the policy manifest."""
 
-    bounds = limits or RDFReadLimits()
-    if len(data) > bounds.max_bytes:
-        raise ValueError(f"RDF document exceeds max_bytes={bounds.max_bytes}")
-    return _canonical_nt_hash(data, document_format)
+    return graph_canonical_hash(_parse_graph(data, document_format, limits or RDFReadLimits()))
 
 
 def document_manifest_pair(
@@ -292,18 +295,7 @@ def import_ontology_document(
 
     import rdflib
 
-    bounds = limits or RDFReadLimits()
-    if document_format not in ("turtle", "nt", "xml"):
-        raise ValueError(f"unsupported RDF format: {document_format!r}")
-    if len(data) > bounds.max_bytes:
-        raise ValueError(f"RDF document exceeds max_bytes={bounds.max_bytes}")
-    graph = rdflib.Graph()
-    try:
-        graph.parse(data=data, format=document_format)
-    except Exception as exc:
-        raise ValueError(f"invalid RDF document: {exc}") from exc
-    if len(graph) > bounds.max_triples:
-        raise ValueError(f"RDF document exceeds max_triples={bounds.max_triples}")
+    graph = _parse_graph(data, document_format, limits or RDFReadLimits())
 
     model = _DocumentModel(strict=strict)
 
@@ -321,11 +313,17 @@ def import_ontology_document(
             model.note("blank nodes are not an exchange form", triple)
             continue
         if pred == _RDF + "type" and str(obj) == _OWL + "Ontology":
-            version_info = graph.value(subject, rdflib.URIRef(_OWL + "versionInfo"))
-            if version_info is not None:
-                model.version = str(version_info)
+            if str(subject) != base_iri.rstrip(":"):
+                if manifest is not None:
+                    model.note("ontology header does not match the manifest namespace", triple)
+                else:
+                    version_info = graph.value(subject, rdflib.URIRef(_OWL + "versionInfo"))
+                    if version_info is not None:
+                        model.version = str(version_info)
             continue
         if str(subject) == base_iri.rstrip(":") and pred == _OWL + "versionInfo":
+            if model.version is not None:
+                model.note("multiple ontology versions", triple)
             model.version = str(obj)
             continue
         if item_id is None:
@@ -453,6 +451,8 @@ def _verify_manifest(
         raise ValueError("policy manifest targets a different base IRI")
     if manifest.get("manifest_fingerprint") != manifest_fingerprint(manifest):
         raise ValueError("policy manifest fingerprint does not match content")
+    if model.version != manifest.get("release_version"):
+        raise ValueError("ontology version does not match the policy manifest")
     classes = manifest.get("classes", {}) or {}
     properties = manifest.get("properties", {}) or {}
     if set(classes) != set(model.classes) or set(properties) != set(model.properties):

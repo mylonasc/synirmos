@@ -9,7 +9,7 @@ are immutable. Conversions are explicit (`from_registry`, `author`,
 from __future__ import annotations
 
 import json
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from datetime import datetime
 from pathlib import Path
 from typing import TYPE_CHECKING
@@ -18,7 +18,6 @@ from ...core.contracts import json_fingerprint
 from .models import OntologyRelease
 from .rdf import (
     DEFAULT_BASE_IRI,
-    document_canonical_hash,
     document_manifest_pair,
     import_ontology_document,
     manifest_fingerprint,
@@ -31,31 +30,47 @@ if TYPE_CHECKING:
 __all__ = ["OntologyDocument", "load_seed_document"]
 
 
-@dataclass(frozen=True)
+@dataclass(frozen=True, init=False)
 class OntologyDocument:
     """Immutable canonical pair: Turtle bytes plus verified policy manifest.
 
-    The manifest is deep-copied and verified at construction, and the pair
-    fingerprint is fixed then; mutating a caller-held dict cannot change it.
+    Construction verifies the exact pair. The public manifest is a detached
+    JSON copy; mutation never changes the verified state or its identity.
     """
 
     version: str
     base_iri: str
     document: bytes
-    manifest: dict
-    supersedes: str | None = None
+    supersedes: str | None
+    _manifest_json: str = field(repr=False)
+    _registry: OntologyRegistry = field(repr=False, compare=False)
+    _fingerprint: str = field(repr=False)
 
-    def __post_init__(self) -> None:
-        manifest = json.loads(json.dumps(self.manifest, sort_keys=True))
-        if manifest_fingerprint(manifest) != manifest.get("manifest_fingerprint"):
-            raise ValueError("policy manifest fingerprint does not match content")
-        try:
-            digest = document_canonical_hash(self.document)
-        except Exception as exc:
-            raise ValueError(f"invalid canonical document: {exc}") from exc
-        if digest != manifest.get("document_sha256"):
-            raise ValueError("policy manifest does not match this document")
-        object.__setattr__(self, "manifest", manifest)
+    def __init__(
+        self,
+        version: str,
+        base_iri: str,
+        document: bytes,
+        manifest: dict,
+        supersedes: str | None = None,
+    ) -> None:
+        if not isinstance(document, bytes):
+            raise TypeError("ontology document must be immutable bytes")
+        manifest_json = json.dumps(manifest, sort_keys=True, allow_nan=False)
+        manifest = json.loads(manifest_json)
+        if (version, base_iri, supersedes) != (
+            manifest.get("release_version"),
+            manifest.get("base_iri"),
+            manifest.get("supersedes"),
+        ):
+            raise ValueError("ontology document metadata does not match the policy manifest")
+        imported = import_ontology_document(document, base_iri=base_iri, manifest=manifest)
+        object.__setattr__(self, "version", version)
+        object.__setattr__(self, "base_iri", base_iri)
+        object.__setattr__(self, "supersedes", supersedes)
+        object.__setattr__(self, "document", document)
+        object.__setattr__(self, "_manifest_json", manifest_json)
+        object.__setattr__(self, "_registry", imported.registry)
         object.__setattr__(
             self,
             "_fingerprint",
@@ -68,6 +83,12 @@ class OntologyDocument:
                 }
             ),
         )
+
+    @property
+    def manifest(self) -> dict:
+        """Return a detached JSON representation of the verified manifest."""
+
+        return json.loads(self._manifest_json)
 
     @property
     def fingerprint(self) -> str:
@@ -129,13 +150,12 @@ class OntologyDocument:
     def author(self) -> OntologyRegistry:
         """Open the pair as a mutable builder (same content and version)."""
 
-        return import_ontology_document(self.document, manifest=self.manifest).registry
+        return self._registry
 
     def release(self, *, at: datetime, created_by: str) -> OntologyRelease:
         """Project the exact pair into an immutable, fingerprinted release."""
 
-        registry = import_ontology_document(self.document, manifest=self.manifest).registry
-        return registry.release(
+        return self._registry.release(
             version=self.version,
             at=at,
             created_by=created_by,
@@ -159,9 +179,6 @@ def load_seed_document() -> OntologyDocument:
     manifest_path = resources / "seed_ontology.policy.json"
     manifest = json.loads(manifest_path.read_text(encoding="utf-8"))
     document = (resources / "seed_ontology.ttl").read_bytes()
-    assert manifest["document_sha256"] == document_canonical_hash(document), (
-        "packaged seed pair is internally inconsistent"
-    )
     return OntologyDocument(
         version=manifest["release_version"],
         base_iri=manifest["base_iri"],

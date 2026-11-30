@@ -10,7 +10,7 @@ from tempfile import TemporaryDirectory
 
 from synirmos.core.contracts import json_fingerprint
 from synirmos.core.graph import ApprovalStatus
-from synirmos.core.temporal import ReadPoint
+from synirmos.core.temporal import ReadPoint, RevisionTiming, ValidInterval
 from synirmos.facade import Synirmos, TrustedAccess
 from synirmos.processing.ontology.document import OntologyDocument
 from synirmos.processing.ontology.models import OntologyClass
@@ -51,7 +51,7 @@ def main(path: str | Path) -> dict:
             "demo",
         )
         loaded = kg.ontologies.load(path, "demo")
-        published = kg.ontologies.publish(loaded, policy=policy, run_id="demo")
+        published = kg.ontologies.publish(loaded, at=AT, policy=policy, run_id="demo")
         assert document[0].exists() and document[1].exists()
         kg.ingest_text(
             "guide",
@@ -60,10 +60,15 @@ def main(path: str | Path) -> dict:
             source_instance="documents:demo",
             policy=policy,
             run_id="demo",
-            at=point,
+            timing=RevisionTiming(valid=ValidInterval(start=AT), observed_at=AT, info_horizon=AT),
             approval=ApprovalStatus.APPROVED,
         )
-        with kg.session(ontology=published, access=access, known_at=point) as session:
+    with Synirmos.open(path) as kg:
+        selected = kg.select_release(
+            activation_id=published.activation_id, access=access, known_at=point
+        )
+        assert selected == published
+        with kg.session(ontology=selected, access=access, known_at=point) as session:
             result = session.retrieve("Ada holds")
     assert result["status"] == "complete" and not result["uncited_record_ids"]
     [citation] = result["citations"]
