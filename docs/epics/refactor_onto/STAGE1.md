@@ -31,8 +31,10 @@ Updated 2026-11-30.
 - Export mirrors `release()`: ACTIVE members only. Retired absorbed classes
   survive as resolvable aliases, not members; registry-internal
   retired/deprecated history is out of the interchange pair (Stage 2 scope).
-- RDF is unordered: round-trip equality is member-wise plus release
-  fingerprint/vocabulary equality, never tuple order.
+- RDF is unordered, so member authoring order is recorded explicitly in the
+  manifest (`class_order`/`property_order`, actives only). Our own documents
+  round-trip member-exact (registry `==`, release `==`); order-insensitive
+  comparison applies only to foreign documents without an order manifest.
 - Multi-valued `rdfs:domain`/`rdfs:range` in one document is rejected outright
   (RDFS conjunction contradicts disjunctive alternatives); the full sets live
   only in the manifest.
