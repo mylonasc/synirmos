@@ -1,0 +1,30 @@
+@prefix owl: <http://www.w3.org/2002/07/owl#> .
+@prefix rdf: <http://www.w3.org/1999/02/22-rdf-syntax-ns#> .
+@prefix rdfs: <http://www.w3.org/2000/01/rdf-schema#> .
+@prefix ex: <urn:synirmos:ontology:> .
+
+# Negative fixture: statements the interchange boundary must never silently
+# accept. Strict import must fail closed; non-strict import must report each
+# one. Used by tests/test_ontology_rdf.py (G1-03 evidence).
+
+<urn:synirmos:ontology> a owl:Ontology ;
+    owl:versionInfo "bad" ;
+    owl:imports <urn:unresolved:elsewhere> .
+
+ex:person a owl:Class ;
+    rdfs:label "Person" ;
+    ex:reviewedBy "someone" .
+
+ex:organization a owl:Class ;
+    rdfs:label "Organization" .
+
+ex:employee a owl:Class ;
+    rdfs:subClassOf ex:person .
+
+ex:works_for a owl:ObjectProperty ;
+    rdfs:domain ex:person ;
+    rdfs:domain ex:organization .
+
+ex:manages a owl:TransitiveProperty .
+
+_:b0 a owl:Restriction .
