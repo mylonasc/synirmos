@@ -17,8 +17,8 @@ Updated 2026-12-01.
   `context()`, manual `ScopeGrant` + `restrict` assembly in tests/examples.
 - `S4-01`/`S4-02`/`S4-04` composition module (`storage/composition.py`):
   `open_graph_store` (indexes from profile), `publish_items` (context,
-  bounded batches, reads barrier), `scoped_session` (pin + grant + restrict
-  + open as one context manager). `publish_bundle_release` re-implemented
+  bounded batches, reads barrier), `scoped_session` (restrict an existing
+  grant and open its pin as one context manager). `publish_bundle_release` re-implemented
   over `publish_items`.
 - `S4-03` confirmation: pin reproducibility and snapshot consistency are
   pinned by `test_empty_pin_is_explicit_stable_and_replayable_after_first_write`,
@@ -34,7 +34,8 @@ Updated 2026-12-01.
 
 **In progress**
 
-- Full gates; commit; PR; issue updates.
+- Review follow-up: PR #60 covers the composition fixes; #61 tracks the
+  separate RDF and bundle integrity fixes before API promotion.
 
 ## S4-06 verdict: keep the in-context traversal
 
@@ -59,19 +60,17 @@ principal/authorization), but mechanics collapsed:
 | --- | --- | --- |
 | Open a store | settings + run_id + hand-threaded node/edge indexes | `open_graph_store(path, profile, run_id)` |
 | Publish | mapper, policy, writer, context, batch loop, writes, prepare_reads (7) | `publish_items(store, items, mapper, policy, run_id, capture_id)` |
-| Load at a pin | factory pin, grant, restrict, loader (4) | `scoped_session(...)` + loader (2) |
+| Read with an existing host grant | restrict, open, select | `scoped_session(...)` + select |
 
-Trust boundaries are unchanged: principal, authorization, sources,
-collections, approvals, limits, point and release pin remain explicit
-arguments. The old paths keep working — every pre-existing test passes
-unmodified.
+The host still captures the pin and issues the grant. The reader verifies the
+existing pin, and the separate request can only narrow the grant.
 
 ## Design
 
 ```text
 open_graph_store(path, profile=..., run_id=...)   # S4-01: indexes from profile
 publish_items(store, items, mapper, policy, ...)   # S4-02: context/batches/reads barrier
-scoped_session(store, profile, point, ...)         # S4-04: pin + grant + restrict + open
+scoped_session(store, grant=..., request=...)      # S4-04: restrict + open
 ```
 
 - **S4-01.** `open_graph_store` derives node/edge indexes from the profile's
@@ -81,15 +80,16 @@ scoped_session(store, profile, point, ...)         # S4-04: pin + grant + restri
   iteration (with the writer's encoded-size admission), and the
   `prepare_reads` barrier. `publish_bundle_release` is re-implemented over it
   (dogfooding the seam); per-mapper `context()` methods stay as the
-  single place that binds mapping identity.
+  single place that binds mapping identity. Coverage gaps are sent to
+  `on_gap` as encountered; an unhandled gap raises. Publication is not atomic
+  across batches, and this helper does not return an aggregate receipt.
 - **S4-03.** The reader already borrows one native MVCC snapshot plus a
   temporal read view (`readers.py`); no new machinery. Deliverable is
   confirmation: pin reproducibility + snapshot-consistency tests stay green,
   recorded here.
 - **S4-04.** `scoped_session` is a context manager yielding an open
-  `PinnedReadSession`. Principal, authorization, sources, collections,
-  approvals, limits, point and optional release pin remain explicit caller
-  arguments — the helper removes assembly boilerplate, not trust boundaries.
+   `PinnedReadSession`. It requires the host-issued `ScopeGrant` and the
+   separate `ScopeRequest`; it neither issues a grant nor captures a new pin.
 - **S4-05.** Horizons and approval filtering are untouched code paths; the
   conformance suite plus bundle tests pin them.
 - **S4-06.** Time-boxed spike: can native indexed traversal replace the

@@ -11,16 +11,15 @@ from pathlib import Path
 from tempfile import TemporaryDirectory
 
 from synirmos.core.contracts import json_fingerprint
+from synirmos.core.graph import ScopeGrant, ScopeRequest
 from synirmos.core.temporal import ReadPoint
 from synirmos.processing.ontology.document import OntologyDocument
 from synirmos.processing.ontology.models import OntologyClass, OntologyProperty
 from synirmos.processing.ontology.registry import OntologyRegistry
 from synirmos.storage.composition import open_graph_store, publish_items, scoped_session
-from synirmos.storage.mappings.ontology import (
-    GraphOntologyContextProvider,
-    load_active_release,
-)
+from synirmos.storage.mappings.ontology import GraphOntologyContextProvider
 from synirmos.storage.mappings.ontology_bundle import OntologyBundleMapper
+from synirmos.storage.readers import GestaltReadSessionFactory
 from synirmos.storage.write_policy import WritePolicy
 
 AT = datetime(2026, 11, 30, tzinfo=UTC)
@@ -82,26 +81,26 @@ def main(path: str | Path) -> dict:
             capture_id=release.version,
         )
         point = ReadPoint(valid_time=AT, info_horizon=AT)
-        with scoped_session(
-            store,
-            profile=mapper.profile,
-            point=point,
+        # The host issues the grant; a request can only narrow it.
+        grant = ScopeGrant(
+            snapshot=GestaltReadSessionFactory(store).pin(
+                point=point, graph_profile_fingerprint=mapper.profile.fingerprint
+            ),
             source_instances=(mapper.source_instance,),
             collection_ids=(mapper.collection_id,),
             principal_id="demo",
-            authorization_fingerprint=json_fingerprint("demo"),
-        ) as session:
-            reloaded = load_active_release(store, session.scope)
+            authorization_fingerprint=policy.authorization_fingerprint,
+        )
+        with scoped_session(store, grant=grant, request=ScopeRequest(point=point)) as session:
             selected = GraphOntologyContextProvider().select(reader=session.reader)
-            compiled = document.compile(at=AT, created_by="demo")
-    assert reloaded == release
+            compiled = selected.compilation
     assert selected.release == release
     assert selected.activation_id == mapper.release_id("v1")
     return {
         "release_fingerprint": release.fingerprint,
         "pair_fingerprint": document.fingerprint,
-        "schema_fingerprint": compiled.schema.fingerprint,
-        "native_revision": compiled.binding.native_revision,
+        "schema_fingerprint": compiled.extraction_schema_fingerprint,
+        "native_revision": compiled.native_revision,
     }
 
 

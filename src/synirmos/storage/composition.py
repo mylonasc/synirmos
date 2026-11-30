@@ -2,29 +2,23 @@
 
 S4-01/S4-02/S4-04: these helpers collapse the manual multi-step assembly
 (store settings + indexes, write context + batch loop + reads barrier,
-pin + grant + restrict + open) into single calls. Every trust boundary —
-principal, authorization, sources, collections, approvals, limits, point,
-release pin — remains an explicit caller argument. Mechanics underneath
-(`create`, `writer`, `pin`, `open`) are unchanged.
+restrict + open) into single calls. The trusted host still issues grants
+and captures pins; this module does not authenticate or grant authority.
 """
 
 from __future__ import annotations
 
-from collections.abc import Iterable, Iterator
+from collections.abc import Callable, Iterable, Iterator
 from contextlib import contextmanager
 from pathlib import Path
 
-from ..core.contracts import json_fingerprint
 from ..core.graph import (
-    ApprovalStatus,
     GraphProfile,
-    GraphScope,
     ScopeGrant,
     ScopeRequest,
+    WriteLimits,
 )
-from ..core.limits import ReadLimits
-from ..core.models import GraphSettings
-from ..core.temporal import ReadPoint
+from ..core.models import CoverageGap, GraphSettings
 from .batches import MappingItem, iter_write_batches
 from .readers import GestaltReadSessionFactory, PinnedReadSession
 from .write_policy import WritePolicy
@@ -35,7 +29,7 @@ __all__ = ["open_graph_store", "publish_items", "scoped_session"]
 def open_graph_store(
     path: str | Path, *, profile: GraphProfile, run_id: str, backend: str = "lmdb"
 ):
-    """Open a store with node/edge indexes derived from the profile (S4-01)."""
+    """Create a new store with node/edge indexes derived from the profile."""
 
     from .backends.gestaltdb import GestaltGraphStore
 
@@ -61,13 +55,16 @@ def publish_items(
     policy: WritePolicy,
     run_id: str,
     capture_id: str,
-    limits=None,
+    limits: WriteLimits | None = None,
+    on_gap: Callable[[CoverageGap], None] | None = None,
 ) -> None:
     """Publish one mapping projection through bounded batches (S4-02).
 
     Owns write-context assembly, encoded-size admission and the
-    `prepare_reads` barrier. Idempotent replay and conflicting-reuse failure
-    come from the mapper's fixed retry keys, unchanged.
+    `prepare_reads` barrier on success. Gaps go to ``on_gap`` as encountered
+    (preceding records may still be buffered), never to the writer. A gap
+    with no handler raises. Earlier batches may already have committed if
+    publishing or the callback fails. No aggregate write receipt is returned.
     """
 
     writer = store.writer(profile=mapper.profile, policy=policy, limits=limits)
@@ -78,7 +75,12 @@ def publish_items(
         payload_size=writer.encoded_payload_bytes,
         limits=limits,
     ):
-        writer.write(batch)
+        if isinstance(batch, CoverageGap):
+            if on_gap is None:
+                raise ValueError(f"publication coverage gap requires a handler: {batch.code}")
+            on_gap(batch)
+        else:
+            writer.write(batch)
     store.prepare_reads()
 
 
@@ -86,33 +88,10 @@ def publish_items(
 def scoped_session(
     store,
     *,
-    profile: GraphProfile,
-    point: ReadPoint,
-    source_instances: tuple,
-    collection_ids: tuple,
-    approvals: tuple[ApprovalStatus, ...] = (ApprovalStatus.APPROVED,),
-    principal_id: str = "trusted-host",
-    authorization_fingerprint: str | None = None,
-    limits: ReadLimits | None = None,
-    ontology_release: str | None = None,
+    grant: ScopeGrant,
+    request: ScopeRequest,
 ) -> Iterator[PinnedReadSession]:
-    """Open a pinned session without hand-assembling pin/grant/restrict (S4-04)."""
+    """Narrow a trusted host-issued grant and verify its existing pin on open."""
 
-    factory = GestaltReadSessionFactory(store)
-    pin = factory.pin(
-        point=point,
-        graph_profile_fingerprint=profile.fingerprint,
-        ontology_release=ontology_release,
-    )
-    grant = ScopeGrant(
-        principal_id=principal_id,
-        authorization_fingerprint=authorization_fingerprint or json_fingerprint("trusted"),
-        snapshot=pin,
-        collection_ids=tuple(collection_ids),
-        source_instances=tuple(source_instances),
-        approvals=tuple(approvals),
-        limits=limits or ReadLimits(),
-    )
-    scope: GraphScope = grant.restrict(ScopeRequest(point=point, limits=grant.limits))
-    with factory.open(scope) as session:
+    with GestaltReadSessionFactory(store).open(grant.restrict(request)) as session:
         yield session
