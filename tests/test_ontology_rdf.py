@@ -74,9 +74,7 @@ def test_roundtrip_reproduces_registry_members_and_release():
         registry.properties, key=_member_key
     )
     rerelease = back.registry.release("v1", at=AT, created_by="rdf-test")
-    assert rerelease.fingerprint == release.fingerprint
-    assert rerelease.version == release.version
-    assert rerelease.supersedes == release.supersedes
+    assert rerelease == release
 
 
 def test_roundtrip_preserves_hierarchy_aliases_and_lifecycle():

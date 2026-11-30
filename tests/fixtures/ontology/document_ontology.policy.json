@@ -1,5 +1,14 @@
 {
   "base_iri": "urn:synirmos:ontology:",
+  "class_order": [
+    "onto:document",
+    "onto:section",
+    "onto:chunk",
+    "onto:person",
+    "onto:organization",
+    "onto:concept",
+    "onto:topic"
+  ],
   "classes": {
     "onto:chunk": {
       "aliases": [],
@@ -47,7 +56,7 @@
   "document_sha256": "71d2fcadc26f8f8b04e96eafb2facad4a931ab402ababf179b343f419b29a71d",
   "exported_at": "2026-11-30T00:00:00+00:00",
   "format": "synirmos-ontology-policy/1",
-  "manifest_fingerprint": "sha256:fc2c5af9a622e7dfbec1a1b8a323d605953619ce9b83a8085b7e0fd613992012",
+  "manifest_fingerprint": "sha256:e1e88bc854033d7ef062f8acc188010c2f657a4fb1d12d91163da81311c9f404",
   "properties": {
     "onto:authored_by": {
       "aliases": [],
@@ -170,6 +179,16 @@
       "status": "active"
     }
   },
+  "property_order": [
+    "onto:has_section",
+    "onto:has_chunk",
+    "onto:next_chunk",
+    "onto:mentions",
+    "onto:authored_by",
+    "onto:defines",
+    "onto:part_of",
+    "onto:related_to"
+  ],
   "registry_version": 15,
   "release_version": "v1",
   "supersedes": null

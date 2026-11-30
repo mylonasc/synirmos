@@ -177,6 +177,11 @@ def export_policy_manifest(
         "document_sha256": document_sha256,
         "exported_at": registry.updated_at.isoformat(),
         "registry_version": registry.version,
+        # RDF is unordered: record authoring order explicitly so our own
+        # documents round-trip member-exact instead of merely member-equal.
+        # Orders mirror exactly what the document carries (active members).
+        "class_order": [cls.class_id for cls in registry.active_classes()],
+        "property_order": [prop.property_id for prop in registry.active_properties()],
         "classes": {
             cls.class_id: {
                 "aliases": list(cls.aliases),
@@ -438,12 +443,18 @@ def _verify_manifest(
         manifest.get("properties", ())
     ) != set(model.properties):
         raise ValueError("policy manifest members differ from document members")
+    for kind, members in (("class_order", model.classes), ("property_order", model.properties)):
+        order = manifest.get(kind)
+        if order is not None and (set(order) != set(members) or len(order) != len(members)):
+            raise ValueError(f"policy manifest {kind} differs from document members")
 
 
 def _build_registry(
     model: _DocumentModel, manifest: dict | None, moment: datetime
 ) -> tuple[OntologyRegistry, list[str]]:
     defaulted: list[str] = []
+    class_order = (manifest or {}).get("class_order") or sorted(model.classes)
+    property_order = (manifest or {}).get("property_order") or sorted(model.properties)
     built_classes = {
         item_id: OntologyClass(
             class_id=item_id,
@@ -454,7 +465,7 @@ def _build_registry(
             status=OntologyStatus(_app(manifest, "classes", item_id).get("status", "active")),
             introduced_in=_app(manifest, "classes", item_id).get("introduced_in", "v1"),
         )
-        for item_id in sorted(model.classes)
+        for item_id in class_order
     }
     built_properties = {
         item_id: OntologyProperty(
@@ -479,13 +490,13 @@ def _build_registry(
             status=OntologyStatus(_app(manifest, "properties", item_id).get("status", "active")),
             introduced_in=_app(manifest, "properties", item_id).get("introduced_in", "v1"),
         )
-        for item_id in sorted(model.properties)
+        for item_id in property_order
     }
     return (
         OntologyRegistry(
             version=(manifest or {}).get("registry_version", 0),
-            classes=tuple(built_classes[key] for key in sorted(built_classes)),
-            properties=tuple(built_properties[key] for key in sorted(built_properties)),
+            classes=tuple(built_classes[key] for key in class_order),
+            properties=tuple(built_properties[key] for key in property_order),
             updated_at=moment,
         ),
         defaulted,

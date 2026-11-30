@@ -1,0 +1,195 @@
+{
+  "base_iri": "urn:synirmos:ontology:",
+  "class_order": [
+    "onto:document",
+    "onto:section",
+    "onto:chunk",
+    "onto:person",
+    "onto:organization",
+    "onto:concept",
+    "onto:topic"
+  ],
+  "classes": {
+    "onto:chunk": {
+      "aliases": [],
+      "definition": "An addressable span of document text.",
+      "introduced_in": "v1",
+      "status": "active"
+    },
+    "onto:concept": {
+      "aliases": [],
+      "definition": "An abstract idea or subject discussed in text.",
+      "introduced_in": "v1",
+      "status": "active"
+    },
+    "onto:document": {
+      "aliases": [],
+      "definition": "A whole indexed document revision.",
+      "introduced_in": "v1",
+      "status": "active"
+    },
+    "onto:organization": {
+      "aliases": [],
+      "definition": "A company, institution, or group.",
+      "introduced_in": "v1",
+      "status": "active"
+    },
+    "onto:person": {
+      "aliases": [],
+      "definition": "A human agent mentioned in or authoring a document.",
+      "introduced_in": "v1",
+      "status": "active"
+    },
+    "onto:section": {
+      "aliases": [],
+      "definition": "A structural division of a document.",
+      "introduced_in": "v1",
+      "status": "active"
+    },
+    "onto:topic": {
+      "aliases": [],
+      "definition": "A labeled theme grouping related concepts.",
+      "introduced_in": "v1",
+      "status": "active"
+    }
+  },
+  "document_sha256": "71d2fcadc26f8f8b04e96eafb2facad4a931ab402ababf179b343f419b29a71d",
+  "exported_at": "2026-11-30T00:00:00+00:00",
+  "format": "synirmos-ontology-policy/1",
+  "manifest_fingerprint": "sha256:e1e88bc854033d7ef062f8acc188010c2f657a4fb1d12d91163da81311c9f404",
+  "properties": {
+    "onto:authored_by": {
+      "aliases": [],
+      "contextualizing": false,
+      "definition": "Links a document to its author.",
+      "domains": [
+        "onto:document"
+      ],
+      "introduced_in": "v1",
+      "ranges": [
+        "onto:person",
+        "onto:organization"
+      ],
+      "status": "active"
+    },
+    "onto:defines": {
+      "aliases": [],
+      "contextualizing": true,
+      "definition": "Links a chunk to a concept it defines.",
+      "domains": [
+        "onto:chunk"
+      ],
+      "introduced_in": "v1",
+      "ranges": [
+        "onto:concept",
+        "onto:topic"
+      ],
+      "status": "active"
+    },
+    "onto:has_chunk": {
+      "aliases": [],
+      "contextualizing": false,
+      "definition": "Links a section to one of its text chunks.",
+      "domains": [
+        "onto:section"
+      ],
+      "introduced_in": "v1",
+      "ranges": [
+        "onto:chunk"
+      ],
+      "status": "active"
+    },
+    "onto:has_section": {
+      "aliases": [],
+      "contextualizing": false,
+      "definition": "Links a document to one of its sections.",
+      "domains": [
+        "onto:document"
+      ],
+      "introduced_in": "v1",
+      "ranges": [
+        "onto:section"
+      ],
+      "status": "active"
+    },
+    "onto:mentions": {
+      "aliases": [],
+      "contextualizing": false,
+      "definition": "Links a chunk to an entity it names.",
+      "domains": [
+        "onto:chunk"
+      ],
+      "introduced_in": "v1",
+      "ranges": [
+        "onto:person",
+        "onto:organization",
+        "onto:concept",
+        "onto:topic"
+      ],
+      "status": "active"
+    },
+    "onto:next_chunk": {
+      "aliases": [],
+      "contextualizing": false,
+      "definition": "Orders a chunk after its predecessor.",
+      "domains": [
+        "onto:chunk"
+      ],
+      "introduced_in": "v1",
+      "ranges": [
+        "onto:chunk"
+      ],
+      "status": "active"
+    },
+    "onto:part_of": {
+      "aliases": [],
+      "contextualizing": true,
+      "definition": "Links an entity to the larger entity containing it.",
+      "domains": [
+        "onto:person",
+        "onto:organization",
+        "onto:concept",
+        "onto:topic"
+      ],
+      "introduced_in": "v1",
+      "ranges": [
+        "onto:organization",
+        "onto:concept",
+        "onto:topic"
+      ],
+      "status": "active"
+    },
+    "onto:related_to": {
+      "aliases": [],
+      "contextualizing": true,
+      "definition": "Weak topical association between domain entities.",
+      "domains": [
+        "onto:person",
+        "onto:organization",
+        "onto:concept",
+        "onto:topic"
+      ],
+      "introduced_in": "v1",
+      "ranges": [
+        "onto:person",
+        "onto:organization",
+        "onto:concept",
+        "onto:topic"
+      ],
+      "status": "active"
+    }
+  },
+  "property_order": [
+    "onto:has_section",
+    "onto:has_chunk",
+    "onto:next_chunk",
+    "onto:mentions",
+    "onto:authored_by",
+    "onto:defines",
+    "onto:part_of",
+    "onto:related_to"
+  ],
+  "registry_version": 15,
+  "release_version": "v1",
+  "supersedes": null
+}

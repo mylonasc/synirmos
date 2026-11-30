@@ -1,0 +1,75 @@
+@prefix owl: <http://www.w3.org/2002/07/owl#> .
+@prefix rdfs: <http://www.w3.org/2000/01/rdf-schema#> .
+
+<urn:synirmos:ontology> a owl:Ontology ;
+    owl:versionInfo "v1" .
+
+<urn:synirmos:ontology:authored_by> a owl:ObjectProperty ;
+    rdfs:label "AUTHORED_BY" ;
+    rdfs:comment "Links a document to its author." ;
+    rdfs:domain <urn:synirmos:ontology:document> .
+
+<urn:synirmos:ontology:concept> a owl:Class ;
+    rdfs:label "Concept" ;
+    rdfs:comment "An abstract idea or subject discussed in text." .
+
+<urn:synirmos:ontology:defines> a owl:ObjectProperty ;
+    rdfs:label "DEFINES" ;
+    rdfs:comment "Links a chunk to a concept it defines." ;
+    rdfs:domain <urn:synirmos:ontology:chunk> .
+
+<urn:synirmos:ontology:has_chunk> a owl:ObjectProperty ;
+    rdfs:label "HAS_CHUNK" ;
+    rdfs:comment "Links a section to one of its text chunks." ;
+    rdfs:domain <urn:synirmos:ontology:section> ;
+    rdfs:range <urn:synirmos:ontology:chunk> .
+
+<urn:synirmos:ontology:has_section> a owl:ObjectProperty ;
+    rdfs:label "HAS_SECTION" ;
+    rdfs:comment "Links a document to one of its sections." ;
+    rdfs:domain <urn:synirmos:ontology:document> ;
+    rdfs:range <urn:synirmos:ontology:section> .
+
+<urn:synirmos:ontology:mentions> a owl:ObjectProperty ;
+    rdfs:label "MENTIONS" ;
+    rdfs:comment "Links a chunk to an entity it names." ;
+    rdfs:domain <urn:synirmos:ontology:chunk> .
+
+<urn:synirmos:ontology:next_chunk> a owl:ObjectProperty ;
+    rdfs:label "NEXT_CHUNK" ;
+    rdfs:comment "Orders a chunk after its predecessor." ;
+    rdfs:domain <urn:synirmos:ontology:chunk> ;
+    rdfs:range <urn:synirmos:ontology:chunk> .
+
+<urn:synirmos:ontology:organization> a owl:Class ;
+    rdfs:label "Organization" ;
+    rdfs:comment "A company, institution, or group." .
+
+<urn:synirmos:ontology:part_of> a owl:ObjectProperty ;
+    rdfs:label "PART_OF" ;
+    rdfs:comment "Links an entity to the larger entity containing it." .
+
+<urn:synirmos:ontology:person> a owl:Class ;
+    rdfs:label "Person" ;
+    rdfs:comment "A human agent mentioned in or authoring a document." .
+
+<urn:synirmos:ontology:related_to> a owl:ObjectProperty ;
+    rdfs:label "RELATED_TO" ;
+    rdfs:comment "Weak topical association between domain entities." .
+
+<urn:synirmos:ontology:topic> a owl:Class ;
+    rdfs:label "Topic" ;
+    rdfs:comment "A labeled theme grouping related concepts." .
+
+<urn:synirmos:ontology:document> a owl:Class ;
+    rdfs:label "Document" ;
+    rdfs:comment "A whole indexed document revision." .
+
+<urn:synirmos:ontology:section> a owl:Class ;
+    rdfs:label "Section" ;
+    rdfs:comment "A structural division of a document." .
+
+<urn:synirmos:ontology:chunk> a owl:Class ;
+    rdfs:label "Chunk" ;
+    rdfs:comment "An addressable span of document text." .
+
