@@ -13,6 +13,7 @@ from __future__ import annotations
 import hashlib
 from collections.abc import Iterator
 from dataclasses import dataclass, field
+from datetime import datetime
 
 from ...core.contracts import contract_id, json_fingerprint
 from ...core.graph import (
@@ -30,11 +31,7 @@ from ...processing.ontology.artifacts import validate_release
 from ...processing.ontology.document import OntologyDocument
 from ...processing.ontology.models import OntologyRelease
 from ...processing.ontology.native import NativeOntologyCompiler
-from ...processing.ontology.rdf import (
-    document_canonical_hash,
-    import_ontology_document,
-    manifest_fingerprint,
-)
+from ...processing.ontology.rdf import manifest_fingerprint
 from ...processing.ontology.registry import OntologyRegistry
 from ..batches import MappingItem
 from ..errors import ReadIntegrityError
@@ -107,6 +104,7 @@ class OntologyBundleMapper:
                 _registry_for(release), version=release.version, supersedes=release.supersedes
             )
         verify_exact_projection(release, document)
+        manifest = document.manifest
         compilation = self.compiler.compile(release)
         timing = RevisionTiming(
             valid=ValidInterval(start=release.created_at),
@@ -166,7 +164,7 @@ class OntologyBundleMapper:
                     "created_by": release.created_by,
                     "supersedes": release.supersedes,
                     "base_iri": document.base_iri,
-                    "manifest": document.manifest,
+                    "manifest": manifest,
                     **payload,
                     "compiler_mapping": compilation.binding.mapping.model_dump(mode="json"),
                     "native_revision": compilation.binding.native_revision,
@@ -193,8 +191,8 @@ class OntologyBundleMapper:
                         "created_at": release.created_at.isoformat(),
                         "bundle_id": bundle.entity_id,
                         "bundle_fingerprint": _record_fingerprint(bundle),
-                        "document_sha256": document.manifest["document_sha256"],
-                        "manifest_fingerprint": manifest_fingerprint(document.manifest),
+                        "document_sha256": manifest["document_sha256"],
+                        "manifest_fingerprint": manifest["manifest_fingerprint"],
                     }
                 ),
             )
@@ -254,18 +252,24 @@ def load_bundle_release(marker, records: dict) -> OntologyRelease:
                     raise ValueError("ontology chunk content mismatch")
                 parts.append(text)
             raw = b"".join(parts)
-        if document_canonical_hash(raw) != manifest["document_sha256"]:
-            raise ValueError("ontology bundle/document mismatch")
-        if document_canonical_hash(raw) != props["document_sha256"]:
+        if manifest["document_sha256"] != props["document_sha256"]:
             raise ValueError("ontology activation/document mismatch")
-        imported = import_ontology_document(raw, manifest=manifest)
-        release = imported.registry.release(
+        document = OntologyDocument(
             version=body["version"],
-            at=imported.registry.updated_at,
-            created_by=body["created_by"],
+            base_iri=body["base_iri"],
+            document=raw,
+            manifest=manifest,
             supersedes=body.get("supersedes"),
         )
-        if release.version != props["version"]:
+        release = document.release(
+            at=datetime.fromisoformat(body["created_at"]), created_by=body["created_by"]
+        )
+        if (
+            release.version != props["version"]
+            or release.created_at != datetime.fromisoformat(props["created_at"])
+            or release.created_at != marker.visibility.timing.valid.start
+            or bundle.visibility != marker.visibility
+        ):
             raise ValueError("ontology release identity mismatch")
         if release.fingerprint != body["release_fingerprint"]:
             raise ValueError("ontology bundle/release mismatch")

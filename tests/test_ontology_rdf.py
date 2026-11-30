@@ -46,6 +46,15 @@ def test_export_matches_checked_in_fixture_and_is_deterministic():
     assert again == document
 
 
+def test_hash_and_import_use_the_same_triple_and_format_admission():
+    data = (FIXTURES / "document_ontology.ttl").read_bytes()
+    for read in (document_canonical_hash, import_ontology_document):
+        with pytest.raises(ValueError, match="max_triples=1"):
+            read(data, limits=RDFReadLimits(max_triples=1))
+        with pytest.raises(ValueError, match="unsupported RDF format"):
+            read(data, document_format="json-ld")
+
+
 def test_parent_order_roundtrips_exactly():
     # Regression: parent order is fingerprint-relevant, but RDF cannot carry
     # it, so the manifest must — otherwise publication silently cannot reload.

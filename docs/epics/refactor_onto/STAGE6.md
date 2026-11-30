@@ -2,8 +2,8 @@
 
 **Parent epic:** [`EPIC_REFACTOR_ONTO.md`](../../../EPIC_REFACTOR_ONTO.md) (#48).
 **Stage issue:** **#55**. GestaltDB mirror: **mylonasc/gestaltdb#549** (G6).
-**Status:** in progress. The facade delegates to the merged internals; nothing
-beneath it changes in this stage.
+**Status:** implemented in PR #63, under review. The facade composes existing
+ports; review fixes also cover ontology document and v4 reader integrity (#61).
 
 ## Execution status — update during delivery
 
@@ -11,28 +11,24 @@ Updated 2026-12-01.
 
 **Completed**
 
-- Reconnaissance: ingest path (`capture_text` → `TextParser` → chunker →
-  `DocumentMapper` + per-chunk `EvidenceRecord`s), `retrieve()` signature,
-  `ScopeGrant`/`WriteContext` assembly points, notebook footprint.
-
-**In progress**
-
-- `S6-01`/`S6-03` entry point (`src/synirmos/facade.py`).
-- `S6-02` ontology gateway (load/author/publish/export/import).
-- `S6-04` ontology-aware session with `retrieve()`.
-- `S6-06` migration guide; `S6-07` compatibility policy.
-- `S6-08` example + notebook 01 migration, doc updates.
+- Store facade, ontology gateway, pinned cited retrieval, migration guide,
+  offline example and notebook 01 bundle migration.
+- Review fixes (#61, #64): durable reopen and release reacquisition, exact
+  release verification, source-qualified revision evidence, explicit write
+  timing, canonical pair validation, and historical v4 loading.
 
 **Remaining**
 
-- Run fast + full gates; commit on `onto-kg-feature`; update #55 and G6.
+- Review PR #63 and verify its release gate before promotion. The facade
+  example covers lexical retrieval; model extraction remains opt-in.
 
 ## Design
 
 ```text
 Synirmos.open(path) -> KnowledgeStore (owns the store lifetime)
   .ontologies -> OntologyGateway (load/author/publish/export/import pair)
-  .ingest_text(key, title, body, ...)   # capture/parse/chunk/evidence/publish
+  .select_release(access=..., known_at=..., activation_id=...)
+  .ingest_text(key, title, body, timing=..., ...)   # timed capture and publication
   .session(ontology=..., access=..., known_at=...) -> Session
       .retrieve(text, ...)               # cited retrieval, same-pin policy
 ```
@@ -62,9 +58,10 @@ chunks with full evidence linkage instead of proposing new entities.
 
 ## Acceptance checklist
 
-- [x] Canonical end-to-end example demonstrates ontology import, publication, source ingestion, extraction, and cited retrieval.
+- [x] Offline example demonstrates ontology import, publication, source ingestion, store reopen, and cited lexical retrieval.
+- [ ] Model-based extraction in the facade example is not demonstrated; see the scope note above.
 - [x] Routine database mechanics are not exposed to ordinary consumers.
 - [x] Public APIs are documented with clear ownership and lifetime rules.
 - [x] Advanced guarantees remain available without forcing every user to configure them.
 - [x] Old APIs and formats have explicit migration instructions.
-- [x] Redundant modules and methods are removed after consumers are migrated.
+- [x] No further removals qualify under the compatibility policy above.

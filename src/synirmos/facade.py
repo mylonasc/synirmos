@@ -17,16 +17,14 @@ from pathlib import Path
 from tempfile import TemporaryDirectory
 
 from .core.context import EvidenceRecord
-from .core.contracts import SourceKey, json_fingerprint
+from .core.contracts import SourceKey, contract_id, json_fingerprint
 from .core.documents import TextDocument
 from .core.graph import (
     ApprovalStatus,
-    GraphWriteBatch,
     Properties,
     ScopeGrant,
     ScopeRequest,
     Visibility,
-    WriteContext,
 )
 from .core.models import ensure_utc
 from .core.temporal import ReadPoint, RevisionTiming, ValidInterval
@@ -34,9 +32,11 @@ from .parsing.chunking import ChunkingSettings, LangChainChunker
 from .parsing.text import TextParser
 from .processing.ontology.document import OntologyDocument
 from .processing.ontology.models import OntologyClass, OntologyRelease
+from .processing.ontology.rdf import import_ontology_document
 from .processing.ontology.registry import OntologyRegistry
 from .retrieval.retriever import retrieve
 from .sources.text_document import capture_text
+from .storage.batches import iter_write_batches
 from .storage.composition import open_graph_store, publish_items, scoped_session
 from .storage.mappings.document import DocumentMapper
 from .storage.mappings.evidence import EvidenceMapper
@@ -91,19 +91,24 @@ class OntologyGateway:
     def import_document(self, document: bytes, *, manifest: dict) -> OntologyRegistry:
         """Validate an interchange pair and open it as a mutable builder."""
 
-        from .processing.ontology.rdf import import_ontology_document
-
-        return import_ontology_document(document, manifest=manifest).registry
+        return import_ontology_document(
+            document, base_iri=manifest["base_iri"], manifest=manifest
+        ).registry
 
     def publish(
-        self, document: OntologyDocument, *, policy: WritePolicy, run_id: str | None = None
+        self,
+        document: OntologyDocument,
+        *,
+        at: datetime,
+        policy: WritePolicy,
+        run_id: str | None = None,
     ) -> PublishedRelease:
-        """Publish the original pair through the bundle layout (S3/S4 path)."""
+        """Publish the original pair at the host's approval/publication time."""
 
         from .storage.mappings.ontology_bundle import OntologyBundleMapper
 
         mapper = OntologyBundleMapper()
-        release = document.release(at=document_release_at(document), created_by=policy.principal_id)
+        release = document.release(at=at, created_by=policy.principal_id)
         publish_items(
             self._store,
             mapper.project(release, document=document),
@@ -120,18 +125,12 @@ class OntologyGateway:
         return document.write(directory, name)
 
 
-def document_release_at(document: OntologyDocument) -> datetime:
-    """Release timestamp carried by the pair's manifest export time."""
-
-    return datetime.fromisoformat(document.manifest["exported_at"])
-
-
 class Session:
     """An open scoped session with same-pin ontology policy and retrieval."""
 
-    def __init__(self, session, *, activation_id: str) -> None:
+    def __init__(self, session, *, ontology: PublishedRelease) -> None:
         self._session = session
-        self._activation_id = activation_id
+        self._ontology = ontology
 
     @property
     def scope(self):
@@ -152,8 +151,8 @@ class Session:
             text,
             self._session.scope,
             reader=self._session.reader,
-            ontology=GraphOntologyContextProvider(),
-            expected_release_id=self._activation_id,
+            ontology=GraphOntologyContextProvider(expected_release=self._ontology.release),
+            expected_release_id=self._ontology.activation_id,
             **bounds,
         )
 
@@ -184,21 +183,26 @@ class KnowledgeStore:
         source_instance: str,
         policy: WritePolicy,
         run_id: str | None = None,
-        at: ReadPoint,
+        timing: RevisionTiming,
         approval: ApprovalStatus = ApprovalStatus.PROPOSED,
         media_type: str = "text/markdown",
     ) -> str:
         """Capture, parse, chunk and publish one text document with evidence.
 
         Ingested content defaults to PROPOSED: the host opts into APPROVED
-        explicitly. Returns the revision document ID.
+        explicitly. Returns the logical document ID. Replay with the same
+        timing and inputs. A storage error may leave a committed prefix;
+        repeat the exact ingest to complete it.
         """
 
-        timing = RevisionTiming(
-            valid=ValidInterval(start=at.valid_time),
-            observed_at=at.valid_time,
-            info_horizon=at.info_horizon,
+        mapper = DocumentMapper(source_instance, approval=approval)
+        visibility = Visibility(
+            source_instance=source_instance,
+            collection_ids=(mapper.collection_id,),
+            approval=approval,
+            timing=timing,
         )
+        policy.check(visibility)
         captured = capture_text(
             body,
             document=TextDocument(
@@ -210,50 +214,49 @@ class KnowledgeStore:
         )
         parsed = TextParser().parse(captured.revision, captured.data)
         chunks = list(LangChainChunker(ChunkingSettings()).chunk(captured.revision, captured.data))
-        visibility = Visibility(
-            source_instance=source_instance,
-            collection_ids=tuple(policy.collection_ids),
-            approval=approval,
-            timing=timing,
-        )
         evidence_mapper = EvidenceMapper()
-        evidence_writer = self._store.writer(profile=evidence_mapper.profile, policy=policy)
         evidence_ids: dict[str, tuple[str, ...]] = {}
-        for index, chunk in enumerate(chunks):
+        evidence_writes = []
+        for chunk in chunks:
             record = EvidenceRecord(
-                evidence_id=f"ev:{key}:{index:04d}",
-                version_id="v1",
+                evidence_id=contract_id("evidence", chunk.occurrence_id),
+                version_id=contract_id("capture", chunk.occurrence_id, approval.value),
                 visibility=visibility,
                 span=chunk.span,
                 properties=Properties({"quote": chunk.span.extract(captured.data).decode()}),
             )
-            evidence_writer.write(
-                GraphWriteBatch(
-                    context=WriteContext(
-                        run_id=run_id or self._run_id,
-                        operation_id=f"ingest:{key}:{index}",
-                        mapping=evidence_mapper.profile.mapping,
-                        profile_fingerprint=evidence_mapper.profile.fingerprint,
-                    ),
-                    entities=(evidence_mapper.project(record),),
+            evidence_writes.append(evidence_mapper.project(record))
+            evidence_ids[chunk.occurrence_id] = (record.evidence_id,)
+        revision_id = captured.revision.revision_id
+        run_id = run_id or self._run_id
+        document_writes = mapper.project(
+            captured.revision, parsed, chunks, captured.data, chunk_evidence_ids=evidence_ids
+        )
+        plans = []
+        for profile, context, items in (
+            (
+                evidence_mapper.profile,
+                evidence_mapper.context(run_id=run_id, operation_id=revision_id),
+                evidence_writes,
+            ),
+            (
+                mapper.profile,
+                mapper.context(run_id=run_id, capture_id=revision_id),
+                document_writes,
+            ),
+        ):
+            writer = self._store.writer(profile=profile, policy=policy)
+            # Admit both bounded projections before the first native write.
+            batches = tuple(
+                iter_write_batches(
+                    items, context=context, payload_size=writer.encoded_payload_bytes
                 )
             )
-            evidence_ids[chunk.occurrence_id] = (record.evidence_id,)
-        mapper = DocumentMapper(source_instance, approval=approval)
-        publish_items(
-            self._store,
-            mapper.project(
-                captured.revision,
-                parsed,
-                chunks,
-                captured.data,
-                chunk_evidence_ids=evidence_ids,
-            ),
-            mapper=mapper,
-            policy=policy,
-            run_id=run_id or self._run_id,
-            capture_id=key,
-        )
+            plans.append((writer, batches))
+        for writer, batches in plans:
+            for batch in batches:
+                writer.write(batch)
+        self._store.prepare_reads()
         return captured.revision.document.document_id
 
     @contextmanager
@@ -265,8 +268,39 @@ class KnowledgeStore:
         known_at: ReadPoint,
         ontology_profile=None,
     ) -> Iterator[Session]:
-        """Open a scoped session pinned to the exact ontology activation."""
+        """Capture the current native pin; retrieval verifies the full release there."""
 
+        with self._scoped_read(
+            activation_id=ontology.activation_id,
+            access=access,
+            known_at=known_at,
+            ontology_profile=ontology_profile,
+        ) as inner:
+            yield Session(inner, ontology=ontology)
+
+    def select_release(
+        self,
+        *,
+        access: TrustedAccess,
+        known_at: ReadPoint,
+        activation_id: str | None = None,
+        ontology_profile=None,
+    ) -> PublishedRelease:
+        """Resolve an approved release from an existing store under a fresh pin."""
+
+        from .storage.mappings.ontology import GraphOntologyContextProvider
+
+        with self._scoped_read(
+            activation_id=activation_id,
+            access=access,
+            known_at=known_at,
+            ontology_profile=ontology_profile,
+        ) as inner:
+            selected = GraphOntologyContextProvider().select(reader=inner.reader)
+            return PublishedRelease(release=selected.release, activation_id=selected.activation_id)
+
+    @contextmanager
+    def _scoped_read(self, *, activation_id, access, known_at, ontology_profile):
         from .storage.mappings.ontology_bundle import OntologyBundleMapper
         from .storage.readers import GestaltReadSessionFactory
 
@@ -275,7 +309,7 @@ class KnowledgeStore:
         pin = factory.pin(
             point=known_at,
             graph_profile_fingerprint=profile.fingerprint,
-            ontology_release=ontology.activation_id,
+            ontology_release=activation_id,
         )
         grant = ScopeGrant(
             principal_id=access.principal_id,
@@ -292,7 +326,7 @@ class KnowledgeStore:
                 point=known_at, limits=grant.limits, approvals=tuple(access.approvals)
             ),
         ) as inner:
-            yield Session(inner, activation_id=ontology.activation_id)
+            yield inner
 
 
 class Synirmos:
@@ -305,7 +339,9 @@ class Synirmos:
 
         from .storage.ontology import ontology_bundle_profile
 
-        with open_graph_store(path, profile=ontology_bundle_profile(), run_id=run_id) as store:
+        with open_graph_store(
+            path, profile=ontology_bundle_profile(), run_id=run_id, reopen=True
+        ) as store:
             yield KnowledgeStore(store, run_id=run_id)
 
 
@@ -335,7 +371,7 @@ def demo() -> dict:
                 collection_ids=(onto_collection, doc_collection),
                 approvals=(ApprovalStatus.APPROVED,),
             )
-            published = kg.ontologies.publish(document, policy=policy, run_id="demo")
+            published = kg.ontologies.publish(document, at=moment, policy=policy, run_id="demo")
             kg.ingest_text(
                 "guide",
                 "Guide",
@@ -343,7 +379,9 @@ def demo() -> dict:
                 source_instance="documents:demo",
                 policy=policy,
                 run_id="demo",
-                at=at,
+                timing=RevisionTiming(
+                    valid=ValidInterval(start=moment), observed_at=moment, info_horizon=moment
+                ),
                 approval=ApprovalStatus.APPROVED,
             )
             access = TrustedAccess(

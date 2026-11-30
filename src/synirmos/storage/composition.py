@@ -27,9 +27,18 @@ __all__ = ["open_graph_store", "publish_items", "scoped_session"]
 
 
 def open_graph_store(
-    path: str | Path, *, profile: GraphProfile, run_id: str, backend: str = "lmdb"
+    path: str | Path,
+    *,
+    profile: GraphProfile,
+    run_id: str,
+    backend: str = "lmdb",
+    reopen: bool = False,
 ):
-    """Create a new store with node/edge indexes derived from the profile."""
+    """Create a store with profile indexes; optionally reopen a populated directory.
+
+    An invalid existing directory raises from the native opener. No fallback
+    creates over it, and the configured backend applies only to creation.
+    """
 
     from .backends.gestaltdb import GestaltGraphStore
 
@@ -39,8 +48,12 @@ def open_graph_store(
     edge_indexes = tuple(
         sorted({i.property_name for i in profile.indexes if i.entity_kind == "edge"})
     )
-    return GestaltGraphStore.create(
-        GraphSettings(path=str(path), backend=backend),
+    target = Path(path)
+    opening = GestaltGraphStore.create
+    if reopen and target.exists() and (not target.is_dir() or any(target.iterdir())):
+        opening = GestaltGraphStore.open
+    return opening(
+        GraphSettings(path=str(target), backend=backend),
         run_id=run_id,
         node_indexes=node_indexes,
         edge_indexes=edge_indexes,
