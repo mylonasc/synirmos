@@ -10,26 +10,33 @@ member-based path is pinned by `tests/test_ontology_persistence.py` and
 ## Canonical bundle storage/profile v4
 
 `OntologyBundleMapper` publishes the canonical pair from Stage 2, not
-member nodes:
+member nodes. Callers pass the original `OntologyDocument` for exact document
+publication; without it the pair is reconstructed from the release as an
+explicit migration path. Either way the mapper verifies the pair projects to
+exactly the advertised release before yielding any record, so a release that
+cannot round-trip never publishes.
 
 1. Content-addressed chunk records (only when the canonical document exceeds
    `max_chunk_bytes`, default 256 KiB), each with index and SHA-256.
 2. One immutable `OntologyBundle`: format, version, created_at, created_by,
    supersedes, base IRI, the full policy manifest, the document (inline) or
-   the ordered chunk list, the compiler mapping identity and native revision,
-   and the release fingerprint.
+   the ordered chunk list, the compiler mapping identity, native revision and
+   native profile, and the release fingerprint.
 3. An immutable `OntologyRelease` activation referencing the bundle ID and the
    bundle/document/manifest fingerprints, published last.
 
 The loader verifies the activation → bundle → chunk hash chain, reassembles
 the canonical document, checks it against the manifest binding, and projects
-the release through the canonical import (which re-validates). Conflicting
-same-version reuse fails at write time; idempotent replay writes nothing new;
-prefixes without activation stay invisible; missing/mutated chunks, bundles
-or activations fail integrity. A v3 activation superseded in place by its
-equal-content v4 bundle resolves to the bundle; genuinely divergent
-coincident content fails closed. Cross-source ties still require an exact
-activation pin; unknown formats are rejected explicitly, never reinterpreted.
+the release through the canonical import (which re-validates). Selection
+recompiles deterministically and rejects a persisted compilation binding that
+drifts from fresh compilation. Conflicting same-version reuse fails at write
+time; idempotent replay writes nothing new; prefixes without activation stay
+invisible; missing/mutated chunks, bundles or activations fail integrity.
+A v3 activation superseded in place by its identical v4 bundle resolves to
+the bundle; genuinely divergent coincident content — including identical
+vocabulary with different release metadata — fails closed. Cross-source ties
+still require an exact activation pin; unknown formats are rejected
+explicitly, never reinterpreted.
 
 Larger releases are chunked, not silently split: the 500/500 fixture
 publishes under default 1 MiB write limits in v4 (v3 raised

@@ -74,7 +74,7 @@ def main(path: str | Path) -> dict:
         release = document.release(at=AT, created_by="demo")
         publish_items(
             store,
-            mapper.project(release),
+            mapper.project(release, document=document),
             mapper=mapper,
             policy=policy,
             run_id="demo",

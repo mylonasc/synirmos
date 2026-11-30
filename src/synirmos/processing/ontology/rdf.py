@@ -34,6 +34,7 @@ __all__ = [
     "document_manifest_pair",
     "export_ontology_document",
     "export_policy_manifest",
+    "graph_canonical_hash",
     "import_ontology_document",
     "manifest_fingerprint",
 ]
@@ -188,6 +189,7 @@ def export_policy_manifest(
                 "status": cls.status.value,
                 "introduced_in": cls.introduced_in,
                 "definition": cls.definition,
+                "parent_ids": list(cls.parent_ids),
             }
             for cls in sorted(registry.active_classes(), key=lambda c: c.class_id)
         },
@@ -199,6 +201,7 @@ def export_policy_manifest(
                 "definition": prop.definition,
                 "domains": list(prop.domains),
                 "ranges": list(prop.ranges),
+                "parent_ids": list(prop.parent_ids),
                 "contextualizing": prop.contextualizing,
             }
             for prop in sorted(registry.active_properties(), key=lambda p: p.property_id)
@@ -224,13 +227,24 @@ def _canonical_nt_hash(data: bytes, document_format: str) -> str:
 
     graph = rdflib.Graph()
     graph.parse(data=data, format=document_format)
+    return graph_canonical_hash(graph)
+
+
+def graph_canonical_hash(graph) -> str:
+    """Hash one parsed graph; import hashes the graph it already bounded."""
+
     lines = sorted(graph.serialize(format="nt").splitlines())
     return hashlib.sha256("\n".join(lines).encode("utf-8")).hexdigest()
 
 
-def document_canonical_hash(data: bytes, document_format: str = "turtle") -> str:
+def document_canonical_hash(
+    data: bytes, document_format: str = "turtle", limits: RDFReadLimits | None = None
+) -> str:
     """Canonical triple-set hash used to bind the policy manifest."""
 
+    bounds = limits or RDFReadLimits()
+    if len(data) > bounds.max_bytes:
+        raise ValueError(f"RDF document exceeds max_bytes={bounds.max_bytes}")
     return _canonical_nt_hash(data, document_format)
 
 
@@ -323,7 +337,7 @@ def import_ontology_document(
         if item_id not in model.classes and item_id not in model.properties:
             model.note(f"annotation on undeclared term {item_id}")
 
-    _verify_manifest(manifest, data, document_format, base_iri, model)
+    _verify_manifest(manifest, doc_hash=graph_canonical_hash(graph), base_iri=base_iri, model=model)
     if manifest is not None:
         moment = datetime.fromisoformat(manifest["exported_at"])
     elif at is not None:
@@ -426,27 +440,42 @@ def _add_annotation(model: _DocumentModel, item_id: str, pred: str, value: str, 
 
 def _verify_manifest(
     manifest: dict | None,
-    data: bytes,
-    document_format: str,
+    *,
+    doc_hash: str,
     base_iri: str,
     model: _DocumentModel,
 ) -> None:
     if manifest is None:
         return
-    if manifest.get("document_sha256") != document_canonical_hash(data, document_format):
+    if manifest.get("document_sha256") != doc_hash:
         raise ValueError("policy manifest does not match this document")
     if manifest.get("base_iri") != base_iri:
         raise ValueError("policy manifest targets a different base IRI")
     if manifest.get("manifest_fingerprint") != manifest_fingerprint(manifest):
         raise ValueError("policy manifest fingerprint does not match content")
-    if set(manifest.get("classes", ())) != set(model.classes) or set(
-        manifest.get("properties", ())
-    ) != set(model.properties):
+    classes = manifest.get("classes", {}) or {}
+    properties = manifest.get("properties", {}) or {}
+    if set(classes) != set(model.classes) or set(properties) != set(model.properties):
         raise ValueError("policy manifest members differ from document members")
     for kind, members in (("class_order", model.classes), ("property_order", model.properties)):
         order = manifest.get(kind)
         if order is not None and (set(order) != set(members) or len(order) != len(members)):
             raise ValueError(f"policy manifest {kind} differs from document members")
+    for item_id, entry in model.classes.items():
+        claimed = (classes.get(item_id) or {}).get("parent_ids", ())
+        if set(claimed or ()) != set(entry["parents"]):
+            raise ValueError(f"manifest hierarchy differs from document for {item_id}")
+    for item_id, entry in model.properties.items():
+        claimed = (properties.get(item_id) or {}).get("parent_ids", ())
+        if set(claimed or ()) != set(entry["parents"]):
+            raise ValueError(f"manifest hierarchy differs from document for {item_id}")
+        claimed_policy = properties.get(item_id) or {}
+        for side in ("domains", "ranges"):
+            documented = entry[side]
+            if documented and list(claimed_policy.get(side, ())) != documented:
+                raise ValueError(
+                    f"manifest {side} contradicts the document singleton for {item_id}"
+                )
 
 
 def _build_registry(
@@ -460,7 +489,7 @@ def _build_registry(
             class_id=item_id,
             name=_named(item_id, model.annotations, defaulted),
             definition=_defined(item_id, model.annotations, manifest, "classes"),
-            parent_ids=tuple(sorted(set(model.classes[item_id]["parents"]))),
+            parent_ids=_parents(item_id, model.classes[item_id]["parents"], manifest, "classes"),
             aliases=tuple(_app(manifest, "classes", item_id).get("aliases", ())),
             status=OntologyStatus(_app(manifest, "classes", item_id).get("status", "active")),
             introduced_in=_app(manifest, "classes", item_id).get("introduced_in", "v1"),
@@ -482,7 +511,9 @@ def _build_registry(
                     "ranges", model.properties[item_id]["ranges"]
                 )
             ),
-            parent_ids=tuple(sorted(set(model.properties[item_id]["parents"]))),
+            parent_ids=_parents(
+                item_id, model.properties[item_id]["parents"], manifest, "properties"
+            ),
             aliases=tuple(_app(manifest, "properties", item_id).get("aliases", ())),
             contextualizing=bool(
                 _app(manifest, "properties", item_id).get("contextualizing", False)
@@ -505,6 +536,18 @@ def _build_registry(
 
 def _new_item() -> dict:
     return {"parents": [], "domains": [], "ranges": []}
+
+
+def _parents(item_id: str, documented: list, manifest: dict | None, kind: str) -> tuple[str, ...]:
+    """Restore fingerprint-relevant parent order from the verified manifest.
+
+    Without a manifest the document cannot carry order, so the import stays
+    deterministic but lossy; exact round-trips require the manifest.
+    """
+
+    if manifest is None:
+        return tuple(sorted(set(documented)))
+    return tuple((_app(manifest, kind, item_id).get("parent_ids", ())) or ())
 
 
 def _app(manifest: dict | None, kind: str, item_id: str) -> dict:

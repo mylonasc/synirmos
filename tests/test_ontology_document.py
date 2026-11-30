@@ -9,6 +9,8 @@ import json
 from datetime import UTC, datetime
 from pathlib import Path
 
+import pytest
+
 from synirmos.processing.ontology.compiler import compile_schema
 from synirmos.processing.ontology.document import OntologyDocument, load_seed_document
 from synirmos.processing.ontology.models import OntologyClass
@@ -47,6 +49,17 @@ def test_declarative_seed_reproduces_the_pinned_programmatic_seed():
 def test_seed_loader_honors_the_caller_clock():
     later = datetime(2027, 1, 1, tzinfo=UTC)
     assert seed_document_ontology(at=later).updated_at == later
+
+
+def test_read_rejects_a_tampered_pair(tmp_path):
+    document = load_seed_document()
+    document.write(tmp_path, "seed")
+    ttl = tmp_path / "seed.ttl"
+    ttl.write_text(
+        ttl.read_text(encoding="utf-8").replace('owl:versionInfo "v1"', 'owl:versionInfo "v2"')
+    )
+    with pytest.raises(ValueError, match="does not match"):
+        OntologyDocument.read(tmp_path, "seed")
 
 
 def test_document_pair_identity_is_deterministic_and_covers_both_artifacts():

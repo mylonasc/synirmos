@@ -212,8 +212,9 @@ class GraphOntologyContextProvider:
     def select(self, *, reader) -> ApprovedOntologyContext:
         result = reader.read(ContextRequest(subject_id="ontology:releases", scope=reader.scope))
         markers = _select_activations(result)
-        marker, release = _load_coincident(markers, result)
+        marker, release, records = _load_coincident(markers, result)
         compilation = self._compiler.compile(release)
+        _verify_compilation(marker, records, compilation.binding)
         return ApprovedOntologyContext(
             context=result,
             release=release,
@@ -253,8 +254,10 @@ def _load_coincident(markers, result) -> tuple:
     """Load every coincident same-authority marker and agree on one release.
 
     A v3 activation superseded in place by its v4 bundle resolves to the
-    bundle when both verify to the same release fingerprint. Genuinely
-    divergent content fails closed instead of shadowing either format.
+    bundle only when both verify to the identical release — metadata
+    included, since fingerprints do not cover creator or supersession.
+    Genuinely divergent content fails closed instead of shadowing either
+    format.
     """
 
     records = {_identity(r): r for r in (*result.entities, *result.relationships)}
@@ -267,15 +270,61 @@ def _load_coincident(markers, result) -> tuple:
             loaded.append((marker, _load_exact_v3(marker, records)))
         else:
             raise ReadIntegrityError(f"unsupported ontology storage format: {marker_format!r}")
-    fingerprints = {release.fingerprint for _, release in loaded}
-    if len(fingerprints) != 1:
+    releases = [release for _, release in loaded]
+    if any(release != releases[0] for release in releases[1:]):
         raise ReadIntegrityError(
             "conflicting coincident ontology activations; pin an exact activation ID"
         )
     ordered = sorted(
         loaded, key=lambda item: item[0].properties.to_dict().get("format") != FORMAT_V4
     )
-    return ordered[0]
+    marker, release = ordered[0]
+    return marker, release, records
+
+
+def _verify_compilation(marker, records, binding) -> None:
+    """Fail closed unless the persisted compilation matches fresh compilation.
+
+    Publication stores the compiler identity with the bundle; selection
+    recompiles deterministically. Any drift — native revision, profile,
+    schema, extraction-only constraints, mapping or release — is an
+    integrity error, not a silent policy change.
+    """
+
+    from ...processing.ontology.models import CompilationBinding
+
+    try:
+        props = marker.properties.to_dict()
+        if props.get("format") == FORMAT_V4:
+            body = records[props["bundle_id"]].properties.to_dict()
+            stored = {
+                "mapping": body["compiler_mapping"],
+                "native_revision": body["native_revision"],
+                "native_profile": body["native_profile"],
+                "extraction_schema_fingerprint": body["extraction_schema_fingerprint"],
+                "extraction_only_constraints": body["extraction_only_constraints"],
+                "release_fingerprint": body["release_fingerprint"],
+            }
+            actual = {
+                "mapping": binding.mapping.model_dump(mode="json"),
+                "native_revision": binding.native_revision,
+                "native_profile": binding.native_profile,
+                "extraction_schema_fingerprint": binding.extraction_schema_fingerprint,
+                "extraction_only_constraints": list(binding.extraction_only_constraints),
+                "release_fingerprint": binding.release_fingerprint,
+            }
+            if stored != actual:
+                raise ValueError("persisted compilation binding differs from fresh compilation")
+        elif props.get("format") == FORMAT:
+            stored_binding = CompilationBinding.model_validate(
+                records[props["artifact_id"]].properties.to_dict()["compilation"]
+            )
+            if stored_binding != binding:
+                raise ValueError("persisted compilation binding differs from fresh compilation")
+        else:
+            raise ValueError(f"unsupported ontology storage format: {props.get('format')!r}")
+    except (KeyError, TypeError, ValueError, AttributeError) as exc:
+        raise ReadIntegrityError(f"incomplete or inconsistent ontology compilation: {exc}") from exc
 
 
 def _load_exact_v3(marker, records) -> OntologyRelease:

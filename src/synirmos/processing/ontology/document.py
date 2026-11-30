@@ -33,7 +33,11 @@ __all__ = ["OntologyDocument", "load_seed_document"]
 
 @dataclass(frozen=True)
 class OntologyDocument:
-    """Immutable canonical pair: Turtle bytes plus verified policy manifest."""
+    """Immutable canonical pair: Turtle bytes plus verified policy manifest.
+
+    The manifest is deep-copied and verified at construction, and the pair
+    fingerprint is fixed then; mutating a caller-held dict cannot change it.
+    """
 
     version: str
     base_iri: str
@@ -41,18 +45,35 @@ class OntologyDocument:
     manifest: dict
     supersedes: str | None = None
 
+    def __post_init__(self) -> None:
+        manifest = json.loads(json.dumps(self.manifest, sort_keys=True))
+        if manifest_fingerprint(manifest) != manifest.get("manifest_fingerprint"):
+            raise ValueError("policy manifest fingerprint does not match content")
+        try:
+            digest = document_canonical_hash(self.document)
+        except Exception as exc:
+            raise ValueError(f"invalid canonical document: {exc}") from exc
+        if digest != manifest.get("document_sha256"):
+            raise ValueError("policy manifest does not match this document")
+        object.__setattr__(self, "manifest", manifest)
+        object.__setattr__(
+            self,
+            "_fingerprint",
+            json_fingerprint(
+                {
+                    "document_sha256": manifest["document_sha256"],
+                    "manifest_fingerprint": manifest_fingerprint(manifest),
+                    "version": self.version,
+                    "base_iri": self.base_iri,
+                }
+            ),
+        )
+
     @property
     def fingerprint(self) -> str:
         """Pair identity covering both artifacts (INV-02 compatibility rule)."""
 
-        return json_fingerprint(
-            {
-                "document_sha256": self.manifest["document_sha256"],
-                "manifest_fingerprint": manifest_fingerprint(self.manifest),
-                "version": self.version,
-                "base_iri": self.base_iri,
-            }
-        )
+        return self._fingerprint
 
     @classmethod
     def from_registry(
@@ -93,7 +114,7 @@ class OntologyDocument:
     def read(
         cls, directory: Path | str, name: str, *, base_iri: str = DEFAULT_BASE_IRI
     ) -> OntologyDocument:
-        """Read a pair back; the manifest hash is verified on `release()`."""
+        """Read a verified pair back; tampering fails at construction."""
 
         target = Path(directory)
         manifest = json.loads((target / f"{name}.policy.json").read_text(encoding="utf-8"))
