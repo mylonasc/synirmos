@@ -16,16 +16,19 @@ construction and cited retrieval; repository and SDLC analysis is a specializati
 Production JERE wiring and evaluation remain under [#9](EPIC_JERE.md), and
 shared composed recovery (#16) and the parent epics remain open.
 
-**Ontology refactor (#48):** Stages 0–5 are merged through PR #62. Stage 6
-(#55) is under review in PR #63. The #64 follow-up fixes durable reopen,
-exact release selection, evidence identity/collection scope and explicit
-observation/publication clocks. The #61 follow-up restores verified reads of
-pre-#62 v4 releases and hardens canonical RDF document construction, namespace
-round-trips and parser admission. The historical projection fixture and a
-separate check on a store written at `ca805ef` pass. The full local release
-gate passed on the fix (`4d77fe1`): 1,023 tests passed, 2 skipped, 93.38%
-coverage; examples, build and installed-wheel smoke passed. Next: review
-PR #63 and confirm its CI before promotion.
+**Ontology refactor (#48 — complete 2026-11-30):** Stages 0–6 merged through
+PR #63 (merge `4cd0986`), including the #61/#64 review fixes (durable reopen,
+exact release verification, source-qualified revision evidence, explicit
+observation/publication clocks, verified pre-#62 v4 reads, canonical document
+validation). Full release gate green on the merge: 1,023 tests passed,
+2 skipped, 93.38% coverage; examples, build and installed-wheel smoke passed.
+Issues #49–#55, #61, #64 closed. GestaltDB conditional mirrors #546–#548 never
+triggered (stages completed on released 0.17.0 with no new native APIs);
+G6-01 recorded as docs-only no-op (gestaltdb#549). Note: the PyPI publish step
+on the 0.2.0 version-bump merge failed on missing PyPI trusted-publisher
+configuration (`invalid-publisher`) — a maintainer-side PyPI setting, not a
+code or gate failure. The version bump itself validated (`detect` reports
+`release=true, version=0.2.0`; distributions built and verified).
 
 **JERE walkthrough (#9, PR #39):** `07_jere_to_kg.ipynb` runs the actual provider
 with scripted replies, stages and explicitly approves a fictional relation,

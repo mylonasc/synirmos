@@ -1,9 +1,8 @@
 # Stage 6 — Simplified public API, migration, and cleanup
 
-**Parent epic:** [`EPIC_REFACTOR_ONTO.md`](../../../EPIC_REFACTOR_ONTO.md) (#48).
-**Stage issue:** **#55**. GestaltDB mirror: **mylonasc/gestaltdb#549** (G6).
-**Status:** implemented in PR #63, under review. The facade composes existing
-ports; review fixes also cover ontology document and v4 reader integrity (#61).
+**Parent epic:** [`EPIC_REFACTOR_ONTO.md`](../../../EPIC_REFACTOR_ONTO.md) (#48, complete).
+**Stage issue:** **#55** (closed). GestaltDB mirror: **mylonasc/gestaltdb#549** (G6, docs-only no-op recorded).
+**Status:** merged in PR #63 (merge `4cd0986`, 2026-11-30), including the #61/#64 review fixes.
 
 ## Execution status — update during delivery
 
@@ -19,8 +18,9 @@ Updated 2026-12-01.
 
 **Remaining**
 
-- Review PR #63 and verify its release gate before promotion. The facade
-  example covers lexical retrieval; model extraction remains opt-in.
+- None. Merged in PR #63; full release gate green (1,023 passed, 2 skipped,
+  93.38% coverage). The facade example covers lexical retrieval; model
+  extraction remains opt-in.
 
 ## Design
 

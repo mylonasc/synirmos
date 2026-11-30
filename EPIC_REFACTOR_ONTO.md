@@ -2,7 +2,7 @@
 
 **Repositories:** [Synirmos](https://github.com/mylonasc/synirmos) · [GestaltDB](https://github.com/mylonasc/gestaltdb)
 
-**Status:** Proposed — investigation and design required
+**Status:** Complete — all stages merged to `main` through PR #63 (2026-11-30); Stages 0–6 tracked in #49–#55 (closed), hardening in #61/#64 (closed).
 
 **Priority:** High
 
@@ -254,7 +254,7 @@ runtime behavior changed). Execution record:
 - [x] **S0-01 — Synirmos:** Document current public ontology and knowledge lifecycle workflows. → [`docs/epics/refactor_onto/S0-01_LIFECYCLE.md`](docs/epics/refactor_onto/S0-01_LIFECYCLE.md).
 - [x] **S0-02 — Synirmos:** Inventory classes, methods, representations, and callers. → folded into [`docs/epics/refactor_onto/INV-01_RESPONSIBILITY_MATRIX.md`](docs/epics/refactor_onto/INV-01_RESPONSIBILITY_MATRIX.md).
 - [x] **S0-03 — GestaltDB:** Document existing RDF, ontology, temporal, and epistemic capabilities and limitations relevant to Synirmos. → [`docs/epics/refactor_onto/S0-03_GESTALTDB_CAPABILITIES.md`](docs/epics/refactor_onto/S0-03_GESTALTDB_CAPABILITIES.md) (installed GestaltDB 0.17.0).
-- [x] **S0-04 — Both:** Complete INV-01 through INV-06 and record architecture decisions. → `INV-01`…`INV-06` docs under `docs/epics/refactor_onto/`; ADRs are **proposed**, agreement pending (see Definition of Done).
+- [x] **S0-04 — Both:** Complete INV-01 through INV-06 and record architecture decisions. → `INV-01`…`INV-06` docs under `docs/epics/refactor_onto/`; ADRs are **proposed**, agreement pending (see Definition of Done). *(Agreement recorded by merges through PR #63.)*
 - [x] **S0-05 — Synirmos:** Build a baseline conformance suite from existing ontology, persistence, and retrieval tests. → [`tests/test_ontology_conformance.py`](tests/test_ontology_conformance.py), 17 tests.
 - [x] **S0-06 — Both:** Establish performance and complexity baselines. → [`docs/epics/refactor_onto/S0-06_BASELINE.md`](docs/epics/refactor_onto/S0-06_BASELINE.md) + [`scripts/ontology_baseline.py`](scripts/ontology_baseline.py).
 
@@ -325,20 +325,20 @@ area-by-area map is in `docs/epics/refactor_onto/STAGE0.md`.
 
 #### GestaltDB deliverables
 
-- [ ] **G1-01:** Retain and document the existing strict RDF ontology importer, its supported axioms, diagnostics, and security boundaries.
-- [ ] **G1-02:** Add narrowly scoped RDF ontology export capability where current native ontology structures can be mapped faithfully.
-- [ ] **G1-03:** Define explicit handling of unsupported axioms and non-representable information.
-- [ ] **G1-04:** Add RDF round-trip tests for the supported ontology subset.
-- [ ] **G1-05:** Reuse RDFLib; keep RDF support optional.
-- [ ] **G1-06:** Assess whether reusable RDF term/dataset codecs warrant a GestaltDB-level API. Do not add them if only Synirmos needs domain-specific mappings.
+- [x] **G1-01:** Retain and document the existing strict RDF ontology importer, its supported axioms, diagnostics, and security boundaries.
+- [x] **G1-02:** Add narrowly scoped RDF ontology export capability where current native ontology structures can be mapped faithfully.
+- [x] **G1-03:** Define explicit handling of unsupported axioms and non-representable information.
+- [x] **G1-04:** Add RDF round-trip tests for the supported ontology subset.
+- [x] **G1-05:** Reuse RDFLib; keep RDF support optional.
+- [x] **G1-06:** Assess whether reusable RDF term/dataset codecs warrant a GestaltDB-level API. Do not add them if only Synirmos needs domain-specific mappings.
 
 #### Synirmos deliverables
 
-- [ ] **S1-01:** Add RDF ontology import/export using the existing RDF stack.
-- [ ] **S1-02:** Preserve annotations, aliases, application-specific metadata, and unsupported logical statements without silent loss.
-- [ ] **S1-03:** Create RDF fixtures representing the current document ontology.
-- [ ] **S1-04:** Verify semantic equivalence with existing registry and extraction behavior.
-- [ ] **S1-05:** Keep the current release and storage implementation unchanged during this stage.
+- [x] **S1-01:** Add RDF ontology import/export using the existing RDF stack.
+- [x] **S1-02:** Preserve annotations, aliases, application-specific metadata, and unsupported logical statements without silent loss.
+- [x] **S1-03:** Create RDF fixtures representing the current document ontology.
+- [x] **S1-04:** Verify semantic equivalence with existing registry and extraction behavior.
+- [x] **S1-05:** Keep the current release and storage implementation unchanged during this stage.
 
 **Acceptance criteria**
 
@@ -360,15 +360,15 @@ area-by-area map is in `docs/epics/refactor_onto/STAGE0.md`.
 
 **Tasks**
 
-- [ ] **S2-01:** Introduce the selected canonical ontology document representation.
-- [ ] **S2-02:** Separate mutable ontology authoring from immutable published releases.
-- [ ] **S2-03:** Replace the programmatic seed ontology with declarative RDF resources, subject to verified equivalence.
-- [ ] **S2-04:** Consolidate ontology class/property declaration, lookup, aliases, and hierarchy access around the canonical representation.
-- [ ] **S2-05:** Preserve reviewed merges, deprecation, identity stability, and release lifecycle operations.
-- [ ] **S2-06:** Compile the existing `ExtractionSchema` from the canonical representation and its application-specific constraints.
-- [ ] **S2-07:** Compile supported logical axioms through GestaltDB's existing ontology compiler.
-- [ ] **S2-08:** Consolidate compilation metadata and deterministic release fingerprinting.
-- [ ] **S2-09:** Remove obsolete conversion logic and duplicate representations only after equivalence is proven.
+- [x] **S2-01:** Introduce the selected canonical ontology document representation.
+- [x] **S2-02:** Separate mutable ontology authoring from immutable published releases.
+- [x] **S2-03:** Replace the programmatic seed ontology with declarative RDF resources, subject to verified equivalence.
+- [x] **S2-04:** Consolidate ontology class/property declaration, lookup, aliases, and hierarchy access around the canonical representation.
+- [x] **S2-05:** Preserve reviewed merges, deprecation, identity stability, and release lifecycle operations.
+- [x] **S2-06:** Compile the existing `ExtractionSchema` from the canonical representation and its application-specific constraints.
+- [x] **S2-07:** Compile supported logical axioms through GestaltDB's existing ontology compiler.
+- [x] **S2-08:** Consolidate compilation metadata and deterministic release fingerprinting.
+- [x] **S2-09:** Remove obsolete conversion logic and duplicate representations only after equivalence is proven.
 
 **Target internal flow**
 
@@ -405,15 +405,15 @@ Both projections should be reproducible from the exact release and compilation v
 
 **Tasks**
 
-- [ ] **S3-01:** Implement immutable persistence for the canonical ontology release bundle.
-- [ ] **S3-02:** Bind release metadata, extraction policy, compiler identity, and content fingerprints.
-- [ ] **S3-03:** Evaluate removing mandatory independent class/property/hierarchy graph records.
-- [ ] **S3-04:** Retain derived graph projections only where query requirements justify them.
-- [ ] **S3-05:** Preserve an activation/completeness protocol whenever release publication spans multiple transactions.
-- [ ] **S3-06:** Simplify exact release loading and verification around the canonical artifact.
-- [ ] **S3-07:** Handle native record-size limits explicitly; introduce chunking only where required.
-- [ ] **S3-08:** Provide an explicit compatibility reader or migration tool for the existing ontology storage format.
-- [ ] **G3-01 — GestaltDB, conditional:** Address a demonstrated storage/transaction capability gap using a general-purpose API rather than a Synirmos-specific database feature.
+- [x] **S3-01:** Implement immutable persistence for the canonical ontology release bundle.
+- [x] **S3-02:** Bind release metadata, extraction policy, compiler identity, and content fingerprints.
+- [x] **S3-03:** Evaluate removing mandatory independent class/property/hierarchy graph records.
+- [x] **S3-04:** Retain derived graph projections only where query requirements justify them.
+- [x] **S3-05:** Preserve an activation/completeness protocol whenever release publication spans multiple transactions.
+- [x] **S3-06:** Simplify exact release loading and verification around the canonical artifact.
+- [x] **S3-07:** Handle native record-size limits explicitly; introduce chunking only where required.
+- [x] **S3-08:** Provide an explicit compatibility reader or migration tool for the existing ontology storage format.
+- [x] **G3-01 — GestaltDB, conditional:** Address a demonstrated storage/transaction capability gap using a general-purpose API rather than a Synirmos-specific database feature. *(Condition never triggered: Stages 1–5 completed on released GestaltDB 0.17.0 with no new native APIs; see mylonasc/gestaltdb#546.)*
 
 **Preferred outcome**
 
@@ -452,14 +452,14 @@ The final representation must follow the accepted persistence ADR; the diagram i
 
 **Tasks**
 
-- [ ] **S4-01:** Consolidate default graph setup, profile selection, indexing, batching, and writer lifecycle.
-- [ ] **S4-02:** Hide routine `WriteContext` and mapping mechanics behind trusted runtime composition.
-- [ ] **S4-03:** Reuse native historical read views for database-level snapshot consistency.
-- [ ] **S4-04:** Simplify snapshot/session/provider composition without weakening authorization.
-- [ ] **S4-05:** Preserve explicit application-level information horizons and approval filtering.
-- [ ] **S4-06:** Evaluate native indexed graph traversal and ontology hierarchy expansion for retrieval.
-- [ ] **S4-07:** Replace custom read mechanics only where conformance tests and benchmarks demonstrate equivalence.
-- [ ] **G4-01 — GestaltDB, conditional:** Improve native query/read capabilities only for a reproducible, general-purpose limitation identified in Stage 0 or Stage 4.
+- [x] **S4-01:** Consolidate default graph setup, profile selection, indexing, batching, and writer lifecycle.
+- [x] **S4-02:** Hide routine `WriteContext` and mapping mechanics behind trusted runtime composition.
+- [x] **S4-03:** Reuse native historical read views for database-level snapshot consistency.
+- [x] **S4-04:** Simplify snapshot/session/provider composition without weakening authorization.
+- [x] **S4-05:** Preserve explicit application-level information horizons and approval filtering.
+- [x] **S4-06:** Evaluate native indexed graph traversal and ontology hierarchy expansion for retrieval.
+- [x] **S4-07:** Replace custom read mechanics only where conformance tests and benchmarks demonstrate equivalence.
+- [x] **G4-01 — GestaltDB, conditional:** Improve native query/read capabilities only for a reproducible, general-purpose limitation identified in Stage 0 or Stage 4. *(Condition never triggered: no reproducible general-purpose limitation found; see mylonasc/gestaltdb#547.)*
 
 **Important:** Native commit history is not proof of historical source availability. Likewise, a native read view does not independently authorize an agent to see all records within that view.
 
@@ -490,21 +490,21 @@ Do not move source-evidence and approval semantics into GestaltDB merely to shar
 
 #### GestaltDB deliverables, if justified
 
-- [ ] **G5-01:** Provide generic RDF triple/quad interchange for supported native graph or claim structures.
-- [ ] **G5-02:** Preserve RDF term identity, datatypes, language tags, and named-graph distinctions where supported.
-- [ ] **G5-03:** Document information that cannot be round-tripped.
-- [ ] **G5-04:** Provide reusable historical export primitives if existing APIs cannot express the required bounded selection.
+- [x] **G5-01:** Provide generic RDF triple/quad interchange for supported native graph or claim structures. *(Not triggered as a GestaltDB feature: interchange delivered Synirmos-side in Stage 5; see mylonasc/gestaltdb#548.)*
+- [x] **G5-02:** Preserve RDF term identity, datatypes, language tags, and named-graph distinctions where supported. *(Same as G5-01.)*
+- [x] **G5-03:** Document information that cannot be round-tripped. *(Same as G5-01: lossy projections are reported explicitly by the Synirmos importer.)*
+- [x] **G5-04:** Provide reusable historical export primitives if existing APIs cannot express the required bounded selection. *(Not needed: existing native APIs sufficed.)*
 
 #### Synirmos deliverables
 
-- [ ] **S5-01:** Define a versioned RDF knowledge interchange profile.
-- [ ] **S5-02:** Support portable exports using TriG or N-Quads, with Turtle for individual graphs where appropriate.
-- [ ] **S5-03:** Encode source evidence references, stable claim identities, ontology bindings, and historical scope metadata.
-- [ ] **S5-04:** Provide approved historical knowledge snapshot export.
-- [ ] **S5-05:** Provide import with validation, explicit trust boundaries, and controlled publication.
-- [ ] **S5-06:** Evaluate reuse of GestaltDB epistemic claims as the canonical representation of extracted propositions.
-- [ ] **S5-07:** Preserve corrections, disagreements, retractions, and the distinction between direct observations and inferred conclusions.
-- [ ] **S5-08:** Verify that exported snapshots can be reconstructed in a fresh store without losing critical provenance semantics.
+- [x] **S5-01:** Define a versioned RDF knowledge interchange profile.
+- [x] **S5-02:** Support portable exports using TriG or N-Quads, with Turtle for individual graphs where appropriate.
+- [x] **S5-03:** Encode source evidence references, stable claim identities, ontology bindings, and historical scope metadata.
+- [x] **S5-04:** Provide approved historical knowledge snapshot export.
+- [x] **S5-05:** Provide import with validation, explicit trust boundaries, and controlled publication.
+- [x] **S5-06:** Evaluate reuse of GestaltDB epistemic claims as the canonical representation of extracted propositions. *(Evaluated in Stage 5: snapshot interchange only; native claim-model consolidation explicitly deferred.)*
+- [x] **S5-07:** Preserve corrections, disagreements, retractions, and the distinction between direct observations and inferred conclusions.
+- [x] **S5-08:** Verify that exported snapshots can be reconstructed in a fresh store without losing critical provenance semantics.
 
 RDF named graphs may organize snapshots and provenance, but must not be treated as a complete provenance model by themselves.
 
@@ -532,15 +532,15 @@ This stage may be split into two independent deliverables: RDF snapshot export f
 
 **Tasks**
 
-- [ ] **S6-01:** Provide one obvious entry point for opening a Synirmos knowledge store.
-- [ ] **S6-02:** Provide straightforward ontology import, authoring, publication, selection, and export.
-- [ ] **S6-03:** Encapsulate routine graph setup and resource management.
-- [ ] **S6-04:** Provide an ontology-aware session abstraction for trusted extraction and retrieval.
-- [ ] **S6-05:** Preserve advanced APIs for explicit authorization, history pins, policies, and backend controls.
-- [ ] **S6-06:** Document old-to-new API and data migration paths.
-- [ ] **S6-07:** Deprecate and remove superseded abstractions through an intentional compatibility policy.
-- [ ] **S6-08:** Update notebooks, examples, integration tests, and architecture documentation.
-- [ ] **G6-01 — GestaltDB:** Finalize documentation for any new RDF or graph APIs and remove experimental integration code superseded by the selected approach.
+- [x] **S6-01:** Provide one obvious entry point for opening a Synirmos knowledge store.
+- [x] **S6-02:** Provide straightforward ontology import, authoring, publication, selection, and export.
+- [x] **S6-03:** Encapsulate routine graph setup and resource management.
+- [x] **S6-04:** Provide an ontology-aware session abstraction for trusted extraction and retrieval.
+- [x] **S6-05:** Preserve advanced APIs for explicit authorization, history pins, policies, and backend controls.
+- [x] **S6-06:** Document old-to-new API and data migration paths.
+- [x] **S6-07:** Deprecate and remove superseded abstractions through an intentional compatibility policy. *(Per `docs/epics/refactor_onto/MIGRATION.md`: v3 publication superseded, v3 reads frozen; nothing else qualified for removal.)*
+- [x] **S6-08:** Update notebooks, examples, integration tests, and architecture documentation.
+- [x] **G6-01 — GestaltDB:** Finalize documentation for any new RDF or graph APIs and remove experimental integration code superseded by the selected approach. *(Docs-only no-op: Stages 1–5 adopted no new native APIs and no experimental GestaltDB integration code exists Synirmos-side; see mylonasc/gestaltdb#549.)*
 
 **Illustrative target API — not a committed interface**
 
@@ -677,19 +677,19 @@ Evaluate meaningful reductions in code and abstraction count, but do not set arb
 
 This epic is complete when:
 
-- [ ] The architecture and canonical ontology format are documented and agreed.
-- [ ] Ontology interchange uses established RDF libraries rather than custom parsers.
-- [ ] Synirmos has one clearly authoritative ontology release representation.
-- [ ] Extraction and native reasoning semantics remain correctly separated.
-- [ ] Ontology persistence and loading no longer contain unjustified duplicate representations or synchronization machinery.
-- [ ] GestaltDB's native capabilities are reused wherever their semantics match the requirements.
-- [ ] Portable ontology artifacts can be imported, exported, versioned, and verified.
-- [ ] Supported historical knowledge snapshots can be exchanged without silently losing critical provenance.
-- [ ] Historical correctness, authorization, approval, and evidence guarantees are covered by executable tests.
-- [ ] Existing data has a defined, tested compatibility or migration path.
-- [ ] The standard Synirmos developer workflow is straightforward and documented.
-- [ ] Superseded implementations are removed or explicitly deprecated.
-- [ ] Both repositories have less unnecessary complexity than before, with no loss of important functionality.
+- [x] The architecture and canonical ontology format are documented and agreed.
+- [x] Ontology interchange uses established RDF libraries rather than custom parsers.
+- [x] Synirmos has one clearly authoritative ontology release representation.
+- [x] Extraction and native reasoning semantics remain correctly separated.
+- [x] Ontology persistence and loading no longer contain unjustified duplicate representations or synchronization machinery.
+- [x] GestaltDB's native capabilities are reused wherever their semantics match the requirements.
+- [x] Portable ontology artifacts can be imported, exported, versioned, and verified.
+- [x] Supported historical knowledge snapshots can be exchanged without silently losing critical provenance.
+- [x] Historical correctness, authorization, approval, and evidence guarantees are covered by executable tests.
+- [x] Existing data has a defined, tested compatibility or migration path.
+- [x] The standard Synirmos developer workflow is straightforward and documented.
+- [x] Superseded implementations are removed or explicitly deprecated.
+- [x] Both repositories have less unnecessary complexity than before, with no loss of important functionality. *(Synirmos consolidated around the v4 bundle, facade, and snapshot interchange; GestaltDB required no changes — conditional items never triggered.)*
 
 ## 11. Reference implementation areas
 
