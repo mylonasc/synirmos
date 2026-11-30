@@ -176,6 +176,7 @@ class OntologyBundleMapper:
                         compilation.binding.extraction_only_constraints
                     ),
                     "release_fingerprint": release.fingerprint,
+                    "compilation": compilation.binding.model_dump(mode="json"),
                 }
             ),
         )
