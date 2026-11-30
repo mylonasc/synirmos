@@ -270,18 +270,17 @@ def publish_bundle_release(
 ) -> OntologyRelease:
     """Publish a release through the bundle layout; returns the release."""
 
-    from ..batches import iter_write_batches
+    from ..composition import publish_items
 
-    writer = store.writer(profile=mapper.profile, policy=policy, limits=limits)
-    context = mapper.context(run_id=run_id, capture_id=release.version)
-    for batch in iter_write_batches(
+    publish_items(
+        store,
         mapper.project(release),
-        context=context,
-        payload_size=writer.encoded_payload_bytes,
+        mapper=mapper,
+        policy=policy,
+        run_id=run_id,
+        capture_id=release.version,
         limits=limits,
-    ):
-        writer.write(batch)
-    store.prepare_reads()
+    )
     return release
 
 
