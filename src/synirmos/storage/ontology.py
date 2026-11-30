@@ -11,6 +11,8 @@ EDGE_INDEXES: tuple[str, ...] = ()
 NODE_LABELS = ("OntologyArtifact", "OntologyClass", "OntologyProperty", "OntologyRelease")
 EDGE_TYPES = (SUBCLASS_OF, SUBPROPERTY_OF)
 
+BUNDLE_NODE_LABELS = ("OntologyBundle", "OntologyBundleChunk", "OntologyRelease")
+
 
 def ontology_profile() -> GraphProfile:
     return GraphProfile(
@@ -28,5 +30,24 @@ def ontology_profile() -> GraphProfile:
         predicates=EDGE_TYPES,
         indexes=tuple(IndexRequirement(entity_kind="node", property_name=p) for p in NODE_INDEXES)
         + tuple(IndexRequirement(entity_kind="edge", property_name=p) for p in EDGE_INDEXES),
+        required_capabilities=("temporal", "atomic_history_current", "indexes", "json_properties"),
+    )
+
+
+def ontology_bundle_profile() -> GraphProfile:
+    """Bundle layout: canonical artifact + activation, no member records."""
+
+    return GraphProfile(
+        profile_id="synirmos:ontology",
+        version="4",
+        mapping=ArtifactSpec(
+            implementation="synirmos.storage.mappings.ontology_bundle:OntologyBundleMapper",
+            implementation_version="1",
+            config_fingerprint=json_fingerprint({"ontology": "canonical-bundle-activation-v4"}),
+        ),
+        identity_version="ontology-bundle-qualified-v4-neutral-intents-v1",
+        labels=BUNDLE_NODE_LABELS,
+        predicates=(),
+        indexes=tuple(IndexRequirement(entity_kind="node", property_name=p) for p in NODE_INDEXES),
         required_capabilities=("temporal", "atomic_history_current", "indexes", "json_properties"),
     )

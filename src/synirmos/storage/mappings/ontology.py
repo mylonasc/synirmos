@@ -28,6 +28,7 @@ from ...processing.ontology.native import NativeOntologyCompiler
 from ..batches import MappingItem
 from ..errors import ReadIntegrityError
 from ..ontology import SUBCLASS_OF, SUBPROPERTY_OF, ontology_profile
+from .ontology_bundle import FORMAT_V4, load_bundle_release
 
 FORMAT = "synirmos-ontology-release-v3"
 
@@ -210,8 +211,8 @@ class GraphOntologyContextProvider:
 
     def select(self, *, reader) -> ApprovedOntologyContext:
         result = reader.read(ContextRequest(subject_id="ontology:releases", scope=reader.scope))
-        marker = _select_activation(result)
-        release = _load_exact(marker, result)
+        markers = _select_activations(result)
+        marker, release = _load_coincident(markers, result)
         compilation = self._compiler.compile(release)
         return ApprovedOntologyContext(
             context=result,
@@ -221,7 +222,7 @@ class GraphOntologyContextProvider:
         )
 
 
-def _select_activation(result):
+def _select_activations(result):
     scope = result.request.scope
     if result.status != ResultStatus.COMPLETE:
         raise ReadLimitError(
@@ -238,14 +239,47 @@ def _select_activation(result):
         raise ValueError("no approved ontology release visible in scope")
     latest_time = max(r.visibility.timing.valid.start for r in releases)
     newest = [r for r in releases if r.visibility.timing.valid.start == latest_time]
-    if len(newest) != 1:
+    if scope.snapshot.ontology_release is not None and len(newest) != 1:
         raise ValueError("ambiguous active ontology release; pin an exact activation ID")
-    return newest[0]
+    sources = {r.visibility.source_instance for r in newest}
+    if len(sources) != 1:
+        # Different authorities claiming the same horizon need an explicit pin;
+        # this is never resolved by format preference.
+        raise ValueError("ambiguous active ontology release; pin an exact activation ID")
+    return newest
 
 
-def _load_exact(marker, result) -> OntologyRelease:
-    props = marker.properties.to_dict()
+def _load_coincident(markers, result) -> tuple:
+    """Load every coincident same-authority marker and agree on one release.
+
+    A v3 activation superseded in place by its v4 bundle resolves to the
+    bundle when both verify to the same release fingerprint. Genuinely
+    divergent content fails closed instead of shadowing either format.
+    """
+
     records = {_identity(r): r for r in (*result.entities, *result.relationships)}
+    loaded = []
+    for marker in markers:
+        marker_format = marker.properties.to_dict().get("format")
+        if marker_format == FORMAT_V4:
+            loaded.append((marker, load_bundle_release(marker, records)))
+        elif marker_format == FORMAT:
+            loaded.append((marker, _load_exact_v3(marker, records)))
+        else:
+            raise ReadIntegrityError(f"unsupported ontology storage format: {marker_format!r}")
+    fingerprints = {release.fingerprint for _, release in loaded}
+    if len(fingerprints) != 1:
+        raise ReadIntegrityError(
+            "conflicting coincident ontology activations; pin an exact activation ID"
+        )
+    ordered = sorted(
+        loaded, key=lambda item: item[0].properties.to_dict().get("format") != FORMAT_V4
+    )
+    return ordered[0]
+
+
+def _load_exact_v3(marker, records) -> OntologyRelease:
+    props = marker.properties.to_dict()
     try:
         if props["format"] != FORMAT:
             raise ValueError("unsupported ontology storage format")

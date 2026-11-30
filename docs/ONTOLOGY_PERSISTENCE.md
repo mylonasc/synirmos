@@ -1,12 +1,42 @@
 # Exact ontology persistence
 
-Immutable ontology storage v3 binds exact release membership to native
-compilation and approved activation. Run
+Immutable ontology storage v4 binds the canonical release bundle
+(document + policy manifest) to approved activation. Run
 `examples/onto_kg/notebooks/01_ontology_in_graph.ipynb` offline on a disposable
-store. Tests live in `tests/test_ontology_persistence.py` and
+store. Bundle tests live in `tests/test_ontology_bundle.py`; the frozen v3
+member-based path is pinned by `tests/test_ontology_persistence.py` and
 `tests/test_ontology_releases.py`.
 
-## Breaking storage/profile v3
+## Canonical bundle storage/profile v4
+
+`OntologyBundleMapper` publishes the canonical pair from Stage 2, not
+member nodes:
+
+1. Content-addressed chunk records (only when the canonical document exceeds
+   `max_chunk_bytes`, default 256 KiB), each with index and SHA-256.
+2. One immutable `OntologyBundle`: format, version, created_at, created_by,
+   supersedes, base IRI, the full policy manifest, the document (inline) or
+   the ordered chunk list, the compiler mapping identity and native revision,
+   and the release fingerprint.
+3. An immutable `OntologyRelease` activation referencing the bundle ID and the
+   bundle/document/manifest fingerprints, published last.
+
+The loader verifies the activation → bundle → chunk hash chain, reassembles
+the canonical document, checks it against the manifest binding, and projects
+the release through the canonical import (which re-validates). Conflicting
+same-version reuse fails at write time; idempotent replay writes nothing new;
+prefixes without activation stay invisible; missing/mutated chunks, bundles
+or activations fail integrity. A v3 activation superseded in place by its
+equal-content v4 bundle resolves to the bundle; genuinely divergent
+coincident content fails closed. Cross-source ties still require an exact
+activation pin; unknown formats are rejected explicitly, never reinterpreted.
+
+Larger releases are chunked, not silently split: the 500/500 fixture
+publishes under default 1 MiB write limits in v4 (v3 raised
+`BatchPackingError` there). See `docs/epics/refactor_onto/STAGE3.md` for the
+measured comparison.
+
+## Legacy storage/profile v3 (frozen compat reader)
 
 The mapper validates the release fingerprint/references before yielding writes.
 All identities are source- and release-qualified; classes/properties/hierarchy
@@ -65,9 +95,9 @@ later publication still returns the old exact release.
 `compile_schema` validates exact releases and emits immutable v2 closed
 constraints with subclass and inherited-property conformance.
 `NativeOntologyCompiler` compiles the selected logical subset through GestaltDB.
-The exact application/schema/native binding is persisted in the immutable
-v3 artifact and authenticated by activation; the concrete same-pin ontology
-context provider re-derives/checks it before retrieval uses policy. See
+The v4 bundle carries the compiler mapping identity and native revision; the
+concrete same-pin ontology context provider re-derives/checks the binding
+before retrieval uses policy. See
 `ONTOLOGY_COMPILATION.md` and `RETRIEVAL.md`. Multiple allowed domains/ranges remain extraction alternatives,
 not multiple conjunctive native axioms. Native entailment never approves an
 extraction or physical entity merge. Full OWL/SHACL and scale certification are
