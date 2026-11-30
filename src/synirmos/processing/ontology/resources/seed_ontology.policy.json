@@ -14,49 +14,56 @@
       "aliases": [],
       "definition": "An addressable span of document text.",
       "introduced_in": "v1",
+      "parent_ids": [],
       "status": "active"
     },
     "onto:concept": {
       "aliases": [],
       "definition": "An abstract idea or subject discussed in text.",
       "introduced_in": "v1",
+      "parent_ids": [],
       "status": "active"
     },
     "onto:document": {
       "aliases": [],
       "definition": "A whole indexed document revision.",
       "introduced_in": "v1",
+      "parent_ids": [],
       "status": "active"
     },
     "onto:organization": {
       "aliases": [],
       "definition": "A company, institution, or group.",
       "introduced_in": "v1",
+      "parent_ids": [],
       "status": "active"
     },
     "onto:person": {
       "aliases": [],
       "definition": "A human agent mentioned in or authoring a document.",
       "introduced_in": "v1",
+      "parent_ids": [],
       "status": "active"
     },
     "onto:section": {
       "aliases": [],
       "definition": "A structural division of a document.",
       "introduced_in": "v1",
+      "parent_ids": [],
       "status": "active"
     },
     "onto:topic": {
       "aliases": [],
       "definition": "A labeled theme grouping related concepts.",
       "introduced_in": "v1",
+      "parent_ids": [],
       "status": "active"
     }
   },
   "document_sha256": "71d2fcadc26f8f8b04e96eafb2facad4a931ab402ababf179b343f419b29a71d",
   "exported_at": "2026-11-30T00:00:00+00:00",
   "format": "synirmos-ontology-policy/1",
-  "manifest_fingerprint": "sha256:e1e88bc854033d7ef062f8acc188010c2f657a4fb1d12d91163da81311c9f404",
+  "manifest_fingerprint": "sha256:7013ea13188b6c1c2425c78f681665f2c11d2ac7042a6ec4e9f97a6cac149a2b",
   "properties": {
     "onto:authored_by": {
       "aliases": [],
@@ -66,6 +73,7 @@
         "onto:document"
       ],
       "introduced_in": "v1",
+      "parent_ids": [],
       "ranges": [
         "onto:person",
         "onto:organization"
@@ -80,6 +88,7 @@
         "onto:chunk"
       ],
       "introduced_in": "v1",
+      "parent_ids": [],
       "ranges": [
         "onto:concept",
         "onto:topic"
@@ -94,6 +103,7 @@
         "onto:section"
       ],
       "introduced_in": "v1",
+      "parent_ids": [],
       "ranges": [
         "onto:chunk"
       ],
@@ -107,6 +117,7 @@
         "onto:document"
       ],
       "introduced_in": "v1",
+      "parent_ids": [],
       "ranges": [
         "onto:section"
       ],
@@ -120,6 +131,7 @@
         "onto:chunk"
       ],
       "introduced_in": "v1",
+      "parent_ids": [],
       "ranges": [
         "onto:person",
         "onto:organization",
@@ -136,6 +148,7 @@
         "onto:chunk"
       ],
       "introduced_in": "v1",
+      "parent_ids": [],
       "ranges": [
         "onto:chunk"
       ],
@@ -152,6 +165,7 @@
         "onto:topic"
       ],
       "introduced_in": "v1",
+      "parent_ids": [],
       "ranges": [
         "onto:organization",
         "onto:concept",
@@ -170,6 +184,7 @@
         "onto:topic"
       ],
       "introduced_in": "v1",
+      "parent_ids": [],
       "ranges": [
         "onto:person",
         "onto:organization",

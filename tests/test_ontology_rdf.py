@@ -46,6 +46,62 @@ def test_export_matches_checked_in_fixture_and_is_deterministic():
     assert again == document
 
 
+def test_parent_order_roundtrips_exactly():
+    # Regression: parent order is fingerprint-relevant, but RDF cannot carry
+    # it, so the manifest must — otherwise publication silently cannot reload.
+    from synirmos.processing.ontology.models import OntologyClass
+    from synirmos.processing.ontology.registry import OntologyRegistry
+
+    registry = OntologyRegistry(updated_at=AT)
+    for class_id in ("onto:b", "onto:a"):
+        registry, _ = registry.register_class(
+            OntologyClass(class_id=class_id, name=class_id), at=AT
+        )
+    registry, _ = registry.register_class(
+        OntologyClass(class_id="onto:c", name="C", parent_ids=("onto:b", "onto:a")), at=AT
+    )
+    release = registry.release("v1", at=AT, created_by="t")
+    document, manifest = document_manifest_pair(registry, version="v1")
+    assert manifest["classes"]["onto:c"]["parent_ids"] == ["onto:b", "onto:a"]
+    back = import_ontology_document(document, manifest=manifest)
+    assert back.report.unrecognized == ()
+    assert back.registry == registry
+    assert back.registry.release("v1", at=AT, created_by="t") == release
+
+
+def test_manifest_must_agree_with_document_hierarchy_and_singletons():
+    from synirmos.processing.ontology.models import OntologyClass
+    from synirmos.processing.ontology.registry import OntologyRegistry
+
+    registry = OntologyRegistry(updated_at=AT)
+    for class_id in ("onto:b", "onto:a"):
+        registry, _ = registry.register_class(
+            OntologyClass(class_id=class_id, name=class_id), at=AT
+        )
+    registry, _ = registry.register_class(
+        OntologyClass(class_id="onto:c", name="C", parent_ids=("onto:b", "onto:a")), at=AT
+    )
+    document, manifest = document_manifest_pair(registry, version="v1")
+
+    hierarchy = json.loads(json.dumps(manifest))
+    hierarchy["classes"]["onto:c"]["parent_ids"] = ["onto:a"]
+    hierarchy["manifest_fingerprint"] = manifest_fingerprint(
+        {k: v for k, v in hierarchy.items() if k != "manifest_fingerprint"}
+    )
+    with pytest.raises(ValueError, match="manifest hierarchy differs"):
+        import_ontology_document(document, manifest=hierarchy)
+
+    seed_registry, _ = seed_release()
+    seed_document, seed_manifest = document_manifest_pair(seed_registry, version="v1")
+    clash = json.loads(json.dumps(seed_manifest))
+    clash["properties"]["onto:has_chunk"]["domains"] = ["onto:person"]
+    clash["manifest_fingerprint"] = manifest_fingerprint(
+        {k: v for k, v in clash.items() if k != "manifest_fingerprint"}
+    )
+    with pytest.raises(ValueError, match="contradicts the document singleton"):
+        import_ontology_document(seed_document, manifest=clash)
+
+
 def test_manifest_is_bound_to_the_document():
     _, manifest = document_manifest_pair(seed_document_ontology(at=AT), version="v1")
     assert manifest["manifest_fingerprint"] == manifest_fingerprint(manifest)

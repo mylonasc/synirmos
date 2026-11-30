@@ -299,6 +299,73 @@ def test_coincident_divergent_content_fails_closed(store):
         load_active_release(store, bundle_scope_at(store, bundle_mapper, T1, T1))
 
 
+def test_project_preflights_exact_reconstruction(store):
+    from synirmos.storage.mappings.ontology_bundle import verify_exact_projection
+
+    del store
+    mapper = OntologyBundleMapper()
+    v1, v2 = versions()
+    document = OntologyDocument.from_registry(
+        release_to_registry(v1), version=v1.version, supersedes=v1.supersedes
+    )
+    verify_exact_projection(v1, document)
+    with pytest.raises(ValueError, match="does not project"):
+        verify_exact_projection(v2, document)
+    with pytest.raises(ValueError, match="does not project"):
+        list(mapper.project(v2, document=document))
+
+
+def test_canonical_document_publication_roundtrips(store):
+    mapper = OntologyBundleMapper()
+    release, _ = versions()
+    document = OntologyDocument.from_registry(
+        release_to_registry(release), version=release.version, supersedes=release.supersedes
+    )
+    publish(store, release, mapper, document=document)
+    scope = bundle_scope_at(store, mapper, T1, T1)
+    assert load_active_release(store, scope) == release
+    with GestaltReadSessionFactory(store).open(scope) as session:
+        from synirmos.core.context import ContextRequest
+
+        result = session.reader.read(
+            ContextRequest(subject_id="ontology:releases", scope=session.scope)
+        )
+        bundle = next(r for r in result.entities if "OntologyBundle" in r.labels)
+        assert bundle.properties.to_dict()["manifest"] == document.manifest
+
+
+def test_coincident_metadata_divergence_fails_closed(store):
+    v1, _ = versions()
+    write_v3(store, v1, OntologyMapper())
+    twin = v1.model_copy(update={"created_by": "someone-else"})
+    assert twin.fingerprint == v1.fingerprint and twin != v1
+    publish(store, twin, OntologyBundleMapper())
+    with pytest.raises(ReadIntegrityError, match="conflicting coincident"):
+        load_active_release(store, bundle_scope_at(store, OntologyBundleMapper(), T1, T1))
+
+
+def test_stored_compilation_drift_fails_closed(store, monkeypatch):
+    from synirmos.processing.ontology import native as native_module
+    from synirmos.processing.ontology.native import CompiledRelease
+
+    mapper = OntologyBundleMapper()
+    release, _ = versions()
+    publish(store, release, mapper)
+    real_compile = native_module.NativeOntologyCompiler.compile
+
+    def drifted_compile(self, target):
+        compiled = real_compile(self, target)
+        return CompiledRelease(
+            binding=compiled.binding.model_copy(update={"native_revision": "sha256:" + "1" * 64}),
+            schema=compiled.schema,
+            native=compiled.native,
+        )
+
+    monkeypatch.setattr(native_module.NativeOntologyCompiler, "compile", drifted_compile)
+    with pytest.raises(ReadIntegrityError, match="compilation"):
+        load_active_release(store, bundle_scope_at(store, mapper, T1, T1))
+
+
 def test_v3_store_migrates_to_bundle_and_stays_readable(store):
     v1, v2 = versions()
     v3mapper = OntologyMapper()

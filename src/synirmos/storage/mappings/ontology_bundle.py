@@ -86,18 +86,27 @@ class OntologyBundleMapper:
             profile_fingerprint=self.profile.fingerprint,
         )
 
-    def project(self, release: OntologyRelease) -> Iterator[MappingItem]:
+    def project(
+        self, release: OntologyRelease, *, document: OntologyDocument | None = None
+    ) -> Iterator[MappingItem]:
         """Publish chunks (if any), then the bundle, then the activation last.
 
-        Fixed per-record retry keys reject divergent reuse of a source/version.
-        The bounded writer may use several native transactions: a prefix without
-        the activation cannot become active.
+        With ``document`` the original canonical pair is persisted after
+        verifying it projects to exactly ``release``. Without it the pair is
+        reconstructed from the release — an explicit migration path — and the
+        same exactness check runs before anything is yielded, so a release
+        that cannot round-trip never publishes. Fixed per-record retry keys
+        reject divergent reuse of a source/version. The bounded writer may
+        use several native transactions: a prefix without the activation
+        cannot become active.
         """
 
         validate_release(release)
-        document = OntologyDocument.from_registry(
-            _registry_for(release), version=release.version, supersedes=release.supersedes
-        )
+        if document is None:
+            document = OntologyDocument.from_registry(
+                _registry_for(release), version=release.version, supersedes=release.supersedes
+            )
+        verify_exact_projection(release, document)
         compilation = self.compiler.compile(release)
         timing = RevisionTiming(
             valid=ValidInterval(start=release.created_at),
@@ -161,6 +170,7 @@ class OntologyBundleMapper:
                     **payload,
                     "compiler_mapping": compilation.binding.mapping.model_dump(mode="json"),
                     "native_revision": compilation.binding.native_revision,
+                    "native_profile": compilation.binding.native_profile,
                     "extraction_schema_fingerprint": compilation.binding.extraction_schema_fingerprint,
                     "extraction_only_constraints": list(
                         compilation.binding.extraction_only_constraints
@@ -265,23 +275,46 @@ def load_bundle_release(marker, records: dict) -> OntologyRelease:
         ) from exc
 
 
+def verify_exact_projection(release: OntologyRelease, document: OntologyDocument) -> None:
+    """Fail closed unless the pair projects to exactly ``release``.
+
+    Publication runs this before yielding any record, so the writer can never
+    emit a bundle whose canonical import disagrees with the advertised release.
+    """
+
+    projected = document.release(at=release.created_at, created_by=release.created_by)
+    if projected != release:
+        raise ValueError("canonical document does not project to the exact release")
+
+
 def publish_bundle_release(
-    store, release: OntologyRelease, *, mapper, policy, run_id: str, limits=None
+    store,
+    release: OntologyRelease,
+    *,
+    mapper,
+    policy,
+    run_id: str,
+    limits=None,
+    document: OntologyDocument | None = None,
 ) -> OntologyRelease:
-    """Publish a release through the bundle layout; returns the release."""
+    """Publish a release through the bundle layout; returns the release.
 
-    from ..batches import iter_write_batches
+    Pass the original canonical ``document`` for exact document publication;
+    without it the pair is reconstructed from the release (migration path).
+    Either way the exact projection is verified before any write.
+    """
 
-    writer = store.writer(profile=mapper.profile, policy=policy, limits=limits)
-    context = mapper.context(run_id=run_id, capture_id=release.version)
-    for batch in iter_write_batches(
-        mapper.project(release),
-        context=context,
-        payload_size=writer.encoded_payload_bytes,
+    from ..composition import publish_items
+
+    publish_items(
+        store,
+        mapper.project(release, document=document),
+        mapper=mapper,
+        policy=policy,
+        run_id=run_id,
+        capture_id=release.version,
         limits=limits,
-    ):
-        writer.write(batch)
-    store.prepare_reads()
+    )
     return release
 
 
