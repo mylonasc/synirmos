@@ -47,15 +47,15 @@ uv run python examples/tf_gnns/build_viewer.py \
 
 This reuses the runbook collection pipeline (`pipeline.py`: explicit checkout
 plus recorded evidence, no network or model calls) and writes
-`viewer.json` (bounded deterministic payload) plus `viewer.html` (pan/zoom,
-kind and relation filters, text search, time-window control, click-to-focus
-details with evidence and source links; no CDN). Nodes cover commits, files,
-snapshots, sections, code symbols, imports, work items, labels, branches,
-topics, and the repository root; edges cover structural history, provider and
-textual links, and topic assignments. Subject aliases such as
-`workitem:github:11` resolve to their canonical work-item node with the alias
-recorded on the edge. Truncated categories are reported as omissions in the
-payload footer, and historical `artifacts/` are never rewritten.
+`viewer.json` (bounded, window-anchored, deterministic payload) plus
+`viewer.html` (interactive D3 force-directed graph whose x-axis is
+time-biased, with hierarchy tiers, kind and relation filters, text search,
+time-window control, force sliders, and click-to-focus details with evidence
+and source links). D3 loads from CDN; without network the page falls back to
+raw data tables. Commits reach files only through diffs built from actual
+change records; snapshot occurrences aggregate to their file. Truncated
+categories are reported as omissions in the payload footer, and historical
+`artifacts/` are never rewritten.
 
 ## Evaluate and resume
 

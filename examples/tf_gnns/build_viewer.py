@@ -49,7 +49,7 @@ def main(argv: list[str] | None = None) -> None:
     kinds = payload["meta"]["counts"]
     print(
         f"viewer: {len(payload['nodes'])} nodes ({kinds}) "
-        f"{payload['meta']['edges_drawn']} edges drawn; "
+        f"{payload['meta']['counts']['links']} edges drawn; "
         f"omitted={payload['meta']['omitted']} gaps={payload['meta']['gaps']}"
     )
     print(f"wrote {args.output / 'viewer.json'} and {args.output / 'viewer.html'}")
