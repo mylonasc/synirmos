@@ -11,24 +11,10 @@ import argparse
 from datetime import UTC, datetime
 from pathlib import Path
 
-from synirmos.core.config import load_config
-from synirmos.core.ids import IdFactory
-from synirmos.processing.labeling import (
-    DeterministicLabeler,
-    extract_snapshot_features,
-    extract_work_item_features,
-    seed_registry,
-)
-from synirmos.processing.repository.content import ContentExtractor
-from synirmos.processing.repository.linking import (
-    infer_topical_links,
-    resolve_provider_links,
-    resolve_textual_links,
-)
+from pipeline import collect_slice
+
 from synirmos.reporting.repository.inspection import Inspector
 from synirmos.reporting.viz import render_slice_svg
-from synirmos.sources.git import GitHistory
-from synirmos.sources.github import EvidenceCache, GitHubCredentials, GitHubDiscoverer
 
 HERE = Path(__file__).resolve().parent
 RUN_ID = "runbook-live"
@@ -43,136 +29,19 @@ def main() -> None:
     args = parser.parse_args()
     args.output.mkdir(parents=True, exist_ok=True)
     now = datetime.now(UTC)
-    config = load_config(args.config)
+    data = collect_slice(args.checkout, args.cache, args.config, run_id=RUN_ID, horizon=now)
+    config = data.config
     repo_url = config.repository.url
-    ids = IdFactory(repo_url)
-
-    history = GitHistory.open(str(args.checkout), repository_url=repo_url)
-    selection = history.select(
-        config.repository.anchor,
-        config.repository.window,
-        max_depth=config.git.max_depth,
-    )
-    index = history.index(selection)
-    anchor_ids = {
-        s.snapshot_id for s in index.snapshots if s.commit_sha == config.repository.anchor
-    }
-    subset = index.model_copy(
-        update={"snapshots": tuple(s for s in index.snapshots if s.snapshot_id in anchor_ids)}
-    )
-    content = ContentExtractor.from_history(history).extract(subset)
-
-    cache = EvidenceCache(args.cache, offline=True)
-    discovery = GitHubDiscoverer(
-        config.repository,
-        config.github,
-        cache=cache,
-        credentials=GitHubCredentials.from_env(config.github),
-    ).run()
-
-    known_items = {
-        item.number: ids.work_item("github", item.number) for item in discovery.work_items
-    }
-    known_commits = {c.sha for c in (*selection.selected_commits, *selection.boundary_commits)}
-    for pull in discovery.pull_requests:
-        known_commits.update(
-            [pull.merge_commit_sha, pull.head_sha, pull.base_sha, *(c.sha for c in pull.commits)]
-        )
-    known_files = {s.path for s in content.snapshots}
-
-    texts = []
-    for item in discovery.work_items:
-        texts.append(
-            (
-                known_items[item.number],
-                item.title,
-                f"issue:{item.number}:title",
-                item.url,
-            )
-        )
-        if item.body:
-            texts.append(
-                (
-                    known_items[item.number],
-                    item.body,
-                    f"issue:{item.number}:body",
-                    item.url,
-                )
-            )
-    for record in (*selection.selected_commits, *selection.boundary_commits):
-        texts.append(
-            (
-                ids.commit(record.sha),
-                record.message,
-                f"commit:{record.sha}",
-                record.source_url,
-            )
-        )
-    text_report = resolve_textual_links(
-        texts,
-        ids=ids,
-        items=known_items,
-        commits=known_commits,
-        files=known_files,
-        repository=config.repository.full_name,
-        run_id=RUN_ID,
-        horizon=now,
-    )
-    provider_report = resolve_provider_links(discovery, index, ids=ids, run_id=RUN_ID, horizon=now)
-
-    labeler = DeterministicLabeler(config.labeling)
-    registry = seed_registry(at=now)
-    file_features = [
-        extract_snapshot_features(
-            snap, content.content_for(snap.snapshot_id), subject_id=snap.snapshot_id
-        )
-        for snap in content.snapshots
-    ]
-    for features in file_features:
-        got = labeler.assign(
-            features,
-            registry,
-            subject_id=features.subject_id,
-            run_id=RUN_ID,
-            info_horizon=now,
-        )
-        proposed = got.result.value["proposed_name"]
-        if got.action == "propose" and registry.lookup(proposed) is None:
-            registry, _ = registry.register(
-                got.result.value["proposed_name"],
-                at=now,
-                created_by=RUN_ID,
-                ids=ids,
-                description=features.text(),
-            )
-    item_assignments, file_assignments = {}, {}
-    for item in discovery.work_items:
-        workflow = extract_work_item_features(item, subject_id=f"workitem:github:{item.number}")
-        item_assignments[f"workitem:github:{item.number}"] = [
-            labeler.assign(
-                workflow, registry, subject_id=workflow.subject_id, run_id=RUN_ID, info_horizon=now
-            )
-        ]
-    for features in file_features:
-        file_assignments[features.subject_id] = [
-            labeler.assign(
-                features, registry, subject_id=features.subject_id, run_id=RUN_ID, info_horizon=now
-            )
-        ]
-    topic_report = infer_topical_links(
-        item_assignments, file_assignments, ids=ids, run_id=RUN_ID, horizon=now
-    )
-    links = [
-        *text_report.links,
-        *provider_report.links,
-        *topic_report.links,
-    ]
-    assignments = [
-        assignment
-        for mapping in (item_assignments, file_assignments)
-        for group in mapping.values()
-        for assignment in group
-    ]
+    ids = data.ids
+    selection = data.selection
+    index = data.index
+    discovery = data.discovery
+    content = data.content
+    topic_report = data.topic_report
+    links = list(data.links)
+    assignments = list(data.assignments)
+    known_items = data.known_items
+    topic_names = data.topic_names
 
     inspector = Inspector(
         index=index,
@@ -202,7 +71,7 @@ def main() -> None:
     top_topic = max(topic_counts, key=lambda key: (topic_counts[key], key))
     q4 = inspector.topic_timeline(top_topic)
     q5 = inspector.files_for_work_item(11, now)
-    explain_file = file_features[0].subject_id if file_features else ""
+    explain_file = content.snapshots[0].snapshot_id if content.snapshots else ""
     q6_file = inspector.explain(explain_file)
     q6_item = inspector.explain(known_items[11])
     coverage = inspector.coverage()
@@ -283,12 +152,6 @@ def main() -> None:
         file_link_counts[record.target_id] = file_link_counts.get(record.target_id, 0) + 1
     top_files = sorted(file_link_counts, key=lambda key: (-file_link_counts[key], key))[:12]
     path_of = {ids.file(snap.path): snap.path for snap in content.snapshots}
-    topic_names = {
-        assignment.topic_id: assignment.topic_name or assignment.topic_id
-        for group in list(item_assignments.values()) + list(file_assignments.values())
-        for assignment in group
-        if assignment.topic_id
-    }
     svg_links = []
     for record in links:
         if record.relation in ("MEMBER_OF", "OF_FILE", "HAS_LABEL", "CHILD_OF", "TIP_OF"):
