@@ -69,6 +69,7 @@ jobs:
     needs: [version, build]
     if: github.repository == 'mylonasc/synirmos' && github.ref == 'refs/heads/main' && needs.version.outputs.release == 'true'
     runs-on: ubuntu-latest
+    environment: pypi
     concurrency:
       group: pypi-synirmos-${{ needs.version.outputs.version }}
       cancel-in-progress: false
