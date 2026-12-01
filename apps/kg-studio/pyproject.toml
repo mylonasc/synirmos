@@ -1,0 +1,39 @@
+[project]
+name = "kg-studio"
+version = "0.1.0"
+description = "Interactive inspection studio for Synirmos extraction and resolution strategies"
+requires-python = ">=3.11,<3.14"
+dependencies = [
+  "fastapi>=0.115,<1",
+  "python-multipart>=0.0.9,<1",
+  "synirmos",
+  "uvicorn[standard]>=0.30,<1",
+]
+
+[project.optional-dependencies]
+# Optional local NER backend. The studio detects it when installed and keeps the
+# strategy disabled with an install hint otherwise.
+gliner = ["gliner2[local]>=2.2,<3"]
+
+[project.scripts]
+kg-studio = "kg_studio.__main__:main"
+
+[build-system]
+requires = ["uv_build>=0.12.21,<0.13"]
+build-backend = "uv_build"
+
+[tool.uv]
+package = true
+
+[tool.uv.sources]
+synirmos = { path = "../..", editable = true }
+
+[tool.pytest.ini_options]
+pythonpath = ["src"]
+testpaths = ["tests"]
+
+[dependency-groups]
+dev = [
+    "httpx>=0.29.0",
+    "pytest>=9.2.0",
+]
