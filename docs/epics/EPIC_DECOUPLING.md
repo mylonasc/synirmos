@@ -118,7 +118,8 @@ tests passed, 21 skipped, 91.01% coverage; example regressions and installed-whe
 smoke passed). See the
 [workflow guide](../ONTOLOGY_INDUCTION.md). Index-first context retrieval and
 scale verification remain #7/#29 and #17; bulk onboarding is separate. Next: review
-the slice PR; no live-model quality or large-KG performance claim.
+[PR #68](https://github.com/mylonasc/synirmos/pull/68); no live-model quality or
+large-KG performance claim.
 
 **Evidence baseline (2026-11-29, GLiNER adapter checkpoint):** full gates
 passed: 908 library tests (one opt-in model test skipped), 93.43% coverage,
