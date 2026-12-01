@@ -1,0 +1,63 @@
+"""Compose explicit induction review with the existing ontology bundle writer."""
+
+from ...processing.ontology.induction_review import (
+    InductionReview,
+    StagedInduction,
+    prepare_induced_release,
+    write_induction_artifact,
+)
+from ..readers import GestaltReadSessionFactory
+from .ontology import load_active_release
+from .ontology_bundle import publish_bundle_release
+
+
+def publish_induced_release(
+    store,
+    stage: StagedInduction,
+    review: InductionReview,
+    *,
+    current_scope,
+    mapper,
+    policy,
+    version,
+    at,
+    audit_path,
+    run_id,
+):
+    """Publish under the host's serialized ontology writer and fresh head scope.
+
+    An exact historical ontology selection is not a current-head check. The host
+    must authenticate a fresh graph pin and hold its writer lock across this call.
+    The audit artifact is written first; it records intent, not proof of activation.
+    """
+    from ...core.graph import ApprovalStatus
+
+    if current_scope.snapshot.ontology_release is not None:
+        raise ValueError("publication requires a fresh scope without a release override")
+    if (
+        mapper.approval != ApprovalStatus.APPROVED
+        or current_scope.approvals != (ApprovalStatus.APPROVED,)
+        or current_scope.source_instances != (mapper.source_instance,)
+        or current_scope.collection_ids != (mapper.collection_id,)
+    ):
+        raise ValueError("publication requires the mapper's approved ontology namespace")
+    point = current_scope.snapshot.point
+    if point.valid_time != at or point.info_horizon != at:
+        raise ValueError("publication scope must use the release time on both clocks")
+    head = GestaltReadSessionFactory(store).pin(
+        point=point, graph_profile_fingerprint=mapper.profile.fingerprint
+    )
+    if head != current_scope.snapshot:
+        raise ValueError("publication requires the current graph pin")
+    current = load_active_release(store, current_scope)
+    reviewed = prepare_induced_release(
+        stage,
+        review,
+        current=current,
+        activation_id=mapper.release_id(current.version),
+        version=version,
+        at=at,
+    )
+    write_induction_artifact(reviewed, audit_path)
+    publish_bundle_release(store, reviewed.release, mapper=mapper, policy=policy, run_id=run_id)
+    return reviewed

@@ -250,19 +250,15 @@ class LeadExtractor:
 
 def build_gliner_extractor(now, model_id: str, threshold: float, device: str):
     """Build the broad-schema GLiNER proposer; torch loads lazily on first propose."""
-    from synirmos.extraction.gliner import GlinerExtractor
+    from synirmos.processing.ontology.gliner import gliner_for_release
 
     release = gliner_release(now)
-    schema = gliner_schema(now)
     assert release.version == GLINER_SCHEMA_RELEASE
-    return GlinerExtractor(
-        schema,
+    return gliner_for_release(
+        release,
         model_id=model_id,
         device=device,  # "cpu" keeps the demo deterministic on machines with busy GPUs
         threshold=threshold,
-        class_labels={item.class_id: item.name for item in release.classes},
-        predicate_labels={item.property_id: item.name for item in release.properties},
-        label_descriptions={item.class_id: item.definition for item in release.classes},
     )
 
 
