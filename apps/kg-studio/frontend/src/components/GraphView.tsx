@@ -67,6 +67,7 @@ export function GraphView({ result, hiddenClasses, onSelect, selection }: GraphV
   const [hovered, setHovered] = useState<string | null>(null);
   const [, setFrame] = useState(0);
   const svgRef = useRef<SVGSVGElement | null>(null);
+  const canvasRef = useRef<HTMLDivElement | null>(null);
   const drag = useRef<DragState | null>(null);
   const pointers = useRef(new Map<number, { x: number; y: number }>());
   const pinch = useRef<{
@@ -282,8 +283,12 @@ export function GraphView({ result, hiddenClasses, onSelect, selection }: GraphV
   }
 
   useEffect(() => {
-    const svg = svgRef.current;
-    if (!svg) return;
+    // Attached to the canvas wrapper (not just the <svg>) so scrolling
+    // anywhere over the graph zooms. Re-attached whenever the graph mounts
+    // or rebuilds: on first mount there is no <svg> yet (no result loaded),
+    // so an empty-deps effect would silently never attach.
+    const canvas = canvasRef.current;
+    if (!canvas) return;
     function handleWheel(event: WheelEvent) {
       event.preventDefault();
       const vb = viewBoxPoint(event.clientX, event.clientY);
@@ -299,11 +304,11 @@ export function GraphView({ result, hiddenClasses, onSelect, selection }: GraphV
         };
       });
     }
-    svg.addEventListener("wheel", handleWheel, { passive: false });
-    return () => svg.removeEventListener("wheel", handleWheel);
-    // viewBoxPoint is stable (refs only).
+    canvas.addEventListener("wheel", handleWheel, { passive: false });
+    return () => canvas.removeEventListener("wheel", handleWheel);
+    // viewBoxPoint/setView are ref/stable based.
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, []);
+  }, [graph]);
 
   function zoomBy(factor: number) {
     setView((current) => {
@@ -609,7 +614,7 @@ export function GraphView({ result, hiddenClasses, onSelect, selection }: GraphV
         </div>
       }
     >
-      <div className="graph-canvas">
+      <div className="graph-canvas" ref={canvasRef}>
         <svg
           ref={svgRef}
           viewBox={`0 0 ${WIDTH} ${HEIGHT}`}
