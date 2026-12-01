@@ -136,6 +136,21 @@ checkpoint diaries; technical guides retain guarantees and migration details.
 Added a documentation index, corrected notebook/import references and linked the
 original review from a compact findings register. No implementation scope,
 dependency edge, issue or merge state changed.
+
+**KG Studio (`onto-kg-feature`, unmerged 2026-12-01):** `apps/kg-studio`
+(own `uv` project, root gates untouched) ships a FastAPI + background-executor
+backend and a React/Vite frontend for interactive NER/relation/resolution
+inspection. Reuses `capture_text`, `TextParser`, `LangChainChunker`,
+`ExtractionSchema`, `propose_and_validate`, `ResolutionMap`; HTTP in
+`routes.py`, composition-only `main.py`; metadata-driven strategy forms;
+`heuristic` (offline default), `ollama` (`/api/chat`), `gliner` (optional
+extra with install hint), visual-only resolutions. Samples suggest presets
+(research/legal/product); heuristic tuned so all three classify sensibly
+(17/10/16 entities, relations, no warnings); annotation contract
+(`name === quote`, re-run to apply) and JSON/Markdown/CSV exports verified
+live; backend 13 tests pass, root ruff clean, `npm run build` green.
+Remaining: interactive browser pass of graph/minimap/inspector against the
+live server, then slice PR.
 Verified: local Markdown links/anchors and `git diff --check`; full gates pass
 (859 tests/94.18%, three repository checks, 16 notebooks, build/wheel smoke);
 independent review probes pass 15/15. This is a documentation-only checkpoint;
