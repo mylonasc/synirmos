@@ -106,6 +106,18 @@ against `qwen3-embedding:latest` (512 dims, CPU) with digest discovery and the
 GLiNER small checkpoint on CPU: 3 chunks, 31 entities, 1 relation, with the
 vocabulary compiled from registry release `demo:rag-schema-v3`.
 
+**Schema induction ([#46](https://github.com/mylonasc/synirmos/issues/46), in progress):**
+The bounded reference runner in `processing/ontology/induction.py` takes a trusted
+pinned scope and matching base release, verifies corpus passage bytes, and calls
+an injected model port at most once. It returns grounded class/property drafts,
+or explicit abstention, with model/prompt identities and byte usage. It does not
+mutate the registry or read the KG. Scripted tests cover admission, scope, and
+grounding (11 focused tests; root suite 1,015 passed, 21 skipped; ruff clean).
+Next: stage drafts against the exact base release and add a bounded
+same-pin KG context provider, followed by reviewed release/GLiNER integration.
+Index-first context retrieval and scale verification remain #7/#29 and #17;
+external bulk onboarding is separate.
+
 **Evidence baseline (2026-11-29, GLiNER adapter checkpoint):** full gates
 passed: 908 library tests (one opt-in model test skipped), 93.43% coverage,
 three repository-example checks, 17 notebook checks, lint/format, metrics,
