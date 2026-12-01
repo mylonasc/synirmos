@@ -440,6 +440,175 @@ export function layoutGraph(
   return positions;
 }
 
+/** A live force-directed tick used by the graph to settle after data changes
+ * and while the user drags nodes. Deterministic: no randomness, so the same
+ * graph always settles the same way.
+ */
+export interface ForceBody {
+  id: string;
+  radius: number;
+  pinned: boolean;
+}
+
+export interface ForceTickOptions {
+  width: number;
+  height: number;
+  /** Energy scale 0..1; multiply every force by it and decay it per frame. */
+  alpha: number;
+  restLength?: number;
+  gravity?: number;
+  damping?: number;
+  maxStep?: number;
+}
+
+export function forceTick(
+  positions: Map<string, Point>,
+  velocities: Map<string, Point>,
+  bodies: ForceBody[],
+  edges: LayoutEdgeInput[],
+  options: ForceTickOptions,
+): void {
+  const { width, height, alpha } = options;
+  if (alpha <= 0 || bodies.length === 0) return;
+  const rest = options.restLength ?? 115;
+  const gravity = options.gravity ?? 0.016;
+  const damping = options.damping ?? 0.8;
+  const maxStep = (options.maxStep ?? 15) * alpha + 0.6;
+  const area = width * height;
+  const k = Math.sqrt(area / Math.max(1, bodies.length));
+  const radii = new Map(bodies.map((body) => [body.id, body.radius]));
+  const force = new Map<string, Point>();
+  for (const body of bodies) force.set(body.id, { x: 0, y: 0 });
+
+  // Pairwise Coulomb-style repulsion plus a hard collision push so labels
+  // never sit on top of each other. O(n^2); fine for studio-scale graphs.
+  for (let i = 0; i < bodies.length; i += 1) {
+    const left = bodies[i];
+    if (!left) continue;
+    const pa = positions.get(left.id);
+    if (!pa) continue;
+    for (let j = i + 1; j < bodies.length; j += 1) {
+      const right = bodies[j];
+      if (!right) continue;
+      const pb = positions.get(right.id);
+      if (!pb) continue;
+      let dx = pa.x - pb.x;
+      let dy = pa.y - pb.y;
+      let distance = Math.hypot(dx, dy);
+      if (distance < 0.1) {
+        const angle = hashAngle(`${left.id}|${right.id}`) * Math.PI * 2;
+        dx = Math.cos(angle) * 0.1;
+        dy = Math.sin(angle) * 0.1;
+        distance = 0.1;
+      }
+      const minSeparation = left.radius + right.radius + 18;
+      let magnitude = ((k * k) / distance) * 0.05;
+      if (distance < minSeparation) magnitude += (minSeparation - distance) * 0.8;
+      const fx = (dx / distance) * magnitude * alpha;
+      const fy = (dy / distance) * magnitude * alpha;
+      const fa = force.get(left.id);
+      const fb = force.get(right.id);
+      if (fa) {
+        fa.x += fx;
+        fa.y += fy;
+      }
+      if (fb) {
+        fb.x -= fx;
+        fb.y -= fy;
+      }
+    }
+  }
+
+  // Hooke-style springs pull linked nodes toward a natural length that grows
+  // with the endpoint radii, so large hubs get room for their edges.
+  for (const edge of edges) {
+    const pa = positions.get(edge.source);
+    const pb = positions.get(edge.target);
+    const fa = force.get(edge.source);
+    const fb = force.get(edge.target);
+    if (!pa || !pb || !fa || !fb) continue;
+    const dx = pa.x - pb.x;
+    const dy = pa.y - pb.y;
+    const distance = Math.max(0.1, Math.hypot(dx, dy));
+    const natural = rest + ((radii.get(edge.source) ?? 10) + (radii.get(edge.target) ?? 10)) * 0.4;
+    const magnitude = (distance - natural) * 0.028 * alpha;
+    const fx = (dx / distance) * magnitude;
+    const fy = (dy / distance) * magnitude;
+    fa.x -= fx;
+    fa.y -= fy;
+    fb.x += fx;
+    fb.y += fy;
+  }
+
+  const centreX = width / 2;
+  const centreY = height / 2;
+  const padding = 40;
+  for (const body of bodies) {
+    if (body.pinned) {
+      velocities.set(body.id, { x: 0, y: 0 });
+      continue;
+    }
+    const point = positions.get(body.id);
+    const applied = force.get(body.id);
+    const velocity = velocities.get(body.id) ?? { x: 0, y: 0 };
+    if (!point || !applied) continue;
+    applied.x += (centreX - point.x) * gravity;
+    applied.y += (centreY - point.y) * gravity;
+    let vx = (velocity.x + applied.x) * damping;
+    let vy = (velocity.y + applied.y) * damping;
+    const speed = Math.hypot(vx, vy);
+    if (speed > maxStep) {
+      vx = (vx / speed) * maxStep;
+      vy = (vy / speed) * maxStep;
+    }
+    velocities.set(body.id, { x: vx, y: vy });
+    point.x = Math.min(width - padding, Math.max(padding, point.x + vx));
+    point.y = Math.min(height - padding, Math.max(padding, point.y + vy));
+  }
+}
+
+/** View transform that frames every position with breathing room. */
+export function fitView(
+  positions: Map<string, Point>,
+  width: number,
+  height: number,
+  padding = 80,
+): { x: number; y: number; k: number } {
+  const points = [...positions.values()];
+  if (points.length === 0) return { x: 0, y: 0, k: 1 };
+  let minX = Infinity;
+  let minY = Infinity;
+  let maxX = -Infinity;
+  let maxY = -Infinity;
+  for (const point of points) {
+    minX = Math.min(minX, point.x);
+    minY = Math.min(minY, point.y);
+    maxX = Math.max(maxX, point.x);
+    maxY = Math.max(maxY, point.y);
+  }
+  const boxWidth = Math.max(60, maxX - minX + padding * 2);
+  const boxHeight = Math.max(60, maxY - minY + padding * 2);
+  const k = Math.min(2.2, Math.max(0.35, Math.min(width / boxWidth, height / boxHeight)));
+  const centreX = (minX + maxX) / 2;
+  const centreY = (minY + maxY) / 2;
+  return { x: width / 2 - centreX * k, y: height / 2 - centreY * k, k };
+}
+
+/** True when a world point is inside the currently visible viewBox region. */
+export function worldVisible(
+  view: { x: number; y: number; k: number },
+  point: Point,
+  width: number,
+  height: number,
+  margin = 60,
+): boolean {
+  const left = (0 - view.x) / view.k - margin;
+  const top = (0 - view.y) / view.k - margin;
+  const right = (width - view.x) / view.k + margin;
+  const bottom = (height - view.y) / view.k + margin;
+  return point.x >= left && point.x <= right && point.y >= top && point.y <= bottom;
+}
+
 export function truncate(value: string, limit: number): string {
   if (value.length <= limit) return value;
   return `${value.slice(0, Math.max(0, limit - 1))}\u2026`;
