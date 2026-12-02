@@ -115,7 +115,7 @@ def test_limits_validate_bounds():
 
 def test_context_limit_abstains_before_calling_the_model(tmp_path):
     operation, _ = operation_for(text="Ada works at Acme")
-    the_provider, ledger = provider(
+    the_provider = provider(
         fake_model(valid_proposal()),
         tmp_path,
         limits=JereLimits(max_context_chars=4),
@@ -125,8 +125,8 @@ def test_context_limit_abstains_before_calling_the_model(tmp_path):
 
     assert not got.entities and not got.relations
     assert the_provider.report.abstained is True
-    assert "context budget" in (the_provider.report.reason or "")
-    assert the_provider.invocations == ledger.llm_requests == 0
+    assert "context limit" in (the_provider.report.reason or "")
+    assert the_provider.invocations == 0
 
 
 def test_limits_and_prompt_version_invalidate_the_cache(tmp_path):
@@ -134,20 +134,20 @@ def test_limits_and_prompt_version_invalidate_the_cache(tmp_path):
     model = fake_model(valid_proposal(), valid_proposal(), valid_proposal())
     small = JereLimits(max_entities=8)
 
-    first, _ = provider(model, tmp_path)
+    first = provider(model, tmp_path)
     assert first.propose(operation, run_id="run:1").entities
     assert first.report.cached is False
 
-    second, _ = provider(model, tmp_path, limits=small)
+    second = provider(model, tmp_path, limits=small)
     assert second.propose(operation, run_id="run:2").entities
     assert second.report.cached is False
 
-    same, _ = provider(model, tmp_path, limits=small)
+    same = provider(model, tmp_path, limits=small)
     assert same.propose(operation, run_id="run:3").entities
     assert same.report.cached is True
     assert same.invocations == 0
 
-    changed_prompt, _ = provider(model, tmp_path, limits=small, prompt_version="v2")
+    changed_prompt = provider(model, tmp_path, limits=small, prompt_version="v2")
     assert changed_prompt.propose(operation, run_id="run:4").entities
     assert changed_prompt.report.cached is False
     assert changed_prompt.invocations == 1

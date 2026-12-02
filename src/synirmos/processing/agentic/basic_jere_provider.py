@@ -12,9 +12,12 @@ attempt; the model gets feedback and retries, then the provider abstains with
 an empty candidate set instead of inventing output.
 
 The tool loop is LangChain's ``create_agent`` over caller-supplied
-``StructuredTool`` definitions; a small middleware charges the shared budget
-ledger per model call. Validation of the final proposal stays here so
-failures carry domain-specific feedback.
+``StructuredTool`` definitions. The loop is bounded (attempts, tool steps,
+context and candidate caps) and abstains instead of inventing output;
+validation of the final proposal stays here so failures carry
+domain-specific feedback. The model is injected and may live anywhere —
+in-process, sidecar, or remote service. Cost, privacy, and transport
+concerns belong to the deploying layer, not to this provider.
 """
 
 from __future__ import annotations
@@ -24,13 +27,11 @@ from dataclasses import dataclass
 from typing import Any
 
 from langchain.agents import create_agent
-from langchain.agents.middleware import wrap_model_call
 from langchain_core.language_models.chat_models import BaseChatModel
 from langchain_core.messages import AIMessage, HumanMessage
 from langchain_core.tools import StructuredTool
 from pydantic import BaseModel, Field
 
-from ...core.budgets import BudgetExceeded, BudgetLedger
 from ...core.contracts import json_fingerprint
 from ...core.documents import ContentMismatchError
 from ...core.extraction import (
@@ -46,12 +47,9 @@ from ...core.graph import EntityRecord, RelationshipRecord
 from ...core.models import LLMSettings
 from .common import (
     AgentCache,
-    AgentModelError,
     cache_key,
     check_model,
-    estimate_tokens,
     parse_json_object,
-    require_consent,
 )
 from .evidence_spans import evidence_span_for
 from .limits import JereLimits
@@ -71,31 +69,12 @@ JERE_CACHE_NAMESPACE = "jere-neutral-v4"
 
 @dataclass(frozen=True)
 class ProposalReport:
-    """Diagnostic outcome of the last proposal; the ledger stays authoritative."""
+    """Diagnostic outcome of the last proposal."""
 
     cached: bool = False
     tool_steps: int = 0
     abstained: bool = False
     reason: str | None = None
-
-
-@dataclass
-class _DispatchBudget:
-    """One allowance across the entire proposal, including failed attempts."""
-
-    max_model_calls: int
-    max_tool_steps: int
-    model_calls: int = 0
-    tool_steps: int = 0
-
-    def check_model_call(self) -> None:
-        if self.model_calls >= self.max_model_calls:
-            raise BudgetExceeded("model call budget", 1, self.model_calls, self.max_model_calls)
-
-    def admit_tools(self, count: int) -> None:
-        if self.tool_steps + count > self.max_tool_steps:
-            raise BudgetExceeded("tool step budget", count, self.tool_steps, self.max_tool_steps)
-        self.tool_steps += count
 
 
 class _SearchArgs(BaseModel):
@@ -146,20 +125,17 @@ class BasicJereProvider:
         model: BaseChatModel,
         settings: LLMSettings,
         *,
-        ledger: BudgetLedger,
         cache: AgentCache,
         vocabulary: ProposerVocabulary,
         known_entities: Sequence[EntityRecord] = (),
         known_relationships: Sequence[RelationshipRecord] = (),
         limits: JereLimits | None = None,
     ) -> None:
-        require_consent(settings)
         self.model_id = (
             f"{settings.provider}:{check_model(model)}" if settings.provider else check_model(model)
         )
         self._model = model
         self._settings = settings
-        self._ledger = ledger
         self._cache = cache
         self._vocabulary = vocabulary
         self._known_entities = tuple(known_entities)
@@ -203,16 +179,12 @@ class BasicJereProvider:
         if not isinstance(run_id, str) or not run_id.strip():
             raise ValueError("propose requires a nonblank run_id")
         subject = operation.subject
-        limits = operation.profile.limits
         self._report = ProposalReport()
         if not subject.text.strip():
             self._report = ProposalReport(abstained=True, reason="empty subject text")
             return ExtractionCandidates(operation=operation, run_id=run_id)
-        if limits.max_model_calls < 1:
-            self._report = ProposalReport(abstained=True, reason="no model calls allowed")
-            return ExtractionCandidates(operation=operation, run_id=run_id)
         if len(subject.text) > self._limits.max_context_chars:
-            self._report = ProposalReport(abstained=True, reason="subject exceeds context budget")
+            self._report = ProposalReport(abstained=True, reason="subject exceeds context limit")
             return ExtractionCandidates(operation=operation, run_id=run_id)
         context = ExposureParsingContext(
             subject, operation.exposure, self._known_entities, self._known_relationships
@@ -237,8 +209,7 @@ class BasicJereProvider:
         if candidates is not None:
             self._report = ProposalReport(cached=True)
             return candidates
-        budget = _DispatchBudget(limits.max_model_calls, self._limits.max_tool_steps)
-        return self._run_proposal(operation, run_id, key, context, budget)
+        return self._run_proposal(operation, run_id, key, context)
 
     def _cached_proposal(
         self, key: str, operation: ExtractionOperation, run_id: str
@@ -265,25 +236,27 @@ class BasicJereProvider:
         run_id: str,
         key: str,
         context: ExposureParsingContext,
-        budget: _DispatchBudget,
     ) -> ExtractionCandidates:
-        agent = self._build_agent(_tools_for(context, self._limits), budget)
+        agent = self._build_agent(_tools_for(context, self._limits))
         subject = operation.subject
         history: list = [_initial_human(subject, self._limits.max_context_chars)]
         reason: str | None = None
+        tool_steps = 0
         for _ in range(self._settings.max_attempts):
             try:
+                self._invocations += 1
                 result = agent.invoke(
                     {"messages": history},
                     config={"recursion_limit": max(10, (self._limits.max_tool_steps + 3) * 4)},
                 )
-            except BudgetExceeded as exc:
-                reason = str(exc)
-                break
             except Exception as exc:
                 reason = f"agent run failed: {exc}"
                 history.append(feedback_message(f"Invalid model reply: {reason}."))
                 continue
+            tool_steps = _count_tool_calls(result)
+            if tool_steps > self._limits.max_tool_steps:
+                reason = f"too many tool steps ({tool_steps})"
+                break
             answer = _final_answer(result)
             if answer is None:
                 reason = "model returned no final answer"
@@ -302,50 +275,14 @@ class BasicJereProvider:
                 key,
                 {"candidates": candidates.model_dump(mode="json", exclude={"operation", "run_id"})},
             )
-            self._report = ProposalReport(tool_steps=budget.tool_steps)
+            self._report = ProposalReport(tool_steps=tool_steps)
             return candidates
         self._report = ProposalReport(
-            tool_steps=budget.tool_steps, abstained=True, reason=reason or "no attempts made"
+            tool_steps=tool_steps, abstained=True, reason=reason or "no attempts made"
         )
         return ExtractionCandidates(operation=operation, run_id=run_id)
 
-    def _build_agent(self, tools: Sequence[StructuredTool], budget: _DispatchBudget):
-        ledger = self._ledger
-
-        @wrap_model_call
-        def charge_budget(request, handler):
-            budget.check_model_call()
-            prompt_text = "\n".join(
-                str(getattr(message, "content", "")) for message in request.state["messages"]
-            )
-            estimated_input = estimate_tokens(prompt_text)
-            try:
-                ledger.reserve_llm(
-                    input_tokens=estimated_input,
-                    output_tokens=100,
-                    estimated_input_tokens=estimated_input,
-                    estimated_output_tokens=100,
-                )
-            except BudgetExceeded:
-                raise
-            except Exception as exc:
-                raise AgentModelError(f"budget accounting failed: {exc}") from exc
-            self._invocations += 1
-            budget.model_calls += 1
-            try:
-                response = handler(request)
-            except Exception as exc:
-                raise AgentModelError(f"Chat model invocation failed: {exc}") from exc
-            # Admit the whole batch before the graph can dispatch any parallel calls.
-            budget.admit_tools(
-                sum(
-                    len(message.tool_calls) + len(message.invalid_tool_calls)
-                    for message in response.result
-                    if isinstance(message, AIMessage)
-                )
-            )
-            return response
-
+    def _build_agent(self, tools: Sequence[StructuredTool]):
         return create_agent(
             self._model,
             list(tools),
@@ -355,7 +292,6 @@ class BasicJereProvider:
                 max_entities=self._limits.max_entities,
                 max_relations=self._limits.max_relations,
             ),
-            middleware=[charge_budget],
         )
 
     # -- proposal translation -------------------------------------------------
@@ -567,6 +503,17 @@ def _final_answer(result: dict) -> dict[str, Any] | None:
         if not message.tool_calls and not message.invalid_tool_calls:
             return parse_json_object(message.content)
     return None
+
+
+def _count_tool_calls(result: dict) -> int:
+    """Count tool calls across every agent message in one invoke result."""
+
+    messages = result.get("messages", [])
+    return sum(
+        len(message.tool_calls) + len(message.invalid_tool_calls)
+        for message in messages
+        if isinstance(message, AIMessage)
+    )
 
 
 def _initial_human(subject: ExtractionSubject, max_context_chars: int) -> HumanMessage:

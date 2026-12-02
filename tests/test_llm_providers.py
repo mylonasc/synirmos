@@ -9,7 +9,6 @@ from pydantic import ValidationError
 from synirmos.core.models import LLMSettings
 from synirmos.integrations.llm_providers import ollama, openai
 from synirmos.processing.agentic import build_chat_model
-from synirmos.processing.enrichment import EnrichmentConsentError
 
 
 @pytest.mark.parametrize(
@@ -34,9 +33,9 @@ def test_wrappers_forward_configuration(
     embed.assert_called_once_with(model="embed", base_url="http://localhost")
 
     settings = LLMSettings(provider=provider.__name__.split(".")[-1], model="chat")
-    with pytest.raises(EnrichmentConsentError):
-        build_chat_model(settings)
-    assert chat.call_count == 1
+    # The factory itself is consent-free: access control lives with the
+    # caller (the Enricher still enforces its own consent gate).
+    assert build_chat_model(settings) is chat.return_value
     enabled = settings.model_copy(update={"enabled": True, "privacy_consent": True})
     assert build_chat_model(enabled) is chat.return_value
     assert chat.call_args.kwargs == {"model": "chat", "temperature": 0.0, **retry_options}

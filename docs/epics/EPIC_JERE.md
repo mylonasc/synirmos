@@ -13,7 +13,8 @@ neutral `ExtractionOperation`. Its only knowledge view is a read-only
 canonical resolution and graph publication remain downstream.
 
 No canonical IDs, name-based merges, predicate folding, hidden acquisition or
-direct graph writes. Consent, budgets, provenance and abstention remain required.
+direct graph writes. Consent, budgets, and privacy/transport enforcement live
+with the deploying layer, not the provider. Provenance and abstention remain required.
 This epic does not own new providers, a graph engine or language parsers.
 
 ## Current implementation
@@ -28,7 +29,7 @@ All agent modules live in `src/synirmos/processing/agentic/`:
 | `evidence_spans.py` | Unique quote-to-original-byte mapping; missing/ambiguous quotes fail |
 | `prompts.py` | Pure versioned prompt/tool-spec builders; `JERE_PROMPT_VERSION` participates in cache identity |
 | `limits.py` | Explicit `JereLimits` context/observation/proposal/tool bounds supplied to the provider |
-| `models.py` | Settings-based `build_chat_model` consent gate, provider selection and error translation; provider factories stay in `integrations.llm_providers` |
+| `models.py` | Settings-based `build_chat_model` provider selection and error translation; provider factories stay in `integrations.llm_providers` |
 | `evaluation.py` | Fixture-local `score_jere` / `JereGold` scoring: structural diagnostics separate from semantic precision/recall/F1 |
 | `basic_jere_provider.py` | Neutral `Extractor.propose`, framework tool loop, candidate translation, cache and `ProposalReport` diagnostics |
 
@@ -51,12 +52,13 @@ as successful empty extraction.
   and payload fingerprint against host receipts before tool access. Scoped
   readers/runtime own horizon/access enforcement; the agent never opens the
   store.
-- `wrap_model_call` charges the shared ledger per model invocation. One
-  allowance covers all attempts and tool rounds; over-cap tool batches are
-  refused in full before dispatch. Each requested call counts separately. Bounded
-  retries provide validation feedback; exhausted/invalid attempts abstain and
-  are not cached. Estimates and character/tool limits are not hard model-token,
-  memory or time guarantees.
+- The loop is bounded without any shared ledger: `max_attempts` retries the
+  whole proposal, `max_tool_steps` ends an attempt that dispatches too many
+  tool calls, and `recursion_limit` caps the agent graph. Bounded retries
+  provide validation feedback; exhausted/invalid attempts abstain and are not
+  cached. Character/entity limits are not hard model-token,
+  memory or time guarantees. The model is injected and may live anywhere —
+  cost, privacy, and transport policy belong to the deploying layer.
 - Cache identity binds model/prompt/vocabulary, ordered tool inputs, dispatch
   settings and full operation identity. On a hit, the provider revalidates the
   payload and returns the caller's current run ID without spending calls. The
@@ -131,7 +133,7 @@ exact source quote from a temporary graph. It runs offline without credentials.
 | 3 — Model plumbing (delivered) | Settings-based chat-model construction owned by `agentic.models`; consumers import the shared factory | Architecture tests enforce a single shared owner; enrichment and runtime use the neutral path |
 | 4 — Context conformance (delivered) | Exposure adapter refuses unexposed/tampered records; in-memory and exposure handles return matching tool views | Refusal tests plus cross-context parity for entity lookup, relations, neighbors, text search and excerpts |
 | 5 — Evaluation (delivered) | `score_jere`, labeled entity/relation fixtures and a committed golden | Deterministic precision/recall/F1 and CI regression goldens; structural acceptance is reported separately from semantic quality |
-| 6 — Runtime wiring (delivered) | Recorded attempts with resume, worker JERE envelope, durable diagnostics, budget charge-back | Attempt journal + provider-cache resume (model-free for completed/abstained), crash-resumable worker jobs, continued shared budgets; storage mappings stay outside the agent |
+| 6 — Runtime wiring (delivered, simplified) | Recorded attempts with resume, worker JERE envelope, durable diagnostics | Attempt journal + provider-cache resume (model-free for completed/abstained), crash-resumable worker jobs; no ledgers, no charge-back — cost/privacy live with the deploying layer |
 
 Prompt/model evaluation can proceed independently of shared runtime work. D4/#15
 is closed for the neutral adaptation; it does not close #9 or all six stages.

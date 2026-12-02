@@ -12,7 +12,6 @@ from .attempts import (
     AttemptOutcome,
     JereAttemptRecord,
     attempt_fingerprint,
-    restore_ledger,
 )
 from .basic_jere_provider import BasicJereProvider, ProposalReport
 from .common import (
@@ -93,7 +92,6 @@ __all__ = [
     "locate_quote",
     "parse_json_object",
     "require_consent",
-    "restore_ledger",
     "score_jere",
     "strip_fences",
     "subject_message",

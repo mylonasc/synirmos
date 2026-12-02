@@ -1,10 +1,9 @@
-"""Durable JERE attempts: journaling, resume, budgets, and worker execution.
+"""Durable JERE attempts: journaling, resume, and worker execution.
 
 Offline throughout: every model is an in-process scripted chat model (or a
 JSON-embedded script rebuilt in the worker child), so attempt records,
-resume, budget restoration, and the JERE job envelope are reproducible
-without credentials. These tests prove the stage-6 wiring, not
-real-model quality.
+resume, and the JERE job envelope are reproducible without credentials.
+These tests prove the stage-6 wiring, not real-model quality.
 """
 
 from __future__ import annotations
@@ -15,18 +14,16 @@ import json
 import pytest
 from langchain_core.messages import AIMessage
 
-from synirmos.core.budgets import BudgetExceeded, BudgetLedger
 from synirmos.core.contracts import ArtifactSpec, json_fingerprint
 from synirmos.core.documents import ContentMismatchError
 from synirmos.core.extraction import ExtractionOperation
-from synirmos.core.models import Budgets, LLMSettings
+from synirmos.core.models import LLMSettings
 from synirmos.extraction.profiles import profile_for_schema
 from synirmos.extraction.schema import ExtractionSchema
 from synirmos.processing.agentic import (
     AttemptJournal,
     JereAttemptRecord,
     attempt_fingerprint,
-    restore_ledger,
 )
 from synirmos.processing.labeling import ContentFeatures, TopicRegistry
 from synirmos.runtime.jere import run_recorded_attempt
@@ -36,7 +33,6 @@ from synirmos.runtime.worker import (
     JereJobSpec,
     JobQueue,
     WorkJob,
-    charge_jere_usage,
     collect_results,
     run_job_file,
 )
@@ -96,25 +92,25 @@ def script_messages() -> tuple[FakeChatMessage, ...]:
 
 def recorded_run(tmp_path, *, run_id="run:jere:1", journal_name="attempts.jsonl"):
     operation, data = schema_operation()
-    agent, ledger = provider(success_model(), tmp_path)
+    agent = provider(success_model(), tmp_path)
     journal = AttemptJournal(tmp_path / journal_name)
     candidates, gaps, record = run_recorded_attempt(
         agent,
         operation,
         run_id=run_id,
-        ledger=ledger,
         journal=journal,
         schema=SCHEMA,
         original=data,
     )
-    return operation, data, agent, ledger, journal, candidates, gaps, record
+    return operation, data, agent, journal, candidates, gaps, record
 
 
 def test_recorded_attempt_journals_full_diagnostics(tmp_path):
-    operation, _, agent, ledger, journal, candidates, gaps, record = recorded_run(tmp_path)
+    operation, _, agent, journal, candidates, gaps, record = recorded_run(tmp_path)
 
     assert [entity.name for entity in candidates.entities] == ["Ada", "Acme"]
     assert gaps == ()
+    assert agent.invocations == 1
     assert record is not None
     assert record.outcome == "completed"
     assert not record.abstained and not record.cached
@@ -130,24 +126,20 @@ def test_recorded_attempt_journals_full_diagnostics(tmp_path):
         limits=agent.limits,
         max_attempts=agent.max_attempts,
     )
-    assert record.llm_requests == ledger.llm_requests > 0
-    assert record.ledger_counters["llm_requests"] == ledger.llm_requests
     assert journal.read_all() == (record,)
     assert journal.attempts_for(operation.operation_id) == (record,)
 
 
-def test_resume_completed_attempt_spends_nothing(tmp_path):
-    operation, data, agent, ledger, journal, candidates, gaps, first = recorded_run(
+def test_resume_completed_attempt_skips_the_model(tmp_path):
+    operation, data, agent, journal, candidates, gaps, first = recorded_run(
         tmp_path, run_id="run:resume"
     )
     invocations = agent.invocations
-    counters = dict(first.ledger_counters)
 
     rerun, rerun_gaps, second = run_recorded_attempt(
         agent,
         operation,
         run_id="run:resume",
-        ledger=ledger,
         journal=journal,
         schema=SCHEMA,
         original=data,
@@ -158,22 +150,18 @@ def test_resume_completed_attempt_spends_nothing(tmp_path):
     assert rerun_gaps == gaps
     assert agent.report.cached
     assert agent.invocations == invocations
-    assert ledger.llm_requests == counters["llm_requests"]
     assert len(journal.read_all()) == 1
 
 
 def test_superseded_record_after_cache_loss(tmp_path):
-    operation, data, agent, ledger, journal, _, _, first = recorded_run(
-        tmp_path, run_id="run:cache-loss"
-    )
+    operation, data, agent, journal, _, _, first = recorded_run(tmp_path, run_id="run:cache-loss")
     (tmp_path / "jere-cache.json").unlink()
-    fresh, fresh_ledger = provider(success_model(), tmp_path)
+    fresh = provider(success_model(), tmp_path)
 
     _, _, second = run_recorded_attempt(
         fresh,
         operation,
         run_id="run:cache-loss",
-        ledger=fresh_ledger,
         journal=journal,
         schema=SCHEMA,
         original=data,
@@ -182,7 +170,7 @@ def test_superseded_record_after_cache_loss(tmp_path):
     assert second is not None and second != first
     assert not second.cached and second.outcome == "completed"
     assert [record.outcome for record in journal.read_all()] == ["completed"] * 2
-    assert fresh_ledger.llm_requests > 0
+    assert fresh.invocations == 1
 
 
 def test_resume_abstained_attempt_skips_the_model(tmp_path):
@@ -199,14 +187,13 @@ def test_resume_abstained_attempt_skips_the_model(tmp_path):
             )
         )
     )
-    agent, ledger = provider(abstaining, tmp_path)
+    agent = provider(abstaining, tmp_path)
     journal = AttemptJournal(tmp_path / "attempts.jsonl")
 
     empty, _, first = run_recorded_attempt(
         agent,
         operation,
         run_id="run:abstain",
-        ledger=ledger,
         journal=journal,
         schema=SCHEMA,
         original=data,
@@ -215,12 +202,11 @@ def test_resume_abstained_attempt_skips_the_model(tmp_path):
     assert empty.entities == () and empty.relations == ()
     assert first is not None and first.outcome == "abstained"
 
-    never_called, quiet_ledger = provider(fake_tool_model(), tmp_path)
+    never_called = provider(fake_tool_model(), tmp_path)
     rerun, _, second = run_recorded_attempt(
         never_called,
         operation,
         run_id="run:abstain",
-        ledger=quiet_ledger,
         journal=journal,
         schema=SCHEMA,
         original=data,
@@ -228,13 +214,12 @@ def test_resume_abstained_attempt_skips_the_model(tmp_path):
 
     assert rerun.entities == () and second == first
     assert never_called.invocations == 0
-    assert quiet_ledger.llm_requests == 0
     assert len(journal.read_all()) == 1
 
 
 def test_failed_attempt_is_recorded_and_reraised(tmp_path):
     operation, data = schema_operation()
-    agent, ledger = provider(success_model(), tmp_path)
+    agent = provider(success_model(), tmp_path)
     journal = AttemptJournal(tmp_path / "attempts.jsonl")
     tampered = bytearray(data)
     tampered[0] ^= 1
@@ -244,7 +229,6 @@ def test_failed_attempt_is_recorded_and_reraised(tmp_path):
             agent,
             operation,
             run_id="run:tampered",
-            ledger=ledger,
             journal=journal,
             schema=SCHEMA,
             original=bytes(tampered),
@@ -260,7 +244,6 @@ def test_failed_attempt_is_recorded_and_reraised(tmp_path):
             agent,
             operation,
             run_id="run:tampered-bare",
-            ledger=ledger,
             journal=None,
             schema=SCHEMA,
             original=bytes(tampered),
@@ -269,13 +252,12 @@ def test_failed_attempt_is_recorded_and_reraised(tmp_path):
 
 def test_run_without_journal_returns_no_record(tmp_path):
     operation, data = schema_operation()
-    agent, ledger = provider(success_model(), tmp_path)
+    agent = provider(success_model(), tmp_path)
 
     candidates, gaps, record = run_recorded_attempt(
         agent,
         operation,
         run_id="run:bare",
-        ledger=ledger,
         journal=None,
         schema=SCHEMA,
         original=data,
@@ -288,7 +270,6 @@ def test_run_without_journal_returns_no_record(tmp_path):
         agent,
         operation,
         run_id="run:bare-unvalidated",
-        ledger=ledger,
         journal=None,
     )
     assert [entity.name for entity in unvalidated.entities] == ["Ada", "Acme"]
@@ -297,55 +278,17 @@ def test_run_without_journal_returns_no_record(tmp_path):
 
 def test_schema_and_original_must_pair(tmp_path):
     operation, data = schema_operation()
-    agent, ledger = provider(success_model(), tmp_path)
+    agent = provider(success_model(), tmp_path)
 
     with pytest.raises(ValueError, match="together"):
         run_recorded_attempt(
             agent,
             operation,
             run_id="run:bad",
-            ledger=ledger,
             journal=None,
             schema=SCHEMA,
             original=None,
         )
-
-
-def test_restore_ledger_continues_instead_of_resetting():
-    spent = BudgetLedger(Budgets())
-    spent.reserve_llm(input_tokens=10, output_tokens=5)
-    spent.reserve_api(2)
-
-    restored = restore_ledger(
-        Budgets(),
-        counters={
-            "llm_requests": spent.llm_requests,
-            "llm_input_tokens": spent.llm_input_tokens,
-            "llm_output_tokens": spent.llm_output_tokens,
-            "estimated_input_tokens": spent.estimated_input_tokens,
-            "estimated_output_tokens": spent.estimated_output_tokens,
-            "api_requests": spent.api_requests,
-            "bogus-dimension": 99,
-        },
-        exhausted={"llm_requests": "earlier"},
-    )
-
-    assert restored.llm_requests == 1
-    assert restored.api_requests == 2
-    assert restored.exhausted == {"llm_requests": "earlier"}
-    tight = restore_ledger(
-        Budgets(max_llm_requests=1),
-        counters={"llm_requests": 1},
-    )
-    with pytest.raises(BudgetExceeded):
-        tight.reserve_llm(input_tokens=1, output_tokens=1)
-
-
-def test_restore_ledger_rejects_invalid_counters():
-    with pytest.raises(ValueError, match="llm_requests"):
-        restore_ledger(Budgets(), counters={"llm_requests": -1})
-    with pytest.raises(ValueError, match="llm_requests"):
-        restore_ledger(Budgets(), counters={"llm_requests": True})
 
 
 def test_journal_edge_cases(tmp_path):
@@ -412,7 +355,7 @@ def _jere_job(tmp_path, *, job_id="jere-job-1", tampered=False, journal=True):
     )
 
 
-def test_jere_job_completes_with_diagnostics_and_chargeback(tmp_path):
+def test_jere_job_completes_with_diagnostics(tmp_path):
     queue = JobQueue(tmp_path / "queue")
     job, _ = _jere_job(tmp_path)
     queue.submit(job)
@@ -421,7 +364,7 @@ def test_jere_job_completes_with_diagnostics_and_chargeback(tmp_path):
 
     assert summary["completed"] is True
     assert summary["outcome"] == "completed"
-    assert summary["usage"]["llm_requests"] > 0
+    assert summary["gaps"] == 0
     result = queue.jere_result(job.job_id)
     assert result is not None
     assert [entity.name for entity in result.candidates.entities] == ["Ada", "Acme"]
@@ -430,15 +373,9 @@ def test_jere_job_completes_with_diagnostics_and_chargeback(tmp_path):
     assert result.info_horizon == NOW
     assert result.diagnostics is not None
     assert result.diagnostics.outcome == "completed"
-    assert result.usage == summary["usage"]
 
     journal = AttemptJournal(tmp_path / "attempts.jsonl")
     assert len(journal.read_all()) == 1
-
-    parent = BudgetLedger(Budgets())
-    charge_jere_usage(parent, result.usage)
-    assert parent.llm_requests == result.usage["llm_requests"]
-    assert parent.estimated_input_tokens == result.usage["estimated_input_tokens"]
 
     assert run_job_file(str(tmp_path / "queue"), job.job_id)["repeated"] is True
 
@@ -492,20 +429,3 @@ def test_jere_job_without_spec_fails_closed(tmp_path):
 
     assert run_job_file(str(tmp_path / "queue"), job_id)["failed"] is True
     assert "JereJobSpec" in run_job_file(str(tmp_path / "queue"), job_id)["error"]
-
-
-def test_charge_jere_usage_bounds(tmp_path):
-    spent = {"llm_requests": 2, "estimated_input_tokens": 12, "estimated_output_tokens": 4}
-    ledger = BudgetLedger(Budgets())
-    charge_jere_usage(ledger, spent)
-    assert ledger.llm_requests == 2
-    assert ledger.estimated_input_tokens == 12
-
-    noop = BudgetLedger(Budgets())
-    charge_jere_usage(noop, {"llm_requests": 0})
-    assert noop.llm_requests == 0
-
-    with pytest.raises(ValueError, match="usage"):
-        charge_jere_usage(BudgetLedger(Budgets()), {"llm_requests": -1})
-    with pytest.raises(BudgetExceeded):
-        charge_jere_usage(BudgetLedger(Budgets(max_llm_requests=1)), spent)

@@ -39,7 +39,6 @@ from ..processing.agentic import (
     JereAttemptRecord,
     JereLimits,
     ProposerVocabulary,
-    restore_ledger,
 )
 from ..processing.enrichment import (
     Enricher,
@@ -62,7 +61,6 @@ __all__ = [
     "WorkJob",
     "WorkResult",
     "WorkerPool",
-    "charge_jere_usage",
     "collect_results",
     "run_job_file",
 ]
@@ -95,10 +93,8 @@ class JereJobSpec(FrozenModel):
     operation and compiled schema (JSON-serializable contracts), the
     exact captured bytes as base64 (evidence spans are verified against
     these, never re-fetched), the provider limits and model settings, an
-    optional scripted reply sequence for offline runs, a snapshot of the
-    shared budget (limits plus counters, so the child continues spending
-    instead of resetting), and an optional attempt-journal path for
-    durable per-attempt diagnostics.
+    optional scripted reply sequence for offline runs, and an optional
+    attempt-journal path for durable per-attempt diagnostics.
     """
 
     operation: ExtractionOperation
@@ -107,9 +103,6 @@ class JereJobSpec(FrozenModel):
     limits: JereLimits = JereLimits()
     llm: LLMSettings
     fake_script: tuple[FakeChatMessage, ...] | None = None
-    budget_limits: Budgets = Budgets()
-    budget_counters: dict[str, int] = {}
-    budget_exhausted: dict[str, str] = {}
     attempt_journal: str | None = None
 
 
@@ -164,11 +157,10 @@ class JereWorkResult(FrozenModel):
 
     Horizons echo the job, never the wall clock. ``diagnostics`` is the
     journaled attempt record (``None`` only when the job ran without an
-    attempt journal); ``usage`` carries this attempt's model spend for
-    parent-side charge-back into the shared ledger. Stored beside analysis
-    results as ``results/{job_id}.jere.json`` so horizon-ordered result
-    collection keeps ignoring it: JERE candidates are proposals, never
-    published facts.
+    attempt journal). Stored beside analysis results as
+    ``results/{job_id}.jere.json`` so horizon-ordered result collection
+    keeps ignoring it: JERE candidates are proposals, never published
+    facts.
     """
 
     envelope_version: int = JERE_JOB_ENVELOPE_VERSION
@@ -178,7 +170,6 @@ class JereWorkResult(FrozenModel):
     candidates: ExtractionCandidates
     gaps: tuple[CoverageGap, ...] = ()
     diagnostics: JereAttemptRecord | None = None
-    usage: dict[str, int] = {}
     info_horizon: datetime
     attempt: int = 0
     started_at: datetime
@@ -503,11 +494,6 @@ def _run_jere(queue: JobQueue, job: WorkJob, pid: int, cache_dir: str | None) ->
         original = base64.b64decode(spec.original_b64, validate=True)
     except ValueError as exc:  # binascii.Error subclasses ValueError
         raise ValueError(f"JERE job {job.job_id} has undecodable bytes") from exc
-    ledger = restore_ledger(
-        spec.budget_limits,
-        counters=dict(spec.budget_counters),
-        exhausted=dict(spec.budget_exhausted),
-    )
     if spec.fake_script is not None:
         model = _fake_jere_model(spec.fake_script)
     else:
@@ -521,7 +507,6 @@ def _run_jere(queue: JobQueue, job: WorkJob, pid: int, cache_dir: str | None) ->
     provider = BasicJereProvider(
         model,
         spec.llm,
-        ledger=ledger,
         cache=AgentCache(cache_root / f"jere-{job.job_id}.json"),
         vocabulary=vocabulary,
         limits=spec.limits,
@@ -533,21 +518,11 @@ def _run_jere(queue: JobQueue, job: WorkJob, pid: int, cache_dir: str | None) ->
         provider,
         spec.operation,
         run_id=job.run_id,
-        ledger=ledger,
         journal=journal,
         schema=spec.extraction_schema,
         original=original,
     )
     finished = ensure_utc(datetime.now().astimezone())
-    usage = (
-        dict(record.budget_delta)
-        if record is not None
-        else {
-            "llm_requests": 0,
-            "estimated_input_tokens": 0,
-            "estimated_output_tokens": 0,
-        }
-    )
     result = JereWorkResult(
         job_id=job.job_id,
         subject_id=job.subject_id,
@@ -555,7 +530,6 @@ def _run_jere(queue: JobQueue, job: WorkJob, pid: int, cache_dir: str | None) ->
         candidates=candidates,
         gaps=gaps,
         diagnostics=record,
-        usage=usage,
         info_horizon=job.info_horizon,
         attempt=job.attempts,
         started_at=started,
@@ -569,7 +543,6 @@ def _run_jere(queue: JobQueue, job: WorkJob, pid: int, cache_dir: str | None) ->
         "outcome": record.outcome if record is not None else "completed",
         "cached": record.cached if record is not None else False,
         "gaps": len(gaps),
-        "usage": usage,
     }
 
 
@@ -672,42 +645,4 @@ def charge_usage(ledger: BudgetLedger, result: WorkResult) -> None:
             output_tokens=attempt.provenance.estimated_output_tokens,
             estimated_input_tokens=attempt.provenance.estimated_input_tokens,
             estimated_output_tokens=attempt.provenance.estimated_output_tokens,
-        )
-
-
-def charge_jere_usage(ledger: BudgetLedger, usage: dict[str, int]) -> None:
-    """Charge the coordinator ledger for a JERE worker's reported spend.
-
-    ``usage`` is the ``JereWorkResult.usage`` mapping with
-    ``llm_requests``, ``estimated_input_tokens`` and
-    ``estimated_output_tokens`` keys. Spend is charged request-by-request
-    so a coordinator ledger with a smaller remaining allowance fails
-    closed instead of silently absorbing spend it cannot afford — charge
-    back promptly after collecting results. Estimates are booked as both
-    actual and estimated tokens, mirroring :func:`charge_usage`. A zero
-    request count (cache-hit resume, abstention) is a no-op.
-    """
-
-    requests = usage.get("llm_requests", 0)
-    estimated_input = usage.get("estimated_input_tokens", 0)
-    estimated_output = usage.get("estimated_output_tokens", 0)
-    if (
-        not isinstance(requests, int)
-        or isinstance(requests, bool)
-        or requests < 0
-        or not isinstance(estimated_input, int)
-        or isinstance(estimated_input, bool)
-        or estimated_input < 0
-        or not isinstance(estimated_output, int)
-        or isinstance(estimated_output, bool)
-        or estimated_output < 0
-    ):
-        raise ValueError(f"invalid JERE usage mapping: {usage!r}")
-    for index in range(requests):
-        first = index == 0
-        ledger.reserve_llm(
-            input_tokens=estimated_input if first else 0,
-            output_tokens=estimated_output if first else 0,
-            estimated_input_tokens=estimated_input if first else 0,
-            estimated_output_tokens=estimated_output if first else 0,
         )

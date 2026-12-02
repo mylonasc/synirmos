@@ -291,7 +291,7 @@ def test_gold_rejects_duplicate_entity_keys():
 
 def test_scripted_provider_matches_the_committed_regression_golden(gold, tmp_path):
     operation, data = _fixture_operation(gold)
-    the_provider, _ = provider(fake_model(_fixture_reply()), tmp_path, vocab=gold.vocabulary)
+    the_provider = provider(fake_model(_fixture_reply()), tmp_path, vocab=gold.vocabulary)
 
     predicted = the_provider.propose(operation, run_id="run:golden")
     score = score_jere(predicted, gold, original=data)
@@ -303,7 +303,7 @@ def test_scripted_provider_matches_the_committed_regression_golden(gold, tmp_pat
 
 def test_scripted_partial_reply_changes_only_relation_quality(gold, tmp_path):
     operation, data = _fixture_operation(gold)
-    the_provider, _ = provider(
+    the_provider = provider(
         fake_model(_fixture_reply(include_second_relation=False)),
         tmp_path,
         vocab=gold.vocabulary,

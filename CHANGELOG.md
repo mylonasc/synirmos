@@ -26,13 +26,21 @@ available on PyPI.
   No on-disk migration; the existing lexical reference remains available.
 - Durable JERE runtime wiring: `run_recorded_attempt` journals full
   per-attempt diagnostics (identity, tool steps, cache hits, abstention
-  causes, budget deltas) and resumes identical attempts without spending
-  model budget twice; worker processes execute versioned JERE job envelopes
-  with crash-resumable results and parent-side budget charge-back. Budgets
-  continue across resume instead of resetting; no new configuration surface.
+  causes) and resumes identical attempts without spending model calls
+  twice; worker processes execute versioned JERE job envelopes with
+  crash-resumable results and durable attempt records. No new
+  configuration surface.
 
 ### Changed
 
+- Simplified the JERE provider: no shared ledger, no token estimation or
+  usage charge-back, no consent gate. The loop is bounded by attempts, tool
+  steps, context and candidate limits; the model is injected and may live
+  anywhere (in-process, sidecar, or remote service such as a hosted
+  extractor). Cost, privacy, and transport enforcement belong to the
+  deploying layer. `BasicJereProvider` no longer takes a ledger, the worker
+  JERE envelope carries no budget snapshot, and attempt records carry no
+  spend telemetry.
 - The settings-based `build_chat_model` factory now lives in
   `synirmos.processing.agentic.models` and is exported from
   `synirmos.processing.agentic`; `synirmos.processing.enrichment` no longer

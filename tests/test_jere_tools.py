@@ -195,7 +195,7 @@ def test_provider_dispatches_richer_tools_and_recovers_from_malformed_args(tmp_p
         tool_call("search_subject_text", {"query": ""}, "call-4"),
         AIMessage(content=valid_proposal()),
     )
-    the_provider, ledger = provider(
+    the_provider = provider(
         model, tmp_path, limits=JereLimits(max_tool_steps=4, max_observation_chars=64)
     )
 
@@ -204,4 +204,4 @@ def test_provider_dispatches_richer_tools_and_recovers_from_malformed_args(tmp_p
     assert [entity.local_key for entity in got.entities] == ["e0", "e1"]
     assert the_provider.report.tool_steps == 4
     assert the_provider.report.abstained is False
-    assert the_provider.invocations == ledger.llm_requests == 3
+    assert the_provider.invocations == 1

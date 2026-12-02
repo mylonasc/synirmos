@@ -1,4 +1,4 @@
-"""Opt-in durable JERE attempts: recorded proposals with resumable budgets.
+"""Opt-in durable JERE attempts: recorded proposals with resume.
 
 The agent (``processing/agentic``) proposes; this module composes one
 proposal run with durability. :func:`run_recorded_attempt` executes a
@@ -7,32 +7,26 @@ through the ``propose_and_validate`` trust boundary
 (``extraction/profiles.py``) — and appends one ``JereAttemptRecord`` per
 fresh attempt to an ``AttemptJournal``. A later call with the same
 operation fingerprint and run id resumes from the record instead of
-spending model budget twice.
+spending model calls twice.
 
-Resume relies on two independent guarantees that compose rather than
-duplicate each other:
-
-- The provider's ``AgentCache`` serves byte-identical candidates for a
-  completed attempt, so the resumed rerun spends nothing and its lineage
-  is identical by construction.
-- The journal record carries cumulative ledger counters, so the resumed
-  run continues shared budgets instead of resetting them. Restore with
-  ``AttemptJournal.latest_for_run`` plus ``restore_ledger``.
+Resume relies on the provider's ``AgentCache``: it serves byte-identical
+candidates for a completed attempt, so the resumed rerun spends nothing
+and its lineage is identical by construction.
 
 Abstentions are *not* cached by the provider, so a recorded abstention
 resumes without re-invoking the model at all. Failures are recorded and
 re-raised: they are diagnostics, never silent retries.
 
-Nothing here stages, resolves, publishes, or maps storage. All inputs are
-explicit constructor-style arguments; there is no new configuration
-surface.
+Nothing here stages, resolves, publishes, or maps storage. The model
+behind the provider may live anywhere — in-process, sidecar, or remote
+service. All inputs are explicit constructor-style arguments; there is
+no new configuration surface.
 """
 
 from __future__ import annotations
 
 from typing import TYPE_CHECKING
 
-from ..core.budgets import BudgetLedger
 from ..core.extraction import ExtractionCandidates
 from ..core.models import CoverageGap
 from ..extraction.profiles import propose_and_validate
@@ -41,9 +35,7 @@ from ..processing.agentic.attempts import (
     AttemptJournal,
     AttemptOutcome,
     JereAttemptRecord,
-    _counters_of,
     _record_from_run,
-    _spent_since,
     _utcnow,
     attempt_fingerprint,
 )
@@ -60,7 +52,6 @@ def run_recorded_attempt(
     operation: ExtractionOperation,
     *,
     run_id: str,
-    ledger: BudgetLedger,
     journal: AttemptJournal | None,
     schema: ExtractionSchema | None = None,
     original: bytes | None = None,
@@ -75,18 +66,15 @@ def run_recorded_attempt(
     the record), while a recorded ``abstained`` attempt returns fresh empty
     candidates without touching the model, since abstentions are never
     cached. Without a prior record the provider runs once and the outcome
-    is journaled, including budget deltas and cumulative counters.
+    is journaled.
 
     Args:
-        provider: Configured ``BasicJereProvider``. Must have been built
-            with ``ledger``; the same ledger object must be passed here so
-            spend attribution is exact.
+        provider: Configured ``BasicJereProvider``. The injected model may
+            live anywhere; no call is metered here.
         operation: The extraction run to propose for.
         run_id: Nonblank identifier threading this attempt through
             candidates, provider cache, journal, and any persisted
             staging record.
-        ledger: The shared ledger the provider spends from. Restored via
-            ``restore_ledger`` when resuming across processes.
         journal: Durable attempt log, or ``None`` to run unrecorded
             (identical proposals, no diagnostics, no resume).
         schema: Optional compiled schema; when given together with
@@ -121,7 +109,6 @@ def run_recorded_attempt(
             prior,
         )
 
-    before = _counters_of(ledger)
     started_at = _utcnow()
     try:
         if schema is not None and original is not None:
@@ -147,8 +134,6 @@ def run_recorded_attempt(
                     reason=f"{type(exc).__name__}: {exc}",
                     outcome="failed",
                     gap_codes=(),
-                    spent=_spent_since(ledger, before),
-                    ledger=ledger,
                     started_at=started_at,
                     finished_at=_utcnow(),
                 )
@@ -176,8 +161,6 @@ def run_recorded_attempt(
                 reason=report.reason,
                 outcome=outcome,
                 gap_codes=tuple(sorted({gap.code for gap in gaps})),
-                spent=_spent_since(ledger, before),
-                ledger=ledger,
                 started_at=started_at,
                 finished_at=_utcnow(),
             )

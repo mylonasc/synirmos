@@ -1,41 +1,40 @@
-"""Durable per-attempt diagnostics for JERE runs, with resumable budgets.
+"""Durable per-attempt diagnostics for JERE runs, with resume.
 
-``BasicJereProvider`` (``basic_jere_provider.py``) already caches successful
+``BasicJereProvider`` (``basic_jere_provider.py``) caches successful
 proposals in an ``AgentCache``, but the cache alone cannot answer an
 operator's questions after the process exits: which attempts ran, why an
-attempt abstained, how many tool steps and budget units each attempt spent,
-or whether a run may resume without spending twice. This module records
+attempt abstained, how many tool steps each attempt took, or whether a
+run may resume without spending model calls twice. This module records
 exactly that, one immutable ``JereAttemptRecord`` per attempt, in an
 append-only ``AttemptJournal``.
 
 Why a dedicated journal instead of the runtime ``EventJournal``
-(``runtime/orchestration.py``): that log is typed for ``IngestEvent`` and
-``CoverageGap`` records and its ``read()`` rejects unknown record kinds, so
-storing attempt diagnostics there would corrupt ingest replay. The journal
-here mirrors the same durability pattern (canonical JSON lines,
-flush+fsync per append, single writer) without sharing the ingest stream.
-Budget continuity mirrors ``Checkpoint.restore_ledger`` via
-``restore_ledger`` below: a resumed run continues spending from recorded
-counters, never from a silent reset.
+(``runtime/orchestration.py``): that log is typed for ``IngestEvent``
+and ``CoverageGap`` records and its ``read()`` rejects unknown record
+kinds, so storing attempt diagnostics there would corrupt ingest replay.
+The journal here mirrors the same durability pattern (canonical JSON
+lines, flush+fsync per append, single writer) without sharing the ingest
+stream.
 
-Resume semantics, which matter because the provider cache does *not* store
-abstentions (see ``_run_proposal``: the abstain path breaks before
+Resume semantics, which matter because the provider cache does *not*
+store abstentions (see ``_run_proposal``: the abstain path breaks before
 ``cache.store``):
 
-- A recorded ``completed`` attempt resumes through the provider cache: the
-  rerun is a guaranteed cache hit with zero new model spend and identical
-  candidates. If the cache file was lost meanwhile, the rerun spends fresh
-  and supersedes the record with a new attempt.
-- A recorded ``abstained`` attempt resumes *without* re-invoking the model:
-  re-proposing an abstention would spend budget only to reproduce the same
-  empty answer, so the recorded outcome stands and fresh empty candidates
-  with the new run lineage are returned.
-- ``failed`` attempts never resume silently: they are diagnostics for the
-  operator, and the caller decides whether to retry.
+- A recorded ``completed`` attempt resumes through the provider cache:
+  the rerun is a guaranteed cache hit with zero new model calls and
+  identical candidates. If the cache file was lost meanwhile, the rerun
+  spends fresh and supersedes the record with a new attempt.
+- A recorded ``abstained`` attempt resumes *without* re-invoking the
+  model: re-proposing an abstention would spend calls only to reproduce
+  the same empty answer, so the recorded outcome stands and fresh empty
+  candidates with the new run lineage are returned.
+- ``failed`` attempts never resume silently: they are diagnostics for
+  the operator, and the caller must start a new attempt explicitly.
 
-The journal never stages, resolves, or publishes anything; it only observes.
-Storage mappings stay outside the agent, and all configuration is explicit
-constructor arguments — no new TOML surface.
+The journal never stages, resolves, or publishes anything; it only
+observes. The model behind the provider may live anywhere — in-process,
+sidecar, or remote service. All configuration is explicit constructor
+arguments; there is no new TOML surface.
 """
 
 from __future__ import annotations
@@ -44,12 +43,11 @@ import json
 import os
 from datetime import UTC, datetime
 from pathlib import Path
-from typing import Any, Literal
+from typing import Literal
 
-from ...core.budgets import BudgetLedger
 from ...core.contracts import json_fingerprint
 from ...core.extraction import ExtractionOperation
-from ...core.models import Budgets, FrozenModel, ensure_utc
+from ...core.models import FrozenModel, ensure_utc
 from .limits import JereLimits
 
 __all__ = [
@@ -58,26 +56,11 @@ __all__ = [
     "AttemptOutcome",
     "JereAttemptRecord",
     "attempt_fingerprint",
-    "restore_ledger",
 ]
 
 ATTEMPT_RECORD_VERSION = 1
 
 AttemptOutcome = Literal["completed", "abstained", "failed"]
-
-#: Ledger counter fields carried across a resume. ``exhausted`` travels
-#: separately because it is a mapping, not a counter.
-_COUNTER_FIELDS = (
-    "commits",
-    "work_items",
-    "api_requests",
-    "text_bytes",
-    "llm_requests",
-    "llm_input_tokens",
-    "llm_output_tokens",
-    "estimated_input_tokens",
-    "estimated_output_tokens",
-)
 
 
 class JereAttemptRecord(FrozenModel):
@@ -85,11 +68,9 @@ class JereAttemptRecord(FrozenModel):
 
     Identity fields (``operation_fingerprint`` plus ``run_id``) decide
     whether a later run may resume from this record; measurement fields
-    (tool steps, cache hit, budget deltas, outcome) describe what actually
-    happened. ``ledger_counters`` holds the *cumulative* ledger state after
-    the attempt, so a resumed run continues shared budgets instead of
-    resetting them. Wall-clock timestamps are diagnostics only and never
-    participate in identity.
+    (tool steps, cache hit, outcome) describe what actually happened.
+    Wall-clock timestamps are diagnostics only and never participate in
+    identity.
     """
 
     record_version: int = ATTEMPT_RECORD_VERSION
@@ -108,23 +89,8 @@ class JereAttemptRecord(FrozenModel):
     reason: str | None = None
     outcome: AttemptOutcome
     gap_codes: tuple[str, ...] = ()
-    llm_requests: int = 0
-    estimated_input_tokens: int = 0
-    estimated_output_tokens: int = 0
-    ledger_counters: dict[str, int] = {}
-    ledger_exhausted: dict[str, str] = {}
     started_at: datetime
     finished_at: datetime
-
-    @property
-    def budget_delta(self) -> dict[str, int]:
-        """Model spend attributable to this attempt alone."""
-
-        return {
-            "llm_requests": self.llm_requests,
-            "estimated_input_tokens": self.estimated_input_tokens,
-            "estimated_output_tokens": self.estimated_output_tokens,
-        }
 
 
 def attempt_fingerprint(
@@ -138,13 +104,13 @@ def attempt_fingerprint(
 ) -> str:
     """Identify one attempt's lineage with the provider's cache identity.
 
-    The inputs mirror exactly what ``BasicJereProvider.propose`` binds into
-    its ``AgentCache`` key (model, prompt version, vocabulary fingerprint,
-    operation, effective limits, retry allowance): two attempts share a
-    fingerprint only if a cache hit would serve identical candidates. Any
-    release, vocabulary, prompt, limit, or subject change is a different
-    fingerprint and can never resume from — or be confused with — another
-    attempt's record.
+    The inputs mirror exactly what ``BasicJereProvider.propose`` binds
+    into its ``AgentCache`` key (model, prompt version, vocabulary
+    fingerprint, operation, effective limits, retry allowance): two
+    attempts share a fingerprint only if a cache hit would serve identical
+    candidates. Any release, vocabulary, prompt, limit, or subject change
+    is a different fingerprint and can never resume from — or be confused
+    with — another attempt's record.
     """
 
     return json_fingerprint(
@@ -160,32 +126,6 @@ def attempt_fingerprint(
             "max_attempts": max_attempts,
         }
     )
-
-
-def restore_ledger(
-    limits: Budgets,
-    *,
-    counters: dict[str, int],
-    exhausted: dict[str, str] | None = None,
-) -> BudgetLedger:
-    """Rebuild a ledger that continues spending from recorded counters.
-
-    This is the attempt-journal analogue of ``Checkpoint.restore_ledger``
-    (``runtime/orchestration.py``): every known counter is carried over, so
-    a resumed run fails closed against the same limits instead of silently
-    restarting from zero. Unknown counter names are ignored; missing ones
-    stay at zero. Use it with a ``JereAttemptRecord.ledger_counters``
-    snapshot, or with a worker job's embedded budget snapshot.
-    """
-
-    ledger = BudgetLedger(limits)
-    for field in _COUNTER_FIELDS:
-        value = counters.get(field, 0)
-        if isinstance(value, bool) or not isinstance(value, int) or value < 0:
-            raise ValueError(f"invalid recorded counter {field!r}: {value!r}")
-        setattr(ledger, field, value)
-    ledger.exhausted = dict(exhausted or {})
-    return ledger
 
 
 class AttemptJournal:
@@ -272,7 +212,7 @@ class AttemptJournal:
         return matches[-1] if matches else None
 
     def latest_for_run(self, run_id: str) -> JereAttemptRecord | None:
-        """Return the latest record of any outcome for budget restoration."""
+        """Return the latest record of any outcome."""
 
         matches = [record for record in self.read_all() if record.run_id == run_id]
         return matches[-1] if matches else None
@@ -280,10 +220,6 @@ class AttemptJournal:
 
 def _utcnow() -> datetime:
     return ensure_utc(datetime.now(UTC))
-
-
-def _counters_of(ledger: BudgetLedger) -> dict[str, int]:
-    return {field: getattr(ledger, field) for field in _COUNTER_FIELDS}
 
 
 def _record_from_run(
@@ -301,8 +237,6 @@ def _record_from_run(
     reason: str | None,
     outcome: AttemptOutcome,
     gap_codes: tuple[str, ...],
-    spent: dict[str, int],
-    ledger: BudgetLedger,
     started_at: datetime,
     finished_at: datetime,
 ) -> JereAttemptRecord:
@@ -322,20 +256,6 @@ def _record_from_run(
         reason=reason,
         outcome=outcome,
         gap_codes=gap_codes,
-        llm_requests=spent.get("llm_requests", 0),
-        estimated_input_tokens=spent.get("estimated_input_tokens", 0),
-        estimated_output_tokens=spent.get("estimated_output_tokens", 0),
-        ledger_counters=_counters_of(ledger),
-        ledger_exhausted=dict(ledger.exhausted),
         started_at=started_at,
         finished_at=finished_at,
     )
-
-
-def _spent_since(ledger: BudgetLedger, before: dict[str, Any]) -> dict[str, int]:
-    return {
-        "llm_requests": ledger.llm_requests - before["llm_requests"],
-        "estimated_input_tokens": ledger.estimated_input_tokens - before["estimated_input_tokens"],
-        "estimated_output_tokens": ledger.estimated_output_tokens
-        - before["estimated_output_tokens"],
-    }
