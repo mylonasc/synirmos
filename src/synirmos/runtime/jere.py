@@ -2,7 +2,7 @@
 
 The agent (``processing/agentic``) proposes; this module composes one
 proposal run with durability. :func:`run_recorded_attempt` executes a
-``BasicJereProvider`` against an ``ExtractionOperation`` — optionally
+``JereExtractor`` against an ``ExtractionOperation`` — optionally
 through the ``propose_and_validate`` trust boundary
 (``extraction/profiles.py``) — and appends one ``JereAttemptRecord`` per
 fresh attempt to an ``AttemptJournal``. A later call with the same
@@ -29,6 +29,7 @@ from typing import TYPE_CHECKING
 
 from ..core.extraction import ExtractionCandidates
 from ..core.models import CoverageGap
+from ..extraction.agentic import JereExtractor
 from ..extraction.profiles import propose_and_validate
 from ..extraction.schema import ExtractionSchema
 from ..processing.agentic.attempts import (
@@ -39,7 +40,6 @@ from ..processing.agentic.attempts import (
     _utcnow,
     attempt_fingerprint,
 )
-from ..processing.agentic.basic_jere_provider import BasicJereProvider
 
 if TYPE_CHECKING:
     from ..core.extraction import ExtractionOperation
@@ -48,7 +48,7 @@ __all__ = ["run_recorded_attempt"]
 
 
 def run_recorded_attempt(
-    provider: BasicJereProvider,
+    provider: JereExtractor,
     operation: ExtractionOperation,
     *,
     run_id: str,
@@ -69,7 +69,7 @@ def run_recorded_attempt(
     is journaled.
 
     Args:
-        provider: Configured ``BasicJereProvider``. The injected model may
+        provider: Configured ``JereExtractor``. The injected model may
             live anywhere; no call is metered here.
         operation: The extraction run to propose for.
         run_id: Nonblank identifier threading this attempt through

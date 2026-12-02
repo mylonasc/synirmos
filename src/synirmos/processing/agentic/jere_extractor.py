@@ -114,7 +114,7 @@ class _FindRelationsArgs(BaseModel):
     limit: int = Field(default=50, ge=1, le=50)
 
 
-class BasicJereProvider:
+class JereExtractor:
     """Run a bounded, cached, grounded JERE proposal for one neutral operation."""
 
     name = "jere-basic"

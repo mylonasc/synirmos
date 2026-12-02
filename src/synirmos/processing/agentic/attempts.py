@@ -1,6 +1,6 @@
 """Durable per-attempt diagnostics for JERE runs, with resume.
 
-``BasicJereProvider`` (``basic_jere_provider.py``) caches successful
+``JereExtractor`` (``jere_extractor.py``) caches successful
 proposals in an ``AgentCache``, but the cache alone cannot answer an
 operator's questions after the process exits: which attempts ran, why an
 attempt abstained, how many tool steps each attempt took, or whether a
@@ -104,7 +104,7 @@ def attempt_fingerprint(
 ) -> str:
     """Identify one attempt's lineage with the provider's cache identity.
 
-    The inputs mirror exactly what ``BasicJereProvider.propose`` binds
+    The inputs mirror exactly what ``JereExtractor.propose`` binds
     into its ``AgentCache`` key (model, prompt version, vocabulary
     fingerprint, operation, effective limits, retry allowance): two
     attempts share a fingerprint only if a cache hit would serve identical

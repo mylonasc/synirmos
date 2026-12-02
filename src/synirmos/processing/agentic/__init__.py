@@ -13,7 +13,6 @@ from .attempts import (
     JereAttemptRecord,
     attempt_fingerprint,
 )
-from .basic_jere_provider import BasicJereProvider, ProposalReport
 from .common import (
     AgentCache,
     AgentConsentError,
@@ -37,6 +36,7 @@ from .evaluation import (
     score_jere,
 )
 from .evidence_spans import evidence_span_for, locate_quote
+from .jere_extractor import JereExtractor, ProposalReport
 from .limits import JereLimits
 from .models import build_chat_model
 from .parsing_context import (
@@ -63,7 +63,7 @@ __all__ = [
     "AgentModelError",
     "AttemptJournal",
     "AttemptOutcome",
-    "BasicJereProvider",
+    "JereExtractor",
     "EntityLabel",
     "EntityView",
     "ExposureParsingContext",

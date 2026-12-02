@@ -43,7 +43,7 @@ import boundary. The offline example
 `examples/onto_kg/notebooks/03_guided_extraction.ipynb` validates, stages, replays,
 lists and approves without a model/network.
 
-The opt-in `BasicJereProvider` on `main` implements the same port with a flat,
+The opt-in `JereExtractor` on `main` implements the same port with a flat,
 schema-derived vocabulary. `examples/onto_kg/notebooks/07_jere_to_kg.ipynb` and
 `tests/test_jere_publication.py` execute provider → validation → review →
 publication offline. That is fixture evidence: it does not establish real-model

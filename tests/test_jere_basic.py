@@ -35,9 +35,9 @@ from synirmos.core.graph import (
 )
 from synirmos.core.models import LLMSettings
 from synirmos.core.temporal import ReadPoint, RevisionTiming, ValidInterval
+from synirmos.extraction.agentic import JereExtractor
 from synirmos.processing.agentic import (
     AgentCache,
-    BasicJereProvider,
     EntityView,
     ExposureParsingContext,
     InMemoryParsingContext,
@@ -169,7 +169,7 @@ def provider(
     settings_data = {"enabled": True, "privacy_consent": True}
     settings_data.update(overrides)
     settings = LLMSettings(**settings_data)
-    return BasicJereProvider(
+    return JereExtractor(
         chat_model,
         settings,
         cache=AgentCache(tmp_path / "jere-cache.json"),
@@ -712,7 +712,7 @@ def test_provider_has_no_agent_storage_or_model_imports(tmp_path):
     import subprocess
     import sys
 
-    code = "import sys\nfrom synirmos.processing.agentic import BasicJereProvider\nfor name in sys.modules:\n    assert not name.startswith(('synirmos.storage', 'pygit2', 'gestaltdb')), name\n"
+    code = "import sys\nfrom synirmos.processing.agentic import JereExtractor\nfor name in sys.modules:\n    assert not name.startswith(('synirmos.storage', 'pygit2', 'gestaltdb')), name\n"
     root = Path(__file__).resolve().parents[1]
     subprocess.run(
         [sys.executable, "-c", code],

@@ -38,7 +38,7 @@ available on PyPI.
   steps, context and candidate limits; the model is injected and may live
   anywhere (in-process, sidecar, or remote service such as a hosted
   extractor). Cost, privacy, and transport enforcement belong to the
-  deploying layer. `BasicJereProvider` no longer takes a ledger, the worker
+  deploying layer. `JereExtractor` no longer takes a ledger, the worker
   JERE envelope carries no budget snapshot, and attempt records carry no
   spend telemetry.
 - The settings-based `build_chat_model` factory now lives in

@@ -31,11 +31,11 @@ from ..core.budgets import BudgetLedger
 from ..core.extraction import ExtractionCandidates, ExtractionOperation
 from ..core.ids import IdFactory, stable_id
 from ..core.models import Budgets, CoverageGap, FrozenModel, ensure_utc
+from ..extraction.agentic import JereExtractor
 from ..extraction.schema import ExtractionSchema
 from ..processing.agentic import (
     AgentCache,
     AttemptJournal,
-    BasicJereProvider,
     JereAttemptRecord,
     JereLimits,
     ProposerVocabulary,
@@ -504,7 +504,7 @@ def _run_jere(queue: JobQueue, job: WorkJob, pid: int, cache_dir: str | None) ->
     )
     cache_root = Path(cache_dir) if cache_dir else Path("data/llm")
     cache_root.mkdir(parents=True, exist_ok=True)
-    provider = BasicJereProvider(
+    provider = JereExtractor(
         model,
         spec.llm,
         cache=AgentCache(cache_root / f"jere-{job.job_id}.json"),

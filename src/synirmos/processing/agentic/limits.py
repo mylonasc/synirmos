@@ -1,7 +1,7 @@
 """Explicit, reusable JERE limits.
 
 Limits are ordinary library configuration supplied to
-:class:`~synirmos.processing.agentic.BasicJereProvider`; they are not a new TOML
+:class:`~synirmos.processing.agentic.JereExtractor`; they are not a new TOML
 surface. Every field is part of the provider cache identity, so changing a limit
 invalidates cached proposals rather than reusing output produced under different
 bounds. Character and count limits are provider bounds, not model-token,
