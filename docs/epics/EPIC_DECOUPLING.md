@@ -22,7 +22,7 @@ instructions.
 | #8, open | Offline public-document walkthrough with citations, identity review, historical replay and policy changes | Full acceptance after prerequisites; fixtures are not real-model evaluation |
 | #9, open | Explicitly configured chat-based JERE; optional local GLiNER also implements the neutral extractor interface | JERE prompts, tools, evaluation and production runtime wiring |
 | D5 / #16, deferred | Frozen resumable document pages, versioned jobs, journal append and pure repository projections | Shared restart and budget recovery is deferred under technical debt #73; not a #17 blocker |
-| D6 / #17, active | Both retrieval paths return byte-verified citations for reviewed claims, exclude proposed and later-known passages, and report missing evidence after idempotent replay | Full functional gate and PR review; no performance or crash-recovery gate |
+| D6 / #17, [PR #74](https://github.com/mylonasc/synirmos/pull/74) | Both retrieval paths return byte-verified citations for reviewed claims, exclude proposed and later-known passages, and report missing evidence after idempotent replay | Review and merge of PR #74; no performance or crash-recovery gate |
 | #71, deferred | Non-functional testing backlog for scoped search and cited retrieval | Opt-in benchmark harness and workload targets only when requested; not a gate for #4, #7, or #17 |
 | #46, closed / [PR #68](https://github.com/mylonasc/synirmos/pull/68) | Bounded reference induction in 0.3.0: byte-grounded corpus proposals, optional same-pin graph context, explicit review and a new ontology release | No automatic indexed induction integration; external bulk onboarding and recurring scheduling are separate |
 
@@ -52,8 +52,9 @@ includes reviewed induction. The release gate passed (1,041 library tests,
 one skipped, and installed-wheel smoke); the tracker audit also ran the 17
 focused induction cases successfully.
 
-**Next implementation action:** complete review of the #17 functional gate.
-Shared crash recovery (#16) is deferred under technical debt #73.
+**Next implementation action:** review and merge [#17](https://github.com/mylonasc/synirmos/pull/74),
+then begin agentic extraction (#9). Shared crash recovery (#16) is deferred under
+technical debt #73.
 Do not start [#71](https://github.com/mylonasc/synirmos/issues/71),
 tuning, or new configuration until explicitly requested.
 
