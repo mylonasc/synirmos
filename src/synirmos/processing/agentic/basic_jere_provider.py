@@ -117,6 +117,24 @@ class _NeighborsArgs(BaseModel):
     relation: str | None = None
 
 
+class _ExcerptArgs(BaseModel):
+    start: int = Field(default=0, ge=0)
+    length: int = Field(default=200, ge=1, le=4000)
+
+
+class _SearchTextArgs(BaseModel):
+    query: str = Field(min_length=1)
+    context_chars: int = Field(default=80, ge=0, le=1000)
+    limit: int = Field(default=10, ge=1, le=50)
+
+
+class _FindRelationsArgs(BaseModel):
+    source_id: str | None = None
+    target_id: str | None = None
+    predicate: str | None = None
+    limit: int = Field(default=50, ge=1, le=50)
+
+
 class BasicJereProvider:
     """Run a bounded, cached, grounded JERE proposal for one neutral operation."""
 
@@ -453,6 +471,26 @@ def _tools_for(context: ExposureParsingContext, limits: JereLimits) -> list[Stru
     def neighbors(entity_id: str, relation: str | None = None) -> str:
         return _render_neighbors(context.neighbors(entity_id, relation), limits)
 
+    def get_subject_excerpt(start: int = 0, length: int = 200) -> str:
+        actual_start = min(max(0, start), len(context.subject_text))
+        text = context.subject_excerpt(actual_start, min(length, limits.max_observation_chars))
+        return _render_excerpt(actual_start, text, limits)
+
+    def search_subject_text(query: str, context_chars: int = 80, limit: int = 10) -> str:
+        found = context.search_text(query, context_chars=context_chars, limit=limit)
+        return _render_text_matches(found, limits)
+
+    def find_relations(
+        source_id: str | None = None,
+        target_id: str | None = None,
+        predicate: str | None = None,
+        limit: int = 50,
+    ) -> str:
+        found = context.find_relations(
+            source_id=source_id, target_id=target_id, predicate=predicate, limit=limit
+        )
+        return _render_relations(found, limits)
+
     return [
         StructuredTool.from_function(
             func=search_entities,
@@ -480,6 +518,32 @@ def _tools_for(context: ExposureParsingContext, limits: JereLimits) -> list[Stru
             name="neighbors",
             description="List IDs adjacent to an entity, optionally filtered by predicate.",
             args_schema=_NeighborsArgs,
+            handle_tool_errors=True,
+        ),
+        StructuredTool.from_function(
+            func=get_subject_excerpt,
+            name="get_subject_excerpt",
+            description="Read an exact subject-text window by character offset and length.",
+            args_schema=_ExcerptArgs,
+            handle_tool_errors=True,
+        ),
+        StructuredTool.from_function(
+            func=search_subject_text,
+            name="search_subject_text",
+            description=(
+                "Search the subject text for an exact quote and return offsets with "
+                "adjacent context for grounding."
+            ),
+            args_schema=_SearchTextArgs,
+            handle_tool_errors=True,
+        ),
+        StructuredTool.from_function(
+            func=find_relations,
+            name="find_relations",
+            description=(
+                "List exposed relationships matching optional source, target, or predicate filters."
+            ),
+            args_schema=_FindRelationsArgs,
             handle_tool_errors=True,
         ),
     ]
@@ -512,3 +576,18 @@ def _render_relations(found, limits: JereLimits) -> str:
 
 def _render_neighbors(found: Sequence[str], limits: JereLimits) -> str:
     return "\n".join(f"- {entity_id}" for entity_id in found)[: limits.max_observation_chars]
+
+
+def _render_text_matches(found, limits: JereLimits) -> str:
+    lines = [
+        f"- [{match.start}:{match.end}] {match.quote!r} (window {match.window!r})"
+        for match in found
+    ]
+    return "\n".join(lines)[: limits.max_observation_chars]
+
+
+def _render_excerpt(start: int, text: str, limits: JereLimits) -> str:
+    prefix = f"[{start}:{start + len(text)}] "
+    if len(prefix) >= limits.max_observation_chars:
+        return text[: limits.max_observation_chars]
+    return prefix + text[: limits.max_observation_chars - len(prefix)]

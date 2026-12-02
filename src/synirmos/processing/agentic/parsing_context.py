@@ -32,6 +32,7 @@ __all__ = [
     "InMemoryParsingContext",
     "ParsingContext",
     "RelationView",
+    "TextMatch",
 ]
 
 
@@ -48,6 +49,65 @@ class RelationView(FrozenModel):
     relation: str
     confidence: float = 1.0
     rationale: str = ""
+
+
+class TextMatch(FrozenModel):
+    """One case-insensitive subject match with exact offsets and adjacent text."""
+
+    start: int
+    end: int
+    quote: str
+    window: str
+
+
+def _search_text(text: str, query: str, *, context_chars: int, limit: int) -> tuple[TextMatch, ...]:
+    needle = query.strip()
+    if not needle:
+        return ()
+    lowered = text.lower()
+    needle_lower = needle.lower()
+    matches: list[TextMatch] = []
+    cursor = 0
+    pad = max(0, context_chars)
+    while len(matches) < max(0, limit):
+        start = lowered.find(needle_lower, cursor)
+        if start < 0:
+            break
+        end = start + len(needle)
+        matches.append(
+            TextMatch(
+                start=start,
+                end=end,
+                quote=text[start:end],
+                window=text[max(0, start - pad) : min(len(text), end + pad)],
+            )
+        )
+        cursor = end
+    return tuple(matches)
+
+
+def _subject_excerpt(text: str, start: int, length: int) -> str:
+    begin = max(0, min(start, len(text)))
+    end = min(len(text), begin + max(0, length))
+    return text[begin:end]
+
+
+def _filter_relations(
+    relations: Sequence[RelationView],
+    *,
+    source_id: str | None,
+    target_id: str | None,
+    predicate: str | None,
+    limit: int,
+) -> tuple[RelationView, ...]:
+    matched = [
+        relation
+        for relation in relations
+        if (source_id is None or relation.source_id == source_id)
+        and (target_id is None or relation.target_id == target_id)
+        and (predicate is None or relation.relation == predicate)
+    ]
+    return tuple(matched[: max(0, limit)])
 
 
 @runtime_checkable
@@ -72,6 +132,21 @@ class ParsingContext(Protocol):
     def list_relations(
         self, entity_id: str | None = None, *, limit: int = 50
     ) -> tuple[RelationView, ...]: ...
+
+    def find_relations(
+        self,
+        *,
+        source_id: str | None = None,
+        target_id: str | None = None,
+        predicate: str | None = None,
+        limit: int = 50,
+    ) -> tuple[RelationView, ...]: ...
+
+    def search_text(
+        self, query: str, *, context_chars: int = 80, limit: int = 10
+    ) -> tuple[TextMatch, ...]: ...
+
+    def subject_excerpt(self, start: int, length: int) -> str: ...
 
     def neighbors(self, entity_id: str, relation: str | None = None) -> tuple[str, ...]: ...
 
@@ -145,6 +220,30 @@ class InMemoryParsingContext:
             if relation.source_id == entity_id or relation.target_id == entity_id
         ]
         return tuple(matched[: max(0, limit)])
+
+    def find_relations(
+        self,
+        *,
+        source_id: str | None = None,
+        target_id: str | None = None,
+        predicate: str | None = None,
+        limit: int = 50,
+    ) -> tuple[RelationView, ...]:
+        return _filter_relations(
+            self._relations,
+            source_id=source_id,
+            target_id=target_id,
+            predicate=predicate,
+            limit=limit,
+        )
+
+    def search_text(
+        self, query: str, *, context_chars: int = 80, limit: int = 10
+    ) -> tuple[TextMatch, ...]:
+        return _search_text(self._subject_text, query, context_chars=context_chars, limit=limit)
+
+    def subject_excerpt(self, start: int, length: int) -> str:
+        return _subject_excerpt(self._subject_text, start, length)
 
     def neighbors(self, entity_id: str, relation: str | None = None) -> tuple[str, ...]:
         found: list[str] = []
@@ -299,13 +398,45 @@ class ExposureParsingContext:
         self, entity_id: str | None = None, *, limit: int = 50
     ) -> tuple[RelationView, ...]:
         matched = [
+            relation
+            for relation in self._relation_views()
+            if entity_id is None
+            or relation.source_id == entity_id
+            or relation.target_id == entity_id
+        ]
+        return tuple(matched[: max(0, limit)])
+
+    def _relation_views(self) -> tuple[RelationView, ...]:
+        return tuple(
             RelationView(
                 source_id=item.source_id, target_id=item.target_id, relation=item.predicate_id
             )
             for item in self._relationships
-            if entity_id is None or item.source_id == entity_id or item.target_id == entity_id
-        ]
-        return tuple(matched[: max(0, limit)])
+        )
+
+    def find_relations(
+        self,
+        *,
+        source_id: str | None = None,
+        target_id: str | None = None,
+        predicate: str | None = None,
+        limit: int = 50,
+    ) -> tuple[RelationView, ...]:
+        return _filter_relations(
+            self._relation_views(),
+            source_id=source_id,
+            target_id=target_id,
+            predicate=predicate,
+            limit=limit,
+        )
+
+    def search_text(
+        self, query: str, *, context_chars: int = 80, limit: int = 10
+    ) -> tuple[TextMatch, ...]:
+        return _search_text(self._subject.text, query, context_chars=context_chars, limit=limit)
+
+    def subject_excerpt(self, start: int, length: int) -> str:
+        return _subject_excerpt(self._subject.text, start, length)
 
     def neighbors(self, entity_id: str, relation: str | None = None) -> tuple[str, ...]:
         found: list[str] = []

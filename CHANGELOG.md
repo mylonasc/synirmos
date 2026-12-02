@@ -7,6 +7,10 @@ available on PyPI.
 
 ### Added
 
+- Richer JERE context tools: bounded subject-text search with exact offsets and
+  adjacent windows, exact subject excerpts, and relationship lookup filtered by
+  source, target, or predicate. Outputs respect the observation limit, and
+  malformed arguments return model feedback instead of crashing the proposal.
 - Versioned, pure JERE prompt/tool-spec builders and explicit `JereLimits`
   constructor bounds. Prompt version and effective limits participate in the
   cache key, and a committed prompt golden makes wording changes require a

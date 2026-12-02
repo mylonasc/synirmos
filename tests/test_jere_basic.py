@@ -695,6 +695,9 @@ def test_context_accessors_are_bounded_and_digestable():
     assert parsing_context.get_entity("missing") is None
     assert parsing_context.list_entities(limit=1)[0].entity_id == "a"
     assert parsing_context.neighbors("a") == ("b",)
+    assert [match.quote for match in parsing_context.search_text("t")] == ["t"]
+    assert parsing_context.subject_excerpt(0, 1) == "t"
+    assert parsing_context.find_relations(source_id="a")[0].target_id == "b"
     assert parsing_context.snapshot_digest() == parsing_context.snapshot_digest()
 
 

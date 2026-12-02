@@ -38,6 +38,7 @@ from .parsing_context import (
     InMemoryParsingContext,
     ParsingContext,
     RelationView,
+    TextMatch,
 )
 from .prompts import (
     JERE_PROMPT_VERSION,
@@ -69,6 +70,7 @@ __all__ = [
     "ProposerVocabulary",
     "RelationLabel",
     "RelationView",
+    "TextMatch",
     "cache_key",
     "check_model",
     "estimate_tokens",

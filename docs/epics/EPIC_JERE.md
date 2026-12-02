@@ -43,10 +43,13 @@ as successful empty extraction.
   definitions and Pydantic argument schemas. No `create_react_agent` or
   hand-written dispatch loop. Dependencies are bounded `langchain`/`langgraph`
   `>=1.0,<2`; model-provider/community stacks are not required.
-- Tools: `search_entities`, `get_entity`, `list_relations`, `neighbors`.
-  The exposure adapter checks identity, version and payload fingerprint against
-  host receipts before tool access. Scoped readers/runtime own horizon/access
-  enforcement; the agent never opens the store.
+- Tools: `search_entities`, `get_entity`, `list_relations`, `find_relations`,
+  `neighbors`, `search_subject_text` and `get_subject_excerpt`. Text search
+  returns exact offsets plus bounded adjacent windows; excerpts are clamped to the
+  subject and observation budget. The exposure adapter checks identity, version
+  and payload fingerprint against host receipts before tool access. Scoped
+  readers/runtime own horizon/access enforcement; the agent never opens the
+  store.
 - `wrap_model_call` charges the shared ledger per model invocation. One
   allowance covers all attempts and tool rounds; over-cap tool batches are
   refused in full before dispatch. Each requested call counts separately. Bounded
@@ -123,7 +126,7 @@ exact source quote from a temporary graph. It runs offline without credentials.
 | Stage | Remaining work | Acceptance |
 | --- | --- | --- |
 | 1 — Prompts/settings (delivered) | Pure versioned prompt builders and explicit `JereLimits` constructor configuration | Prompt goldens; limit bounds; prompt version and limit identity invalidate cached proposals |
-| 2 — Richer tools | Source/detail lookup, adjacent text search and relation candidates, as supported by borrowed context | Fake-model cases per tool; unknown/malformed args; full exposure/output accounting; tool specs derive from `StructuredTool`, not a second registry |
+| 2 — Richer tools (delivered) | Source excerpts, adjacent subject-text search and endpoint/predicate relation lookup | Fake-model cases per tool; malformed args become feedback; outputs bounded by the observation limit; tool specs derive from `StructuredTool`, not a second registry |
 | 3 — Model plumbing | Finish moving model factory ownership to `agentic` without duplicating cache/parse logic | Architecture tests enforce a single owner; migrate consumers rather than add compatibility-only paths |
 | 4 — Context conformance | Exposure adapter implemented; retain parity/regressions as tools evolve | Unexposed/tampered records refused; matching behavior across in-memory/exposure contexts |
 | 5 — Evaluation (delivered) | `score_jere`, labeled entity/relation fixtures and a committed golden | Deterministic precision/recall/F1 and CI regression goldens; structural acceptance is reported separately from semantic quality |
@@ -136,8 +139,8 @@ A second provider/reviewer agent is not an agreed delivery requirement.
 
 ## Next acceptance
 
-Add the remaining richer tools (stage 2) and model plumbing (stage 3).
-Production runtime wiring also requires the composed recovery guarantees in #16.
-The provider is explicit and does not run automatically. The focused offline
-tests cover prompt goldens, dispatch limits, cache lineage, reviewed publication
-and deterministic scoring; they do not measure real-model quality.
+Add model plumbing consolidation (stage 3). Production runtime wiring also
+requires the composed recovery guarantees in #16. The provider is explicit and
+does not run automatically. The focused offline tests cover prompt goldens,
+dispatch limits, context-tool dispatch, cache lineage, reviewed publication and
+deterministic scoring; they do not measure real-model quality.
