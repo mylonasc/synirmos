@@ -16,9 +16,9 @@ instructions.
 | D3 / #14, closed | Pinned, scoped reads and source evidence; empty, in-memory and graph contexts | #7 owns selective reads; #17 verifies integration. A result limit is not a physical-work limit |
 | D4 / #15 and #5, closed | Neutral extraction, verified evidence, and durable staging/review | Agent evaluation and runtime wiring: #9 |
 | #2/#3/#48, closed | Versioned ontology artifacts, v4 bundle publication, exact scoped reads, native compilation; frozen v3 reads | Full OWL/SHACL is out of scope |
-| #4, open | Scoped lexical/vector/hybrid candidates carry pinned record and generation IDs without reprojecting the graph | Merge review; performance testing is deferred separately to #71 |
+| #4, closed | Scoped lexical/vector/hybrid candidates carry pinned record and generation IDs without reprojecting the graph | Performance testing is deferred separately to #71 |
 | #6, closed | Reviewed reversible resolution and idempotent publication of independent supports | Published-fact retraction is not demonstrated; the layer-independent re-resolution guard remains #43 |
-| #7, open | Opt-in candidate-first retrieval, exact ontology verification, selective graph reads and citations; lexical reference remains available | Merge review; #4 is the only open direct completion prerequisite |
+| #7, closed | Opt-in candidate-first retrieval, exact ontology verification, selective graph reads and citations; lexical reference remains available | Cross-feature functional verification remains under #17 |
 | #8, open | Offline public-document walkthrough with citations, identity review, historical replay and policy changes | Full acceptance after prerequisites; fixtures are not real-model evaluation |
 | #9, open | Explicitly configured chat-based JERE; optional local GLiNER also implements the neutral extractor interface | JERE prompts, tools, evaluation and production runtime wiring |
 | D5 / #16, open | Frozen resumable document pages, versioned jobs, journal append and pure repository projections | Shared budget/continuation recovery across restart, failure and duplicate delivery |
@@ -52,9 +52,9 @@ includes reviewed induction. The release gate passed (1,041 library tests,
 one skipped, and installed-wheel smoke); the tracker audit also ran the 17
 focused induction cases successfully.
 
-**Next implementation action:** review [PR #70](https://github.com/mylonasc/synirmos/pull/70)
-for #4/#7, then finish #16 shared-ledger recovery with restart, failure and
-duplicate-delivery tests. Keep #17 functional. Do not start [#71](https://github.com/mylonasc/synirmos/issues/71),
+**Next implementation action:** finish #16 shared-ledger recovery with restart,
+failure and duplicate-delivery tests, then complete the #17 functional gate.
+Do not start [#71](https://github.com/mylonasc/synirmos/issues/71),
 tuning, or new configuration until explicitly requested.
 
 **#4/#7 implementation:** the [system map](../ISSUE_4_SCOPE.md) separates
@@ -69,7 +69,8 @@ The [quickstart](../../examples/onto_kg/notebooks/00_quickstart.ipynb) also
 demonstrates #4/#7 on its reviewed example: rank passages, follow the approved
 relationship, and verify the original quote. All 19 notebook execution checks
 pass with `rag`; a separate core-only run confirms that the optional section
-skips cleanly without LanceDB. PR #70 remains open for review.
+skips cleanly without LanceDB. [PR #70](https://github.com/mylonasc/synirmos/pull/70)
+is merged and its Python 3.11–3.13 quality checks passed.
 
 **Tracked debt:** #19 remote-authoritative Git capture; #20 provider-neutral
 repository consumers; #36 source-mapped docstring projection; #43 duplicate-fact
