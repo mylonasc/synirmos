@@ -41,6 +41,12 @@ local links, lint and formatting, and the offline notebook and repository
 example suites (26 tests passed). Remaining implementation acceptance is
 unchanged.
 
+**Release 0.3.0.** The version, lockfile, and release notes are prepared on
+`release/0.3.0`, stacked on PR #68. The full local gate passes with the CI
+dependency extras (1,041 tests passed, one skipped; wheel and installed-wheel
+smoke passed). Merge #68 first, then target the release PR at `main`. The
+version bump on `main` triggers PyPI publishing through the `pypi` environment.
+
 **Next implementation action:** finish #16 shared-ledger recovery with restart,
 failure and duplicate-delivery tests, then verify #17's workload matrix against
 declared targets and the #7 retrieval acceptance. Neither closes #10 by itself.
