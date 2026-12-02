@@ -223,12 +223,17 @@ class AttemptJournal:
         return record
 
     def read_all(self) -> tuple[JereAttemptRecord, ...]:
-        """Return every well-formed record in append order; file must exist."""
+        """Return every well-formed record in append order.
+
+        A missing file means no attempts have been recorded yet and reads
+        as empty; a malformed line raises, since a half-written journal
+        must be inspected rather than silently skipped.
+        """
 
         try:
             text = self._path.read_text(encoding="utf-8")
-        except FileNotFoundError as exc:
-            raise ValueError(f"attempt journal {self._path} does not exist") from exc
+        except FileNotFoundError:
+            return ()
         records = []
         for lineno, line in enumerate(text.splitlines(), start=1):
             if not line.strip():
