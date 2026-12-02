@@ -7,6 +7,13 @@ spans. It mints no canonical IDs and performs no domain/range inference;
 admissibility, resolution, and approval stay downstream.
 """
 
+from .attempts import (
+    AttemptJournal,
+    AttemptOutcome,
+    JereAttemptRecord,
+    attempt_fingerprint,
+    restore_ledger,
+)
 from .basic_jere_provider import BasicJereProvider, ProposalReport
 from .common import (
     AgentCache,
@@ -55,12 +62,15 @@ __all__ = [
     "AgentConsentError",
     "AgentError",
     "AgentModelError",
+    "AttemptJournal",
+    "AttemptOutcome",
     "BasicJereProvider",
     "EntityLabel",
     "EntityView",
     "ExposureParsingContext",
     "InMemoryParsingContext",
     "JERE_PROMPT_VERSION",
+    "JereAttemptRecord",
     "JereGold",
     "JereLimits",
     "JereQuality",
@@ -72,6 +82,7 @@ __all__ = [
     "RelationLabel",
     "RelationView",
     "TextMatch",
+    "attempt_fingerprint",
     "build_chat_model",
     "cache_key",
     "check_model",
@@ -82,6 +93,7 @@ __all__ = [
     "locate_quote",
     "parse_json_object",
     "require_consent",
+    "restore_ledger",
     "score_jere",
     "strip_fences",
     "subject_message",

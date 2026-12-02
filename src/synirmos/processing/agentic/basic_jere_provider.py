@@ -184,6 +184,18 @@ class BasicJereProvider:
     def limits(self) -> JereLimits:
         return self._limits
 
+    @property
+    def prompt_version(self) -> str:
+        """Prompt identity bound into cache keys and attempt fingerprints."""
+
+        return f"{self._settings.prompt_version}:{JERE_PROMPT_VERSION}"
+
+    @property
+    def max_attempts(self) -> int:
+        """Retry allowance bound into cache keys and attempt fingerprints."""
+
+        return self._settings.max_attempts
+
     # -- neutral entry point --------------------------------------------------
 
     def propose(self, operation: ExtractionOperation, *, run_id: str) -> ExtractionCandidates:
@@ -208,7 +220,7 @@ class BasicJereProvider:
         key = cache_key(
             namespace=JERE_CACHE_NAMESPACE,
             model_id=self.model_id,
-            prompt_version=f"{self._settings.prompt_version}:{JERE_PROMPT_VERSION}",
+            prompt_version=self.prompt_version,
             schema_version=self._vocabulary.fingerprint,
             method="propose",
             context_hash=json_fingerprint(
