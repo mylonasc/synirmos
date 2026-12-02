@@ -1,8 +1,8 @@
-"""Synirmos: evidence-backed temporal repository-history analysis.
+"""Ontology-enabled knowledge graph construction, hybrid indexing, and retrieval.
 
-The package separates source evidence, normalized events, derived analysis, and
-GestaltDB persistence. Importing the package does not require model credentials
-or an open database.
+Specialized source adapters preserve evidence for graph construction. Agents and
+other applications can retrieve scoped, cited context. Importing the package
+does not require model credentials or an open database.
 """
 
 from .core.config import RuntimeConfig, load_config

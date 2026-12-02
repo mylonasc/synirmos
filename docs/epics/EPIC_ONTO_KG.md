@@ -61,18 +61,17 @@ Use one neutral storage path backed by GestaltDB 0.17 transactions/history.
 
 ## Slices and open work
 
-Notebooks are in `examples/onto_kg/notebooks/`. Status is tracker status as of
-2026-11-29; merged implementation does not by itself satisfy the open slices or
-the parent epics.
+Notebooks are in `examples/onto_kg/notebooks/`. See the linked issues for live
+tracker status; merging a feature does not by itself complete the parent epics.
 
 | Slice / issue | Status | Acceptance focus / open points | Notebook |
 | --- | --- | --- | --- |
 | 0 / #2 Registry | Closed | Artifact round-trips, collision/merge consistency, immutable releases | `00_ontology_registry.ipynb` |
 | 1 / #3 Persistence/compiler | Closed | Exact releases, horizon/pin safety, native bindings and schema conformance | `01_ontology_in_graph.ipynb` |
-| 2 / #4 Lexical/embeddings | Open | Scope-bound ranked references without query-time graph reprojection | `02_lexical_embeddings.ipynb` |
+| 2 / #4 Lexical/embeddings | Closed | Scope-bound ranked references without query-time graph reprojection | `02_lexical_embeddings.ipynb` |
 | 3 / #5 Guided extraction/staging | Closed | Dynamic vocabulary, schema/byte checks, rejected claims excluded with gaps, durable review and ontology binding | `03_guided_extraction.ipynb` |
 | 4 / #6 Resolution/publication | Open | Retraction of already-published facts; retain supports, evidence, reversal and idempotence | `04_resolution.ipynb` |
-| 5 / #7 Retrieval | Open | Selective same-pin hydration, policy-driven traversal and actual citations; no global top-k then access filtering | `05_dynamic_retrieval.ipynb` |
+| 5 / #7 Retrieval | Closed | Selective same-pin hydration, policy-driven traversal and actual citations; no global top-k then access filtering | `05_dynamic_retrieval.ipynb` |
 | 6 / #8 Final demonstration | Open | Final acceptance reconciliation after prerequisites; context comparisons, licensing, cited answers and measured findings | `06_final_demo.ipynb` |
 
 Shared prerequisites remain under #10: #16 needs composed shared-budget recovery;

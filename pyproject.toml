@@ -5,7 +5,7 @@ build-backend = "uv_build"
 [project]
 name = "synirmos"
 version = "0.3.0"
-description = "Synirmos: evidence-backed temporal repository-history analysis"
+description = "Ontology-enabled knowledge graph construction, hybrid indexing and retrieval for agents and applications"
 readme = "README.md"
 requires-python = ">=3.11,<3.14"
 license = { text = "MIT" }

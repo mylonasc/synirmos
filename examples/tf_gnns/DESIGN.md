@@ -6,10 +6,10 @@ documented in the [Synirmos project specification](../../PROJECT_SPEC.md).
 
 ## Objective
 
-Synirmos is an independent, modular Python framework for evidence-backed
-repository-history analysis. It represents Git history, documentation, GitHub
-work items, topics, and their connections over time, with GestaltDB as the
-current temporal graph storage backend. Repository selection is configurable;
+The original design focused on evidence-backed repository-history analysis. The
+reference workload represents Git history, documentation, GitHub work items,
+topics, and their connections over time, with GestaltDB as the temporal graph
+storage backend. Repository selection is configurable;
 the pinned [`mylonasc/tf_gnns`](https://github.com/mylonasc/tf_gnns) slice below
 is a reproducible reference workload, not the project's scope.
 

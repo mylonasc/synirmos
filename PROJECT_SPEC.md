@@ -1,16 +1,47 @@
 # Synirmos: project specification
 
-Synirmos is an independent Python library for evidence-backed document and
-repository analysis. Sources are selected explicitly: text/bytes/files for
-documents; repository, commit anchor, time window and work-item allowlist for
-repository analysis. No fabricated repository is required for documents and no
-example inputs are needed to import, configure, test, build or install.
+Synirmos is a flexible, ontology-enabled Python layer for building, indexing,
+and retrieving knowledge graphs (KGs) in agentic and knowledge graph
+applications. It combines graph traversal with lexical and optional vector
+search, while keeping results tied to source evidence and graph history.
 
-Documents and repository text share evidence, extraction, and storage contracts.
-Joint entity and relation extraction is opt-in; it proposes candidates without
-publication authority. See the [documentation](docs/README.md) for supported
-workflows and the [execution plan](docs/epics/EPIC_DECOUPLING.md) for acceptance
-and open work.
+Currently the following sources are supported:
+* Python Git/GitHub repositories
+* Text documents. 
+
+The library will be extended to support multiple indexed artifacts in the future. 
+
+## Core capabilities
+
+1. **Build and index KGs from source evidence.** Specialized source adapters and
+   parsers capture and interpret inputs: for example, a repository integration
+   reads Git history and structure, parses source code and documentation, and
+   captures explicitly selected GitHub issues and pull requests. Structured
+   records can map directly to graph writes. For unstructured inputs, an
+   ontology-derived schema constrains entity and relationship extraction, and
+   validation and review control what is published. Both paths preserve source
+   identity, evidence, access scope, and observation time.
+2. **Give agents and other applications access to indexed KGs.** Hosts can
+   supply scoped, read-only graph context or combine lexical and vector ranking
+   with ontology-guided traversal. The indexed retrieval path ranks candidates,
+   loads selected records and allowed neighbors at the same graph snapshot,
+   and returns source citations or explicit gaps. Applications choose what
+   context reaches an agent; a query does not grant access or approval authority.
+3. **Use and grow ontologies.** A versioned ontology defines the kinds of
+   entities and relationships a graph represents and can guide semantic
+   extraction, graph mapping, and retrieval policy. A separate corpus-level
+   induction workflow proposes additions grounded in source quotes. Reviewers
+   approve changes before publishing a new immutable release. Specialized
+   extraction can then use the revised vocabulary when building and indexing
+   future graphs; old snapshots retain their original interpretation. An
+   ontology does not replace the parser's rules for reading source syntax.
+
+These capabilities compose but can be used independently. A document does not
+need a repository identity, structured inputs do not need a model, and indexed
+retrieval does not require an agent. Source support requires an adapter or
+mapper that preserves the shared contracts; the library is not a universal
+importer. See the [documentation](docs/README.md) for supported workflows and
+the [execution plan](docs/epics/EPIC_DECOUPLING.md) for open work.
 
 The [extensibility refactoring plan](docs/REFACTORING_PLAN.md) specifies the next
 migration: platform integrations independent of repository identity, remote-only
@@ -29,6 +60,9 @@ plugins. It distinguishes current functionality from target architecture.
 | `synirmos.staging` / `synirmos.resolution` | Durable reviews, qualified identities, reviewed reversible merges |
 | `synirmos.processing` | Repository content, ontology, topic labeling, enrichment, linking |
 | `synirmos.storage` | Temporal graph mapping, persistence, backend capabilities |
+| `synirmos.embeddings` | Embedding and search-index contracts, bounded reference search and embedding budgets |
+| `synirmos.retrieval` | Graph projections, ranked references, ontology-guided traversal and source citations |
+| `synirmos.integrations` | Optional adapters for model providers and hybrid search backends |
 | `synirmos.runtime` | Durable journals, checkpoints, temporal replay, process workers |
 | `synirmos.reporting` | Read-only inspection, SVG visualization, evaluation metrics |
 
@@ -39,9 +73,10 @@ application assets relative to the library's installation path. The import
 package is `synirmos`, matching the distribution and `src/synirmos/` layout;
 old `repo_history` imports are intentionally no longer installed.
 
-GestaltDB is the current graph backend and GitHub the current work-item provider.
-Provider-independent contracts support future integrations but do not imply
-that other providers or storage backends are already implemented.
+GestaltDB is the current graph backend, LanceDB the optional lexical/vector
+index, and GitHub the current work-item provider. Provider-independent
+contracts support additional integrations without implying those integrations
+are already implemented.
 
 ## Configuration and application ownership
 

@@ -1,28 +1,32 @@
 # Synirmos
 
-**Build temporal knowledge graphs from source evidence.**
+**Build and index knowledge graphs, give agents cited context, and grow the
+ontologies that guide both.**
 
-Synirmos is a Python framework for ontology-driven knowledge graph construction
-and graph-guided retrieval. It stores claims and their supporting evidence in a
-temporal labeled property graph backed by
-[GestaltDB](https://github.com/mylonasc/gestaltdb). It distinguishes when a claim
-was valid from when its evidence was available, so a historical query does not
-silently use information learned later.
+Synirmos is an ontology-enabled Python layer for knowledge graph construction
+and hybrid retrieval in agentic and other knowledge graph applications. It
+combines graph traversal with lexical and optional vector search. It stores
+claims and their evidence in [GestaltDB](https://github.com/mylonasc/gestaltdb)
+and distinguishes when a claim was valid from when its evidence was available.
 
-## Build a graph from your sources
+## What Synirmos does
 
-1. **Capture and parse.** Supply UTF-8 plain text or Markdown as text, bytes,
-   or explicitly selected files. Parsing and chunking preserve references to the
-   original bytes and require no repository, graph database, or model.
-2. **Define the ontology and review proposals.** The ontology describes the
-   entities and relationships the application accepts; it does not control
-   syntax parsing. The opt-in JERE provider can propose entities and relations
-   from text using an injected chat model. Validate proposals against the schema
-   and source bytes, then review them before publishing. Published claims retain
-   their evidence and review provenance.
-3. **Retrieve cited context.** The reference retriever uses lexical matching to
-   find starting points, then follows ontology-selected relationships within
-   the same pinned graph view and returns supporting source quotes.
+1. **Build and index knowledge graphs.** Use specialized source adapters,
+   parsers, and mappers to turn inputs into graph records with provenance. The
+   Git/GitHub integration captures repository structure, history, and selected
+   work items. Plain text and Markdown can go directly through capture,
+   parsing, and chunking, with optional ontology-guided extraction and review.
+2. **Give agents access to indexed graphs.** Find starting points with text or
+   hybrid search, follow relationships allowed by an approved ontology, and
+   return selected graph records and source quotes from the same snapshot.
+   Hosts control what context agents can see; retrieval is useful without an
+   agent or a chat model too.
+3. **Use and grow ontologies.** An ontology defines the kinds of things and
+   relationships the graph represents. Compile it into an extraction schema or
+   use it to select which links retrieval follows. The separate [induction
+   workflow](docs/ONTOLOGY_INDUCTION.md) suggests new vocabulary from source
+   passages. After review, publish a new release for future graph construction
+   and indexing without changing older snapshots.
 
 The pipeline is source-neutral, not a universal importer. PDFs, APIs, databases,
 and event streams need adapters that preserve source identity, evidence, access

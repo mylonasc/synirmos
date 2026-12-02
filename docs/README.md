@@ -14,9 +14,11 @@
   provider/Git/language work, with current implementation distinguished from targets.
 - [Worked notebooks](../examples/onto_kg/README.md): runnable offline examples.
 
-The library supports source-neutral document processing, optional chat-based
-and local extraction, reviewed publication, and scoped retrieval with citations.
-See the execution plan for outstanding evaluation, runtime and workload acceptance.
+Synirmos builds and indexes knowledge graphs from specialized source adapters,
+provides scoped graph context and citations to agents and other applications,
+and supports versioned ontology use and reviewed growth. Text documents and
+Git/GitHub are examples of supported sources. See the execution plan for open
+work and the technical guides for the boundaries of each integration.
 
 ## Technical guides
 
