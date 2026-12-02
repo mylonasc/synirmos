@@ -13,16 +13,17 @@ instructions.
 | Track | Current capability | Remaining acceptance |
 | --- | --- | --- |
 | D0–D2 / #11–#13, closed | Neutral contracts; transactional writer; explicit capture and byte-mapped Markdown/plain-text chunking | Preserve provenance, capability parity and format boundaries in consumers |
-| D3 / #14, closed | Pinned, scoped reads and source evidence; empty, in-memory and graph contexts | Indexed workloads and workload verification: #7/#17; a result limit is not a physical-work limit |
+| D3 / #14, closed | Pinned, scoped reads and source evidence; empty, in-memory and graph contexts | #7 owns selective reads; #17 verifies integration. A result limit is not a physical-work limit |
 | D4 / #15 and #5, closed | Neutral extraction, verified evidence, and durable staging/review | Agent evaluation and runtime wiring: #9 |
 | #2/#3/#48, closed | Versioned ontology artifacts, v4 bundle publication, exact scoped reads, native compilation; frozen v3 reads | Full OWL/SHACL is out of scope |
-| #4, open | Scoped lexical/vector/hybrid candidates carry pinned record and generation IDs without reprojecting the graph | Merge review; benchmarks, tuning and new configuration are deferred by request (#29) |
+| #4, open | Scoped lexical/vector/hybrid candidates carry pinned record and generation IDs without reprojecting the graph | Merge review; performance testing is deferred separately to #71 |
 | #6, closed | Reviewed reversible resolution and idempotent publication of independent supports | Published-fact retraction is not demonstrated; the layer-independent re-resolution guard remains #43 |
 | #7, open | Opt-in candidate-first retrieval, exact ontology verification, selective graph reads and citations; lexical reference remains available | Merge review; #4 is the only open direct completion prerequisite |
 | #8, open | Offline public-document walkthrough with citations, identity review, historical replay and policy changes | Full acceptance after prerequisites; fixtures are not real-model evaluation |
 | #9, open | Explicitly configured chat-based JERE; optional local GLiNER also implements the neutral extractor interface | JERE prompts, tools, evaluation and production runtime wiring |
 | D5 / #16, open | Frozen resumable document pages, versioned jobs, journal append and pure repository projections | Shared budget/continuation recovery across restart, failure and duplicate delivery |
-| D6 / #17, open | Synthetic indexing/replay/retrieval, isolation tests and package/example checks | Full workload matrix, explicit targets, and verified backend scope |
+| D6 / #17, open | Synthetic indexing/replay/retrieval, isolation tests and package/example checks | Functional cross-feature verification after #16 and #7, with documented backend scope |
+| #71, deferred | Non-functional testing backlog for scoped search and cited retrieval | Opt-in benchmark harness and workload targets only when requested; not a gate for #4, #7, or #17 |
 | #46, closed / [PR #68](https://github.com/mylonasc/synirmos/pull/68) | Bounded reference induction in 0.3.0: byte-grounded corpus proposals, optional same-pin graph context, explicit review and a new ontology release | No automatic indexed induction integration; external bulk onboarding and recurring scheduling are separate |
 
 **Entry points.** The [quickstart](../../examples/onto_kg/notebooks/00_quickstart.ipynb)
@@ -46,10 +47,10 @@ includes reviewed induction. The release gate passed (1,041 library tests,
 one skipped, and installed-wheel smoke); the tracker audit also ran the 17
 focused induction cases successfully.
 
-**Next implementation action:** review the functional #4/#7 change, then finish
-#16 shared-ledger recovery with restart, failure and duplicate-delivery tests.
-Do not start benchmarks, tuning, workload targets, or new configuration for
-#4/#7 until explicitly requested.
+**Next implementation action:** review [PR #70](https://github.com/mylonasc/synirmos/pull/70)
+for #4/#7, then finish #16 shared-ledger recovery with restart, failure and
+duplicate-delivery tests. Keep #17 functional. Do not start [#71](https://github.com/mylonasc/synirmos/issues/71),
+tuning, or new configuration until explicitly requested.
 
 **#4/#7 implementation:** the [system map](../ISSUE_4_SCOPE.md) separates
 candidate ranking from selective graph reads and cited traversal. Functional
@@ -233,14 +234,12 @@ for evidence. Notebook paths are under `examples/onto_kg/notebooks/`.
 | D3 | Model-free empty/in-memory/backend conformance; future-invisible/older-wins; endpoint/evidence/collection/approval filtering; staged excluded; truncation vs empty; cache identity; pinned concurrent writes; session reuse/close, index checks and honest work instrumentation | `D3_context_providers.ipynb` |
 | D4 | Same extraction API for standalone/repository text; interchangeable contexts; supplied Person/Organization/custom predicates; fake-model grounding/cache tests; rejected-never-written; explicit legacy-schema migration | `D4_extraction_profiles.ipynb` |
 | D5 | No-DB extraction and indexed standalone/composed runs; preserved PR/commit identities/horizons; pure projections/no hidden fetch; docstring source mapping explicitly deferred to #36; process restart/duplicate delivery preserve budgets/results; versioned jobs/replay; journal prefix integrity and nonquadratic append characterization | `D5_standalone_and_composed.ipynb` |
-| D6 | Synthetic ontology-guided indexing/resolution/replay/scoped retrieval; repository parity; no staged/future leakage; installed-wheel and CI notebook execution; accurate migration/API docs; full workload matrix below | `D6_integration.ipynb` |
+| D6 | Synthetic ontology-guided indexing/resolution/replay/scoped retrieval; repository parity; no staged/future leakage; installed-wheel and CI notebook execution; accurate migration/API docs and verified backend scope | `D6_integration.ipynb` |
 
-D6 workload matrix: cold/warm reads, commit/version growth, degree skew,
-collection/approval selectivity, batch/payload sizes and concurrent writes.
-Report p50/p95/p99, throughput, candidates/KV work, RSS, disk/index size,
-rebuild/recovery cost and retrieval quality against declared targets. State
-unknown measurements, unmet targets and backend coverage; small probes do not
-certify capacity. LMDB results do not establish PyRex/LevelDB behavior.
+The deferred #71 performance harness can vary cold/warm reads, corpus growth,
+graph degree, scope selectivity, payload sizes and concurrency. It must report
+measured work separately from unknowns and limit any claims to the measured
+backend and workload. No performance threshold is part of D6 acceptance.
 
 #8 additionally requires a clearly licensed, revision/hash-pinned public corpus,
 selection rationale and competency questions; ontology approval through cited

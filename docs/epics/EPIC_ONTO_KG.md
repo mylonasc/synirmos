@@ -76,14 +76,14 @@ the parent epics.
 | 6 / #8 Final demonstration | Open | Final acceptance reconciliation after prerequisites; context comparisons, licensing, cited answers and measured findings | `06_final_demo.ipynb` |
 
 Shared prerequisites remain under #10: #16 needs composed shared-budget recovery;
-#17 needs the full workload matrix and explicit targets/backend scope. See
+#17 needs functional integration verification and documented backend scope. See
 [decoupling sections 7–9](EPIC_DECOUPLING.md#7-scope-ownership-and-design-decisions)
 for ownership and the completion DAG. A notebook or closed issue alone is not
 proof that parent acceptance passed.
 
 The [scope map](../ISSUE_4_SCOPE.md) distinguishes full-context hybrid search
-from the opt-in indexed cited path. Benchmarking, tuning and new configuration
-are outside #4/#7 until explicitly requested (#29).
+from the opt-in indexed cited path. Benchmarking is tracked in #71, deferred
+until explicitly requested; tuning and new configuration remain out of scope.
 
 ## Required guarantees
 

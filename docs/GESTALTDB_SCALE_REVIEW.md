@@ -119,7 +119,7 @@ also evidence. Opening and retaining a view has costs of its own.
 | Retrieval | One complete admitted context reused for lexical selection and bounded traversal | Not larger-corpus indexed retrieval; ANN strategy and model/snapshot/access/deletion identity remain #4/#7/#29 |
 | Visualization | Native offline viewer fed from an approved, pinned context read (JERE walkthrough) | The viewer gets materialized nodes/edges, not a database session; exports contain displayed evidence and are a disclosure decision; no unbounded or unscoped graph rendering |
 | Runtime | Validated single-writer journal append state, rollback/poisoning and explicit resumable pages | Shared execution/ledger recovery remains #16 |
-| Workloads | Small LMDB probes above and fixture characterization | Full cold/warm/commit/version/degree/selectivity/payload/concurrency matrix, tail latency, RSS/disk/rebuild/recovery and quality targets remain #17 |
+| Workloads | Small LMDB probes above and fixture characterization | Scoped search and cited retrieval benchmark harness, workload matrix and thresholds are deferred to #71; #17 is the functional integration gate |
 
 Scope before ranking; native indexes are not authorization. A global top-k
 followed by access filtering is neither isolation nor recall parity. Define
