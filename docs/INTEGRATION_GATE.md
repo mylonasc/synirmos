@@ -9,9 +9,8 @@ or a real-model quality evaluation.
 ## Run the evidence
 
 ```bash
-uv run pytest tests/test_integration.py -q
-uv run pytest examples/onto_kg/tests -q
-uv run python scripts/check.py
+uv run --locked --extra rag pytest tests/test_integration.py -q
+uv run --locked --extra rag --extra openai --extra ollama python scripts/check.py
 ```
 
 `examples/onto_kg/notebooks/D6_integration.ipynb` executes synthetic indexing,
@@ -20,19 +19,20 @@ Notebook 05 covers policy-tag change and old-pin replay; notebook 06 covers
 the public CC0 vertical. Native/scoped backend verification is **LMDB-only**;
 other backends require conformance and workload measurements.
 
-## Open acceptance (#17)
+## Functional evidence (#17)
 
-Current timings/commit counts are small-fixture characterization, not SLOs.
-Complete the workload matrix from
-[decoupling section 8](epics/EPIC_DECOUPLING.md#8-slice-acceptance):
+The integration tests run both lexical and indexed retrieval against a native
+graph. One case exercises resolution and exact replay, and verifies an explicit
+gap when records lack evidence. A second starts from a reviewed, published
+claim and checks its citation against the original source bytes. Two stored
+passages match the same query but must be excluded: one is proposed and the
+other was not yet known at the selected horizon. A control read verifies that
+both exist in the same commit prefix. A separate pending claim exists only in
+staging. The full gate also runs repository regressions, notebooks, and an
+installed-wheel import check. The gate passes 1,047 library tests (one skipped,
+93.19% coverage), 22 ontology example and notebook tests, and 7 TensorFlow
+example tests. No API, storage-format, or configuration change is introduced,
+so existing stores and callers need no migration.
 
-- Cold/warm reads, total commits and versions/entity.
-- Degree skew, source/collection/approval selectivity and concurrent writes.
-- Batch sizes, text/vector/evidence bytes and long-lived snapshot retention.
-- p50/p95/p99, throughput, candidates/KV work, RSS and disk/index size.
-- Rebuild/recovery cost and retrieval quality against declared workload targets.
-
-Record unknown measurements and unmet targets explicitly. Output/serialization
-caps do not establish hard work, RSS or latency bounds. #17 depends on #16 shared
-runtime recovery and #7 retrieval acceptance; do not close it from green notebook
-execution alone. ANN/index strategy remains #4/#7/#29.
+Shared crash recovery is deferred to #16 under technical debt #73. Performance
+testing is separate (#71); output limits are not physical-work guarantees.

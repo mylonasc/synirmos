@@ -1,8 +1,9 @@
 # Standalone and composed document runs
 
 Document `DOCUMENT_OBSERVED` events and standalone/combined composition reuse
-the capture/parse/chunk/mapping/writer/reader pieces. **#16 remains open for
-shared execution/budget recovery.** Run
+the capture/parse/chunk/mapping/writer/reader pieces. Shared recovery for composed
+runs is deferred in [#16](https://github.com/mylonasc/synirmos/issues/16), under
+Technical debt #73. Run
 `examples/onto_kg/notebooks/D5_standalone_and_composed.ipynb` offline
 (disposable stores only; no agent, model or network).
 
@@ -39,8 +40,8 @@ is retained on the result. Empty explicit selections are COMPLETE.
 
 This repairs page omission, not cumulative job execution/budget persistence.
 Each invocation still uses its declared page allowance. Runtime must persist a
-shared ledger/continuation before resuming and own graph/journal replay; #16
-remains open. Mapping and result tuples remain bounded by page settings, not
+shared ledger/continuation before resuming and own graph/journal replay; that
+work is deferred in #16. Mapping and result tuples remain bounded by page settings, not
 streaming/RSS/time guarantees or general D2/D5 acceptance.
 
 ## Pure repository document-view projections
