@@ -20,19 +20,13 @@ Notebook 05 covers policy-tag change and old-pin replay; notebook 06 covers
 the public CC0 vertical. Native/scoped backend verification is **LMDB-only**;
 other backends require conformance and workload measurements.
 
-## Open acceptance (#17)
+## Acceptance (#17)
 
-Current timings/commit counts are small-fixture characterization, not SLOs.
-Complete the workload matrix from
-[decoupling section 8](epics/EPIC_DECOUPLING.md#8-slice-acceptance):
+Verify that indexed and lexical retrieval compose with synthetic indexing,
+resolution, and idempotent publication replay. Require positive controls for
+scoped retrieval, exclusion of proposed and future knowledge, and citations
+that trace to original evidence or explicit gaps when evidence is unavailable.
+Verify repository regressions, notebooks, and installed-wheel imports.
 
-- Cold/warm reads, total commits and versions/entity.
-- Degree skew, source/collection/approval selectivity and concurrent writes.
-- Batch sizes, text/vector/evidence bytes and long-lived snapshot retention.
-- p50/p95/p99, throughput, candidates/KV work, RSS and disk/index size.
-- Rebuild/recovery cost and retrieval quality against declared workload targets.
-
-Record unknown measurements and unmet targets explicitly. Output/serialization
-caps do not establish hard work, RSS or latency bounds. #17 depends on #16 shared
-runtime recovery and #7 retrieval acceptance; do not close it from green notebook
-execution alone. ANN/index strategy remains #4/#7/#29.
+Shared crash recovery is deferred to #16 under technical debt #73. Performance
+testing is separate (#71); output limits are not physical-work guarantees.

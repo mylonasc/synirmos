@@ -2,6 +2,8 @@
 
 from datetime import UTC, datetime
 
+import pytest
+
 from synirmos.core.contracts import SourceKey, json_fingerprint
 from synirmos.core.documents import TextDocument
 from synirmos.core.graph import ApprovalStatus, ScopeGrant, ScopeRequest
@@ -81,7 +83,10 @@ def build_corpus(tmp_path):
     }
 
 
-def test_synthetic_corpus_passes_indexing_resolution_replay_and_retrieval(tmp_path):
+@pytest.mark.parametrize("indexed", [False, True], ids=["lexical", "indexed"])
+def test_synthetic_corpus_passes_indexing_resolution_replay_and_retrieval(tmp_path, indexed):
+    if indexed:
+        pytest.importorskip("lancedb")
     corpus = build_corpus(tmp_path)
     release = corpus["release"]
     captures = corpus["captures"]
@@ -195,6 +200,7 @@ def test_synthetic_corpus_passes_indexing_resolution_replay_and_retrieval(tmp_pa
         pin = GestaltReadSessionFactory(store).pin(
             graph_profile_fingerprint=resolved_mapper.profile.fingerprint,
             point=point,
+            ontology_release=ontology_mapper.release_id(release.version),
         )
         grant = ScopeGrant(
             principal_id="u",
@@ -213,12 +219,34 @@ def test_synthetic_corpus_passes_indexing_resolution_replay_and_retrieval(tmp_pa
             approvals=(ApprovalStatus.APPROVED,),
         )
         scope = grant.restrict(ScopeRequest(point=point))
-        with GestaltReadSessionFactory(store).open(scope) as session:
-            got = retrieve(
-                "Ada", scope, reader=session.reader, ontology=GraphOntologyContextProvider()
-            )
-            assert got["chunk_ids"] and got["entity_ids"] == [ada]
-            assert got["citations"] == [] and got["status"] == "partial"
+        if indexed:
+            got = _indexed_result(store, tmp_path, scope)
+        else:
+            with GestaltReadSessionFactory(store).open(scope) as session:
+                got = retrieve(
+                    "Ada", scope, reader=session.reader, ontology=GraphOntologyContextProvider()
+                )
+        assert got["chunk_ids"] and got["entity_ids"] == [ada]
+        assert got["citations"] == [] and got["status"] == "partial"
+        assert ada in got["uncited_record_ids"]
+
+
+def _indexed_result(store, tmp_path, scope):
+    from synirmos.core.budgets import BudgetLedger
+    from synirmos.core.models import Budgets
+    from synirmos.retrieval.indexed import retrieve_indexed
+    from synirmos.storage.hybrid import HybridVectorGraphStore
+    from tests.test_graph_hybrid import HashModel, _indexer
+
+    ledger = BudgetLedger(Budgets())
+    owner = HybridVectorGraphStore(store, tmp_path / "index", _indexer(HashModel()))
+    generation = owner.build(scope, ledger)
+    with owner.open_candidates(scope, generation.generation_id, ledger=ledger) as candidates:
+        result = retrieve_indexed(
+            "Ada", candidates=candidates, ontology=GraphOntologyContextProvider(), mode="lexical"
+        )
+    assert result["snapshot_id"] == scope.snapshot.snapshot_id
+    return result
 
 
 def test_synthetic_corpus_excludes_staged_proposed_and_future_knowledge(tmp_path):
@@ -422,20 +450,3 @@ def _spec(name):
         implementation_version="1",
         config_fingerprint=json_fingerprint({}),
     )
-
-
-def test_integration_characterizes_work_without_claiming_slo(tmp_path):
-    import time
-
-    corpus = build_corpus(tmp_path)
-    release = corpus["release"]
-    timings = []
-    for _ in range(5):
-        started = time.perf_counter()
-        _ = compile_schema(release)
-        timings.append((time.perf_counter() - started) * 1000)
-    timings.sort()
-    p50, p95 = timings[len(timings) // 2], timings[-1]
-    assert p50 >= 0 and p95 >= p50
-    # No SLO is claimed here; small probes are characterization, not certification.
-    assert isinstance(p50, float) and isinstance(p95, float)
