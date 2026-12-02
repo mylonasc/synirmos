@@ -39,9 +39,9 @@ store = store_fixture
 BODY = b"Ada works Acme"
 
 
-def curated_graph(store):
+def curated_graph(store, mapper=None):
     release, _ = versions()
-    mapper = OntologyMapper()
+    mapper = mapper or OntologyMapper()
     write(store, release, mapper)
     span = SourceSpan(
         revision_id="revision:curated",

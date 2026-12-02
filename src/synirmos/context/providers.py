@@ -139,6 +139,7 @@ def _matching_relationships(relationships, scope, request, entities) -> list:
         r
         for r in _visible_winners(relationships, scope, "relationship_id")
         if (query.predicate_ids is None or r.predicate_id in query.predicate_ids)
+        and (query.relationship_ids is None or r.relationship_id in query.relationship_ids)
         and (
             query.entity_ids is None
             or r.source_id in query.entity_ids

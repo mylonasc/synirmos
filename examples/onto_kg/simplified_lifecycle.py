@@ -21,9 +21,8 @@ from synirmos.storage.write_policy import WritePolicy
 AT = datetime(2026, 11, 30, tzinfo=UTC)
 
 
-def main(path: str | Path) -> dict:
-    """Run author → publish → ingest → retrieve; return the cited outcome."""
-
+def seed(path: str | Path):
+    """Publish a small ontology and ingest one approved document."""
     point = ReadPoint(valid_time=AT, info_horizon=AT)
     onto_collection = OntologyBundleMapper().collection_id
     doc_collection = DocumentMapper("documents:demo").collection_id
@@ -63,6 +62,12 @@ def main(path: str | Path) -> dict:
             timing=RevisionTiming(valid=ValidInterval(start=AT), observed_at=AT, info_horizon=AT),
             approval=ApprovalStatus.APPROVED,
         )
+    return published, access, point
+
+
+def main(path: str | Path) -> dict:
+    """Run author → publish → ingest → retrieve; return the cited outcome."""
+    published, access, point = seed(path)
     with Synirmos.open(path) as kg:
         selected = kg.select_release(
             activation_id=published.activation_id, access=access, known_at=point

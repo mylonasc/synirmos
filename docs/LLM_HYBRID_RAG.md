@@ -148,7 +148,8 @@ for hit in hits:
     assert owner.resolve(scope, hit.reference, ledger=ledger) == hit.record
 ```
 
-Each operation admits one complete, gap-free, approved-only graph selection.
+Build and the hydrated `search`/`resolve` methods admit one complete, gap-free,
+approved-only graph selection.
 An incomplete response fails with `GraphHybridUnavailable` (gaps and usage);
 physical-limit errors propagate. There is no implicit rebuild or lexical fallback.
 Chunks contain no vector or embedding model properties. The generation/item IDs
@@ -166,7 +167,10 @@ sidecar. An ontology selection, history or grant change requires selecting or
 building the matching generation. This is a bounded reference composition:
 it still admits the complete graph context per operation and does not reduce
 native graph traversal work, issue grants, delete old copies, or construct cited
-answers.
+answers. The separate `open_candidates()` path ranks within the already-built,
+scope-bound generation without reading the graph corpus again. Combine it with
+the [indexed cited retriever](RETRIEVAL.md#indexed-retrieval) to load selected
+records and evidence using the same pin.
 
 For richer indexing, configure the indexer with a trusted, deterministic
 `text_projection` and an explicit versioned projection specification. It receives the admitted `ContextResult`, current record,
@@ -245,7 +249,7 @@ provider SDKs without network calls. They do not benchmark semantic quality or
 ANN performance. The pinned graph integration is exercised by
 `pytest tests/test_graph_hybrid.py` against real GestaltDB and LanceDB. Exact
 fixture recall and embedding accounting are not semantic or scale evidence.
-Automated revocation orchestration, physical retention/erasure, and approved-
-policy traversal and answers remain under #4/#7/#29. ANN support is verified
-functionally; benchmarking an exact-to-ANN crossover is deferred and is not a
-gate for this integration. Search hits are candidate context, not answers.
+Automated revocation orchestration and physical retention/erasure remain host
+responsibilities. ANN support is verified functionally; benchmarks and tuning
+are deferred until explicitly requested. Search hits are candidate context,
+not cited answers.

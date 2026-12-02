@@ -1,1 +1,1 @@
-"""Ontology-driven lexical retrieval; vectors deferred to techdebt #29."""
+"""Ontology-driven lexical and opt-in indexed retrieval."""

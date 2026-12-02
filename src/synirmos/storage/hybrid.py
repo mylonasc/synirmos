@@ -1,5 +1,6 @@
 """Own scoped GestaltDB/LanceDB generation selection and retirement."""
 
+from contextlib import contextmanager
 from pathlib import Path
 from threading import RLock
 
@@ -7,10 +8,18 @@ from pydantic import TypeAdapter
 
 from ..core.budgets import BudgetLedger
 from ..core.contracts import SHA256
-from ..core.graph import GraphScope
+from ..core.graph import ApprovalStatus, GraphScope
+from ..core.ports.knowledge import KnowledgeReader, ReadSessionClosedError
+from ..embeddings.budgeted import BudgetedEmbeddings
 from ..embeddings.hybrid import IndexIdentity, ItemKind, MetadataFilter, SearchMode, VectorReference
 from ..integrations.lancedb import LanceDBGeneration, LanceDBHybridIndex
-from ..retrieval.graph_hybrid import GraphHybridIndexer, GraphRecord, GraphSearchHit
+from ..retrieval.graph_hybrid import (
+    GraphCandidate,
+    GraphHybridIndexer,
+    GraphLink,
+    GraphRecord,
+    GraphSearchHit,
+)
 from .backends.gestaltdb import GestaltGraphStore
 from .readers import GestaltReadSessionFactory
 
@@ -19,6 +28,87 @@ _GENERATION_ID = TypeAdapter(SHA256)
 
 class StaleIndexError(ValueError):
     """A generation is missing, retired, or incompatible with the selected scope/recipe."""
+
+
+class ScopedGraphCandidates:
+    """Borrow a sealed index and a reader at the same exact authorized pin."""
+
+    def __init__(self, reader: KnowledgeReader, index: LanceDBHybridIndex, generation_id, check):
+        self.reader = reader
+        self._index, self._generation_id, self._check = index, generation_id, check
+        self._closed = False
+        self._links: dict[str, list[GraphLink]] | None = None
+
+    def _ensure(self):
+        if self._closed:
+            raise ReadSessionClosedError("borrowed candidate session is closed")
+        self._check()
+
+    def search(
+        self,
+        query: str,
+        *,
+        top_k: int = 10,
+        mode: SearchMode = "hybrid",
+        kind: ItemKind | None = None,
+        metadata_filter: MetadataFilter | None = None,
+        candidate_k: int | None = None,
+    ) -> tuple[GraphCandidate, ...]:
+        self._ensure()
+        hits = self._index.search(
+            query,
+            top_k=top_k,
+            mode=mode,
+            kind=kind,
+            metadata_filter=metadata_filter,
+            candidate_k=candidate_k,
+        )
+        self._ensure()
+        return tuple(
+            GraphCandidate(
+                VectorReference(generation_id=self._generation_id, item_id=hit.item.item_id),
+                hit.item.kind,
+                hit.item.metadata["graph_id"],
+                hit.item.metadata["graph_version"],
+                hit.score,
+                hit.lexical_rank,
+                hit.vector_rank,
+            )
+            for hit in hits
+        )
+
+    def outgoing(
+        self, source_ids: tuple[str, ...], predicates: tuple[str, ...], *, fanout: int
+    ) -> tuple[GraphLink, ...]:
+        self._ensure()
+        if type(fanout) is not int or fanout < 1:
+            raise ValueError("fanout must be a positive integer")
+        if not source_ids or not predicates:
+            return ()
+        if self._links is None:
+            links: dict[str, list[GraphLink]] = {}
+            for row in self._index.relation_metadata():
+                link = GraphLink(
+                    row["graph_id"],
+                    row["graph_version"],
+                    row["source_id"],
+                    row["target_id"],
+                    row["predicate_id"],
+                )
+                links.setdefault(link.source_id, []).append(link)
+            self._links = {
+                source: sorted(items, key=lambda link: link.relationship_id)
+                for source, items in links.items()
+            }
+        selected = tuple(
+            link
+            for source in sorted(set(source_ids))
+            for link in [
+                link for link in self._links.get(source, ()) if link.predicate_id in predicates
+            ][:fanout]
+        )
+        self._ensure()
+        return selected
 
 
 class HybridVectorGraphStore:
@@ -67,6 +157,34 @@ class HybridVectorGraphStore:
             else:
                 self.indexer.build(path, prepared, ledger)
             return LanceDBHybridIndex.describe(path)
+
+    @contextmanager
+    def open_candidates(self, scope: GraphScope, generation_id: str, *, ledger: BudgetLedger):
+        """Rank without rebuilding the graph projection. Trust the private, sealed sidecar."""
+        if scope.approvals != (ApprovalStatus.APPROVED,):
+            raise ValueError("graph hybrid retrieval requires an approved-only scope")
+        with self._lock, self._readers.open(scope) as session:
+            path = self._available(generation_id)
+            if not path.is_dir():
+                raise StaleIndexError("index generation is missing; build it explicitly")
+            backend = self.indexer.backend
+            identity = backend.describe(path).identity
+            if (
+                identity.generation_id != generation_id
+                or identity.scope_fingerprint != scope.fingerprint
+                or identity.configuration != self.indexer.config
+            ):
+                raise StaleIndexError(
+                    "index generation differs from the requested graph scope or recipe"
+                )
+            index = backend.open(path, identity, BudgetedEmbeddings(self.indexer.embedder, ledger))
+            candidates = ScopedGraphCandidates(
+                session.reader, index, generation_id, lambda: self._available(generation_id)
+            )
+            try:
+                yield candidates
+            finally:
+                candidates._closed = True
 
     def search(
         self,

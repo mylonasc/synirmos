@@ -5,6 +5,13 @@ available on PyPI.
 
 ## [Unreleased]
 
+### Added
+
+- Scoped candidate sessions expose ranked graph record versions from an existing
+  hybrid generation without reprojecting the graph. Opt-in indexed retrieval
+  uses those results for same-pin policy traversal and source citations.
+  No on-disk migration; the existing lexical reference remains available.
+
 ## [0.3.0]
 
 ### Added

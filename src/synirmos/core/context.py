@@ -5,7 +5,7 @@ from __future__ import annotations
 from enum import StrEnum
 from typing import Literal, Self
 
-from pydantic import Field, field_validator, model_validator
+from pydantic import Field, field_validator, model_serializer, model_validator
 
 from .contracts import (
     SHA256,
@@ -28,11 +28,19 @@ class KnowledgeQuery(ContractModel):
     entity_ids: tuple[NonBlank, ...] | None = None
     predicate_ids: tuple[NonBlank, ...] | None = None
     direction: Literal["out", "in", "any"] = "any"
+    relationship_ids: tuple[NonBlank, ...] | None = None
 
-    @field_validator("entity_ids", "predicate_ids")
+    @field_validator("entity_ids", "predicate_ids", "relationship_ids")
     @classmethod
     def canonical_filters(cls, values: tuple[str, ...] | None) -> tuple[str, ...] | None:
         return None if values is None else tuple(sorted(set(values)))
+
+    @model_serializer(mode="wrap")
+    def preserve_unfiltered_identity(self, handler):
+        fields = handler(self)
+        if self.relationship_ids is None:
+            fields.pop("relationship_ids", None)
+        return fields
 
 
 class ContextRequest(ContractModel):

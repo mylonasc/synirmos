@@ -16,14 +16,14 @@ instructions.
 | D3 / #14, closed | Pinned, scoped reads and source evidence; empty, in-memory and graph contexts | Indexed workloads and workload verification: #7/#17; a result limit is not a physical-work limit |
 | D4 / #15 and #5, closed | Neutral extraction, verified evidence, and durable staging/review | Agent evaluation and runtime wiring: #9 |
 | #2/#3/#48, closed | Versioned ontology artifacts, v4 bundle publication, exact scoped reads, native compilation; frozen v3 reads | Full OWL/SHACL is out of scope |
-| #4/#29, open | Lexical graph and optional LanceDB full-text, exact vector and approximate (IVF) search with scoped projections | #4 owns scoped search acceptance and workload targets; #29 tracks exact-to-ANN crossover and operational revocation/retention |
+| #4, open | Scoped lexical/vector/hybrid candidates carry pinned record and generation IDs without reprojecting the graph | Merge review; benchmarks, tuning and new configuration are deferred by request (#29) |
 | #6, closed | Reviewed reversible resolution and idempotent publication of independent supports | Published-fact retraction is not demonstrated; the layer-independent re-resolution guard remains #43 |
-| #7, open | Same-pin ontology-guided traversal with source citations; bounded hybrid candidates | Indexed graph hydration/traversal and quality/cost metrics; #4 is the only open direct completion prerequisite |
+| #7, open | Opt-in candidate-first retrieval, exact ontology verification, selective graph reads and citations; lexical reference remains available | Merge review; #4 is the only open direct completion prerequisite |
 | #8, open | Offline public-document walkthrough with citations, identity review, historical replay and policy changes | Full acceptance after prerequisites; fixtures are not real-model evaluation |
 | #9, open | Explicitly configured chat-based JERE; optional local GLiNER also implements the neutral extractor interface | JERE prompts, tools, evaluation and production runtime wiring |
 | D5 / #16, open | Frozen resumable document pages, versioned jobs, journal append and pure repository projections | Shared budget/continuation recovery across restart, failure and duplicate delivery |
 | D6 / #17, open | Synthetic indexing/replay/retrieval, isolation tests and package/example checks | Full workload matrix, explicit targets, and verified backend scope |
-| #46, closed / [PR #68](https://github.com/mylonasc/synirmos/pull/68) | Bounded reference induction in 0.3.0: byte-grounded corpus proposals, optional same-pin graph context, explicit review and a new ontology release | Indexed context and scale validation remain #7/#29/#17; external bulk onboarding and recurring scheduling are separate |
+| #46, closed / [PR #68](https://github.com/mylonasc/synirmos/pull/68) | Bounded reference induction in 0.3.0: byte-grounded corpus proposals, optional same-pin graph context, explicit review and a new ontology release | No automatic indexed induction integration; external bulk onboarding and recurring scheduling are separate |
 
 **Entry points.** The [quickstart](../../examples/onto_kg/notebooks/00_quickstart.ipynb)
 connects capture, extraction, review, identity, and cited retrieval. The
@@ -46,17 +46,19 @@ includes reviewed induction. The release gate passed (1,041 library tests,
 one skipped, and installed-wheel smoke); the tracker audit also ran the 17
 focused induction cases successfully.
 
-**Next implementation action:** finish #16 shared-ledger recovery with restart,
-failure and duplicate-delivery tests. In parallel, define #4 search targets and
-measure #29's scoped workloads. #7 can prototype selective graph reads while
-#4 remains open. Validate the integrated workloads under #17 after #7 and #16.
+**Next implementation action:** review the functional #4/#7 change, then finish
+#16 shared-ledger recovery with restart, failure and duplicate-delivery tests.
+Do not start benchmarks, tuning, workload targets, or new configuration for
+#4/#7 until explicitly requested.
 
-**#4 scope review:** the [annotated system map](../ISSUE_4_SCOPE.md) separates
-shipped index behavior, candidate-search acceptance, and #7 graph work.
-Agree on the target corpus, recall/cost thresholds and lifecycle gate before
-benchmarking. The map proposes scope; it does not change completion criteria.
-The static SVG was checked in Chrome for label fit and narrow-screen scrolling
-in the local preview. The workflow boundaries are also described in text.
+**#4/#7 implementation:** the [system map](../ISSUE_4_SCOPE.md) separates
+candidate ranking from selective graph reads and cited traversal. Functional
+checks cover no whole-graph reprojection or read on the query path, changed
+grants and retired generations, legacy and bundled policy, historical replay,
+an approved policy flip, original quotes, and explicit version mismatch.
+The full local gate passed: 1,046 library tests, one skipped, 29 example tests,
+93.19% coverage, and installed-wheel smoke. The offline indexed example
+produces a cited quote without a live model.
 
 **Tracked debt:** #19 remote-authoritative Git capture; #20 provider-neutral
 repository consumers; #36 source-mapped docstring projection; #43 duplicate-fact
@@ -206,10 +208,10 @@ isolation, evidence, corrections/replay and resource-lifetime failures explicit.
 | #10 / D0–D6 | Shared source-neutral contracts, storage/context/runtime and integration gates |
 | #2 | Registry, artifact round-trips, collision/merge consistency, immutable releases; seed is optional example vocabulary |
 | #3 | Exact immutable persistence, selected native compilation, linked bindings and horizon-safe release reads |
-| #4 | Lexical content/occurrence graph, identified embeddings, honest bounded search and measured larger-corpus strategy |
+| #4 | Lexical content/occurrence graph and scoped, generation-qualified ranked candidates without a full graph read |
 | #5 | Dynamic schema IDs, evidence/endpoint validation, persisted candidates/gaps/reviews; mapper owns writes |
 | #6 | Qualified conservative resolution, reviewed reversible merges, distinct supports, idempotent publication and retraction |
-| #7 | Approved same-pin ontology policy, scoped retrieval/citations, quality/cost metrics and indexed-work strategy |
+| #7 | Approved same-pin ontology policy, selective graph hydration and scoped retrieval/citations |
 | #8 | Sole final public-document demonstration; licensing, context comparisons, cited answers and measured findings |
 | #9 | JERE prompts, tools, model plumbing, exposure adapter, evaluation and agent runtime wiring |
 | Refactoring P1/P4/P5 | Only document-relevant seams here; full provider/Git/language migration stays separately scoped |

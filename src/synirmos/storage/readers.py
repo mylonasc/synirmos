@@ -138,7 +138,11 @@ class GestaltScopedReader:
             if request.query.entity_ids is not None
             else {v.logical_id for v in self._view.iter_node_versions()}
         )
-        edges = {v.logical_id for v in self._view.iter_edge_versions()}
+        edges = (
+            request.query.relationship_ids
+            if request.query.relationship_ids is not None
+            else {v.logical_id for v in self._view.iter_edge_versions()}
+        )
         return sorted(nodes), sorted(edges)
 
     def _collect_entities(self, node_ids, request) -> list:
