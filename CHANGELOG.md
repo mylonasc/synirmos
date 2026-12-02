@@ -24,6 +24,12 @@ available on PyPI.
   hybrid generation without reprojecting the graph. Opt-in indexed retrieval
   uses those results for same-pin policy traversal and source citations.
   No on-disk migration; the existing lexical reference remains available.
+- Durable JERE runtime wiring: `run_recorded_attempt` journals full
+  per-attempt diagnostics (identity, tool steps, cache hits, abstention
+  causes, budget deltas) and resumes identical attempts without spending
+  model budget twice; worker processes execute versioned JERE job envelopes
+  with crash-resumable results and parent-side budget charge-back. Budgets
+  continue across resume instead of resetting; no new configuration surface.
 
 ### Changed
 
