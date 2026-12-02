@@ -131,7 +131,7 @@ exact source quote from a temporary graph. It runs offline without credentials.
 | 3 — Model plumbing (delivered) | Settings-based chat-model construction owned by `agentic.models`; consumers import the shared factory | Architecture tests enforce a single shared owner; enrichment and runtime use the neutral path |
 | 4 — Context conformance (delivered) | Exposure adapter refuses unexposed/tampered records; in-memory and exposure handles return matching tool views | Refusal tests plus cross-context parity for entity lookup, relations, neighbors, text search and excerpts |
 | 5 — Evaluation (delivered) | `score_jere`, labeled entity/relation fixtures and a committed golden | Deterministic precision/recall/F1 and CI regression goldens; structural acceptance is reported separately from semantic quality |
-| 6 — Runtime wiring | Opt-in composition covered offline; journal/replay and worker support remain | Restart/shared-budget preservation and durable attempt diagnostics; storage mappings remain outside the agent |
+| 6 — Runtime wiring (deferred to #75 under #73) | Opt-in composition covered offline; journal/replay and worker support remain | Restart/shared-budget preservation and durable attempt diagnostics; storage mappings remain outside the agent |
 
 Prompt/model evaluation can proceed independently of shared runtime work. D4/#15
 is closed for the neutral adaptation; it does not close #9 or all six stages.
@@ -140,8 +140,10 @@ A second provider/reviewer agent is not an agreed delivery requirement.
 
 ## Next acceptance
 
-Close the bounded runtime-wiring scope for stage 6. Production runtime wiring also
-requires the composed recovery guarantees in #16. The provider is explicit and
+Stage 6 is deferred to #75 (child of parent tech-debt tracker #73); #9 stays
+open until the stages 1–5 work on `jere-feature` is reviewed and merged via a
+PR against `main`. Production runtime wiring also requires the composed
+recovery guarantees in #16. The provider is explicit and
 does not run automatically. The focused offline tests cover prompt goldens,
 dispatch limits, context-tool dispatch, cross-context parity, cache lineage,
 reviewed publication, model-factory ownership and deterministic scoring; they do
