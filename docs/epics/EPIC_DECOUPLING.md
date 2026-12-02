@@ -60,6 +60,11 @@ an approved policy flip, original quotes, and explicit version mismatch.
 The full local gate passed: 1,046 library tests, one skipped, 29 example tests,
 93.19% coverage, and installed-wheel smoke. The offline indexed example
 produces a cited quote without a live model.
+The [quickstart](../../examples/onto_kg/notebooks/00_quickstart.ipynb) also
+demonstrates #4/#7 on its reviewed example: rank passages, follow the approved
+relationship, and verify the original quote. All 19 notebook execution checks
+pass with `rag`; a separate core-only run confirms that the optional section
+skips cleanly without LanceDB. PR #70 remains open for review.
 
 **Tracked debt:** #19 remote-authoritative Git capture; #20 provider-neutral
 repository consumers; #36 source-mapped docstring projection; #43 duplicate-fact

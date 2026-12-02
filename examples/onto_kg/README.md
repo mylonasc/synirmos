@@ -7,7 +7,7 @@ fake proposals/hash embeddings are not real-model quality evidence.
 
 | Notebook | Slice | Content |
 | --- | --- | --- |
-| [`00_quickstart.ipynb`](notebooks/00_quickstart.ipynb) | Start here | Feature map, plain-language definitions, and an offline example from one source sentence to a reviewed graph claim and its citation |
+| [`00_quickstart.ipynb`](notebooks/00_quickstart.ipynb) | Start here | From one sentence to a reviewed, cited graph claim, with an optional `rag` section for ranked passage search and indexed citations (#4/#7) |
 | `00_ontology_registry.ipynb` | 0 (#2) | Metamodel, registry evolution, validation, releases |
 | `01_ontology_in_graph.ipynb` | 1 (#3) | Persisting the ontology in GestaltDB, schema compiler |
 | `02_lexical_embeddings.ipynb` | 2 (#4) | Chunk layer and bounded exact-search reference; vectors stay out of the graph |

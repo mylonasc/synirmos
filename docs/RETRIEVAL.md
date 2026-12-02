@@ -101,6 +101,9 @@ work or performance guarantee is implied. Benchmarking and tuning are deferred.
 
 Run `uv run --extra rag python -m examples.onto_kg.indexed_retrieval` without
 credentials, a network model, or user data.
+For the same workflow in the context of capture, extraction, review, and
+publication, see section 7 of the
+[quickstart notebook](../examples/onto_kg/notebooks/00_quickstart.ipynb).
 
 ## Verification
 
