@@ -42,6 +42,7 @@ from synirmos.processing.agentic import (
     EntityView,
     ExposureParsingContext,
     InMemoryParsingContext,
+    JereLimits,
     ProposerVocabulary,
     RelationView,
 )
@@ -164,10 +165,10 @@ def provider(
     vocab=None,
     known_entities=(),
     known_relationships=(),
+    limits=None,
     **overrides,
 ):
     settings_data = {"enabled": True, "privacy_consent": True}
-    max_tool_steps = overrides.pop("max_tool_steps", 3)
     settings_data.update(overrides)
     settings = LLMSettings(**settings_data)
     ledger = BudgetLedger(budgets or Budgets())
@@ -180,7 +181,7 @@ def provider(
             vocabulary=vocab or vocabulary(),
             known_entities=tuple(known_entities),
             known_relationships=tuple(known_relationships),
-            max_tool_steps=max_tool_steps,
+            limits=limits,
         ),
         ledger,
     )
@@ -307,7 +308,9 @@ def test_ungrounded_endpoints_abstain_without_caching(tmp_path):
         }
     )
     operation, _ = operation_for()
-    the_provider, _ = provider(cycling_model(bad), tmp_path, max_attempts=1, max_tool_steps=0)
+    the_provider, _ = provider(
+        cycling_model(bad), tmp_path, max_attempts=1, limits=JereLimits(max_tool_steps=0)
+    )
 
     first = the_provider.propose(operation, run_id="run:1")
     second = the_provider.propose(operation, run_id="run:2")
@@ -603,7 +606,7 @@ def test_tool_step_budget_refuses_entire_parallel_batch_before_dispatch(
         ),
         AIMessage(content=valid_proposal()),
     )
-    the_provider, ledger = provider(model, tmp_path, max_tool_steps=limit)
+    the_provider, ledger = provider(model, tmp_path, limits=JereLimits(max_tool_steps=limit))
 
     got = the_provider.propose(operation, run_id="run:1")
 
@@ -649,7 +652,9 @@ def test_tool_step_limit_is_shared_across_proposal_attempts(tmp_path, monkeypatc
         tool_call("search_entities", {"query": "Acme"}),
         AIMessage(content=valid_proposal()),
     )
-    the_provider, ledger = provider(model, tmp_path, max_attempts=2, max_tool_steps=1)
+    the_provider, ledger = provider(
+        model, tmp_path, max_attempts=2, limits=JereLimits(max_tool_steps=1)
+    )
 
     assert not the_provider.propose(operation, run_id="run:1").entities
     assert seen == ["Ada"]

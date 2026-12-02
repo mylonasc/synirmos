@@ -31,12 +31,20 @@ from .evaluation import (
     score_jere,
 )
 from .evidence_spans import evidence_span_for, locate_quote
+from .limits import JereLimits
 from .parsing_context import (
     EntityView,
     ExposureParsingContext,
     InMemoryParsingContext,
     ParsingContext,
     RelationView,
+)
+from .prompts import (
+    JERE_PROMPT_VERSION,
+    feedback_message,
+    subject_message,
+    system_message,
+    tool_specs,
 )
 from .vocabulary import ProposerVocabulary
 
@@ -50,7 +58,9 @@ __all__ = [
     "EntityView",
     "ExposureParsingContext",
     "InMemoryParsingContext",
+    "JERE_PROMPT_VERSION",
     "JereGold",
+    "JereLimits",
     "JereQuality",
     "JereScore",
     "JereStructure",
@@ -63,10 +73,14 @@ __all__ = [
     "check_model",
     "estimate_tokens",
     "evidence_span_for",
+    "feedback_message",
     "load_jere_gold",
     "locate_quote",
     "parse_json_object",
     "require_consent",
     "score_jere",
     "strip_fences",
+    "subject_message",
+    "system_message",
+    "tool_specs",
 ]

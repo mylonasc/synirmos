@@ -39,6 +39,7 @@ from ...core.extraction import (
     EvidenceSpan,
     ExtractionCandidates,
     ExtractionOperation,
+    ExtractionSubject,
     RelationCandidate,
 )
 from ...core.graph import EntityRecord, RelationshipRecord
@@ -53,17 +54,19 @@ from .common import (
     require_consent,
 )
 from .evidence_spans import evidence_span_for
+from .limits import JereLimits
 from .parsing_context import ExposureParsingContext
+from .prompts import (
+    JERE_PROMPT_VERSION,
+    feedback_message,
+    subject_message,
+    system_message,
+)
 from .vocabulary import ProposerVocabulary
 
 JERE_METHOD = "jere-basic"
 JERE_METHOD_VERSION = "2"
-JERE_CACHE_NAMESPACE = "jere-neutral-v3"
-
-JERE_MAX_CONTEXT_CHARS = 4000
-JERE_MAX_OBSERVATION_CHARS = 2000
-JERE_MAX_ENTITIES = 32
-JERE_MAX_RELATIONS = 64
+JERE_CACHE_NAMESPACE = "jere-neutral-v4"
 
 
 @dataclass(frozen=True)
@@ -114,15 +117,6 @@ class _NeighborsArgs(BaseModel):
     relation: str | None = None
 
 
-def _tool_specs(tools: Sequence[StructuredTool]) -> str:
-    lines = []
-    for tool in tools:
-        properties = tool.args_schema.model_json_schema().get("properties", {})
-        params = ", ".join(sorted(properties))
-        lines.append(f"- {tool.name}({params}): {tool.description}")
-    return "\n".join(lines)
-
-
 class BasicJereProvider:
     """Run a bounded, cached, grounded JERE proposal for one neutral operation."""
 
@@ -139,7 +133,7 @@ class BasicJereProvider:
         vocabulary: ProposerVocabulary,
         known_entities: Sequence[EntityRecord] = (),
         known_relationships: Sequence[RelationshipRecord] = (),
-        max_tool_steps: int = 3,
+        limits: JereLimits | None = None,
     ) -> None:
         require_consent(settings)
         self.model_id = (
@@ -152,7 +146,7 @@ class BasicJereProvider:
         self._vocabulary = vocabulary
         self._known_entities = tuple(known_entities)
         self._known_relationships = tuple(known_relationships)
-        self._max_tool_steps = max(0, max_tool_steps)
+        self._limits = limits or JereLimits()
         self._report = ProposalReport()
         self._invocations = 0
 
@@ -167,6 +161,10 @@ class BasicJereProvider:
     @property
     def vocabulary(self) -> ProposerVocabulary:
         return self._vocabulary
+
+    @property
+    def limits(self) -> JereLimits:
+        return self._limits
 
     # -- neutral entry point --------------------------------------------------
 
@@ -183,7 +181,7 @@ class BasicJereProvider:
         if limits.max_model_calls < 1:
             self._report = ProposalReport(abstained=True, reason="no model calls allowed")
             return ExtractionCandidates(operation=operation, run_id=run_id)
-        if len(subject.text) > JERE_MAX_CONTEXT_CHARS:
+        if len(subject.text) > self._limits.max_context_chars:
             self._report = ProposalReport(abstained=True, reason="subject exceeds context budget")
             return ExtractionCandidates(operation=operation, run_id=run_id)
         context = ExposureParsingContext(
@@ -192,7 +190,7 @@ class BasicJereProvider:
         key = cache_key(
             namespace=JERE_CACHE_NAMESPACE,
             model_id=self.model_id,
-            prompt_version=self._settings.prompt_version,
+            prompt_version=f"{self._settings.prompt_version}:{JERE_PROMPT_VERSION}",
             schema_version=self._vocabulary.fingerprint,
             method="propose",
             context_hash=json_fingerprint(
@@ -200,7 +198,7 @@ class BasicJereProvider:
                     "operation": operation.operation_id,
                     "entities": [item.entity_id for item in self._known_entities],
                     "relationships": [item.relationship_id for item in self._known_relationships],
-                    "max_tool_steps": self._max_tool_steps,
+                    "limits": self._limits.model_dump(mode="json"),
                     "max_attempts": self._settings.max_attempts,
                 }
             ),
@@ -209,7 +207,7 @@ class BasicJereProvider:
         if candidates is not None:
             self._report = ProposalReport(cached=True)
             return candidates
-        budget = _DispatchBudget(limits.max_model_calls, self._max_tool_steps)
+        budget = _DispatchBudget(limits.max_model_calls, self._limits.max_tool_steps)
         return self._run_proposal(operation, run_id, key, context, budget)
 
     def _cached_proposal(
@@ -239,33 +237,33 @@ class BasicJereProvider:
         context: ExposureParsingContext,
         budget: _DispatchBudget,
     ) -> ExtractionCandidates:
-        agent = self._build_agent(_tools_for(context), budget)
+        agent = self._build_agent(_tools_for(context, self._limits), budget)
         subject = operation.subject
-        history: list = [_initial_human(subject)]
+        history: list = [_initial_human(subject, self._limits.max_context_chars)]
         reason: str | None = None
         for _ in range(self._settings.max_attempts):
             try:
                 result = agent.invoke(
                     {"messages": history},
-                    config={"recursion_limit": max(10, (self._max_tool_steps + 3) * 4)},
+                    config={"recursion_limit": max(10, (self._limits.max_tool_steps + 3) * 4)},
                 )
             except BudgetExceeded as exc:
                 reason = str(exc)
                 break
             except Exception as exc:
                 reason = f"agent run failed: {exc}"
-                history.append(_feedback(f"Invalid model reply: {reason}."))
+                history.append(feedback_message(f"Invalid model reply: {reason}."))
                 continue
             answer = _final_answer(result)
             if answer is None:
                 reason = "model returned no final answer"
-                history.append(_feedback(f"Invalid proposal: {reason}."))
+                history.append(feedback_message(f"Invalid proposal: {reason}."))
                 continue
             try:
                 candidates = self._candidates_from_payload(answer, operation, run_id)
             except ValueError as exc:
                 reason = str(exc)
-                history.append(_feedback(f"Invalid proposal: {reason}."))
+                history.append(feedback_message(f"Invalid proposal: {reason}."))
                 continue
             if not candidates.entities and not candidates.relations:
                 reason = "model abstained"
@@ -321,7 +319,12 @@ class BasicJereProvider:
         return create_agent(
             self._model,
             list(tools),
-            system_prompt=_system_message(self._vocabulary, tools),
+            system_prompt=system_message(
+                self._vocabulary,
+                tools,
+                max_entities=self._limits.max_entities,
+                max_relations=self._limits.max_relations,
+            ),
             middleware=[charge_budget],
         )
 
@@ -339,10 +342,16 @@ class BasicJereProvider:
         raw_relations = payload.get("relations", [])
         if not isinstance(raw_entities, list) or not isinstance(raw_relations, list):
             raise ValueError("proposal entities and relations must be lists")
-        if len(raw_entities) > JERE_MAX_ENTITIES:
-            raise ValueError(f"proposal has {len(raw_entities)} entities; at most 32 allowed")
-        if len(raw_relations) > JERE_MAX_RELATIONS:
-            raise ValueError(f"proposal has {len(raw_relations)} relations; at most 64 allowed")
+        if len(raw_entities) > self._limits.max_entities:
+            raise ValueError(
+                f"proposal has {len(raw_entities)} entities; "
+                f"at most {self._limits.max_entities} allowed"
+            )
+        if len(raw_relations) > self._limits.max_relations:
+            raise ValueError(
+                f"proposal has {len(raw_relations)} relations; "
+                f"at most {self._limits.max_relations} allowed"
+            )
         entities: list[EntityCandidate] = []
         keys: set[str] = set()
         for index, item in enumerate(raw_entities):
@@ -430,19 +439,19 @@ class BasicJereProvider:
 # ---------------------------------------------------------------------------
 
 
-def _tools_for(context: ExposureParsingContext) -> list[StructuredTool]:
+def _tools_for(context: ExposureParsingContext, limits: JereLimits) -> list[StructuredTool]:
     def search_entities(query: str, limit: int = 20) -> str:
-        return _render_entities(context.search_entities(query, limit=limit))
+        return _render_entities(context.search_entities(query, limit=limit), limits)
 
     def get_entity(entity_id: str) -> str:
         found = context.get_entity(entity_id)
-        return _render_entities((found,) if found is not None else ())
+        return _render_entities((found,) if found is not None else (), limits)
 
     def list_relations(entity_id: str | None = None, limit: int = 50) -> str:
-        return _render_relations(context.list_relations(entity_id, limit=limit))
+        return _render_relations(context.list_relations(entity_id, limit=limit), limits)
 
     def neighbors(entity_id: str, relation: str | None = None) -> str:
-        return _render_neighbors(context.neighbors(entity_id, relation))
+        return _render_neighbors(context.neighbors(entity_id, relation), limits)
 
     return [
         StructuredTool.from_function(
@@ -484,53 +493,22 @@ def _final_answer(result: dict) -> dict[str, Any] | None:
     return None
 
 
-def _system_message(vocabulary: ProposerVocabulary, tools: Sequence[StructuredTool]) -> str:
-    classes = ", ".join(sorted(set(vocabulary.allowed_classes))) or "(none)"
-    predicates = ", ".join(sorted(set(vocabulary.allowed_predicates))) or "(none)"
-    return (
-        "You are a joint entity-and-relation extractor. "
-        "Use ONLY the subject text and the observations returned by the context tools. "
-        "Reply with exactly one JSON object per turn: either a tool call or the final extraction "
-        '{"entities": [...], "relations": [...], "abstained": false, "rationale": "..."}. '
-        "New entities use caller-local keys "
-        '{"key": "e0", "name": ..., "class_id": ..., "evidence_quotes": [...]} '
-        f"with class_id in: {classes}. "
-        "Relations use "
-        '{"key": "r0", "source": ..., "target": ..., "predicate_id": ..., '
-        '"polarity": "positive"|"negative", "evidence_quotes": [...]} '
-        f"with predicate_id in: {predicates}; endpoints must be declared keys, "
-        'or declare a reuse entry {"key": ..., "reuse": "<exposed-ID>", ...} '
-        "to link an already observed entity. "
-        "Every evidence quote must be an exact, unique substring of the subject text. "
-        "Never invent identifiers, classes, or predicates. "
-        "If the evidence is insufficient, return the abstain object "
-        '{"entities": [], "relations": [], "abstained": true, "rationale": "..."}. '
-        "Available tools:\n" + _tool_specs(tools)
-    )
+def _initial_human(subject: ExtractionSubject, max_context_chars: int) -> HumanMessage:
+    return HumanMessage(content=subject_message(subject, max_context_chars=max_context_chars))
 
 
-def _initial_human(subject) -> HumanMessage:
-    return HumanMessage(
-        content=f"Subject {subject.subject_id}:\n{subject.text[:JERE_MAX_CONTEXT_CHARS]}"
-    )
-
-
-def _render_entities(found) -> str:
+def _render_entities(found, limits: JereLimits) -> str:
     lines = [
         f"- {item.entity_id} [{item.kind}] {item.name}: {item.description}".rstrip()
         for item in found
     ]
-    return "\n".join(lines)[:JERE_MAX_OBSERVATION_CHARS]
+    return "\n".join(lines)[: limits.max_observation_chars]
 
 
-def _render_relations(found) -> str:
+def _render_relations(found, limits: JereLimits) -> str:
     lines = [f"- {item.source_id} --{item.relation}--> {item.target_id}" for item in found]
-    return "\n".join(lines)[:JERE_MAX_OBSERVATION_CHARS]
+    return "\n".join(lines)[: limits.max_observation_chars]
 
 
-def _render_neighbors(found: Sequence[str]) -> str:
-    return "\n".join(f"- {entity_id}" for entity_id in found)[:JERE_MAX_OBSERVATION_CHARS]
-
-
-def _feedback(text: str) -> HumanMessage:
-    return HumanMessage(content=text)
+def _render_neighbors(found: Sequence[str], limits: JereLimits) -> str:
+    return "\n".join(f"- {entity_id}" for entity_id in found)[: limits.max_observation_chars]

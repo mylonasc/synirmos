@@ -7,6 +7,10 @@ available on PyPI.
 
 ### Added
 
+- Versioned, pure JERE prompt/tool-spec builders and explicit `JereLimits`
+  constructor bounds. Prompt version and effective limits participate in the
+  cache key, and a committed prompt golden makes wording changes require a
+  version bump. Limits are library configuration, not a new TOML surface.
 - Deterministic JERE evaluation: `score_jere` compares agent proposals with
   labeled entity/relation fixtures using fixture-local `(name, class_id)`
   identity, reporting precision/recall/F1 separately from structural diagnostics

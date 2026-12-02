@@ -26,6 +26,8 @@ All agent modules live in `src/synirmos/processing/agentic/`:
 | `parsing_context.py` | Read-only protocol, in-memory implementation and `ExposureParsingContext` over host-delivered neutral records |
 | `vocabulary.py` | Supplied exact class/predicate allow-list; membership only, not domain/range validation |
 | `evidence_spans.py` | Unique quote-to-original-byte mapping; missing/ambiguous quotes fail |
+| `prompts.py` | Pure versioned prompt/tool-spec builders; `JERE_PROMPT_VERSION` participates in cache identity |
+| `limits.py` | Explicit `JereLimits` context/observation/proposal/tool bounds supplied to the provider |
 | `evaluation.py` | Fixture-local `score_jere` / `JereGold` scoring: structural diagnostics separate from semantic precision/recall/F1 |
 | `basic_jere_provider.py` | Neutral `Extractor.propose`, framework tool loop, candidate translation, cache and `ProposalReport` diagnostics |
 
@@ -54,7 +56,18 @@ as successful empty extraction.
 - Cache identity binds model/prompt/vocabulary, ordered tool inputs, dispatch
   settings and full operation identity. On a hit, the provider revalidates the
   payload and returns the caller's current run ID without spending calls. The
-  v3 cache namespace ignores v2 entries without rewriting them.
+  v4 cache namespace ignores earlier entries without rewriting them.
+
+### Prompts and limits
+
+Prompt text and tool specs are built by pure functions in `prompts.py`;
+`JERE_PROMPT_VERSION` and the effective `JereLimits` are part of the cache
+identity. `JereLimits` is explicit library configuration passed to the provider,
+not a TOML setting: `max_context_chars`, `max_observation_chars`,
+`max_entities`, `max_relations` and `max_tool_steps`. Character/entity limits
+bound provider input and output shapes, not model tokens or wall-clock time.
+The golden in `tests/fixtures/jere/prompts.json` pins the current wording, so a
+prompt edit requires a version bump and intentionally misses old cache entries.
 
 ### Candidate checks
 
@@ -109,7 +122,7 @@ exact source quote from a temporary graph. It runs offline without credentials.
 
 | Stage | Remaining work | Acceptance |
 | --- | --- | --- |
-| 1 — Prompts/settings | Pure versioned prompt builders and configurable JERE limits | Prompt goldens; settings/TOML round-trip; explicit cache invalidation |
+| 1 — Prompts/settings (delivered) | Pure versioned prompt builders and explicit `JereLimits` constructor configuration | Prompt goldens; limit bounds; prompt version and limit identity invalidate cached proposals |
 | 2 — Richer tools | Source/detail lookup, adjacent text search and relation candidates, as supported by borrowed context | Fake-model cases per tool; unknown/malformed args; full exposure/output accounting; tool specs derive from `StructuredTool`, not a second registry |
 | 3 — Model plumbing | Finish moving model factory ownership to `agentic` without duplicating cache/parse logic | Architecture tests enforce a single owner; migrate consumers rather than add compatibility-only paths |
 | 4 — Context conformance | Exposure adapter implemented; retain parity/regressions as tools evolve | Unexposed/tampered records refused; matching behavior across in-memory/exposure contexts |
@@ -123,8 +136,8 @@ A second provider/reviewer agent is not an agreed delivery requirement.
 
 ## Next acceptance
 
-Add prompt/settings fixtures (stage 1) and the remaining richer tools/model
-plumbing. Production runtime wiring also requires the composed recovery
-guarantees in #16. The provider is explicit and does not run automatically. The
-focused offline tests cover dispatch limits, cache lineage, reviewed publication
+Add the remaining richer tools (stage 2) and model plumbing (stage 3).
+Production runtime wiring also requires the composed recovery guarantees in #16.
+The provider is explicit and does not run automatically. The focused offline
+tests cover prompt goldens, dispatch limits, cache lineage, reviewed publication
 and deterministic scoring; they do not measure real-model quality.
