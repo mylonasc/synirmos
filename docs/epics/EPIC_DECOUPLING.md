@@ -111,9 +111,12 @@ slice implemented, not merged):** The explicitly invoked corpus runner grounds
 class/property drafts in verified bytes, records model/prompt identities and byte
 usage, and optionally includes bounded approved KG context from the exact pin.
 Explicit review precedes native bundle publication; stale bases, term collisions,
-incomplete context, and unresolved endpoints fail closed. The executable example
-demonstrates the review loop and the integration tests verify old-pin reads and
-closed GLiNER vocabularies before and after publication. Full gate passed (1,021
+incomplete context, and unresolved endpoints fail closed. The offline
+[`09_ontology_induction.ipynb`](../../examples/onto_kg/notebooks/09_ontology_induction.ipynb)
+demonstrates grounded drafts, review, native publication, and the same scripted
+extraction reply under both releases (18 notebook tests passed). Integration
+tests verify old-pin reads and closed GLiNER vocabularies before and after
+publication. The implementation's full gate passed (1,021
 tests passed, 21 skipped, 91.01% coverage; example regressions and installed-wheel
 smoke passed). See the
 [workflow guide](../ONTOLOGY_INDUCTION.md). Index-first context retrieval and

@@ -4,7 +4,9 @@
 vocabulary, not who can activate it. Existing extraction, ontology bundles and
 historical pins require no migration. A normal extractor still cannot invent IDs.
 
-Run the scripted walkthrough from the checkout:
+Open the [scripted notebook](../examples/onto_kg/notebooks/09_ontology_induction.ipynb)
+to compare old and new extraction pins after publishing to a temporary store.
+Or run the shorter scripted walkthrough from the checkout:
 
 ```sh
 uv run python examples/onto_kg/ontology_induction.py
