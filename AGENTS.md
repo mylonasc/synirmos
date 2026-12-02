@@ -38,7 +38,7 @@
 | 5 | Complete #2; #3 and #4 | Finish ontology artifact/consistency/merge acceptance; persist exact release membership and native compilation; lexical graph and embedding/search ports |
 | 6 | D4 / #15, then #5 | Adapt JERE to neutral subjects/profiles/context; add ontology-guided validation, actual exposure/evidence checks, and persistent staging |
 | 7 | #6 | Conservative canonical resolution, distinct supports, reviewed reversible merges, idempotent publication |
-| 8 | D5 / #16 and #7 | Standalone/repository runtime composition, replay/budget recovery, scoped policy-driven retrieval and citations |
+| 8 | D5 and #7 | Standalone/repository composition and scoped cited retrieval; shared crash/budget recovery is deferred in #16 under #73 |
 | 9 | D6 / #17 | Synthetic end-to-end, isolation, migration and packaging gates; performance benchmarking is deferred to #71 |
 | 10 | #8 | Sole final public-document demonstration, executed explanatory notebooks, reproducible offline path and measured findings |
 

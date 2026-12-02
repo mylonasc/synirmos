@@ -74,8 +74,9 @@ tracker status; merging a feature does not by itself complete the parent epics.
 | 5 / #7 Retrieval | Closed | Selective same-pin hydration, policy-driven traversal and actual citations; no global top-k then access filtering | `05_dynamic_retrieval.ipynb` |
 | 6 / #8 Final demonstration | Open | Final acceptance reconciliation after prerequisites; context comparisons, licensing, cited answers and measured findings | `06_final_demo.ipynb` |
 
-Shared prerequisites remain under #10: #16 needs composed shared-budget recovery;
-#17 needs functional integration verification and documented backend scope. See
+The remaining functional gate under #10 is #17, including documented backend
+scope. Composed shared-budget recovery (#16) is deferred under #73 and does not
+block #17. See
 [decoupling sections 7–9](EPIC_DECOUPLING.md#7-scope-ownership-and-design-decisions)
 for ownership and the completion DAG. A notebook or closed issue alone is not
 proof that parent acceptance passed.
