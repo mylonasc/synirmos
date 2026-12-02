@@ -6,7 +6,10 @@
   section is the current progress record; sections 7–9 define scope, acceptance,
   ownership, and dependencies. Also read `docs/GESTALTDB_SCALE_REVIEW.md`,
   `docs/epics/EPIC_ONTO_KG.md`, and relevant parts of `docs/REFACTORING_PLAN.md`.
-- Target: standalone documents and captured repository text share capture,
+- Product scope: [PROJECT_SPEC.md](PROJECT_SPEC.md) defines Synirmos as an
+  ontology-enabled layer for building and indexing knowledge graphs, providing
+  agents with scoped graph context, and growing ontologies through review.
+- This epic's target: standalone documents and captured repository text share capture,
   parsing/chunking, scoped context, extraction, validation, resolution,
   staging/approval, temporal persistence, and cited retrieval. Documents must not
   require fabricated repository identities. Context providers must be usable and

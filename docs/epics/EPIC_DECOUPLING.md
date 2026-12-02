@@ -26,6 +26,11 @@ instructions.
 | #71, deferred | Non-functional testing backlog for scoped search and cited retrieval | Opt-in benchmark harness and workload targets only when requested; not a gate for #4, #7, or #17 |
 | #46, closed / [PR #68](https://github.com/mylonasc/synirmos/pull/68) | Bounded reference induction in 0.3.0: byte-grounded corpus proposals, optional same-pin graph context, explicit review and a new ontology release | No automatic indexed induction integration; external bulk onboarding and recurring scheduling are separate |
 
+**Product scope.** The [project specification](../../PROJECT_SPEC.md) defines
+Synirmos as a source-neutral layer for knowledge graph construction, hybrid
+retrieval for agents and other applications, and reviewed ontology growth.
+This epic covers the document and Git/GitHub specializations of that design.
+
 **Entry points.** The [quickstart](../../examples/onto_kg/notebooks/00_quickstart.ipynb)
 connects capture, extraction, review, identity, and cited retrieval. The
 [documentation index](../README.md) links the contracts and current usage;
