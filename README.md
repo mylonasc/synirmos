@@ -30,8 +30,10 @@ scope, and observation time. Text-producing adapters can feed the document
 pipeline; structured records can be mapped to graph writes under a trusted
 policy without turning them into prose for a model.
 
-Start with the [JERE-to-KG notebook](examples/onto_kg/notebooks/07_jere_to_kg.ipynb)
-to propose, review, and publish a fact, or the
+Start with the [Quickstart notebook](examples/onto_kg/notebooks/00_quickstart.ipynb)
+for a feature map and a runnable example from source text to a cited graph.
+Then try the [JERE-to-KG notebook](examples/onto_kg/notebooks/07_jere_to_kg.ipynb)
+to use a chat-based proposer, or the
 [cited retrieval walkthrough](examples/onto_kg/notebooks/06_final_demo.ipynb) to
 see historical replay and a policy change. Both run offline with fixtures; they
 do not demonstrate real-model accuracy or production-scale retrieval. See the

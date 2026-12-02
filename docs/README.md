@@ -2,6 +2,9 @@
 
 ## Start here
 
+- [Quickstart notebook](../examples/onto_kg/notebooks/00_quickstart.ipynb):
+  a feature map, plain-language definitions, and an offline walkthrough from a
+  source sentence to a reviewed graph claim and its citation.
 - [Project specification](../PROJECT_SPEC.md): package boundaries, safety and
   temporal guarantees.
 - [ONTO-KG epic](epics/EPIC_ONTO_KG.md): feature shape and open slices.

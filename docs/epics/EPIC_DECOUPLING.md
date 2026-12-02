@@ -16,6 +16,14 @@ construction and cited retrieval; repository and SDLC analysis is a specializati
 Production JERE wiring and evaluation remain under [#9](EPIC_JERE.md), and
 shared composed recovery (#16) and the parent epics remain open.
 
+**Quickstart:** [`00_quickstart.ipynb`](../../examples/onto_kg/notebooks/00_quickstart.ipynb)
+maps the library's capabilities and demonstrates capture through reviewed
+publication and cited historical reads on a temporary store. It uses an explicit
+test double, not a real-model evaluation. Linked from the public documentation
+and covered by offline notebook execution (21 example tests passed, one optional
+LanceDB test skipped; lint and format checks passed). Next: review the quickstart
+with the existing ONTO-KG walkthroughs; no change to feature acceptance.
+
 **Ontology refactor (#48 — complete 2026-11-30):** Stages 0–6 merged through
 PR #63 (merge `4cd0986`), including the #61/#64 review fixes (durable reopen,
 exact release verification, source-qualified revision evidence, explicit
