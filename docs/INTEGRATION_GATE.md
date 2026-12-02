@@ -9,9 +9,8 @@ or a real-model quality evaluation.
 ## Run the evidence
 
 ```bash
-uv run pytest tests/test_integration.py -q
-uv run pytest examples/onto_kg/tests -q
-uv run python scripts/check.py
+uv run --locked --extra rag pytest tests/test_integration.py -q
+uv run --locked --extra rag --extra openai --extra ollama python scripts/check.py
 ```
 
 `examples/onto_kg/notebooks/D6_integration.ipynb` executes synthetic indexing,
@@ -20,13 +19,17 @@ Notebook 05 covers policy-tag change and old-pin replay; notebook 06 covers
 the public CC0 vertical. Native/scoped backend verification is **LMDB-only**;
 other backends require conformance and workload measurements.
 
-## Acceptance (#17)
+## Functional evidence (#17)
 
-Verify that indexed and lexical retrieval compose with synthetic indexing,
-resolution, and idempotent publication replay. Require positive controls for
-scoped retrieval, exclusion of proposed and future knowledge, and citations
-that trace to original evidence or explicit gaps when evidence is unavailable.
-Verify repository regressions, notebooks, and installed-wheel imports.
+The integration tests run both lexical and indexed retrieval against a native
+graph. One case exercises resolution and exact replay, and verifies an explicit
+gap when records lack evidence. A second starts from a reviewed, published
+claim and checks its citation against the original source bytes. Two stored
+passages match the same query but must be excluded: one is proposed and the
+other was not yet known at the selected horizon. A control read verifies that
+both exist in the same commit prefix. A separate pending claim exists only in
+staging. The full gate also runs repository regressions, notebooks, and an
+installed-wheel import check.
 
 Shared crash recovery is deferred to #16 under technical debt #73. Performance
 testing is separate (#71); output limits are not physical-work guarantees.
