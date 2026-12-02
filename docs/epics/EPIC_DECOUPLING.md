@@ -16,14 +16,14 @@ instructions.
 | D3 / #14, closed | Pinned, scoped reads and source evidence; empty, in-memory and graph contexts | Indexed workloads and workload verification: #7/#17; a result limit is not a physical-work limit |
 | D4 / #15 and #5, closed | Neutral extraction, verified evidence, and durable staging/review | Agent evaluation and runtime wiring: #9 |
 | #2/#3/#48, closed | Versioned ontology artifacts, v4 bundle publication, exact scoped reads, native compilation; frozen v3 reads | Full OWL/SHACL is out of scope |
-| #4/#29, open | Lexical graph and optional LanceDB full-text, exact vector and approximate (IVF) search with scoped projections | Exact-to-ANN crossover, operational revocation/retention and workload targets |
-| #6, open | Reviewed reversible resolution and idempotent publication of independent supports | Published-fact retraction and layer-independent re-resolution guard (#43) |
-| #7, open | Same-pin ontology-guided traversal with source citations; bounded hybrid candidates | Indexed graph hydration/traversal and quality/cost metrics |
+| #4/#29, open | Lexical graph and optional LanceDB full-text, exact vector and approximate (IVF) search with scoped projections | #4 owns scoped search acceptance and workload targets; #29 tracks exact-to-ANN crossover and operational revocation/retention |
+| #6, closed | Reviewed reversible resolution and idempotent publication of independent supports | Published-fact retraction is not demonstrated; the layer-independent re-resolution guard remains #43 |
+| #7, open | Same-pin ontology-guided traversal with source citations; bounded hybrid candidates | Indexed graph hydration/traversal and quality/cost metrics; #4 is the only open direct completion prerequisite |
 | #8, open | Offline public-document walkthrough with citations, identity review, historical replay and policy changes | Full acceptance after prerequisites; fixtures are not real-model evaluation |
 | #9, open | Explicitly configured chat-based JERE; optional local GLiNER also implements the neutral extractor interface | JERE prompts, tools, evaluation and production runtime wiring |
 | D5 / #16, open | Frozen resumable document pages, versioned jobs, journal append and pure repository projections | Shared budget/continuation recovery across restart, failure and duplicate delivery |
 | D6 / #17, open | Synthetic indexing/replay/retrieval, isolation tests and package/example checks | Full workload matrix, explicit targets, and verified backend scope |
-| #46 / [PR #68](https://github.com/mylonasc/synirmos/pull/68) | Bounded reference induction: byte-grounded corpus proposals, optional same-pin graph context, explicit review and a new ontology release | PR review; indexed context, scale validation and external bulk onboarding are separate |
+| #46, closed / [PR #68](https://github.com/mylonasc/synirmos/pull/68) | Bounded reference induction in 0.3.0: byte-grounded corpus proposals, optional same-pin graph context, explicit review and a new ontology release | Indexed context and scale validation remain #7/#29/#17; external bulk onboarding and recurring scheduling are separate |
 
 **Entry points.** The [quickstart](../../examples/onto_kg/notebooks/00_quickstart.ipynb)
 connects capture, extraction, review, identity, and cited retrieval. The
@@ -41,15 +41,15 @@ local links, lint and formatting, and the offline notebook and repository
 example suites (26 tests passed). Remaining implementation acceptance is
 unchanged.
 
-**Release 0.3.0.** The version, lockfile, and release notes are prepared on
-`release/0.3.0`, stacked on PR #68. The full local gate passes with the CI
-dependency extras (1,041 tests passed, one skipped; wheel and installed-wheel
-smoke passed). Merge #68 first, then target the release PR at `main`. The
-version bump on `main` triggers PyPI publishing through the `pypi` environment.
+**Release 0.3.0.** The [PyPI release](https://pypi.org/project/synirmos/0.3.0/)
+includes reviewed induction. The release gate passed (1,041 library tests,
+one skipped, and installed-wheel smoke); the tracker audit also ran the 17
+focused induction cases successfully.
 
 **Next implementation action:** finish #16 shared-ledger recovery with restart,
-failure and duplicate-delivery tests, then verify #17's workload matrix against
-declared targets and the #7 retrieval acceptance. Neither closes #10 by itself.
+failure and duplicate-delivery tests. In parallel, define #4 search targets and
+measure #29's scoped workloads. #7 can prototype selective graph reads while
+#4 remains open. Validate the integrated workloads under #17 after #7 and #16.
 
 **Tracked debt:** #19 remote-authoritative Git capture; #20 provider-neutral
 repository consumers; #36 source-mapped docstring projection; #43 duplicate-fact
