@@ -1,0 +1,80 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 792 478" width="792" height="478" role="img" aria-labelledby="title desc">
+  <title id="title">Issue #4: scoped candidate search in Synirmos</title>
+  <desc id="desc">Three flows. Build: read approved graph records, project and embed text, then build a LanceDB generation. Search today: load the full scoped graph selection, rank candidates in LanceDB, then match hits to records already loaded. Proposed issue 7 flow: rank candidate IDs first, load only matching graph records and allowed neighbors, then assemble citations.</desc>
+  <defs>
+    <marker id="arrow" viewBox="0 0 10 10" refX="8" refY="5" markerWidth="7" markerHeight="7" orient="auto">
+      <path d="M 0 0 L 9 5 L 0 10 z" fill="#475569"/>
+    </marker>
+    <style>
+      text { font-family: system-ui, sans-serif; fill: #0f172a; }
+      .label { font-size: 12px; font-weight: 750; letter-spacing: 1px; fill: #475569; }
+      .heading { font-size: 16px; font-weight: 700; }
+      .detail { font-size: 13px; fill: #334155; }
+      .card { fill: #fff; stroke: #94a3b8; }
+      .scope { fill: #eff6ff; stroke: #2563eb; stroke-width: 1.5; }
+      .future { fill: #faf5ff; stroke: #7e22ce; stroke-width: 1.5; stroke-dasharray: 5 4; }
+      .edge { fill: none; stroke: #475569; stroke-width: 1.5; marker-end: url(#arrow); }
+      .proposed { stroke-dasharray: 4 3; }
+    </style>
+  </defs>
+  <rect width="792" height="478" rx="16" fill="#f8fafc"/>
+
+  <g transform="translate(20 24)">
+    <text class="label" x="0" y="12">01 / BUILD THE SEARCH INDEX · SHIPPED</text>
+    <rect class="card" x="0" y="27" width="228" height="82" rx="8"/>
+    <text class="heading" x="12" y="51">Read the approved graph</text>
+    <text class="detail" x="12" y="74">GestaltDB: chunks, facts, evidence</text>
+    <text class="detail" x="12" y="92">Exact scope and snapshot</text>
+    <path class="edge" d="M 232 68 H 256"/>
+    <rect class="scope" x="262" y="27" width="228" height="82" rx="8"/>
+    <text class="heading" x="274" y="51">Project and embed text</text>
+    <text class="detail" x="274" y="74">GraphHybridIndexer + embedder</text>
+    <text class="detail" x="274" y="92">Versioned model and projection</text>
+    <path class="edge" d="M 494 68 H 518"/>
+    <rect class="scope" x="524" y="27" width="228" height="82" rx="8"/>
+    <text class="heading" x="536" y="51">Build the LanceDB index</text>
+    <text class="detail" x="536" y="74">Full-text, exact cosine or IVF ANN</text>
+    <text class="detail" x="536" y="92">Vectors stay outside the graph</text>
+  </g>
+
+  <g transform="translate(20 165)">
+    <text class="label" x="0" y="12">02 / SEARCH WITH THE GRAPH BRIDGE · SHIPPED</text>
+    <rect class="card" x="0" y="27" width="228" height="82" rx="8"/>
+    <text class="heading" x="12" y="51">Load all scoped records</text>
+    <text class="detail" x="12" y="74">HybridVectorGraphStore</text>
+    <text class="detail" x="12" y="92">Even when requesting few hits</text>
+    <path class="edge" d="M 232 68 H 256"/>
+    <rect class="scope" x="262" y="27" width="228" height="82" rx="8"/>
+    <text class="heading" x="274" y="51">Rank candidates</text>
+    <text class="detail" x="274" y="74">Use the matching generation</text>
+    <text class="detail" x="274" y="92">Measure recall, latency and cost</text>
+    <path class="edge" d="M 494 68 H 518"/>
+    <rect class="card" x="524" y="27" width="228" height="82" rx="8"/>
+    <text class="heading" x="536" y="51">Match hits to records</text>
+    <text class="detail" x="536" y="74">Reuse evidence already loaded</text>
+    <text class="detail" x="536" y="92">Search hits, not cited answers</text>
+  </g>
+
+  <g transform="translate(20 306)">
+    <text class="label" x="0" y="12">03 / INDEX-FIRST RETRIEVAL · #7 PROPOSED, NOT WIRED TODAY</text>
+    <rect class="scope" x="0" y="27" width="228" height="82" rx="8"/>
+    <text class="heading" x="12" y="51">Rank candidate IDs first</text>
+    <text class="detail" x="12" y="74">Use an authorized generation</text>
+    <text class="detail" x="12" y="92">#4 supplies ranking evidence</text>
+    <path class="edge proposed" d="M 232 68 H 256"/>
+    <rect class="future" x="262" y="27" width="228" height="82" rx="8"/>
+    <text class="heading" x="274" y="51">Load matching records</text>
+    <text class="detail" x="274" y="74">Fetch allowed neighbors and</text>
+    <text class="detail" x="274" y="92">evidence at the same snapshot</text>
+    <path class="edge proposed" d="M 494 68 H 518"/>
+    <rect class="future" x="524" y="27" width="228" height="82" rx="8"/>
+    <text class="heading" x="536" y="51">Return cited context</text>
+    <text class="detail" x="536" y="74">Apply approved ontology policy</text>
+    <text class="detail" x="536" y="92">Attach source evidence</text>
+  </g>
+
+  <rect class="scope" x="20" y="441" width="14" height="14" rx="3"/>
+  <text class="detail" x="42" y="453">#4: validate build and ranking</text>
+  <rect class="future" x="270" y="441" width="14" height="14" rx="3"/>
+  <text class="detail" x="292" y="453">#7: selective graph reads and citations</text>
+</svg>

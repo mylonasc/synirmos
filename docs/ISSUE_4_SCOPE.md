@@ -6,43 +6,13 @@ the search implementation already ship in Synirmos 0.3.0. What is missing is
 evidence for **which workloads this search supports**, at what cost, and when
 approximate nearest-neighbor search (ANN) is preferable to exact search.
 
-## What runs today
+## Build, search, and the proposed #7 handoff
 
-Solid arrows are shipped data flows. Dashed arrows show optional use or a
-possible future handoff. Blue marks the components whose behavior #4 needs to
-characterize, not components that need replacing.
+The first two rows show shipped workflows. The third shows the proposed #7
+flow, where ranking moves ahead of the graph read. Blue boxes mark the steps
+#4 needs to validate; dashed purple boxes mark new work under #7.
 
-```mermaid
-flowchart TB
-    DOC["Captured document revision"] --> CHUNK["Parse + chunk<br/>Occurrence IDs and original byte spans"]
-    CHUNK -->|DocumentMapper| KG[("GestaltDB<br/>Chunk text, approved facts and source evidence<br/>No vectors on graph records")]
-    CHUNK --> EXTRACT["Ontology-guided extraction → review → publication"]
-    EXTRACT -->|approved records and evidence| KG
-
-    KG -->|approved scope + exact pin| READ["Scoped graph reader"]
-    READ -->|complete admitted selection| BRIDGE["HybridVectorGraphStore + GraphHybridIndexer<br/>Scope checks and text projection"]
-
-    subgraph SEARCH["Candidate search boundary — #4 acceptance"]
-        CONFIG["IndexerConfig + budgeted embedder<br/>Model revision, dimensions, metric and projection"]
-        INDEX[("LanceDB generation<br/>Full-text, exact cosine, optional IVF ANN")]
-        CONFIG -->|embed projected text and queries| INDEX
-    end
-
-    BRIDGE -->|build: project approved chunks, entities and relations| INDEX
-    BRIDGE -->|search: verify scope and matching generation first| INDEX
-    INDEX -->|ranked candidate items| HIT["Graph search hits<br/>Match IDs to records and evidence already read at that pin"]
-    BRIDGE -->|already-admitted records and evidence| HIT
-    HIT --> DEMO["Hybrid document search demo<br/>Inspect matching records and source evidence"]
-
-    READ -->|complete admitted context| RET["Cited retrieval today<br/>Lexical seeds + ontology-guided traversal"]
-    INDEX -. proposed ranked-ID handoff, not wired today .-> NEXT["#7: index-first retrieval<br/>Fetch matching IDs, permitted neighbors and evidence at the same pin"]
-    READ -. optional KnowledgeReader context .-> INDUCT["Reviewed induction<br/>No direct LanceDB dependency"]
-
-    classDef affected fill:#dbeafe,stroke:#2563eb,color:#172554
-    classDef future fill:#f3e8ff,stroke:#7e22ce,color:#3b0764,stroke-dasharray: 5 3
-    class BRIDGE,CONFIG,INDEX affected
-    class NEXT future
-```
+![Three workflows: build the index from approved graph text; search today by loading the complete scoped selection before ranking; and proposed #7 retrieval that ranks first, loads selected records, and returns cited context.](assets/issue-4-scope.svg)
 
 The current bridge reads and projects a **complete scoped graph selection on
 each build, search or resolve operation**. It does not re-embed the indexed

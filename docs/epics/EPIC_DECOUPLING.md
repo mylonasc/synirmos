@@ -55,7 +55,8 @@ measure #29's scoped workloads. #7 can prototype selective graph reads while
 shipped index behavior, candidate-search acceptance, and #7 graph work.
 Agree on the target corpus, recall/cost thresholds and lifecycle gate before
 benchmarking. The map proposes scope; it does not change completion criteria.
-The Mermaid source parses and its local links resolve.
+The static SVG was checked in Chrome for label fit and narrow-screen scrolling
+in the local preview. The workflow boundaries are also described in text.
 
 **Tracked debt:** #19 remote-authoritative Git capture; #20 provider-neutral
 repository consumers; #36 source-mapped docstring projection; #43 duplicate-fact
