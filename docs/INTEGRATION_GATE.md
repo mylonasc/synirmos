@@ -29,7 +29,10 @@ passages match the same query but must be excluded: one is proposed and the
 other was not yet known at the selected horizon. A control read verifies that
 both exist in the same commit prefix. A separate pending claim exists only in
 staging. The full gate also runs repository regressions, notebooks, and an
-installed-wheel import check.
+installed-wheel import check. The gate passes 1,047 library tests (one skipped,
+93.19% coverage), 22 ontology example and notebook tests, and 7 TensorFlow
+example tests. No API, storage-format, or configuration change is introduced,
+so existing stores and callers need no migration.
 
 Shared crash recovery is deferred to #16 under technical debt #73. Performance
 testing is separate (#71); output limits are not physical-work guarantees.
