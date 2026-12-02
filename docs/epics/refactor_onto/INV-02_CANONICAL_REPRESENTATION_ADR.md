@@ -1,6 +1,6 @@
 # INV-02 — Canonical ontology representation (ADR)
 
-**Status:** Proposed — needs a reviewed decision before Stage 2.
+**Status:** Accepted; see [STAGE2 delivery](STAGE2.md). The discussion below records the original design alternatives.
 **Date:** 2026-11-30. **Deciders:** Synirmos maintainers.
 **Task:** S0-04 / INV-02. **Related:** INV-03, INV-04, Stage 2 (#51).
 
@@ -22,7 +22,7 @@ Three options were evaluated:
 3. RDF is canonical for semantic declarations; a separate versioned application
    policy artifact holds extraction/lifecycle constraints.
 
-## Decision (proposed)
+## Decision
 
 **Adopt option 3**, with a precise boundary:
 

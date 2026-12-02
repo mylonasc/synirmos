@@ -6,168 +6,50 @@ Backend: GestaltDB **0.17.0**, verified on LMDB.
 
 ## Execution status — update during delivery
 
-Updated 2026-11-29. This is the current progress record, not a changelog.
-Keep completed capabilities, remaining acceptance, evidence and the next action
-here; use Git history and issue/PR discussions for checkpoint chronology.
-
-**Delivery:** D0/D1, the document-first foundation (PR #23), and the opt-in
-JERE provider (PR #39) are on `main`. The README leads with source-neutral KG
-construction and cited retrieval; repository and SDLC analysis is a specialization.
-Production JERE wiring and evaluation remain under [#9](EPIC_JERE.md), and
-shared composed recovery (#16) and the parent epics remain open.
-
-**Ontology refactor (#48 — complete 2026-11-30):** Stages 0–6 merged through
-PR #63 (merge `4cd0986`), including the #61/#64 review fixes (durable reopen,
-exact release verification, source-qualified revision evidence, explicit
-observation/publication clocks, verified pre-#62 v4 reads, canonical document
-validation). Full release gate green on the merge: 1,023 tests passed,
-2 skipped, 93.38% coverage; examples, build and installed-wheel smoke passed.
-Issues #49–#55, #61, #64 closed. GestaltDB conditional mirrors #546–#548 never
-triggered (stages completed on released 0.17.0 with no new native APIs);
-G6-01 recorded as docs-only no-op (gestaltdb#549). Note: the PyPI publish step
-on the 0.2.0 version-bump merge failed on missing PyPI trusted-publisher
-configuration (`invalid-publisher`) — a maintainer-side PyPI setting, not a
-code or gate failure. The version bump itself validated (`detect` reports
-`release=true, version=0.2.0`; distributions built and verified).
-
-**JERE walkthrough (#9, PR #39):** `07_jere_to_kg.ipynb` runs the actual provider
-with scripted replies, stages and explicitly approves a fictional relation,
-and verifies the published triple and source quote in a temporary LMDB graph.
-The walkthrough renders the approved pinned read with GestaltDB’s offline
-visualizer; it does not query the graph from the viewer. Real-model evaluation
-and worker/restart integration remain open.
-
-**Model-free GLiNER2.5 proposer (`gliner-extractor` branch, PR pending):**
-`extraction.gliner.GlinerExtractor` implements the same port with a local
-open-weight GLiNER2.5 boundary checkpoint: one backend call per operation,
-collision-checked ontology-ID→label projection, closed output (off-schema
-labels dropped, never mapped), character-offset-to-byte-span grounding and
-deterministic budget abstention with no backend call. Optional `gliner` extra
-keeps torch out of the core install; the module never imports torch at import
-time. Conformance is pinned offline by an injected stub backend; the real 74M
-`fastino/gliner2.5-small-v1` checkpoint test is opt-in (`model` marker plus
-`SYNIRMOS_MODEL_TESTS=1`) and CPU-pinned — GPU support is planned (device
-`auto`, CUDA-only fp16 `quantize`) but unverified on this machine. Notebook
-`08_gliner_extractor.ipynb` runs the real 74M checkpoint on CPU; where the
-extra is absent it prints install guidance instead of simulating a model run,
-keeping the offline notebook gate hermetic. This closes the “no model-free
-production Extractor” gap on the neutral path; corpus extraction quality and
-GPU validation remain unmeasured.
+This section records the current capabilities and acceptance gaps. Use Git,
+linked issues and PRs for delivery history, and the technical guides for operating
+instructions.
 
 | Track | Current capability | Remaining acceptance |
 | --- | --- | --- |
-| D0–D2 / #11–#13, closed | Neutral contracts; generic transactional writer/profiles; explicit capture, pure Markdown/plain-text parsing and deterministic byte-mapped chunking | Preserve provenance, capability parity and explicit format boundaries in consumers |
-| D3 / #14, closed | Native pinned scoped readers, evidence loading, dependency-closed paging; empty/in-memory/graph contexts | No native hard physical-work guarantee; larger indexed workloads remain #7/#17 |
-| D4 / #15, closed | Neutral subject/profile/candidate/exposure boundary; opt-in JERE provider on `main` | #9 still owns prompt/tool/evaluation/runtime stages |
-| #2/#3, closed | Consistent immutable ontology releases, artifact I/O, exact v3 membership/activation and real native compilation bindings | Full OWL/SHACL is not in scope |
-| #5, closed | Schema/byte validation, durable staging/reviews; actual JERE provider exercised through reviewed publication offline | Runtime wiring and real-model evaluation remain #9 |
-| D5 / #16, open | Frozen resumable document pages, safe v2 jobs, durable journal append, pure repository-text projections | Shared budget/continuation recovery across composed execution, failures and duplicate delivery; docstrings explicitly deferred to #36 |
-| D6 / #17, open | Synthetic indexing/resolution/replay/cited retrieval; leakage, notebook and installed-wheel checks | Full workload matrix, declared targets and honest reporting of unmet measurements/backend scope |
-| #4, open | Lexical graph, co-located identified vectors, true cosine, explicit search admission | Measured ANN strategy; index/model/snapshot/access/deletion identity; workload/SLO targets (#29) |
-| #6, open | Qualified resolution, reviewed reversible merges, distinct supports/polarity, idempotent approved publication | Retraction of already-published facts; layer-independent re-resolution guard (#43) |
-| #7, open | Same-pin approved compiled policy, complete-context reference retrieval and actual citations | Recall@k/context-precision metrics logging and indexed retrieval (#29) |
-| #8, open | Offline CC0 vertical, competency answers, citations, old-pin replay and policy flip | Reconcile full final-demo acceptance after prerequisites; no real-model quality claim |
+| D0–D2 / #11–#13, closed | Neutral contracts; transactional writer; explicit capture and byte-mapped Markdown/plain-text chunking | Preserve provenance, capability parity and format boundaries in consumers |
+| D3 / #14, closed | Pinned, scoped reads and source evidence; empty, in-memory and graph contexts | Indexed workloads and workload verification: #7/#17; a result limit is not a physical-work limit |
+| D4 / #15 and #5, closed | Neutral extraction, verified evidence, and durable staging/review | Agent evaluation and runtime wiring: #9 |
+| #2/#3/#48, closed | Versioned ontology artifacts, v4 bundle publication, exact scoped reads, native compilation; frozen v3 reads | Full OWL/SHACL is out of scope |
+| #4/#29, open | Lexical graph and optional LanceDB full-text, exact vector and approximate (IVF) search with scoped projections | Exact-to-ANN crossover, operational revocation/retention and workload targets |
+| #6, open | Reviewed reversible resolution and idempotent publication of independent supports | Published-fact retraction and layer-independent re-resolution guard (#43) |
+| #7, open | Same-pin ontology-guided traversal with source citations; bounded hybrid candidates | Indexed graph hydration/traversal and quality/cost metrics |
+| #8, open | Offline public-document walkthrough with citations, identity review, historical replay and policy changes | Full acceptance after prerequisites; fixtures are not real-model evaluation |
+| #9, open | Explicitly configured chat-based JERE; optional local GLiNER also implements the neutral extractor interface | JERE prompts, tools, evaluation and production runtime wiring |
+| D5 / #16, open | Frozen resumable document pages, versioned jobs, journal append and pure repository projections | Shared budget/continuation recovery across restart, failure and duplicate delivery |
+| D6 / #17, open | Synthetic indexing/replay/retrieval, isolation tests and package/example checks | Full workload matrix, explicit targets, and verified backend scope |
+| #46 / [PR #68](https://github.com/mylonasc/synirmos/pull/68) | Bounded reference induction: byte-grounded corpus proposals, optional same-pin graph context, explicit review and a new ontology release | PR review; indexed context, scale validation and external bulk onboarding are separate |
 
-**LLM / hybrid retrieval integration (#4, #7, #29):** [PR #45](https://github.com/mylonasc/synirmos/pull/45)
-targets `main` from `llm-hybrid-rag`. OpenAI and Ollama factories centralize LangChain model
-construction; production enrichment retains its consent and retry policy.
-The neutral search port and optional local LanceDB sidecar now build and reopen
-entity/relation/chunk projections from an already-scoped snapshot. Real-backend
-tests cover lexical, vector and hybrid ranking plus arbitrary nested metadata
-predicates before top-k. The opt-in graph bridge projects a complete approved
-pinned read and resolves hits back to authoritative graph records and evidence;
-embedding calls share the runtime's request/estimated-token/UTF-8 byte ledger.
-Opt-in IVF ANN and separate FTS/embedding text projections now work on sealed
-LanceDB versions. #29's crossover benchmark is deferred; no scale claim.
-The configured indexer and HybridVectorGraphStore now own external vector
-lineage, generation-qualified references and persisted logical retirement;
-new chunk writes omit vectors. See [the integration guide](../LLM_HYBRID_RAG.md).
-Next under #4/#7/#29: deployment revocation/physical retention. Native graph-vector
-channels, graph authorization and cited traversal are separate from this
-text-enrichment slice. No semantic quality claim.
-The [Wikipedia hybrid walk-through](../../examples/onto_kg/document_hybrid_search.py)
-exercises capture, paragraph chunking, reviewed GLiNER2.5 extraction over a
-broad RAG schema compiled from a versioned registry release (with a narrow
-rule fallback for the hermetic smoke), and scoped hybrid
-search against real GestaltDB and LanceDB with Ollama embeddings. `record_type`
-prefilters cover entities and relations; the smoke test uses the rule path with
-an HTTP fixture. Automated schema induction above the closed vocabulary is
-tracked in [#46](https://github.com/mylonasc/synirmos/issues/46).
-The walk-through exports the full scoped graph and the relation hit's one-hop
-selection in one HTML page, both using the same approved graph snapshot as
-search, not the graph head.
-It uses the Ollama integration for both installed-model digest discovery and
-embedding construction; the HTTP fixture exercises both calls.
-This is a focused smoke example, not #8's final demonstration or evaluation.
-Full local gates with rag/ollama/openai/gliner extras passed: 938 tests
-(1 skipped), 93.56% coverage, 19 ONTO-KG example checks plus notebook suites,
-build and installed-wheel smoke. The walk-through default path also ran live
-against `qwen3-embedding:latest` (512 dims, CPU) with digest discovery and the
-GLiNER small checkpoint on CPU: 3 chunks, 31 entities, 1 relation, with the
-vocabulary compiled from registry release `demo:rag-schema-v3`.
+**Entry points.** The [quickstart](../../examples/onto_kg/notebooks/00_quickstart.ipynb)
+connects capture, extraction, review, identity, and cited retrieval. The
+[documentation index](../README.md) links the contracts and current usage;
+[KG Studio](../../apps/kg-studio/README.md) provides a local, review-only UI,
+not canonical publication. The [induction guide](../ONTOLOGY_INDUCTION.md)
+explains the proposal-to-release workflow. The
+[benchmark review](../GESTALTDB_SCALE_REVIEW.md) states the limits of the LMDB
+measurements; it does not certify production scale.
 
-**Evidence baseline (2026-11-29, GLiNER adapter checkpoint):** full gates
-passed: 908 library tests (one opt-in model test skipped), 93.43% coverage,
-three repository-example checks, 17 notebook checks, lint/format, metrics,
-build and installed-wheel smoke. The opt-in `model` test additionally passed
-locally (`SYNIRMOS_MODEL_TESTS=1`) against the real 74M CPU checkpoint.
-Persistent review probes last passed 15/15; see the
-[review register](../reviews/PR23_CORRECTNESS_REVIEW.md). These are recorded
-results, not a new verification run or performance SLO.
-
-**Final-demo notebook (#8 evidence shape, not acceptance):** `06_final_demo.ipynb`
-is now a staged walkthrough — capture, frozen ontology release, byte-mapped chunks,
-validate/stage/approve, layered writes and support-preserving publication, cited
-answers, three GestaltDB views of the approved pinned read (the reviewed facts, the
-supporting document/chunk/mention layer, and the one-survivor result of a reviewed
-identity merge), then old-pin replay and the `contextualizing` policy flip. The
-merge stage shows the resolution guarantee end to end: `candidates()` surfaces the
-two Ada homes without merging, an approved `ReviewDecision` merge is reversible via
-`unmerge`, re-publishing the absorbed decision into the stage-5 store is refused as
-a retry-key write conflict with counts unchanged, and a fresh-store replay of the
-same approved decisions yields one Ada carrying both facts and both `MENTIONS`
-edges. Earlier notebook slices
-were retitled to the canonical slice numbers and the offline notebook harness now
-executes notebooks from the repository root with a Jupyter-like `sys.argv`, so
-path assumptions fail in the gate rather than in a user's kernel.
-
-**Documentation cleanup:** current architecture/open-work summaries replace
-checkpoint diaries; technical guides retain guarantees and migration details.
-Added a documentation index, corrected notebook/import references and linked the
-original review from a compact findings register. No implementation scope,
-dependency edge, issue or merge state changed.
-
-**KG Studio (`onto-kg-feature`, unmerged 2026-12-01):** `apps/kg-studio`
-(own `uv` project, root gates untouched) ships a FastAPI + background-executor
-backend and a React/Vite frontend for interactive NER/relation/resolution
-inspection. Reuses `capture_text`, `TextParser`, `LangChainChunker`,
-`ExtractionSchema`, `propose_and_validate`, `ResolutionMap`; HTTP in
-`routes.py`, composition-only `main.py`; metadata-driven strategy forms;
-`heuristic` (offline default), `ollama` (`/api/chat`), `gliner` (optional
-extra with install hint), visual-only resolutions. Samples suggest presets
-(research/legal/product); heuristic tuned so all three classify sensibly
-(17/10/16 entities, relations, no warnings); annotation contract
-(`name === quote`, re-run to apply) and JSON/Markdown/CSV exports verified
-live; backend 13 tests pass, root ruff clean, `npm run build` green.
-Remaining: interactive browser pass of graph/minimap/inspector against the
-live server, then slice PR.
-Verified: local Markdown links/anchors and `git diff --check`; full gates pass
-(859 tests/94.18%, three repository checks, 16 notebooks, build/wheel smoke);
-independent review probes pass 15/15. This is a documentation-only checkpoint;
-PR #23 subsequently merged as a foundation checkpoint.
+**Documentation acceptance.** Current guides describe supported behavior and
+limitations. Changelogs, review findings, recorded benchmarks and completed
+design records retain their historical scope. The documentation pass verified
+local links, lint and formatting, and the offline notebook and repository
+example suites (26 tests passed). Remaining implementation acceptance is
+unchanged.
 
 **Next implementation action:** finish #16 shared-ledger recovery with restart,
-failure and duplicate-delivery tests plus D5 notebook coverage; then complete
-#17's workload matrix. Neither closes #10 until its acceptance passes.
+failure and duplicate-delivery tests, then verify #17's workload matrix against
+declared targets and the #7 retrieval acceptance. Neither closes #10 by itself.
 
 **Tracked debt:** #19 remote-authoritative Git capture; #20 provider-neutral
-repository consumers; #29 ANN/index strategy; #36 source-mapped docstring
-projection; #43 layer-dependent retry-key conflict on re-resolution (a
-resolved-only store can append duplicate facts under a merged map instead of
-refusing; mitigation and regression tests landed with the final-demo merge stage,
-the fix belongs to #6's correction path). Review debts
-#24/#25/#27/#28/#30–#35/#37/#38 remain open until their
-terms are met. Debt is not a waiver of required slice acceptance.
+repository consumers; #36 source-mapped docstring projection; #43 duplicate-fact
+risk when a resolved-only store republishes under a merged map. See the
+[correctness review register](../reviews/PR23_CORRECTNESS_REVIEW.md) for remaining
+review issues. Debt does not waive slice acceptance.
 
 ## 1. Purpose and scope
 
@@ -265,9 +147,10 @@ session work. See [readers](../CONTEXT_READERS.md),
 
 ## 5. Ontology, extraction and publication
 
-Immutable source/release-qualified v3 artifacts retain exact members and native
-compilation bindings; activation is last. Scoped loading requires complete,
-approved, fingerprint-verified membership under the same pin as retrieval.
+New releases use immutable v4 bundles with exact native compilation bindings;
+activation is last. Scoped loading verifies the approved bundle under the same
+pin as retrieval. The frozen v3 member reader preserves historical pins; see
+[ontology persistence](../ONTOLOGY_PERSISTENCE.md).
 
 Closed-vocabulary extraction validation is separate from native entailment.
 Multiple allowed domains/ranges are alternatives, not several conjunctive
@@ -281,9 +164,10 @@ The agent proposes only. Byte/schema validation, durable review and canonical
 resolution remain outside its tool loop. `publish_approved` revalidates approved
 staged candidates and preserves evidence, polarity, review and support identity.
 
-The branch's `CapitalizedMentionFake` is a test fixture, not grounded semantic
-extraction. JERE uses `create_agent` and `StructuredTool` on its own branch.
-Matching ports and a stub are not an executed two-branch integration test.
+`CapitalizedMentionFake` is a test fixture, not a semantic extractor. The
+opt-in JERE provider uses LangChain `create_agent` and `StructuredTool`; its
+offline integration exercises the provider through review and publication, not
+real-model quality or production scheduling.
 
 ## 6. Runtime, migration and verification
 

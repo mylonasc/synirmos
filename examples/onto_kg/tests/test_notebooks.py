@@ -20,7 +20,9 @@ NOTEBOOKS = sorted((ROOT / "examples/onto_kg/notebooks").glob("*.ipynb"))
 def test_expected_notebooks_exist():
     assert {
         "00_ontology_registry.ipynb",
+        "00_quickstart.ipynb",
         "07_jere_to_kg.ipynb",
+        "09_ontology_induction.ipynb",
         "D0_contracts.ipynb",
         "D1_graph_profiles.ipynb",
         "D2_text_sources.ipynb",

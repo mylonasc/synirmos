@@ -70,12 +70,13 @@ if a caller bypassed ordering and published a premature activation. The artifact
 is one whole record and must fit writer record/byte admission. Larger releases
 are explicitly unsupported by that budget, not silently split or scale-certified.
 
-This replaces the old global-member/retired-supersession implementation and the
-interim unmerged v2 format without persisted compilation. `retract_removed` is
-removed. Existing v1/v2 data is neither rewritten nor silently loaded as v3;
-v3 uses distinct qualified identities/retry keys. Rebuild trusted original
-release artifacts into a separately selected v3 store, then verify exact round
-trips/compilation before switching consumers. Scoped loading never upgrades data.
+### Migrating existing data
+
+Scoped loading does not upgrade data. For an existing v3 store, use the
+[v3-to-v4 migration](epics/refactor_onto/MIGRATION.md#data-migration-v3--v4)
+and verify exact pinned reads. For unsupported v1/v2 data, rebuild from trusted
+original release artifacts into a separate current store and verify compilation
+and round trips before switching consumers.
 
 ## Scoped exact loading
 

@@ -2,10 +2,11 @@
 
 **Parent epic:** [`EPIC_REFACTOR_ONTO.md`](../../../EPIC_REFACTOR_ONTO.md) (#48).
 **Stage issue:** **#50**. GestaltDB mirror: **mylonasc/gestaltdb#545** (G1).
-**Status:** in progress. Stage 1 adds an RDF interchange adapter only; the
-current release/storage implementation is unchanged (S1-05).
+**Status:** Complete under [#48](../../../EPIC_REFACTOR_ONTO.md).
 
-## Execution status — update during delivery
+Bounded RDF interchange. Persistent release layout is outside this stage.
+
+## Recorded delivery evidence
 
 Updated 2026-11-30.
 

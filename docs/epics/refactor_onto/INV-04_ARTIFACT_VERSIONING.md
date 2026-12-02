@@ -3,10 +3,9 @@
 **Status:** complete (specification). **Task:** S0-04 / INV-04.
 **Related:** INV-02, INV-05, Stage 1/3.
 
-This specification defines the identities an ontology release must expose, what
-each hash covers, and how lifecycle/compiler metadata is bound. It describes the
-current v3 behavior honestly and proposes the target format. It does **not**
-change the artifact in Stage 0.
+This design record compares the original v3 identities with the proposed
+artifact format. Use [ontology persistence](../../ONTOLOGY_PERSISTENCE.md) for
+the current contract and supported migration paths.
 
 ## Current identities (v3)
 

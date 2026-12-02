@@ -1,6 +1,6 @@
 # INV-05 — Ontology persistence (ADR)
 
-**Status:** Proposed — needs a reviewed decision before Stage 3 (#52).
+**Status:** Accepted; see [STAGE3 delivery](STAGE3.md). The discussion below records the original design alternatives.
 **Task:** S0-04 / INV-05. **Related:** INV-04, INV-06, `docs/ONTOLOGY_PERSISTENCE.md`.
 
 ## Context
@@ -26,7 +26,7 @@ record fingerprint.
 | **C. Artifact + optional projection** | artifact | activation last | opt-in derived nodes | medium/opt-in | medium |
 | **D. Content-addressed chunks** | chunk manifest + chunks | chunk completion + activation | release-level | low per chunk, bounded records | high |
 
-## Decision (proposed)
+## Decision
 
 **Adopt option C: canonical artifact + verified activation, with an optional
 derived graph projection.**

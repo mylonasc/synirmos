@@ -1,8 +1,8 @@
 # GLiNER2.5 extraction backend
 
-`synirmos.extraction.gliner.GlinerExtractor` is a **model-free local**
-implementer of the neutral [`Extractor` port](EXTRACTION_BOUNDARY.md) — the
-third alongside the deterministic fake and the opt-in JERE agent. It runs an
+`synirmos.extraction.gliner.GlinerExtractor` implements the neutral
+[`Extractor` interface](EXTRACTION_BOUNDARY.md) with a local, non-generative
+model. It runs an
 open-weight [GLiNER2.5](https://github.com/fastino-ai/GLiNER2) boundary
 checkpoint locally: no external API, no prompt and no tool loop. One backend
 call per non-abstained `propose`; validation, resolution and approval stay
@@ -23,10 +23,9 @@ downstream exactly as for every other implementer.
 uv sync --extra gliner        # adds gliner2[local] (pulls PyTorch)
 ```
 
-The extra is optional on purpose: core tests never need torch. Note that
-plain `uv sync` installs PyPI's default torch, which is a **CUDA build on
-Linux** (~2 GB+). For a CPU-only machine, prefer installing a CPU wheel before
-syncing, e.g. point an index at the PyTorch CPU wheel house:
+The default environment does not install PyTorch. The `gliner` extra can
+resolve a large CUDA-enabled PyTorch build on Linux. To select a CPU-only wheel,
+configure a PyTorch CPU index and resolve the environment with that setting:
 
 ```toml
 # pyproject.toml — only if you want the CPU-only torch build resolved
@@ -65,10 +64,9 @@ Apache-2.0 licensed; see the model cards.
 - `model_spec` fingerprints device, quantize, compile and word splitter, so a
   CPU-run cache key never silently matches a GPU run (and vice versa).
 
-The GPU path is planned but **unverified here**: development and CI run CPU
-only. When GPU capacity is available, `device="auto"` plus `quantize=True` is
-the expected production configuration; validate extraction quality per
-checkpoint then, because fp16 and batching can shift confidences.
+Automated model checks verify CPU execution, not GPU quality or performance.
+Validate GPU placement, throughput, and confidence thresholds on the target
+device before deployment; fp16 and batching can shift scores.
 
 ## Mapping rules (closed vocabulary, byte grounding)
 

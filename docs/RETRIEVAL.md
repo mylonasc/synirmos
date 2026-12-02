@@ -11,7 +11,7 @@ candidate ranking for approved pinned corpora, with hits resolved to graph
 records and evidence. They do not replace this reference's policy traversal or
 citation checks.
 
-## Authority and composition (breaking API)
+## Authority and composition
 
 The trusted runtime selects an `OntologyContextProvider` and borrowed reader;
 agents/caller data do not select providers, grants or releases. Use:
@@ -21,8 +21,8 @@ retrieve(query, scope, reader=session.reader, ontology=provider,
          expected_release_id=mapper.release_id(version))
 ```
 
-`release=` is removed, not accepted as policy authority. An optional expected
-qualified activation ID is a guard, never authorization. Scope must be the
+The provider selects policy; the API does not accept a `release=` override.
+An optional expected qualified activation ID is a guard, never authorization. Scope must be the
 borrowed reader's exact scope/pin and **approved-only**, granting the domain,
 ontology and evidence sources/collections together. Missing ontology authority,
 future/unapproved releases, changed pins or unexpected activation fail explicitly.

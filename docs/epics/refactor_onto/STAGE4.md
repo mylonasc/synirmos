@@ -2,11 +2,11 @@
 
 **Parent epic:** [`EPIC_REFACTOR_ONTO.md`](../../../EPIC_REFACTOR_ONTO.md) (#48).
 **Stage issue:** **#53**. GestaltDB mirror: **mylonasc/gestaltdb#547** (G4-01).
-**Status:** in progress. Stage 4 adds trusted composition helpers over the
-unchanged reader/writer mechanics; guarantees are preserved by construction,
-not re-proven by rewrite.
+**Status:** Complete under [#48](../../../EPIC_REFACTOR_ONTO.md).
 
-## Execution status — update during delivery
+Trusted storage and scoped-read composition helpers over the native reader and writer.
+
+## Recorded delivery evidence
 
 Updated 2026-12-01.
 

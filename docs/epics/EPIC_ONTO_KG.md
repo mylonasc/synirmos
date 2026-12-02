@@ -30,18 +30,17 @@ Use one neutral storage path backed by GestaltDB 0.17 transactions/history.
 
 ## Current shape
 
-- **Ontology:** registry classes/properties, aliases, merge/supersession,
-  TOML/JSON artifacts, consistent immutable releases. Storage v3 retains exact
-  source/release-qualified members and application/schema/native bindings;
-  activation is last and loading verifies complete approved membership.
+- **Ontology:** registry classes/properties, aliases and reviewed evolution.
+  New immutable releases use exact v4 bundles with activation last;
+  historical v3 member-based releases remain readable.
 - **Compilation:** immutable extraction-schema v2 provides closed-vocabulary
   admissibility and inherited constraints. Selected logical axioms compile
   through GestaltDB. Alternative domain/range classes remain alternatives,
   not conjunctive native inference axioms. Entailment is not extraction approval.
 - **Lexical layer:** shared Markdown/plain-text parsing and deterministic chunks
-  with original-byte maps; separate content and occurrence identity. Co-located
-  vectors require caller-supplied model identity. Exact cosine search reports
-  admission/completeness; hash embeddings are test fakes, not semantic evidence.
+  with original-byte maps and separate content/occurrence identity. Graph chunk
+  writes omit vectors; the hybrid index tracks model and generation identity.
+  Exact cosine search reports admission/completeness; hash embeddings are test fakes.
 - **Extraction:** `Extractor.propose` returns unapproved neutral candidates.
   Schema-derived allow-lists pass IDs verbatim; byte/schema validation, durable
   staging and guarded reviews are outside the agent. The opt-in JERE provider is
@@ -70,7 +69,7 @@ the parent epics.
 | --- | --- | --- | --- |
 | 0 / #2 Registry | Closed | Artifact round-trips, collision/merge consistency, immutable releases | `00_ontology_registry.ipynb` |
 | 1 / #3 Persistence/compiler | Closed | Exact releases, horizon/pin safety, native bindings and schema conformance | `01_ontology_in_graph.ipynb` |
-| 2 / #4 Lexical/embeddings | Open | ANN strategy, model/index/snapshot/access/deletion identity, workload targets (#29) | `02_lexical_embeddings.ipynb` |
+| 2 / #4 Lexical/embeddings | Open | Exact-to-ANN crossover, revocation/retention and workload targets (#29) | `02_lexical_embeddings.ipynb` |
 | 3 / #5 Guided extraction/staging | Closed | Dynamic vocabulary, schema/byte checks, rejected claims excluded with gaps, durable review and ontology binding | `03_guided_extraction.ipynb` |
 | 4 / #6 Resolution/publication | Open | Retraction of already-published facts; retain supports, evidence, reversal and idempotence | `04_resolution.ipynb` |
 | 5 / #7 Retrieval | Open | Recall@k/context-precision/cost logging and indexed retrieval; no global top-k then access filtering | `05_dynamic_retrieval.ipynb` |
@@ -82,9 +81,9 @@ Shared prerequisites remain under #10: #16 needs composed shared-budget recovery
 for ownership and the completion DAG. A notebook or closed issue alone is not
 proof that parent acceptance passed.
 
-The [LLM / hybrid retrieval integration](../LLM_HYBRID_RAG.md) targets `main`
-separately. Its LanceDB sidecar is a reusable index for #4/#7/#29; it does not
-complete their graph integration, measurement or scale acceptance.
+The [LanceDB hybrid index and graph bridge](../LLM_HYBRID_RAG.md) rank scoped
+candidate records. The bridge still requires complete graph-context admission;
+it does not satisfy indexed graph-work or scale acceptance (#4/#7/#29).
 
 ## Required guarantees
 

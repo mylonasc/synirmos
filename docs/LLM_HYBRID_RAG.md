@@ -1,8 +1,9 @@
 # LLM providers and local hybrid retrieval
 
-Integration branch `llm-hybrid-rag` targets `main`. This adds reusable model
-construction and a retrieval building block for #4/#7/#29, not a replacement
-for the same-pin [cited graph retriever](RETRIEVAL.md).
+OpenAI and Ollama adapters construct chat and embedding models. An optional
+LanceDB index combines full-text and vector search over scoped projections.
+It ranks candidate context; the same-pin [cited graph retriever](RETRIEVAL.md)
+owns ontology-guided traversal and citations.
 
 ## Model construction
 
@@ -214,7 +215,7 @@ Run the low-level fixture or the full Ollama-backed demo:
 
 ```bash
 uv run --extra rag python examples/onto_kg/hybrid_search.py
-uv run --extra rag --extra ollama python examples/onto_kg/document_hybrid_search.py
+uv run --extra rag --extra ollama --extra gliner python examples/onto_kg/document_hybrid_search.py
 uv run --extra rag --extra openai --extra ollama python scripts/check.py
 ```
 
@@ -231,17 +232,17 @@ the relation's source byte span. Projected metadata includes `record_type`
 record types before ranking. Domain-relation search is restricted to the
 schema's predicates, excluding bookkeeping edges such as `MENTIONS`.
 The scoped read carries an explicit bounded budget sized for the fixture.
-Prior graph-sidecar generations must be rebuilt
-to include the new projection field. The default extractor is GLiNER
+Select or build a generation with a projection that includes `record_type`.
+The default extractor is GLiNER
 (`--extractor rule` keeps the narrow lead-pattern smoke without torch);
 the automated smoke test uses the rule path with Ollama HTTP fixture responses, not live inference.
 Open the generated `rag-neighborhood.html` to compare the full approved graph
 with the relation hit's one-hop selection, both from the same snapshot. Set
 `--graph-output PATH` to write the standalone HTML elsewhere.
 
-Tests use real LanceDB and fixture embeddings, and construct both provider SDKs
-without network calls. No live model inference, semantic quality benchmark, or
-ANN performance claim is made. The pinned graph integration is exercised by
+Automated tests use real LanceDB and fixture embeddings, and construct both
+provider SDKs without network calls. They do not benchmark semantic quality or
+ANN performance. The pinned graph integration is exercised by
 `pytest tests/test_graph_hybrid.py` against real GestaltDB and LanceDB. Exact
 fixture recall and embedding accounting are not semantic or scale evidence.
 Automated revocation orchestration, physical retention/erasure, and approved-

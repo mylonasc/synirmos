@@ -40,7 +40,7 @@ checks do not prove the claim is true.
   `tests/test_jere_publication.py` and `examples/onto_kg/notebooks/07_jere_to_kg.ipynb`
   execute provider → validation → review → publication offline with a scripted
   model. This is integration fixture evidence, not real-model quality.
-- **Model-free local checkpoint:** `extraction.gliner.GlinerExtractor` runs a
+- **Local non-generative model:** `extraction.gliner.GlinerExtractor` runs a
   local GLiNER2.5 boundary checkpoint (optional `gliner` extra) through the
   same port: one backend call per operation, closed-vocabulary label
   projection and byte-grounded spans. See
@@ -48,9 +48,9 @@ checks do not prove the claim is true.
   testing policy; offline evidence is
   `tests/test_gliner_extractor.py` and `notebooks/08_gliner_extractor.ipynb`.
 
-The former `DeterministicExtractor` module/name is removed without aliases.
-Use `extraction.subjects` for neutral subject composition. Extraction-schema v1
-must be explicitly recompiled to v2; do not reinterpret persisted policy.
+Use `extraction.subjects` for subject composition. For existing v1 policies,
+recompile the ontology explicitly to schema v2 rather than reinterpreting
+persisted policy.
 
 ## Evidence and related guides
 

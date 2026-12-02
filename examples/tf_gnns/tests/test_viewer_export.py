@@ -23,6 +23,7 @@ from synirmos.processing.repository.linking import infer_topical_links, resolve_
 from synirmos.sources.git import (
     BranchObservation,
     CommitRecord,
+    FileChangeRecord,
     GitIndex,
     GitSelection,
     TreeEntryRecord,
@@ -99,6 +100,35 @@ def mini_slice():
         snapshots=(
             snapshot(c2, "README.md", "oid-readme"),
             snapshot(c2, "pkg/mod.py", "oid-mod"),
+        ),
+        changes=(
+            FileChangeRecord(
+                change_id="change:c1:README.md",
+                commit_sha=c1,
+                parent_sha=None,
+                comparison="root-empty-tree",
+                path="README.md",
+                status="added",
+                source_url="https://example.invalid/c1",
+            ),
+            FileChangeRecord(
+                change_id="change:c1:pkg/mod.py",
+                commit_sha=c1,
+                parent_sha=None,
+                comparison="root-empty-tree",
+                path="pkg/mod.py",
+                status="added",
+                source_url="https://example.invalid/c1",
+            ),
+            FileChangeRecord(
+                change_id="change:c2:pkg/mod.py",
+                commit_sha=c2,
+                parent_sha=c1,
+                comparison="first-parent",
+                path="pkg/mod.py",
+                status="modified",
+                source_url="https://example.invalid/c2",
+            ),
         ),
         branches=(
             BranchObservation(name="main", ref="refs/heads/main", tip_sha=c2, contains_anchor=True),
@@ -251,19 +281,24 @@ def test_viewer_payload_is_deterministic_and_resolves_aliases():
     second = build(data, run_id="viewer-test", horizon=horizon)
     assert first == second
     assert first["format"] == "repository-viewer-v1"
-    kinds = {node["kind"] for node in first["nodes"]}
+    kinds = {node["id"]: node["kind"] for node in first["nodes"]}
     assert {
-        "repository",
-        "branch",
-        "commit",
-        "workitem",
-        "file",
-        "snapshot",
-        "section",
-        "symbol",
-        "module",
-        "topic",
-    } <= kinds
+        "Repository",
+        "Branch",
+        "Commit",
+        "WorkItem",
+        "File",
+        "Section",
+        "Symbol",
+        "Module",
+        "Topic",
+        "Diff",
+        "Folder",
+    } <= set(kinds.values())
+    assert "snapshot" not in kinds.values()
+    assert all(node.get("t") is None or 0.0 <= node["t"] <= 1.0 for node in first["nodes"])
+    assert any(edge["relation"] == "TOUCHES" and edge["hierarchical"] for edge in first["edges"])
+    assert any(edge["relation"] == "CHANGES" and edge["hierarchical"] for edge in first["edges"])
     assert any(
         edge["relation"] == "ABOUT" and edge.get("alias_of") == "workitem:github:10"
         for edge in first["edges"]
@@ -275,7 +310,7 @@ def test_viewer_payload_is_deterministic_and_resolves_aliases():
     assert any(edge["relation"] == "HAS_SECTION" for edge in first["edges"])
     assert any(edge["relation"] == "HAS_SYMBOL" for edge in first["edges"])
     assert any(edge["relation"] == "IMPORTS" for edge in first["edges"])
-    canonical = next(n for n in first["nodes"] if n["kind"] == "workitem")
+    canonical = next(n for n in first["nodes"] if n["kind"] == "WorkItem")
     assert canonical["label"].startswith("#10")
     assert any(
         edge["relation"] == "ABOUT"
@@ -306,9 +341,11 @@ def test_viewer_html_is_self_contained_and_escaped():
     data, horizon = mini_slice()
     payload = VIEWER["build_viewer_payload"](data, run_id="viewer-test", horizon=horizon)
     html = VIEWER["render_viewer_html"](payload)
-    assert "<script src" not in html and "cdn.jsdelivr" not in html and "d3js" not in html
-    assert "<script>alert(1)</script>" not in html
-    assert "\\u003cscript\\u003ealert(1)\\u003c/script\\u003e" in html
+    assert '<script src="https://cdn.jsdelivr.net/npm/d3@7"></script>' in html
+    assert "D3 failed to load (offline?)" in html
+    assert "forceSimulation" in html and "time spread" in html
+    assert "</script>alert(1)" not in html
+    assert "<script>alert(1)<\\/script>" in html
     assert "Add thing, see #10" in html
     assert "viewer-test-gap" in html
 
@@ -362,11 +399,14 @@ def test_viewer_cli_writes_outputs_offline(tmp_path):
     assert completed.returncode == 0, completed.stderr
     payload = json.loads((output / "viewer.json").read_text(encoding="utf-8"))
     assert payload["format"] == "repository-viewer-v1"
-    assert any(node["kind"] == "symbol" for node in payload["nodes"])
-    assert any(node["kind"] == "section" for node in payload["nodes"])
+    assert any(node["kind"] == "Symbol" for node in payload["nodes"])
+    assert any(node["kind"] == "Section" for node in payload["nodes"])
+    assert any(node["kind"] == "Diff" for node in payload["nodes"])
+    assert any(node["kind"] == "Folder" for node in payload["nodes"])
+    assert any(node["kind"] == "Module" for node in payload["nodes"])
     assert any(
         edge["relation"] == "MENTIONS" and edge["target"].startswith("workitem:")
         for edge in payload["edges"]
     )
     html = (output / "viewer.html").read_text(encoding="utf-8")
-    assert "interactive viewer" in html
+    assert "Temporal repository graph" in html

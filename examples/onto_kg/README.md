@@ -7,6 +7,7 @@ fake proposals/hash embeddings are not real-model quality evidence.
 
 | Notebook | Slice | Content |
 | --- | --- | --- |
+| [`00_quickstart.ipynb`](notebooks/00_quickstart.ipynb) | Start here | Feature map, plain-language definitions, and an offline example from one source sentence to a reviewed graph claim and its citation |
 | `00_ontology_registry.ipynb` | 0 (#2) | Metamodel, registry evolution, validation, releases |
 | `01_ontology_in_graph.ipynb` | 1 (#3) | Persisting the ontology in GestaltDB, schema compiler |
 | `02_lexical_embeddings.ipynb` | 2 (#4) | Chunk layer and bounded exact-search reference; vectors stay out of the graph |
@@ -16,6 +17,7 @@ fake proposals/hash embeddings are not real-model quality evidence.
 | `06_final_demo.ipynb` | 6 (#8) | Staged CC0 walkthrough: capture, ontology, chunks, review, publication, cited answers, three GestaltDB views (facts, supporting layer, reviewed identity merge), old-pin replay and policy flip |
 | [`07_jere_to_kg.ipynb`](notebooks/07_jere_to_kg.ipynb) | JERE (#9) | Propose and review a fact, then inspect the published graph and source quote in GestaltDB’s interactive viewer |
 | [`08_gliner_extractor.ipynb`](notebooks/08_gliner_extractor.ipynb) | Extractor port | Runs the real 74M GLiNER2.5 checkpoint on CPU through the same propose/validate seam (needs the optional `gliner` extra; without it the cells print install guidance rather than fake output) |
+| [`09_ontology_induction.ipynb`](notebooks/09_ontology_induction.ipynb) | Ontology induction (#46) | Grounds new terms in source quotes, reviews and publishes a new release, then compares extraction under the old and new pins (scripted models, real temporary store) |
 
 All listed notebooks exist and are executed by the offline notebook test suite.
 Passing them is evidence for their fixtures, not completion of all epic acceptance.
@@ -27,7 +29,7 @@ root:
 
 ```bash
 ollama list
-uv run --extra rag --extra ollama python examples/onto_kg/document_hybrid_search.py
+uv run --extra rag --extra ollama --extra gliner python examples/onto_kg/document_hybrid_search.py
 ```
 
 It ingests a [pinned Wikipedia excerpt](assets/README.md), chunks it into
@@ -57,8 +59,9 @@ Extraction defaults to the local GLiNER2.5 small checkpoint
 run downloads weights from Hugging Face). The vocabulary is a versioned
 registry release (`demo:rag-schema-v3`): registry names double as the natural
 GLiNER labels and registry definitions guide the model, so a richer schema
-means registering more terms. Automated schema induction itself is tracked in
-[#46](https://github.com/mylonasc/synirmos/issues/46). Tune extraction with `--gliner-model`,
+means releasing an updated ontology. The separate [induction
+notebook](notebooks/09_ontology_induction.ipynb) demonstrates reviewed vocabulary
+additions. Tune extraction with `--gliner-model`,
 `--gliner-threshold`, and `--gliner-device`, or pass `--extractor rule` for
 the original narrow lead-pattern smoke, which needs no torch. `--chunk-characters`
 (paragraph-aligned at 800 by default) applies to both paths.

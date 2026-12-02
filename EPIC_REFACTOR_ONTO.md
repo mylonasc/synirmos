@@ -4,6 +4,11 @@
 
 **Status:** Complete — all stages merged to `main` through PR #63 (2026-11-30); Stages 0–6 tracked in #49–#55 (closed), hardening in #61/#64 (closed).
 
+This document preserves the implementation plan and acceptance history. For current
+behavior, use [ontology persistence](docs/ONTOLOGY_PERSISTENCE.md),
+[compilation](docs/ONTOLOGY_COMPILATION.md), and the
+[migration guide](docs/epics/refactor_onto/MIGRATION.md).
+
 **Priority:** High
 
 **Approach:** Incremental, evidence-driven refactoring with explicit compatibility and correctness gates

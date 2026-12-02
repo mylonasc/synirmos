@@ -19,10 +19,9 @@ collections/policies, preserving original PR/commit identities and horizons.
 
 Restart duplicates replay idempotently: mapping intents fingerprint complete
 neutral payloads, so exact replay adds no commits; frozen sources never reopen
-mutable files. Old v1 graph/record/sink paths are already removed; new
-envelopes are versioned and never reinterpret old jobs. Durable job files do
-not yet supply general document execution/replay or shared-ledger recovery.
-Docstring projection is explicitly deferred to #36.
+mutable files. Job envelopes are versioned; unsupported versions are rejected.
+Durable job files do not provide general document execution or shared-ledger
+recovery. Python docstring projection is outside the supported document views (#36).
 
 ## Explicit bounded-page continuation
 
@@ -89,7 +88,7 @@ truncation and same-size rewrites without full-log rereads. It does not defend
 against a malicious actor mutating an application-owned file concurrently or
 provide atomicity with the graph. Reopen validates the complete JSONL log once.
 
-## Evidence and next acceptance
+## Verification and recovery limits
 
 Tests: `tests/test_document_run.py`, `tests/test_document_run_paging.py`,
 `tests/test_document_jobs.py`, `tests/test_journal_failures.py`,

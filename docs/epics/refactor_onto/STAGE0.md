@@ -4,12 +4,13 @@ Parent epic: [`EPIC_REFACTOR_ONTO.md`](../../../EPIC_REFACTOR_ONTO.md) (#48).
 Stage issue: **#49**. This directory is the execution record for Stage 0; the
 epic remains the source of scope and acceptance.
 
-**Status:** in progress. Stage 0 is documentation, inventory, architecture
-decisions and test coverage only. It must not change runtime behavior.
+**Status:** Complete under [#48](../../../EPIC_REFACTOR_ONTO.md).
 
-## Execution status — update during delivery
+Architecture inventory, baseline measurements, and conformance fixtures. No runtime change belongs to this stage.
 
-Updated 2026-11-30. This is the current progress record, not a changelog.
+## Recorded delivery evidence
+
+Updated 2026-11-30. The work and measurements below describe this stage.
 
 **Completed**
 

@@ -2,11 +2,11 @@
 
 **Parent epic:** [`EPIC_REFACTOR_ONTO.md`](../../../EPIC_REFACTOR_ONTO.md) (#48).
 **Stage issue:** **#51**.
-**Status:** in progress. Stage 2 makes the document/manifest pair the canonical
-representation with the registry as its mutable builder; the v3
-release/storage path is unchanged (persistence migration is Stage 3).
+**Status:** Complete under [#48](../../../EPIC_REFACTOR_ONTO.md).
 
-## Execution status — update during delivery
+Canonical ontology document and policy manifest, with a registry for authoring. Stage 3 owns storage migration.
+
+## Recorded delivery evidence
 
 Updated 2026-11-30.
 
