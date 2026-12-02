@@ -4,8 +4,12 @@ Synirmos is a flexible, ontology-enabled Python layer for building, indexing,
 and retrieving knowledge graphs (KGs) in agentic and knowledge graph
 applications. It combines graph traversal with lexical and optional vector
 search, while keeping results tied to source evidence and graph history.
-Documents and Git/GitHub repositories are supported examples, not the limits
-of the architecture.
+
+Currently the following sources are supported:
+* Python Git/GitHub repositories
+* Text documents. 
+
+The library will be extended to support multiple indexed artifacts in the future. 
 
 ## Core capabilities
 
