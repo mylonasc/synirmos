@@ -26,6 +26,7 @@ All agent modules live in `src/synirmos/processing/agentic/`:
 | `parsing_context.py` | Read-only protocol, in-memory implementation and `ExposureParsingContext` over host-delivered neutral records |
 | `vocabulary.py` | Supplied exact class/predicate allow-list; membership only, not domain/range validation |
 | `evidence_spans.py` | Unique quote-to-original-byte mapping; missing/ambiguous quotes fail |
+| `evaluation.py` | Fixture-local `score_jere` / `JereGold` scoring: structural diagnostics separate from semantic precision/recall/F1 |
 | `basic_jere_provider.py` | Neutral `Extractor.propose`, framework tool loop, candidate translation, cache and `ProposalReport` diagnostics |
 
 `BasicJereProvider.propose(operation, *, run_id)` returns
@@ -64,6 +65,27 @@ explicit polarity and their own evidence quotes. Every quote must occur exactly
 once in the subject and map to original bytes. Matching bytes and allowed IDs
 do not establish factual truth; the host must verify captured bytes/access.
 
+### Evaluation harness
+
+`score_jere(predicted, gold, original=...)` compares
+`ExtractionCandidates` with an annotated `JereGold` fixture. Entity identity is
+the fixture-local normalized `(name, class_id)` pair; relation labels resolve
+their entity keys to those pairs and include polarity. Nothing here mints
+canonical identity or approves a merge.
+
+Structural diagnostics (`JereStructure`) report duplicate candidates, missing
+relation endpoints, evidence failures and empty proposals. Semantic quality
+(`JereQuality`) reports set-based precision/recall/F1 per proposal kind. Empty
+predictions score `0.0` precision when gold is non-empty; duplicates are counted
+structurally but do not inflate quality. Passing `original` bytes re-verifies
+every entity and relation quote; omitted bytes leave evidence unchecked rather
+than assumed.
+
+The deterministic fixture at `tests/fixtures/jere/people.json` drives the
+golden in `people.expected.json` through a scripted model. A perfect score there
+proves harness/provider wiring and regression stability, not real-model
+accuracy. Run it with `uv run pytest tests/test_jere_evaluation.py -q`.
+
 ## ONTO-KG integration seam
 
 Shared `extraction/profiles.py` derives the verbatim
@@ -91,7 +113,7 @@ exact source quote from a temporary graph. It runs offline without credentials.
 | 2 — Richer tools | Source/detail lookup, adjacent text search and relation candidates, as supported by borrowed context | Fake-model cases per tool; unknown/malformed args; full exposure/output accounting; tool specs derive from `StructuredTool`, not a second registry |
 | 3 — Model plumbing | Finish moving model factory ownership to `agentic` without duplicating cache/parse logic | Architecture tests enforce a single owner; migrate consumers rather than add compatibility-only paths |
 | 4 — Context conformance | Exposure adapter implemented; retain parity/regressions as tools evolve | Unexposed/tampered records refused; matching behavior across in-memory/exposure contexts |
-| 5 — Evaluation | `score_jere` and labeled entity/relation fixtures | Deterministic precision/recall/F1 and CI regression goldens; distinguish structural acceptance from semantic quality |
+| 5 — Evaluation (delivered) | `score_jere`, labeled entity/relation fixtures and a committed golden | Deterministic precision/recall/F1 and CI regression goldens; structural acceptance is reported separately from semantic quality |
 | 6 — Runtime wiring | Opt-in composition covered offline; journal/replay and worker support remain | Restart/shared-budget preservation and durable attempt diagnostics; storage mappings remain outside the agent |
 
 Prompt/model evaluation can proceed independently of shared runtime work. D4/#15
@@ -101,8 +123,8 @@ A second provider/reviewer agent is not an agreed delivery requirement.
 
 ## Next acceptance
 
-Add prompt/settings fixtures and an evaluation harness under #9. Production
-runtime wiring also requires the composed recovery guarantees in #16. The
-provider is explicit and does not run automatically. The focused offline tests
-cover dispatch limits, cache lineage, and reviewed publication; they do not
-measure real-model quality.
+Add prompt/settings fixtures (stage 1) and the remaining richer tools/model
+plumbing. Production runtime wiring also requires the composed recovery
+guarantees in #16. The provider is explicit and does not run automatically. The
+focused offline tests cover dispatch limits, cache lineage, reviewed publication
+and deterministic scoring; they do not measure real-model quality.

@@ -1,0 +1,18 @@
+{
+  "fixture": "people-v1",
+  "text": "Ada works at Acme. Bob works at Beta.",
+  "vocabulary": {
+    "allowed_classes": ["Person", "Organization"],
+    "allowed_predicates": ["worksFor"]
+  },
+  "entities": [
+    {"key": "ada", "name": "Ada", "class_id": "Person"},
+    {"key": "acme", "name": "Acme", "class_id": "Organization"},
+    {"key": "bob", "name": "Bob", "class_id": "Person"},
+    {"key": "beta", "name": "Beta", "class_id": "Organization"}
+  ],
+  "relations": [
+    {"subject_key": "ada", "predicate_id": "worksFor", "object_key": "acme"},
+    {"subject_key": "bob", "predicate_id": "worksFor", "object_key": "beta"}
+  ]
+}

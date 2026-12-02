@@ -7,6 +7,11 @@ available on PyPI.
 
 ### Added
 
+- Deterministic JERE evaluation: `score_jere` compares agent proposals with
+  labeled entity/relation fixtures using fixture-local `(name, class_id)`
+  identity, reporting precision/recall/F1 separately from structural diagnostics
+  such as duplicates, evidence failures and empty proposals. A committed golden
+  guards the scripted-provider regression; it is not a real-model quality claim.
 - Scoped candidate sessions expose ranked graph record versions from an existing
   hybrid generation without reprojecting the graph. Opt-in indexed retrieval
   uses those results for same-pin policy traversal and source citations.
