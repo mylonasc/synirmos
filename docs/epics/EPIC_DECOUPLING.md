@@ -51,6 +51,12 @@ failure and duplicate-delivery tests. In parallel, define #4 search targets and
 measure #29's scoped workloads. #7 can prototype selective graph reads while
 #4 remains open. Validate the integrated workloads under #17 after #7 and #16.
 
+**#4 scope review:** the [annotated system map](../ISSUE_4_SCOPE.md) separates
+shipped index behavior, candidate-search acceptance, and #7 graph work.
+Agree on the target corpus, recall/cost thresholds and lifecycle gate before
+benchmarking. The map proposes scope; it does not change completion criteria.
+The Mermaid source parses and its local links resolve.
+
 **Tracked debt:** #19 remote-authoritative Git capture; #20 provider-neutral
 repository consumers; #36 source-mapped docstring projection; #43 duplicate-fact
 risk when a resolved-only store republishes under a merged map. See the
