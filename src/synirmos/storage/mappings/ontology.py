@@ -5,7 +5,7 @@ from __future__ import annotations
 from collections.abc import Iterator
 from dataclasses import dataclass, field
 
-from ...core.context import ContextRequest, ResultStatus
+from ...core.context import ContextRequest, ContextResult, KnowledgeQuery, ResultStatus
 from ...core.contracts import contract_id, json_fingerprint
 from ...core.graph import (
     ApprovalStatus,
@@ -212,6 +212,49 @@ class GraphOntologyContextProvider:
 
     def select(self, *, reader) -> ApprovedOntologyContext:
         result = reader.read(ContextRequest(subject_id="ontology:releases", scope=reader.scope))
+        return self._verify(result)
+
+    def select_pinned(self, *, reader) -> ApprovedOntologyContext:
+        """Load only the exact activation and its persisted policy dependencies."""
+        scope = reader.scope
+        activation = scope.snapshot.ontology_release
+        if activation is None:
+            raise ValueError("indexed retrieval requires an exact ontology activation pin")
+
+        def read(nodes, edges=()):
+            return reader.read(
+                ContextRequest(
+                    subject_id="ontology:exact-release",
+                    scope=scope,
+                    query=KnowledgeQuery(entity_ids=nodes, relationship_ids=edges),
+                )
+            )
+
+        marker = _select_activations(read((activation,)))[0]
+        props = marker.properties.to_dict()
+        if props.get("format") == FORMAT_V4:
+            result = read((activation, props["bundle_id"]))
+            bundle = next((e for e in result.entities if e.entity_id == props["bundle_id"]), None)
+            if bundle is None or _record_fingerprint(bundle) != props["bundle_fingerprint"]:
+                raise ReadIntegrityError("ontology activation/bundle mismatch")
+            chunks = bundle.properties.to_dict().get("chunks", ())
+            if chunks:
+                result = read((activation, bundle.entity_id, *(c["chunk_id"] for c in chunks)))
+            return self._verify(result)
+        if props.get("format") != FORMAT:
+            raise ReadIntegrityError("unsupported pinned ontology storage format")
+        artifact_id = props["artifact_id"]
+        artifact = read((artifact_id,))
+        if artifact.status != ResultStatus.COMPLETE or len(artifact.entities) != 1:
+            raise ReadIntegrityError("missing exact ontology artifact")
+        if _record_fingerprint(artifact.entities[0]) != props["artifact_fingerprint"]:
+            raise ReadIntegrityError("ontology activation/artifact mismatch")
+        members = artifact.entities[0].properties.to_dict()["members"]
+        nodes = tuple(m["record_id"] for m in members if m["kind"] == "entity")
+        edges = tuple(m["record_id"] for m in members if m["kind"] == "relationship")
+        return self._verify(read((activation, artifact_id, *nodes), edges))
+
+    def _verify(self, result: ContextResult) -> ApprovedOntologyContext:
         markers = _select_activations(result)
         marker, release, records = _load_coincident(markers, result)
         if self._expected_release is not None and release != self._expected_release:

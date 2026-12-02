@@ -69,21 +69,21 @@ the parent epics.
 | --- | --- | --- | --- |
 | 0 / #2 Registry | Closed | Artifact round-trips, collision/merge consistency, immutable releases | `00_ontology_registry.ipynb` |
 | 1 / #3 Persistence/compiler | Closed | Exact releases, horizon/pin safety, native bindings and schema conformance | `01_ontology_in_graph.ipynb` |
-| 2 / #4 Lexical/embeddings | Open | Exact-to-ANN crossover, revocation/retention and workload targets (#29) | `02_lexical_embeddings.ipynb` |
+| 2 / #4 Lexical/embeddings | Open | Scope-bound ranked references without query-time graph reprojection | `02_lexical_embeddings.ipynb` |
 | 3 / #5 Guided extraction/staging | Closed | Dynamic vocabulary, schema/byte checks, rejected claims excluded with gaps, durable review and ontology binding | `03_guided_extraction.ipynb` |
 | 4 / #6 Resolution/publication | Open | Retraction of already-published facts; retain supports, evidence, reversal and idempotence | `04_resolution.ipynb` |
-| 5 / #7 Retrieval | Open | Recall@k/context-precision/cost logging and indexed retrieval; no global top-k then access filtering | `05_dynamic_retrieval.ipynb` |
+| 5 / #7 Retrieval | Open | Selective same-pin hydration, policy-driven traversal and actual citations; no global top-k then access filtering | `05_dynamic_retrieval.ipynb` |
 | 6 / #8 Final demonstration | Open | Final acceptance reconciliation after prerequisites; context comparisons, licensing, cited answers and measured findings | `06_final_demo.ipynb` |
 
 Shared prerequisites remain under #10: #16 needs composed shared-budget recovery;
-#17 needs the full workload matrix and explicit targets/backend scope. See
+#17 needs functional integration verification and documented backend scope. See
 [decoupling sections 7–9](EPIC_DECOUPLING.md#7-scope-ownership-and-design-decisions)
 for ownership and the completion DAG. A notebook or closed issue alone is not
 proof that parent acceptance passed.
 
-The [LanceDB hybrid index and graph bridge](../LLM_HYBRID_RAG.md) rank scoped
-candidate records. The bridge still requires complete graph-context admission;
-it does not satisfy indexed graph-work or scale acceptance (#4/#7/#29).
+The [scope map](../ISSUE_4_SCOPE.md) distinguishes full-context hybrid search
+from the opt-in indexed cited path. Benchmarking is tracked in #71, deferred
+until explicitly requested; tuning and new configuration remain out of scope.
 
 ## Required guarantees
 

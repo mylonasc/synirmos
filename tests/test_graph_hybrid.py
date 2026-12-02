@@ -7,6 +7,7 @@ from synirmos.core.contracts import json_fingerprint
 from synirmos.core.graph import ApprovalStatus
 from synirmos.core.limits import ReadLimits
 from synirmos.core.models import Budgets
+from synirmos.core.ports.knowledge import ReadSessionClosedError
 from synirmos.embeddings.budgeted import BudgetedEmbeddings
 from synirmos.embeddings.hash import hash_embedding
 from synirmos.embeddings.hybrid import IndexerConfig, VectorReference
@@ -145,6 +146,41 @@ def test_incomplete_or_unapproved_graph_admission_precedes_sidecar_and_model(gra
     with pytest.raises(ValueError, match="approved-only"):
         owner.build(unauthorized, ledger)
     assert not model.documents and not root.exists()
+
+
+def test_candidates_rank_without_graph_projection(graph_store, tmp_path, monkeypatch):
+    pytest.importorskip("lancedb")
+    _, _, scope = curated_graph(graph_store)
+    model, ledger = HashModel(), BudgetLedger(Budgets())
+    owner = HybridVectorGraphStore(graph_store, tmp_path, _indexer(model))
+    key = owner.build(scope, ledger).generation_id
+
+    def forbidden(*args):
+        pytest.fail("candidate ranking must not re-admit the graph")
+
+    monkeypatch.setattr(GraphHybridIndexer, "prepare", forbidden)
+    with owner.open_candidates(scope, key, ledger=ledger) as candidates:
+        (hit,) = candidates.search("Ada", kind="chunk", mode="lexical")
+        assert hit.record_id == "chunk" and hit.version_id
+        assert hit.reference.generation_id == key and hit.lexical_rank == 1
+        assert not candidates.search("Ada", metadata_filter=lambda _: False)
+        (mention,) = candidates.outgoing(("chunk",), ("MENTIONS",), fanout=1)
+        assert (mention.relationship_id, mention.target_id) == ("mention", "ada")
+        assert not model.queries
+    with pytest.raises(ReadSessionClosedError):
+        candidates.search("Ada")
+    changed = scope.model_copy(update={"authorization_fingerprint": json_fingerprint("different")})
+    with (
+        pytest.raises(StaleIndexError, match="scope or recipe"),
+        owner.open_candidates(changed, key, ledger=ledger),
+    ):
+        pytest.fail("changed grant admitted")
+    owner.retire(key)
+    with (
+        pytest.raises(StaleIndexError, match="retired"),
+        owner.open_candidates(scope, key, ledger=ledger),
+    ):
+        pytest.fail("retired index admitted")
 
 
 def test_embedding_budget_is_atomic_across_bytes_and_estimated_tokens():

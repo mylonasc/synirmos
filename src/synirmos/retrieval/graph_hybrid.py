@@ -52,6 +52,30 @@ class GraphSearchHit:
     vector_rank: int | None
 
 
+@dataclass(frozen=True)
+class GraphCandidate:
+    """Ranked reference, not a hydrated record, citation, or authorization grant."""
+
+    reference: VectorReference
+    kind: ItemKind
+    record_id: str
+    version_id: str
+    score: float
+    lexical_rank: int | None
+    vector_rank: int | None
+
+
+@dataclass(frozen=True)
+class GraphLink:
+    """A projected edge pointer; traversal still verifies the pinned graph record."""
+
+    relationship_id: str
+    version_id: str
+    source_id: str
+    target_id: str
+    predicate_id: str
+
+
 class GraphHybridUnavailable(RuntimeError):
     """The graph selection could not be admitted in full; no ranking was run."""
 

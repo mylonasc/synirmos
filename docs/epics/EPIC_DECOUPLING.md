@@ -13,17 +13,18 @@ instructions.
 | Track | Current capability | Remaining acceptance |
 | --- | --- | --- |
 | D0–D2 / #11–#13, closed | Neutral contracts; transactional writer; explicit capture and byte-mapped Markdown/plain-text chunking | Preserve provenance, capability parity and format boundaries in consumers |
-| D3 / #14, closed | Pinned, scoped reads and source evidence; empty, in-memory and graph contexts | Indexed workloads and workload verification: #7/#17; a result limit is not a physical-work limit |
+| D3 / #14, closed | Pinned, scoped reads and source evidence; empty, in-memory and graph contexts | #7 owns selective reads; #17 verifies integration. A result limit is not a physical-work limit |
 | D4 / #15 and #5, closed | Neutral extraction, verified evidence, and durable staging/review | Agent evaluation and runtime wiring: #9 |
 | #2/#3/#48, closed | Versioned ontology artifacts, v4 bundle publication, exact scoped reads, native compilation; frozen v3 reads | Full OWL/SHACL is out of scope |
-| #4/#29, open | Lexical graph and optional LanceDB full-text, exact vector and approximate (IVF) search with scoped projections | Exact-to-ANN crossover, operational revocation/retention and workload targets |
-| #6, open | Reviewed reversible resolution and idempotent publication of independent supports | Published-fact retraction and layer-independent re-resolution guard (#43) |
-| #7, open | Same-pin ontology-guided traversal with source citations; bounded hybrid candidates | Indexed graph hydration/traversal and quality/cost metrics |
+| #4, open | Scoped lexical/vector/hybrid candidates carry pinned record and generation IDs without reprojecting the graph | Merge review; performance testing is deferred separately to #71 |
+| #6, closed | Reviewed reversible resolution and idempotent publication of independent supports | Published-fact retraction is not demonstrated; the layer-independent re-resolution guard remains #43 |
+| #7, open | Opt-in candidate-first retrieval, exact ontology verification, selective graph reads and citations; lexical reference remains available | Merge review; #4 is the only open direct completion prerequisite |
 | #8, open | Offline public-document walkthrough with citations, identity review, historical replay and policy changes | Full acceptance after prerequisites; fixtures are not real-model evaluation |
 | #9, open | Explicitly configured chat-based JERE; optional local GLiNER also implements the neutral extractor interface | JERE prompts, tools, evaluation and production runtime wiring |
 | D5 / #16, open | Frozen resumable document pages, versioned jobs, journal append and pure repository projections | Shared budget/continuation recovery across restart, failure and duplicate delivery |
-| D6 / #17, open | Synthetic indexing/replay/retrieval, isolation tests and package/example checks | Full workload matrix, explicit targets, and verified backend scope |
-| #46 / [PR #68](https://github.com/mylonasc/synirmos/pull/68) | Bounded reference induction: byte-grounded corpus proposals, optional same-pin graph context, explicit review and a new ontology release | PR review; indexed context, scale validation and external bulk onboarding are separate |
+| D6 / #17, open | Synthetic indexing/replay/retrieval, isolation tests and package/example checks | Functional cross-feature verification after #16 and #7, with documented backend scope |
+| #71, deferred | Non-functional testing backlog for scoped search and cited retrieval | Opt-in benchmark harness and workload targets only when requested; not a gate for #4, #7, or #17 |
+| #46, closed / [PR #68](https://github.com/mylonasc/synirmos/pull/68) | Bounded reference induction in 0.3.0: byte-grounded corpus proposals, optional same-pin graph context, explicit review and a new ontology release | No automatic indexed induction integration; external bulk onboarding and recurring scheduling are separate |
 
 **Entry points.** The [quickstart](../../examples/onto_kg/notebooks/00_quickstart.ipynb)
 connects capture, extraction, review, identity, and cited retrieval. The
@@ -41,15 +42,29 @@ local links, lint and formatting, and the offline notebook and repository
 example suites (26 tests passed). Remaining implementation acceptance is
 unchanged.
 
-**Release 0.3.0.** The version, lockfile, and release notes are prepared on
-`release/0.3.0`, stacked on PR #68. The full local gate passes with the CI
-dependency extras (1,041 tests passed, one skipped; wheel and installed-wheel
-smoke passed). Merge #68 first, then target the release PR at `main`. The
-version bump on `main` triggers PyPI publishing through the `pypi` environment.
+**Release 0.3.0.** The [PyPI release](https://pypi.org/project/synirmos/0.3.0/)
+includes reviewed induction. The release gate passed (1,041 library tests,
+one skipped, and installed-wheel smoke); the tracker audit also ran the 17
+focused induction cases successfully.
 
-**Next implementation action:** finish #16 shared-ledger recovery with restart,
-failure and duplicate-delivery tests, then verify #17's workload matrix against
-declared targets and the #7 retrieval acceptance. Neither closes #10 by itself.
+**Next implementation action:** review [PR #70](https://github.com/mylonasc/synirmos/pull/70)
+for #4/#7, then finish #16 shared-ledger recovery with restart, failure and
+duplicate-delivery tests. Keep #17 functional. Do not start [#71](https://github.com/mylonasc/synirmos/issues/71),
+tuning, or new configuration until explicitly requested.
+
+**#4/#7 implementation:** the [system map](../ISSUE_4_SCOPE.md) separates
+candidate ranking from selective graph reads and cited traversal. Functional
+checks cover no whole-graph reprojection or read on the query path, changed
+grants and retired generations, legacy and bundled policy, historical replay,
+an approved policy flip, original quotes, and explicit version mismatch.
+The full local gate passed: 1,046 library tests, one skipped, 29 example tests,
+93.19% coverage, and installed-wheel smoke. The offline indexed example
+produces a cited quote without a live model.
+The [quickstart](../../examples/onto_kg/notebooks/00_quickstart.ipynb) also
+demonstrates #4/#7 on its reviewed example: rank passages, follow the approved
+relationship, and verify the original quote. All 19 notebook execution checks
+pass with `rag`; a separate core-only run confirms that the optional section
+skips cleanly without LanceDB. PR #70 remains open for review.
 
 **Tracked debt:** #19 remote-authoritative Git capture; #20 provider-neutral
 repository consumers; #36 source-mapped docstring projection; #43 duplicate-fact
@@ -199,10 +214,10 @@ isolation, evidence, corrections/replay and resource-lifetime failures explicit.
 | #10 / D0–D6 | Shared source-neutral contracts, storage/context/runtime and integration gates |
 | #2 | Registry, artifact round-trips, collision/merge consistency, immutable releases; seed is optional example vocabulary |
 | #3 | Exact immutable persistence, selected native compilation, linked bindings and horizon-safe release reads |
-| #4 | Lexical content/occurrence graph, identified embeddings, honest bounded search and measured larger-corpus strategy |
+| #4 | Lexical content/occurrence graph and scoped, generation-qualified ranked candidates without a full graph read |
 | #5 | Dynamic schema IDs, evidence/endpoint validation, persisted candidates/gaps/reviews; mapper owns writes |
 | #6 | Qualified conservative resolution, reviewed reversible merges, distinct supports, idempotent publication and retraction |
-| #7 | Approved same-pin ontology policy, scoped retrieval/citations, quality/cost metrics and indexed-work strategy |
+| #7 | Approved same-pin ontology policy, selective graph hydration and scoped retrieval/citations |
 | #8 | Sole final public-document demonstration; licensing, context comparisons, cited answers and measured findings |
 | #9 | JERE prompts, tools, model plumbing, exposure adapter, evaluation and agent runtime wiring |
 | Refactoring P1/P4/P5 | Only document-relevant seams here; full provider/Git/language migration stays separately scoped |
@@ -224,14 +239,12 @@ for evidence. Notebook paths are under `examples/onto_kg/notebooks/`.
 | D3 | Model-free empty/in-memory/backend conformance; future-invisible/older-wins; endpoint/evidence/collection/approval filtering; staged excluded; truncation vs empty; cache identity; pinned concurrent writes; session reuse/close, index checks and honest work instrumentation | `D3_context_providers.ipynb` |
 | D4 | Same extraction API for standalone/repository text; interchangeable contexts; supplied Person/Organization/custom predicates; fake-model grounding/cache tests; rejected-never-written; explicit legacy-schema migration | `D4_extraction_profiles.ipynb` |
 | D5 | No-DB extraction and indexed standalone/composed runs; preserved PR/commit identities/horizons; pure projections/no hidden fetch; docstring source mapping explicitly deferred to #36; process restart/duplicate delivery preserve budgets/results; versioned jobs/replay; journal prefix integrity and nonquadratic append characterization | `D5_standalone_and_composed.ipynb` |
-| D6 | Synthetic ontology-guided indexing/resolution/replay/scoped retrieval; repository parity; no staged/future leakage; installed-wheel and CI notebook execution; accurate migration/API docs; full workload matrix below | `D6_integration.ipynb` |
+| D6 | Synthetic ontology-guided indexing/resolution/replay/scoped retrieval; repository parity; no staged/future leakage; installed-wheel and CI notebook execution; accurate migration/API docs and verified backend scope | `D6_integration.ipynb` |
 
-D6 workload matrix: cold/warm reads, commit/version growth, degree skew,
-collection/approval selectivity, batch/payload sizes and concurrent writes.
-Report p50/p95/p99, throughput, candidates/KV work, RSS, disk/index size,
-rebuild/recovery cost and retrieval quality against declared targets. State
-unknown measurements, unmet targets and backend coverage; small probes do not
-certify capacity. LMDB results do not establish PyRex/LevelDB behavior.
+The deferred #71 performance harness can vary cold/warm reads, corpus growth,
+graph degree, scope selectivity, payload sizes and concurrency. It must report
+measured work separately from unknowns and limit any claims to the measured
+backend and workload. No performance threshold is part of D6 acceptance.
 
 #8 additionally requires a clearly licensed, revision/hash-pinned public corpus,
 selection rationale and competency questions; ontology approval through cited

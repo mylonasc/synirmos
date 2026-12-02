@@ -31,7 +31,8 @@ pipeline; structured records can be mapped to graph writes under a trusted
 policy without turning them into prose for a model.
 
 Start with the [Quickstart notebook](examples/onto_kg/notebooks/00_quickstart.ipynb)
-for a feature map and a runnable example from source text to a cited graph.
+for a feature map and a runnable example from source text to a cited graph,
+with optional hybrid search over the same reviewed example.
 Then try the [JERE-to-KG notebook](examples/onto_kg/notebooks/07_jere_to_kg.ipynb)
 to use a chat-based proposer, or the
 [cited retrieval walkthrough](examples/onto_kg/notebooks/06_final_demo.ipynb) to

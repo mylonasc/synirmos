@@ -69,12 +69,43 @@ Selected records without usable evidence produce PARTIAL/gaps and explicit
 Manually seeded records without evidence remain partial. Native entailment does
 not approve a fact.
 
-## Open work and evidence
+## Indexed retrieval
 
-**#7 remains open:** recall@k/context-precision/cost logging and indexed retrieval.
-Model/index/snapshot/access/deletion strategy remains #4/#7/#29 acceptance, not a
-waiver of correctness. Shared runtime budget recovery is #16; published-fact
-retraction is #6. No SLO or semantic-retrieval quality is claimed here.
+For a scope that pins an **exact approved ontology activation**, build a
+generation with the existing [hybrid store](LLM_HYBRID_RAG.md) and use the
+opt-in indexed path:
+
+```python
+with owner.open_candidates(scope, generation.generation_id, ledger=ledger) as candidates:
+    ranked = candidates.search("river habitat", kind="chunk", mode="lexical")
+    cited = retrieve_indexed(
+        "river habitat", candidates=candidates, ontology=GraphOntologyContextProvider(),
+        mode="lexical", top_k=3, max_hops=2, max_fanout=10,
+    )
+```
+
+Import `retrieve_indexed` from `synirmos.retrieval.indexed` and
+`GraphOntologyContextProvider` from `synirmos.storage.mappings.ontology`.
+`search()` is useful on its own; `retrieve_indexed()` runs its own chunk ranking,
+so a caller that only needs citations can skip the first call. The session uses
+the same private generation and authenticated graph pin until it closes.
+Generation identity and format are unchanged: matching existing generations
+need no rebuild. There is no fallback to current data or to the lexical retriever.
+
+The indexed path verifies the exact policy before ranker dispatch, then reads
+selected graph records, version-checked links, and evidence by ID. Both `MENTIONS`
+and policy traversal are bounded. Logical graph read usage is cumulative across
+policy and hydration calls. Some metadata filtering and neighborhood discovery
+scan the bounded sidecar; native pin authentication still does work. No physical
+work or performance guarantee is implied. Benchmarking and tuning are deferred.
+
+Run `uv run --extra rag python -m examples.onto_kg.indexed_retrieval` without
+credentials, a network model, or user data.
+For the same workflow in the context of capture, extraction, review, and
+publication, see section 7 of the
+[quickstart notebook](../examples/onto_kg/notebooks/00_quickstart.ipynb).
+
+## Verification
 
 Tests: `tests/test_retrieval.py`, `tests/test_retrieval_policy.py`.
 The approved extraction-to-citation vertical is exercised in

@@ -265,6 +265,19 @@ class LanceDBHybridIndex(HybridIndex):
         matching = rows.filter(pc.equal(rows["item_id"], item_id)).to_pylist()
         return _item(matching[0]) if matching else None
 
+    def relation_metadata(self) -> tuple[dict, ...]:
+        """Read relation pointers from the admitted sidecar, not the graph."""
+        if not self._count:
+            return ()
+        rows = (
+            self._table.search()
+            .where(_KIND_FILTERS["relation"])
+            .select(["metadata"])
+            .limit(self._count)
+            .to_list()
+        )
+        return tuple(json.loads(row["metadata"]) for row in rows)
+
     def _prefilter(
         self, kind: ItemKind | None, metadata_filter: MetadataFilter | None
     ) -> str | None:
