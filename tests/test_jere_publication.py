@@ -95,7 +95,7 @@ def test_jere_to_reviewed_publication(tmp_path, outcome):
             tool_call("search_entities", {"query": "Ada"}),
             AIMessage(content=json.dumps(_reply(outcome))),
         )
-        agent, ledger = provider(
+        agent = provider(
             model,
             tmp_path,
             vocab=ProposerVocabulary(allowed_classes=classes, allowed_predicates=predicates),
@@ -103,7 +103,7 @@ def test_jere_to_reviewed_publication(tmp_path, outcome):
         subject.verify(captured.data)
         run = partial(propose_and_validate, operation, agent, schema, captured.data)
         candidates, gaps = run(run_id="initial")
-        assert agent.invocations == ledger.llm_requests == 2
+        assert agent.invocations == 1
         assert agent.report.tool_steps == 1
         staging = StagingStore(tmp_path / "staging.jsonl")
         if outcome == "abstained":
@@ -116,7 +116,7 @@ def test_jere_to_reviewed_publication(tmp_path, outcome):
         retry, retry_gaps = run(run_id="redelivery")
         assert retry.run_id == "redelivery" and retry.operation == operation
         assert retry.entities == candidates.entities and retry.relations == candidates.relations
-        assert retry_gaps == gaps and agent.report.cached and ledger.llm_requests == 2
+        assert retry_gaps == gaps and agent.report.cached and agent.invocations == 1
         assert staging.stage(retry, retry_gaps) == staged_id
         assert staging.get(staged_id)["run_ids"] == ("initial", "redelivery")
         policy = WritePolicy(**authority)

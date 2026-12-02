@@ -19,7 +19,6 @@ import pytest
 from langchain_core.language_models.fake_chat_models import GenericFakeChatModel
 from langchain_core.messages import AIMessage
 
-from synirmos.core.budgets import BudgetLedger
 from synirmos.core.context import ContextRequest, ExposureSet
 from synirmos.core.contracts import SourceKey, json_fingerprint
 from synirmos.core.documents import ContentReference, TextDocument
@@ -34,7 +33,7 @@ from synirmos.core.graph import (
     SnapshotPin,
     Visibility,
 )
-from synirmos.core.models import Budgets, LLMSettings
+from synirmos.core.models import LLMSettings
 from synirmos.core.temporal import ReadPoint, RevisionTiming, ValidInterval
 from synirmos.processing.agentic import (
     AgentCache,
@@ -42,6 +41,7 @@ from synirmos.processing.agentic import (
     EntityView,
     ExposureParsingContext,
     InMemoryParsingContext,
+    JereLimits,
     ProposerVocabulary,
     RelationView,
 )
@@ -160,29 +160,23 @@ def provider(
     chat_model,
     tmp_path,
     *,
-    budgets=None,
     vocab=None,
     known_entities=(),
     known_relationships=(),
+    limits=None,
     **overrides,
 ):
     settings_data = {"enabled": True, "privacy_consent": True}
-    max_tool_steps = overrides.pop("max_tool_steps", 3)
     settings_data.update(overrides)
     settings = LLMSettings(**settings_data)
-    ledger = BudgetLedger(budgets or Budgets())
-    return (
-        BasicJereProvider(
-            chat_model,
-            settings,
-            ledger=ledger,
-            cache=AgentCache(tmp_path / "jere-cache.json"),
-            vocabulary=vocab or vocabulary(),
-            known_entities=tuple(known_entities),
-            known_relationships=tuple(known_relationships),
-            max_tool_steps=max_tool_steps,
-        ),
-        ledger,
+    return BasicJereProvider(
+        chat_model,
+        settings,
+        cache=AgentCache(tmp_path / "jere-cache.json"),
+        vocabulary=vocab or vocabulary(),
+        known_entities=tuple(known_entities),
+        known_relationships=tuple(known_relationships),
+        limits=limits,
     )
 
 
@@ -241,16 +235,9 @@ def valid_proposal() -> str:
     )
 
 
-def test_consent_is_required(tmp_path):
-    from synirmos.processing.agentic import AgentConsentError
-
-    with pytest.raises(AgentConsentError):
-        provider(fake_model(valid_proposal()), tmp_path, enabled=False)
-
-
-def test_single_shot_acceptance_is_grounded_cached_and_budgeted(tmp_path):
+def test_single_shot_acceptance_is_grounded_and_cached(tmp_path):
     operation, data = operation_for()
-    the_provider, ledger = provider(fake_model(valid_proposal()), tmp_path)
+    the_provider = provider(fake_model(valid_proposal()), tmp_path)
 
     got = the_provider.propose(operation, run_id="run:1")
 
@@ -266,24 +253,21 @@ def test_single_shot_acceptance_is_grounded_cached_and_budgeted(tmp_path):
             evidence.verify(data)
     assert the_provider.report.cached is False
     assert the_provider.report.tool_steps == 0
-    assert ledger.llm_requests == 1
 
     repeat = the_provider.propose(operation, run_id="run:2")
     assert repeat == got.model_copy(update={"run_id": "run:2"})
     assert the_provider.report.cached is True
     assert the_provider.invocations == 1
-    assert ledger.llm_requests == 1
 
 
-def test_empty_subject_abstains_without_spending_budget(tmp_path):
+def test_empty_subject_abstains_without_calling_the_model(tmp_path):
     operation, _ = operation_for(text="   ")
-    the_provider, ledger = provider(fake_model(valid_proposal()), tmp_path)
+    the_provider = provider(fake_model(valid_proposal()), tmp_path)
 
     got = the_provider.propose(operation, run_id="run:1")
 
     assert got.entities == () and got.relations == ()
     assert the_provider.invocations == 0
-    assert ledger.llm_requests == 0
     assert the_provider.report.abstained is True
 
 
@@ -307,7 +291,9 @@ def test_ungrounded_endpoints_abstain_without_caching(tmp_path):
         }
     )
     operation, _ = operation_for()
-    the_provider, _ = provider(cycling_model(bad), tmp_path, max_attempts=1, max_tool_steps=0)
+    the_provider = provider(
+        cycling_model(bad), tmp_path, max_attempts=1, limits=JereLimits(max_tool_steps=0)
+    )
 
     first = the_provider.propose(operation, run_id="run:1")
     second = the_provider.propose(operation, run_id="run:2")
@@ -331,7 +317,7 @@ def test_unknown_class_and_predicate_are_rejected_not_folded(tmp_path):
         }
     )
     operation, _ = operation_for()
-    the_provider, _ = provider(cycling_model(bad_class), tmp_path)
+    the_provider = provider(cycling_model(bad_class), tmp_path)
     got = the_provider.propose(operation, run_id="run:1")
     assert got.entities == ()
     assert "Robot" in (the_provider.report.reason or "")
@@ -355,7 +341,7 @@ def test_unknown_class_and_predicate_are_rejected_not_folded(tmp_path):
         }
     )
     operation, _ = operation_for()
-    the_provider, _ = provider(cycling_model(bad_predicate), tmp_path)
+    the_provider = provider(cycling_model(bad_predicate), tmp_path)
     got = the_provider.propose(operation, run_id="run:1")
     assert got.relations == ()
     assert "DEFINES" in (the_provider.report.reason or "")
@@ -378,7 +364,7 @@ def test_ambiguous_and_missing_quotes_fail_closed(tmp_path):
         }
     )
     operation, _ = operation_for(text="Ann met Ann")
-    the_provider, _ = provider(cycling_model(ambiguous), tmp_path)
+    the_provider = provider(cycling_model(ambiguous), tmp_path)
     got = the_provider.propose(operation, run_id="run:1")
     assert got.entities == ()
     assert "mbiguous" in (the_provider.report.reason or "")
@@ -399,7 +385,7 @@ def test_ambiguous_and_missing_quotes_fail_closed(tmp_path):
         }
     )
     operation, _ = operation_for(text="Nobody here")
-    the_provider, _ = provider(cycling_model(missing), tmp_path)
+    the_provider = provider(cycling_model(missing), tmp_path)
     got = the_provider.propose(operation, run_id="run:1")
     assert got.entities == ()
 
@@ -467,7 +453,7 @@ def test_negative_polarity_and_explicit_reuse_round_trip(tmp_path):
             "rationale": "Reuse and polarity.",
         }
     )
-    the_provider, _ = provider(fake_model(proposal), tmp_path)
+    the_provider = provider(fake_model(proposal), tmp_path)
     got = the_provider.propose(operation, run_id="run:1")
     assert got.entities[0].reuse_entity_id == "entity:ada"
     assert got.relations[0].polarity is ClaimPolarity.NEGATIVE
@@ -513,13 +499,13 @@ def test_tool_round_trip_can_reference_observed_entities(tmp_path):
         tool_call("search_entities", {"query": "sparse", "limit": 5}),
         AIMessage(content=final),
     )
-    the_provider, _ = provider(model, tmp_path, vocab=vocab, known_entities=(known,))
+    the_provider = provider(model, tmp_path, vocab=vocab, known_entities=(known,))
 
     got = the_provider.propose(operation, run_id="run:1")
 
     assert got.entities[0].reuse_entity_id == "topic:sparse"
     assert the_provider.report.tool_steps == 1
-    assert the_provider.invocations == 2
+    assert the_provider.invocations == 1
 
 
 def test_invalid_tool_arguments_become_model_feedback_not_crashes(tmp_path):
@@ -558,13 +544,13 @@ def test_invalid_tool_arguments_become_model_feedback_not_crashes(tmp_path):
         tool_call("search_entities", {"query": "sparse", "limit": 0}),
         AIMessage(content=final),
     )
-    the_provider, _ = provider(model, tmp_path, vocab=vocab, known_entities=(known,))
+    the_provider = provider(model, tmp_path, vocab=vocab, known_entities=(known,))
 
     got = the_provider.propose(operation, run_id="run:1")
 
     assert got.entities[0].reuse_entity_id == "topic:sparse"
     assert the_provider.report.tool_steps == 1
-    assert the_provider.invocations == 2
+    assert the_provider.invocations == 1
 
 
 def test_unknown_tool_names_fail_closed_with_feedback(tmp_path):
@@ -577,7 +563,7 @@ def test_unknown_tool_names_fail_closed_with_feedback(tmp_path):
             )
         ),
     )
-    the_provider, _ = provider(model, tmp_path)
+    the_provider = provider(model, tmp_path)
 
     got = the_provider.propose(operation, run_id="run:1")
 
@@ -585,9 +571,7 @@ def test_unknown_tool_names_fail_closed_with_feedback(tmp_path):
 
 
 @pytest.mark.parametrize("limit", [0, 1])
-def test_tool_step_budget_refuses_entire_parallel_batch_before_dispatch(
-    tmp_path, monkeypatch, limit
-):
+def test_tool_step_limit_stops_the_loop_after_dispatch(tmp_path, monkeypatch, limit):
     operation, _ = operation_for()
     seen = []
     monkeypatch.setattr(
@@ -603,75 +587,55 @@ def test_tool_step_budget_refuses_entire_parallel_batch_before_dispatch(
         ),
         AIMessage(content=valid_proposal()),
     )
-    the_provider, ledger = provider(model, tmp_path, max_tool_steps=limit)
+    the_provider = provider(model, tmp_path, limits=JereLimits(max_tool_steps=limit))
 
     got = the_provider.propose(operation, run_id="run:1")
 
     assert got.entities == () and got.relations == ()
-    assert "tool step budget" in (the_provider.report.reason or "")
-    assert the_provider.report.tool_steps == 0
-    assert not seen
-    assert the_provider.invocations == ledger.llm_requests == 1
+    assert "too many tool steps" in (the_provider.report.reason or "")
+    assert the_provider.report.tool_steps == 2
+    assert len(seen) == 2  # enforcement is post-hoc: the batch already ran
+    assert the_provider.invocations == 1
 
 
 @pytest.mark.parametrize("retry", [False, True])
-def test_model_call_limit_is_shared_across_tool_rounds_and_retries(tmp_path, retry):
+def test_invalid_reply_retries_then_accepts(tmp_path, retry):
     operation, _ = operation_for()
-    limits = operation.profile.limits.model_copy(update={"max_model_calls": 1})
-    operation = operation.model_copy(
-        update={"profile": operation.profile.model_copy(update={"limits": limits})}
-    )
     first = (
         AIMessage(content="not JSON") if retry else tool_call("search_entities", {"query": "Ada"})
     )
     model = fake_tool_model(first, AIMessage(content=valid_proposal()))
-    the_provider, ledger = provider(model, tmp_path, max_attempts=2)
+    the_provider = provider(model, tmp_path, max_attempts=2)
 
     got = the_provider.propose(operation, run_id="run:1")
 
-    assert not got.entities and the_provider.report.abstained
-    assert "model call budget" in (the_provider.report.reason or "")
-    assert the_provider.invocations == ledger.llm_requests == 1
+    assert [entity.name for entity in got.entities] == ["Ada", "Acme"]
+    assert not the_provider.report.abstained
+    assert the_provider.invocations == (2 if retry else 1)
     assert the_provider.report.tool_steps == int(not retry)
 
 
-def test_tool_step_limit_is_shared_across_proposal_attempts(tmp_path, monkeypatch):
+def test_attempts_bound_the_retry_loop(tmp_path):
     operation, _ = operation_for()
-    seen = []
-    monkeypatch.setattr(
-        ExposureParsingContext,
-        "search_entities",
-        lambda self, query, **kw: seen.append(query) or (),
-    )
-    model = fake_tool_model(
-        tool_call("search_entities", {"query": "Ada"}),
-        AIMessage(content="not JSON"),
-        tool_call("search_entities", {"query": "Acme"}),
-        AIMessage(content=valid_proposal()),
-    )
-    the_provider, ledger = provider(model, tmp_path, max_attempts=2, max_tool_steps=1)
+    model = fake_tool_model(AIMessage(content="not JSON"), AIMessage(content="still not JSON"))
+    the_provider = provider(model, tmp_path, max_attempts=2)
 
-    assert not the_provider.propose(operation, run_id="run:1").entities
-    assert seen == ["Ada"]
-    assert the_provider.report.tool_steps == 1
-    assert "tool step budget" in (the_provider.report.reason or "")
-    assert the_provider.invocations == ledger.llm_requests == 3
+    got = the_provider.propose(operation, run_id="run:1")
+
+    assert got.entities == () and the_provider.report.abstained
+    assert "model returned no final answer" in (the_provider.report.reason or "")
+    assert the_provider.invocations == 2
 
 
-def test_budget_exhaustion_returns_empty_candidates(tmp_path):
-    from synirmos.core.models import Budgets
-
+def test_operations_do_not_share_proposal_state(tmp_path):
     operation, _ = operation_for()
-    the_provider, ledger = provider(
-        cycling_model(valid_proposal()), tmp_path, budgets=Budgets(max_llm_requests=1)
-    )
+    the_provider = provider(cycling_model(valid_proposal()), tmp_path)
     first = the_provider.propose(operation, run_id="run:1")
     assert first.entities
-    operation2, _ = operation_for(text="Dense graphs instead.")
+    operation2, _ = operation_for(text="Ada works at Acme daily.", key="two")
     second = the_provider.propose(operation2, run_id="run:2")
-    assert second.entities == () and second.relations == ()
-    assert "budget" in (the_provider.report.reason or "").lower()
-    assert ledger.exhausted.get("llm_requests")
+    assert [entity.name for entity in second.entities] == ["Ada", "Acme"]
+    assert the_provider.invocations == 2
 
 
 def test_context_accessors_are_bounded_and_digestable():
@@ -690,6 +654,9 @@ def test_context_accessors_are_bounded_and_digestable():
     assert parsing_context.get_entity("missing") is None
     assert parsing_context.list_entities(limit=1)[0].entity_id == "a"
     assert parsing_context.neighbors("a") == ("b",)
+    assert [match.quote for match in parsing_context.search_text("t")] == ["t"]
+    assert parsing_context.subject_excerpt(0, 1) == "t"
+    assert parsing_context.find_relations(source_id="a")[0].target_id == "b"
     assert parsing_context.snapshot_digest() == parsing_context.snapshot_digest()
 
 

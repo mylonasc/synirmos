@@ -19,13 +19,13 @@ from langchain_core.messages import AIMessage
 from synirmos.core.analysis import DecisionStatus
 from synirmos.core.budgets import BudgetLedger
 from synirmos.core.models import Budgets, CoverageStatus, LLMSettings
+from synirmos.processing.agentic import build_chat_model
 from synirmos.processing.enrichment import (
     Enricher,
     EnrichmentCache,
     EnrichmentConsentError,
     EnrichmentError,
     EnrichmentModelError,
-    build_chat_model,
     check_model,
     estimate_tokens,
     gap_for_unavailable_history,

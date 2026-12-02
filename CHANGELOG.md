@@ -7,10 +7,45 @@ available on PyPI.
 
 ### Added
 
+- Richer JERE context tools: bounded subject-text search with exact offsets and
+  adjacent windows, exact subject excerpts, and relationship lookup filtered by
+  source, target, or predicate. Outputs respect the observation limit, and
+  malformed arguments return model feedback instead of crashing the proposal.
+- Versioned, pure JERE prompt/tool-spec builders and explicit `JereLimits`
+  constructor bounds. Prompt version and effective limits participate in the
+  cache key, and a committed prompt golden makes wording changes require a
+  version bump. Limits are library configuration, not a new TOML surface.
+- Deterministic JERE evaluation: `score_jere` compares agent proposals with
+  labeled entity/relation fixtures using fixture-local `(name, class_id)`
+  identity, reporting precision/recall/F1 separately from structural diagnostics
+  such as duplicates, evidence failures and empty proposals. A committed golden
+  guards the scripted-provider regression; it is not a real-model quality claim.
 - Scoped candidate sessions expose ranked graph record versions from an existing
   hybrid generation without reprojecting the graph. Opt-in indexed retrieval
   uses those results for same-pin policy traversal and source citations.
   No on-disk migration; the existing lexical reference remains available.
+- Durable JERE runtime wiring: `run_recorded_attempt` journals full
+  per-attempt diagnostics (identity, tool steps, cache hits, abstention
+  causes) and resumes identical attempts without spending model calls
+  twice; worker processes execute versioned JERE job envelopes with
+  crash-resumable results and durable attempt records. No new
+  configuration surface.
+
+### Changed
+
+- Simplified the JERE provider: no shared ledger, no token estimation or
+  usage charge-back, no consent gate. The loop is bounded by attempts, tool
+  steps, context and candidate limits; the model is injected and may live
+  anywhere (in-process, sidecar, or remote service such as a hosted
+  extractor). Cost, privacy, and transport enforcement belong to the
+  deploying layer. `BasicJereProvider` no longer takes a ledger, the worker
+  JERE envelope carries no budget snapshot, and attempt records carry no
+  spend telemetry.
+- The settings-based `build_chat_model` factory now lives in
+  `synirmos.processing.agentic.models` and is exported from
+  `synirmos.processing.agentic`; `synirmos.processing.enrichment` no longer
+  re-exports it. Provider-specific factories remain under
+  `synirmos.integrations.llm_providers`.
 
 ## [0.3.0]
 

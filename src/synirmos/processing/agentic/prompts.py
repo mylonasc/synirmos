@@ -1,0 +1,86 @@
+"""Pure, versioned prompt builders for the JERE provider.
+
+The builders perform no I/O and never call a model, graph, or store. Prompt
+identity is explicit: :data:`JERE_PROMPT_VERSION` participates in the provider
+cache key, so editing a prompt requires a version bump and invalidates old
+entries instead of silently reusing proposals made under different wording.
+
+Framework tool objects are accepted only to render their existing names,
+argument names and descriptions; this module does not dispatch tools.
+"""
+
+from __future__ import annotations
+
+from collections.abc import Sequence
+
+from langchain_core.tools import StructuredTool
+
+from ...core.extraction import ExtractionSubject
+from .vocabulary import ProposerVocabulary
+
+__all__ = [
+    "JERE_PROMPT_VERSION",
+    "feedback_message",
+    "subject_message",
+    "system_message",
+    "tool_specs",
+]
+
+JERE_PROMPT_VERSION = "v1"
+
+
+def tool_specs(tools: Sequence[StructuredTool]) -> str:
+    """Render tool names, sorted argument names and descriptions."""
+
+    lines = []
+    for tool in tools:
+        properties = tool.args_schema.model_json_schema().get("properties", {})
+        params = ", ".join(sorted(properties))
+        lines.append(f"- {tool.name}({params}): {tool.description}")
+    return "\n".join(lines)
+
+
+def system_message(
+    vocabulary: ProposerVocabulary,
+    tools: Sequence[StructuredTool],
+    *,
+    max_entities: int,
+    max_relations: int,
+) -> str:
+    """Build the versioned system prompt for one vocabulary and tool set."""
+
+    classes = ", ".join(sorted(set(vocabulary.allowed_classes))) or "(none)"
+    predicates = ", ".join(sorted(set(vocabulary.allowed_predicates))) or "(none)"
+    return (
+        "You are a joint entity-and-relation extractor. "
+        "Use ONLY the subject text and the observations returned by the context tools. "
+        "Reply with exactly one JSON object per turn: either a tool call or the final extraction "
+        '{"entities": [...], "relations": [...], "abstained": false, "rationale": "..."}. '
+        "New entities use caller-local keys "
+        '{"key": "e0", "name": ..., "class_id": ..., "evidence_quotes": [...]} '
+        f"with class_id in: {classes}. "
+        "Relations use "
+        '{"key": "r0", "source": ..., "target": ..., "predicate_id": ..., '
+        '"polarity": "positive"|"negative", "evidence_quotes": [...]} '
+        f"with predicate_id in: {predicates}; endpoints must be declared keys, "
+        'or declare a reuse entry {"key": ..., "reuse": "<exposed-ID>", ...} '
+        "to link an already observed entity. "
+        f"Return at most {max_entities} entities and {max_relations} relations. "
+        "Every evidence quote must be an exact, unique substring of the subject text. "
+        "Never invent identifiers, classes, or predicates. "
+        "If the evidence is insufficient, return the abstain object "
+        '{"entities": [], "relations": [], "abstained": true, "rationale": "..."}. '
+        "Available tools:\n" + tool_specs(tools)
+    )
+
+
+def subject_message(subject: ExtractionSubject, *, max_context_chars: int) -> str:
+    """Render the first user turn, bounded by the caller's context limit."""
+
+    return f"Subject {subject.subject_id}:\n{subject.text[:max_context_chars]}"
+
+
+def feedback_message(text: str) -> str:
+    """Render a validation/retry note as the next user turn."""
+
+    return text

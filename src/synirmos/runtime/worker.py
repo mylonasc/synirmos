@@ -18,6 +18,7 @@ so repeats create no duplicate assertions.
 
 from __future__ import annotations
 
+import base64
 import json
 import multiprocessing as multiprocessing_module
 import os
@@ -27,8 +28,18 @@ from typing import Any, Literal
 
 from ..core.analysis import AnalysisResult, DecisionStatus
 from ..core.budgets import BudgetLedger
+from ..core.extraction import ExtractionCandidates, ExtractionOperation
 from ..core.ids import IdFactory, stable_id
-from ..core.models import Budgets, FrozenModel, ensure_utc
+from ..core.models import Budgets, CoverageGap, FrozenModel, ensure_utc
+from ..extraction.schema import ExtractionSchema
+from ..processing.agentic import (
+    AgentCache,
+    AttemptJournal,
+    BasicJereProvider,
+    JereAttemptRecord,
+    JereLimits,
+    ProposerVocabulary,
+)
 from ..processing.enrichment import (
     Enricher,
     EnrichmentCache,
@@ -39,6 +50,11 @@ from ..processing.labeling import ContentFeatures, DeterministicLabeler, TopicRe
 
 __all__ = [
     "JOB_ENVELOPE_VERSION",
+    "JERE_JOB_ENVELOPE_VERSION",
+    "FakeChatMessage",
+    "FakeToolCall",
+    "JereJobSpec",
+    "JereWorkResult",
     "JobQueue",
     "JobRecord",
     "JobStatus",
@@ -50,8 +66,44 @@ __all__ = [
 ]
 
 JOB_ENVELOPE_VERSION = 1
+JERE_JOB_ENVELOPE_VERSION = 1
 
 JobStatus = Literal["pending", "running", "completed", "failed"]
+
+
+class FakeToolCall(FrozenModel):
+    """One scripted tool call inside a worker-safe fake model reply."""
+
+    name: str
+    args: dict[str, Any] = {}
+    call_id: str = "call-1"
+
+
+class FakeChatMessage(FrozenModel):
+    """One scripted chat-model reply: optional tool calls plus text content."""
+
+    content: str = ""
+    tool_calls: tuple[FakeToolCall, ...] = ()
+
+
+class JereJobSpec(FrozenModel):
+    """Embedded inputs for one worker-executed JERE proposal attempt.
+
+    Everything the child process needs crosses the queue file: the
+    operation and compiled schema (JSON-serializable contracts), the
+    exact captured bytes as base64 (evidence spans are verified against
+    these, never re-fetched), the provider limits and model settings, an
+    optional scripted reply sequence for offline runs, and an optional
+    attempt-journal path for durable per-attempt diagnostics.
+    """
+
+    operation: ExtractionOperation
+    extraction_schema: ExtractionSchema
+    original_b64: str
+    limits: JereLimits = JereLimits()
+    llm: LLMSettings
+    fake_script: tuple[FakeChatMessage, ...] | None = None
+    attempt_journal: str | None = None
 
 
 class WorkJob(FrozenModel):
@@ -67,8 +119,9 @@ class WorkJob(FrozenModel):
     registry: TopicRegistry
     info_horizon: datetime
     run_id: str
-    method: Literal["deterministic", "deterministic+llm"] = "deterministic"
+    method: Literal["deterministic", "deterministic+llm", "jere"] = "deterministic"
     llm: LLMSettings | None = None
+    jere: JereJobSpec | None = None
     fake_replies: tuple[str, ...] | None = None
     attempts: int = 0
     max_attempts: int = 3
@@ -93,6 +146,30 @@ class WorkResult(FrozenModel):
     required: AnalysisResult
     optional: AnalysisResult | None = None
     optional_error: str | None = None
+    info_horizon: datetime
+    attempt: int = 0
+    started_at: datetime
+    finished_at: datetime
+
+
+class JereWorkResult(FrozenModel):
+    """Versioned worker output for one JERE proposal attempt.
+
+    Horizons echo the job, never the wall clock. ``diagnostics`` is the
+    journaled attempt record (``None`` only when the job ran without an
+    attempt journal). Stored beside analysis results as
+    ``results/{job_id}.jere.json`` so horizon-ordered result collection
+    keeps ignoring it: JERE candidates are proposals, never published
+    facts.
+    """
+
+    envelope_version: int = JERE_JOB_ENVELOPE_VERSION
+    job_id: str
+    subject_id: str
+    worker_pid: int
+    candidates: ExtractionCandidates
+    gaps: tuple[CoverageGap, ...] = ()
+    diagnostics: JereAttemptRecord | None = None
     info_horizon: datetime
     attempt: int = 0
     started_at: datetime
@@ -171,6 +248,23 @@ class JobQueue:
         self._write_atomic(self._result_path(job_id), result.model_dump(mode="json"))
         self._store(job.model_copy(update={"status": "completed"}))
 
+    def _jere_result_path(self, job_id: str) -> Path:
+        return self._results / f"{job_id}.jere.json"
+
+    def complete_jere(self, job_id: str, result: JereWorkResult) -> None:
+        """Store a JERE proposal result; horizons echo the job, as for analysis."""
+
+        if result.envelope_version != JERE_JOB_ENVELOPE_VERSION:
+            raise ValueError(f"Refusing JERE result with envelope v{result.envelope_version}")
+        job = self.load(job_id)
+        if result.info_horizon != job.info_horizon:
+            raise ValueError(
+                f"Result horizon {result.info_horizon} does not match "
+                f"job horizon {job.info_horizon}"
+            )
+        self._write_atomic(self._jere_result_path(job_id), result.model_dump(mode="json"))
+        self._store(job.model_copy(update={"status": "completed"}))
+
     def fail(self, job_id: str, *, retryable: bool) -> WorkJob:
         job = self.load(job_id)
         if retryable and job.attempts < job.max_attempts:
@@ -201,6 +295,17 @@ class JobQueue:
         result = WorkResult.model_validate(json.loads(path.read_text(encoding="utf-8")))
         if result.envelope_version != JOB_ENVELOPE_VERSION:
             raise ValueError(f"Refusing result with envelope v{result.envelope_version}")
+        return result
+
+    def jere_result(self, job_id: str) -> JereWorkResult | None:
+        """Return the stored JERE proposal result, if the job completed one."""
+
+        path = self._jere_result_path(job_id)
+        if not path.is_file():
+            return None
+        result = JereWorkResult.model_validate(json.loads(path.read_text(encoding="utf-8")))
+        if result.envelope_version != JERE_JOB_ENVELOPE_VERSION:
+            raise ValueError(f"Refusing JERE result with envelope v{result.envelope_version}")
         return result
 
     def records(self) -> list[JobRecord]:
@@ -240,10 +345,17 @@ def run_job_file(
     pid = os.getpid()
     job = queue.claim(job_id, pid)
     if job.status == "completed":
-        existing = queue.result(job_id)
-        assert existing is not None
+        if queue.result(job_id) is None and queue.jere_result(job_id) is None:
+            raise ValueError(f"job {job_id} is completed but has no stored result")
         return {"job_id": job_id, "pid": pid, "repeated": True}
     job = queue.record_attempt(job_id)
+
+    if job.method == "jere":
+        try:
+            return _run_jere(queue, job, pid, cache_dir)
+        except Exception as exc:
+            queue.fail(job_id, retryable=True)
+            return {"job_id": job_id, "pid": pid, "failed": True, "error": str(exc)}
 
     started = ensure_utc(datetime.now().astimezone())
     labeler = DeterministicLabeler()
@@ -304,7 +416,7 @@ def _run_optional_llm(job: WorkJob, cache_dir: str | None) -> tuple[AnalysisResu
         )
         model_id = "fake:scripted"
     else:
-        from ..processing.enrichment import build_chat_model
+        from ..processing.agentic import build_chat_model
 
         model = build_chat_model(job.llm)
         model_id = f"{job.llm.provider}:{job.llm.model}"
@@ -332,6 +444,106 @@ def _run_optional_llm(job: WorkJob, cache_dir: str | None) -> tuple[AnalysisResu
         "estimated_output": ledger.estimated_output_tokens,
     }
     return result, usage
+
+
+def _fake_jere_model(script: tuple[FakeChatMessage, ...]):
+    """Rebuild a scripted tool-calling model from its JSON-safe job embedding.
+
+    The agent loop binds tools to the model via ``bind_tools``; like the
+    ``ScriptedChatModel`` used across the JERE tests, the rebuilt model
+    returns itself there so scripted ``tool_calls`` survive binding
+    untouched. A plain ``GenericFakeChatModel`` would wrap the replies
+    and drop the calls the loop dispatches on.
+    """
+
+    from langchain_core.language_models.fake_chat_models import GenericFakeChatModel
+    from langchain_core.messages import AIMessage
+
+    class _ScriptedToolModel(GenericFakeChatModel):
+        def bind_tools(self, tools: Any, **kwargs: Any):  # type: ignore[override]
+            return self
+
+    messages = [
+        AIMessage(
+            content=item.content,
+            tool_calls=[
+                {
+                    "name": call.name,
+                    "args": dict(call.args),
+                    "id": call.call_id,
+                    "type": "tool_call",
+                }
+                for call in item.tool_calls
+            ],
+        )
+        for item in script
+    ]
+    return _ScriptedToolModel(messages=iter(messages))
+
+
+def _run_jere(queue: JobQueue, job: WorkJob, pid: int, cache_dir: str | None) -> dict[str, Any]:
+    """Execute one JERE proposal job in this process; never invents output."""
+
+    from ..processing.agentic import build_chat_model
+    from .jere import run_recorded_attempt
+
+    spec = job.jere
+    if spec is None:
+        raise ValueError(f"JERE job {job.job_id} carries no JereJobSpec")
+    try:
+        original = base64.b64decode(spec.original_b64, validate=True)
+    except ValueError as exc:  # binascii.Error subclasses ValueError
+        raise ValueError(f"JERE job {job.job_id} has undecodable bytes") from exc
+    if spec.fake_script is not None:
+        model = _fake_jere_model(spec.fake_script)
+    else:
+        model = build_chat_model(spec.llm)
+    vocabulary = ProposerVocabulary(
+        allowed_classes=spec.extraction_schema.allowed_classes,
+        allowed_predicates=spec.extraction_schema.allowed_predicates,
+    )
+    cache_root = Path(cache_dir) if cache_dir else Path("data/llm")
+    cache_root.mkdir(parents=True, exist_ok=True)
+    provider = BasicJereProvider(
+        model,
+        spec.llm,
+        cache=AgentCache(cache_root / f"jere-{job.job_id}.json"),
+        vocabulary=vocabulary,
+        limits=spec.limits,
+    )
+    journal = AttemptJournal(spec.attempt_journal) if spec.attempt_journal else None
+
+    started = ensure_utc(datetime.now().astimezone())
+    candidates, gaps, record = run_recorded_attempt(
+        provider,
+        spec.operation,
+        run_id=job.run_id,
+        journal=journal,
+        schema=spec.extraction_schema,
+        original=original,
+    )
+    finished = ensure_utc(datetime.now().astimezone())
+    result = JereWorkResult(
+        job_id=job.job_id,
+        subject_id=job.subject_id,
+        worker_pid=pid,
+        candidates=candidates,
+        gaps=gaps,
+        diagnostics=record,
+        info_horizon=job.info_horizon,
+        attempt=job.attempts,
+        started_at=started,
+        finished_at=finished,
+    )
+    queue.complete_jere(job.job_id, result)
+    return {
+        "job_id": job.job_id,
+        "pid": pid,
+        "completed": True,
+        "outcome": record.outcome if record is not None else "completed",
+        "cached": record.cached if record is not None else False,
+        "gaps": len(gaps),
+    }
 
 
 # ---------------------------------------------------------------------------
@@ -405,11 +617,16 @@ def collect_results(queue: JobQueue) -> list[WorkResult]:
     """Merge completed results in horizon order for the single writer.
 
     Sorting by ``(info_horizon, job_id)`` keeps a late-arriving result at its
-    own horizon: future context can never leak into an earlier event.
+    own horizon: future context can never leak into an earlier event. JERE
+    proposal files (``*.jere.json``) are skipped here — candidates are
+    proposals for review, never published facts, so they never join the
+    analysis-result stream; read them with ``JobQueue.jere_result``.
     """
 
     results: list[WorkResult] = []
     for path in sorted(queue.directory.glob("results/*.json")):
+        if path.name.endswith(".jere.json"):
+            continue
         result = queue.result(path.stem)
         if result is not None:
             results.append(result)
