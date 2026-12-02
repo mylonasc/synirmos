@@ -31,9 +31,9 @@ All agent modules live in `src/synirmos/processing/agentic/`:
 | `limits.py` | Explicit `JereLimits` context/observation/proposal/tool bounds supplied to the provider |
 | `models.py` | Settings-based `build_chat_model` provider selection and error translation; provider factories stay in `integrations.llm_providers` |
 | `evaluation.py` | Fixture-local `score_jere` / `JereGold` scoring: structural diagnostics separate from semantic precision/recall/F1 |
-| `basic_jere_provider.py` | Neutral `Extractor.propose`, framework tool loop, candidate translation, cache and `ProposalReport` diagnostics |
+| `jere_extractor.py` | Neutral `Extractor.propose`, framework tool loop, candidate translation, cache and `ProposalReport` diagnostics |
 
-`BasicJereProvider.propose(operation, *, run_id)` returns
+`JereExtractor.propose(operation, *, run_id)` returns
 `ExtractionCandidates`, not a publication decision or an `AnalysisResult`.
 Empty/failing attempts return empty proposals with abstention/reason in
 `provider.report`; callers must retain diagnostics rather than treat failure

@@ -15,7 +15,7 @@ ontology state:
 - :func:`propose_and_validate` runs any :class:`Extractor` port implementer
   (deterministic fakes in ``extraction/fakes.py``, the local
   ``GlinerExtractor`` in ``extraction/gliner.py``, or the LangChain
-  ``BasicJereProvider`` in ``processing/agentic/basic_jere_provider.py``)
+  ``JereExtractor`` in ``processing/agentic/jere_extractor.py``)
   through the same trust boundary: operation/run lineage checks, schema
   admissibility with explicit gaps, and byte verification that fails closed.
   Nothing is published here.
@@ -144,7 +144,7 @@ def profile_for_schema(
         schema they are validated against, forcing callers to rebuild the
         operation instead of silently mixing vocabularies. The JERE
         provider's own cache key additionally incorporates these profile
-        fields (see ``processing/agentic/basic_jere_provider.py``), so a
+        fields (see ``processing/agentic/jere_extractor.py``), so a
         release or configuration change is a cache miss, never a stale hit.
     """
 
@@ -191,8 +191,8 @@ def propose_and_validate(
       interchangeably here: deterministic fakes
       (``src/synirmos/extraction/fakes.py``), the model-free local
       ``GlinerExtractor`` (``src/synirmos/extraction/gliner.py``), or the
-      LangChain ``BasicJereProvider``
-      (``src/synirmos/processing/agentic/basic_jere_provider.py``).
+      LangChain ``JereExtractor``
+      (``src/synirmos/processing/agentic/jere_extractor.py``).
     - The returned value must be ``ExtractionCandidates`` bound to this
       exact ``operation.operation_id`` and this exact ``run_id``; a
       proposer that answers for a different operation or run raises

@@ -33,7 +33,7 @@ checks do not prove the claim is true.
   compatible relations; capitalization, a compatible predicate and matching quote
   bytes are not semantic grounding. Saved match coordinates preserve evidence
   offsets even with repeated/overlapping names, Unicode, BOM and CRLF.
-- **Opt-in agent (#9):** `BasicJereProvider` implements the same port using
+- **Opt-in agent (#9):** `JereExtractor` implements the same port using
   LangChain `create_agent` and `StructuredTool`, supplied vocabulary and
   exposure-backed context. It mints no canonical IDs and folds no predicates. It
   is constructed explicitly; the default pipeline does not invoke it.

@@ -16,7 +16,7 @@ from synirmos.processing.agentic import (
     JereLimits,
     RelationView,
 )
-from synirmos.processing.agentic.basic_jere_provider import _tools_for
+from synirmos.processing.agentic.jere_extractor import _tools_for
 from tests.test_jere_basic import (
     NOW,
     fake_tool_model,
