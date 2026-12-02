@@ -1,10 +1,10 @@
-# S0-01 — Current public ontology and knowledge lifecycle workflows
+# S0-01 — Pre-refactor ontology and knowledge lifecycle workflows
 
 **Status:** complete (documentation of current behavior). **Task:** S0-01.
 **Code baseline:** `31941ed`; GestaltDB 0.17.0.
 
-This records the workflows an application uses today. It is descriptive, not a
-target design. Technical contracts live in
+This is a historical baseline, not the current public API. Use the [migration
+guide](MIGRATION.md) for current entry points. Technical contracts live in
 [`ONTOLOGY_COMPILATION.md`](../../ONTOLOGY_COMPILATION.md),
 [`ONTOLOGY_PERSISTENCE.md`](../../ONTOLOGY_PERSISTENCE.md),
 [`GRAPH_CONTEXT_CONTRACTS.md`](../../GRAPH_CONTEXT_CONTRACTS.md) and

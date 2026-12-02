@@ -99,14 +99,10 @@ is closed for the neutral adaptation; it does not close #9 or all six stages.
 The wider ONTO-KG epic is not blocked on completion of the entire JERE tracker.
 A second provider/reviewer agent is not an agreed delivery requirement.
 
-## Execution status and next action
+## Next acceptance
 
-Updated 2026-11-29: the provider is merged on `main` and remains explicitly
-constructed, with no default runtime wiring or automatic calls. Dispatch limits,
-cache lineage and approved publication have focused offline cases. Next:
-prompt/settings goldens and an evaluation harness under #9. Production runtime
-wiring additionally needs #16; it is not part of the provider PR.
-
-Current gate on `main`: 883 library tests (93.31% coverage), three repository
-checks, 16 notebooks, lint/format, build and wheel smoke. The 15 independent
-PR #23 regression probes also pass.
+Add prompt/settings fixtures and an evaluation harness under #9. Production
+runtime wiring also requires the composed recovery guarantees in #16. The
+provider is explicit and does not run automatically. The focused offline tests
+cover dispatch limits, cache lineage, and reviewed publication; they do not
+measure real-model quality.

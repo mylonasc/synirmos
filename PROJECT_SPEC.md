@@ -6,10 +6,11 @@ documents; repository, commit anchor, time window and work-item allowlist for
 repository analysis. No fabricated repository is required for documents and no
 example inputs are needed to import, configure, test, build or install.
 
-The document-first implementation on `onto-kg-feature` is in unmerged PR #23;
-JERE is separately on `jere-feature`. See [documentation](docs/README.md) and
-[current delivery status](docs/epics/EPIC_DECOUPLING.md) for supported seams and
-remaining acceptance, rather than interpreting this specification as a release claim.
+Documents and repository text share evidence, extraction, and storage contracts.
+Joint entity and relation extraction is opt-in; it proposes candidates without
+publication authority. See the [documentation](docs/README.md) for supported
+workflows and the [execution plan](docs/epics/EPIC_DECOUPLING.md) for acceptance
+and open work.
 
 The [extensibility refactoring plan](docs/REFACTORING_PLAN.md) specifies the next
 migration: platform integrations independent of repository identity, remote-only

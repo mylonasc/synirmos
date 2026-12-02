@@ -29,7 +29,7 @@ root:
 
 ```bash
 ollama list
-uv run --extra rag --extra ollama python examples/onto_kg/document_hybrid_search.py
+uv run --extra rag --extra ollama --extra gliner python examples/onto_kg/document_hybrid_search.py
 ```
 
 It ingests a [pinned Wikipedia excerpt](assets/README.md), chunks it into
@@ -59,8 +59,9 @@ Extraction defaults to the local GLiNER2.5 small checkpoint
 run downloads weights from Hugging Face). The vocabulary is a versioned
 registry release (`demo:rag-schema-v3`): registry names double as the natural
 GLiNER labels and registry definitions guide the model, so a richer schema
-means registering more terms. Automated schema induction itself is tracked in
-[#46](https://github.com/mylonasc/synirmos/issues/46). Tune extraction with `--gliner-model`,
+means releasing an updated ontology. The separate [induction
+notebook](notebooks/09_ontology_induction.ipynb) demonstrates reviewed vocabulary
+additions. Tune extraction with `--gliner-model`,
 `--gliner-threshold`, and `--gliner-device`, or pass `--extractor rule` for
 the original narrow lead-pattern smoke, which needs no torch. `--chunk-characters`
 (paragraph-aligned at 800 by default) applies to both paths.

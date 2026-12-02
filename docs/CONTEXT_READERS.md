@@ -27,7 +27,7 @@ cursor). Final continuation pages return only remaining groups/dependencies.
 
 ## Pinned sessions, no hidden work
 
-**Breaking reader/pin v2:** the trusted application obtains a pin using
+The trusted application obtains a v2 pin using
 `factory.pin(point=point, graph_profile_fingerprint=profile.fingerprint)` and
 places that pin in its finite `ScopeGrant`. `through_commit=None` explicitly
 captures latest; `through_commit=0` captures an empty prefix. Supplying an

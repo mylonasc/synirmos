@@ -4,7 +4,7 @@ These are distinct trust boundaries, not two interchangeable reasoners.
 Release fingerprints/references/aliases are validated before either compiles.
 Registry release creation refuses inconsistent dangling vocabularies.
 
-## Extraction schema v2 (breaking)
+## Extraction schema v2
 
 `compile_schema(release)` produces a deeply immutable `ExtractionSchema`.
 Domain/range maps are canonical JSON-backed finite sets; changing a caller's
@@ -21,9 +21,8 @@ Inactive/dangling parents fail rather than silently broaden acceptance.
 
 This is application proposal admissibility, not native entailment. v1 schemas
 must be explicitly recompiled; their old empty-map semantics are not silently
-reinterpreted. Profile/schema fingerprints change. The superseded dictionary-
-returning `OntologyRegistry.compile_schema()` is removed; in-tree consumers use
-the same validated `compile_schema(release)` function as extraction.
+reinterpreted. Rebuild extraction profiles with the fingerprint returned by
+`compile_schema(release)`.
 
 ## Native selected subset
 

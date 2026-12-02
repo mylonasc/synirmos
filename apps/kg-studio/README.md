@@ -1,8 +1,8 @@
-## KG Studio
+# KG Studio
 
 Interactive inspection for Synirmos extraction strategies. Upload or paste
-text (or open a bundled sample), pick a schema vocabulary, run an NER
-strategy, and inspect the proposed entities, relations, and chunk graph with
+text (or open a bundled sample), pick a vocabulary, run an extraction strategy,
+and inspect the proposed entities, relations, and document passages with
 evidence spans. The studio is a review-only demo: nothing is approved or
 published, and visual resolution clusters are not canonical identity.
 
@@ -26,17 +26,18 @@ Backend seams reused from the library: `capture_text`, `TextParser`,
 ```sh
 cd apps/kg-studio
 uv sync
-uv run kg-studio --port 8765
+(cd frontend && npm ci && npm run build)
+uv run kg-studio
 ```
 
-Then open `http://127.0.0.1:8765` (the server also serves the built
-frontend from `frontend/dist`). For frontend development:
+Open `http://127.0.0.1:8765`. The server serves the built UI from
+`frontend/dist`. For frontend development, keep the backend running on port
+8765 and start Vite separately:
 
 ```sh
 cd frontend
-npm install
-npm run dev      # Vite on :5173, proxied to the backend on :8765
-npm run build    # refreshes the bundle served by the backend
+npm ci
+npm run dev      # Vite on :5173, with API calls proxied to the backend on :8765
 ```
 
 Uploads are capped at 512 KiB. Exports are `GET /api/runs/{id}/export?format=`
@@ -93,13 +94,13 @@ UI. Bundled samples suggest a preset on open:
   `ApprovalStatus.PROPOSED`. Chunking is read-only diagnostics: documents are
   chunked once at capture and `RunConfig.chunking` is ignored.
 
-### Caveats
+### Graph controls and limits
 
-- The heuristic baseline favours precision over recall and will miss
-  entities a model would catch. Sample outputs are tuned to look sensible,
-  not to be ground truth.
-- Resolution clusters, confidence scores, and graph layout (deterministic
-  Fruchterman-Reingold in `frontend/src/lib/text.ts`) are visualisation aids.
-- No authentication, persistence beyond the in-memory TTL store, or
-  publication path. Do not point it at private data without reviewing the
-  Ollama and upload paths first.
+- Scroll over the graph to zoom at the pointer. Drag the background to pan,
+  drag a node to pin it, or double-click a node to focus it. The force-directed
+  layout can be reset; fit-to-view frames the visible graph.
+- The offline heuristic can miss or mislabel mentions and relations. Clusters,
+  scores, and layout are inspection aids, not reviewed decisions.
+- The app has no authentication, durable store, or publication path. Keep it
+  local. An Ollama run sends passage text to the configured endpoint; check
+  where it points before opening private data.

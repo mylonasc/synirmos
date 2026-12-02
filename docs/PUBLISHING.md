@@ -60,8 +60,8 @@ run avoids publishing based on an unrelated or stale workflow result.
 
 - OIDC authorization failure: confirm the PyPI project/pending publisher is for
   `synirmos`, owner `mylonasc`, repository `synirmos`, workflow filename
-  **`publish-pypi.yml`**, and no environment restriction unless one is also added
-  to the job. A workflow display name is not the trusted-publisher filename.
+  **`publish-pypi.yml`**, and GitHub environment **`pypi`**, which the publish
+  job declares. A workflow display name is not the trusted-publisher filename.
 - Version unchanged: bump `project.version`; modifying dependencies alone is not
   a release trigger.
 - Missing pre-push commit: the detector fails rather than guessing a version

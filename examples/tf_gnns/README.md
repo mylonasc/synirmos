@@ -36,7 +36,7 @@ overwriting the historical artifacts.
 
 ## Interactive viewer export
 
-Build a self-contained offline viewer for the same pinned slice:
+Build a standalone HTML viewer for the same pinned slice:
 
 ```bash
 uv run python examples/tf_gnns/build_viewer.py \
@@ -78,8 +78,8 @@ selected public repository evidence to that provider.
 `config.toml`. Checkout, cache, and output paths are command-line inputs, never
 hardcoded workspace paths.
 
-The graph stage uses the shared neutral writer in `graph-neutral-v2`, not the
-superseded `graph` store. It persists two bounded, fingerprinted
+The graph stage stores its neutral writer output in `graph-neutral-v2`.
+It persists two bounded, fingerprinted
 `*-projection-v2.json` captures (16 MiB serialized each). After interruption it
 replays that frozen evidence without re-reading mutable branches or API values;
 committed prefixes are idempotent. Preserve incomplete/uncheckpointed captures

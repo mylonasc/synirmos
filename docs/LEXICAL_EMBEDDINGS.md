@@ -3,8 +3,8 @@
 Chunk occurrences reuse source byte maps. The document mapper writes chunk
 text and evidence references, not vectors. For real indexing, use the
 [hybrid vector graph store](LLM_HYBRID_RAG.md): a generation ID and item ID
-link a result to LanceDB independently of the graph record. Earlier document
-mapper embedding arguments were removed; existing stored history is unchanged.
+link a result to LanceDB independently of the graph record. The search index
+does not mutate stored graph history.
 
 The deterministic hash embedding and bounded brute-force index remain an
 offline reference, not semantic-quality evidence. Fixture self-lookup has

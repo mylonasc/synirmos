@@ -2,10 +2,11 @@
 
 **Parent epic:** [`EPIC_REFACTOR_ONTO.md`](../../../EPIC_REFACTOR_ONTO.md) (#48).
 **Stage issue:** **#54**. GestaltDB mirror: **mylonasc/gestaltdb#548** (G5).
-**Status:** in progress. Part (a) only: RDF snapshot export/import of approved
-selections. Part (b), native claim-model consolidation, is explicitly deferred.
+**Status:** Complete under [#48](../../../EPIC_REFACTOR_ONTO.md).
 
-## Execution status — update during delivery
+Scoped snapshot exchange. Native claim-model consolidation is outside this stage.
+
+## Recorded delivery evidence
 
 Updated 2026-12-01.
 

@@ -4,8 +4,8 @@
 **Code baseline:** `31941ed`; installed GestaltDB 0.17.0.
 **Harness:** [`scripts/ontology_baseline.py`](../../../scripts/ontology_baseline.py).
 
-This records measured cost and shape of the **current** v3 publication/load path
-so later stages can show a real improvement instead of an assumed one. It is a
+This records measured cost and shape of the **pre-refactor** v3 publication/load
+path for comparison with the current bundle layout. It is a
 fixture baseline on a disposable store, not a production capacity claim.
 
 ## Method

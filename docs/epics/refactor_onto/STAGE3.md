@@ -2,10 +2,11 @@
 
 **Parent epic:** [`EPIC_REFACTOR_ONTO.md`](../../../EPIC_REFACTOR_ONTO.md) (#48).
 **Stage issue:** **#52**. GestaltDB mirror: **mylonasc/gestaltdb#547** (G3-01).
-**Status:** in progress. Stage 3 replaces the v3 member-based layout with the
-INV-05 option C bundle layout; v3 stays readable via a frozen compat path.
+**Status:** Complete under [#48](../../../EPIC_REFACTOR_ONTO.md).
 
-## Execution status — update during delivery
+Canonical bundle publication with exact activation; the frozen v3 reader retains historical compatibility.
+
+## Recorded delivery evidence
 
 Updated 2026-12-01.
 
