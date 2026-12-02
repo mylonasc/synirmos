@@ -28,6 +28,7 @@ All agent modules live in `src/synirmos/processing/agentic/`:
 | `evidence_spans.py` | Unique quote-to-original-byte mapping; missing/ambiguous quotes fail |
 | `prompts.py` | Pure versioned prompt/tool-spec builders; `JERE_PROMPT_VERSION` participates in cache identity |
 | `limits.py` | Explicit `JereLimits` context/observation/proposal/tool bounds supplied to the provider |
+| `models.py` | Settings-based `build_chat_model` consent gate, provider selection and error translation; provider factories stay in `integrations.llm_providers` |
 | `evaluation.py` | Fixture-local `score_jere` / `JereGold` scoring: structural diagnostics separate from semantic precision/recall/F1 |
 | `basic_jere_provider.py` | Neutral `Extractor.propose`, framework tool loop, candidate translation, cache and `ProposalReport` diagnostics |
 
@@ -127,8 +128,8 @@ exact source quote from a temporary graph. It runs offline without credentials.
 | --- | --- | --- |
 | 1 — Prompts/settings (delivered) | Pure versioned prompt builders and explicit `JereLimits` constructor configuration | Prompt goldens; limit bounds; prompt version and limit identity invalidate cached proposals |
 | 2 — Richer tools (delivered) | Source excerpts, adjacent subject-text search and endpoint/predicate relation lookup | Fake-model cases per tool; malformed args become feedback; outputs bounded by the observation limit; tool specs derive from `StructuredTool`, not a second registry |
-| 3 — Model plumbing | Finish moving model factory ownership to `agentic` without duplicating cache/parse logic | Architecture tests enforce a single owner; migrate consumers rather than add compatibility-only paths |
-| 4 — Context conformance | Exposure adapter implemented; retain parity/regressions as tools evolve | Unexposed/tampered records refused; matching behavior across in-memory/exposure contexts |
+| 3 — Model plumbing (delivered) | Settings-based chat-model construction owned by `agentic.models`; consumers import the shared factory | Architecture tests enforce a single shared owner; enrichment and runtime use the neutral path |
+| 4 — Context conformance (delivered) | Exposure adapter refuses unexposed/tampered records; in-memory and exposure handles return matching tool views | Refusal tests plus cross-context parity for entity lookup, relations, neighbors, text search and excerpts |
 | 5 — Evaluation (delivered) | `score_jere`, labeled entity/relation fixtures and a committed golden | Deterministic precision/recall/F1 and CI regression goldens; structural acceptance is reported separately from semantic quality |
 | 6 — Runtime wiring | Opt-in composition covered offline; journal/replay and worker support remain | Restart/shared-budget preservation and durable attempt diagnostics; storage mappings remain outside the agent |
 
@@ -139,8 +140,9 @@ A second provider/reviewer agent is not an agreed delivery requirement.
 
 ## Next acceptance
 
-Add model plumbing consolidation (stage 3). Production runtime wiring also
+Close the bounded runtime-wiring scope for stage 6. Production runtime wiring also
 requires the composed recovery guarantees in #16. The provider is explicit and
 does not run automatically. The focused offline tests cover prompt goldens,
-dispatch limits, context-tool dispatch, cache lineage, reviewed publication and
-deterministic scoring; they do not measure real-model quality.
+dispatch limits, context-tool dispatch, cross-context parity, cache lineage,
+reviewed publication, model-factory ownership and deterministic scoring; they do
+not measure real-model quality.

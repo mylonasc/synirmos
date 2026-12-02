@@ -32,6 +32,7 @@ from .evaluation import (
 )
 from .evidence_spans import evidence_span_for, locate_quote
 from .limits import JereLimits
+from .models import build_chat_model
 from .parsing_context import (
     EntityView,
     ExposureParsingContext,
@@ -71,6 +72,7 @@ __all__ = [
     "RelationLabel",
     "RelationView",
     "TextMatch",
+    "build_chat_model",
     "cache_key",
     "check_model",
     "estimate_tokens",

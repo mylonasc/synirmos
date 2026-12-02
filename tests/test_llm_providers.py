@@ -8,7 +8,8 @@ from pydantic import ValidationError
 
 from synirmos.core.models import LLMSettings
 from synirmos.integrations.llm_providers import ollama, openai
-from synirmos.processing.enrichment import EnrichmentConsentError, build_chat_model
+from synirmos.processing.agentic import build_chat_model
+from synirmos.processing.enrichment import EnrichmentConsentError
 
 
 @pytest.mark.parametrize(

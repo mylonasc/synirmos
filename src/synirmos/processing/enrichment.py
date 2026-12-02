@@ -24,7 +24,6 @@ from pydantic import Field, field_validator
 from ..core.analysis import AnalysisResult, DecisionStatus, Provenance
 from ..core.budgets import BudgetExceeded, BudgetLedger
 from ..core.models import CoverageGap, CoverageStatus, FrozenModel, LLMSettings, ensure_utc
-from ..integrations.llm_providers import ollama, openai
 from .agentic.common import (
     AgentCache,
     AgentConsentError,
@@ -48,7 +47,6 @@ __all__ = [
     "LLMSummaryProposal",
     "LLMTopicProposal",
     "LinkSuggestion",
-    "build_chat_model",
     "check_model",
     "estimate_tokens",
     "require_consent",
@@ -107,26 +105,6 @@ class LLMLinkProposal(FrozenModel):
 # ---------------------------------------------------------------------------
 # Capability checks and model construction
 # ---------------------------------------------------------------------------
-
-
-def build_chat_model(settings: LLMSettings) -> BaseChatModel:
-    """Apply enrichment consent/retry policy before choosing a provider."""
-
-    require_consent(settings)
-    provider = {"openai": openai, "ollama": ollama}.get(settings.provider)
-    if provider is None:
-        raise EnrichmentModelError(
-            f"Unsupported provider {settings.provider!r}; inject a BaseChatModel directly instead"
-        )
-    options = {"max_retries": 0} if provider is openai else {}
-    try:
-        return provider.build_chat_model(
-            settings.model, temperature=settings.temperature, **options
-        )
-    except ImportError as exc:
-        raise EnrichmentModelError(str(exc)) from exc
-    except Exception as exc:
-        raise EnrichmentModelError(f"Could not construct {settings.provider} chat model") from exc
 
 
 def _cache_key(

@@ -276,7 +276,8 @@ grounded: reused topics and link targets must come from the supplied
 candidates, and invalid output is retried, then abstained — never invented:
 
 ```python
-from synirmos.processing.enrichment import Enricher, EnrichmentCache, build_chat_model
+from synirmos.processing.agentic import build_chat_model
+from synirmos.processing.enrichment import Enricher, EnrichmentCache
 
 settings.llm.enabled = True  # plus privacy_consent=True, or it refuses
 model = build_chat_model(settings.llm)  # selects the configured OpenAI or Ollama provider

@@ -6,7 +6,11 @@ import pytest
 from langchain_core.messages import AIMessage
 from pydantic import ValidationError
 
+from synirmos.core.context import ContextRequest, ContextResult, ExposureSet
+from synirmos.core.contracts import ArtifactSpec, json_fingerprint
+from synirmos.core.graph import EntityRecord, Properties, RelationshipRecord
 from synirmos.processing.agentic import (
+    EntityView,
     ExposureParsingContext,
     InMemoryParsingContext,
     JereLimits,
@@ -71,6 +75,75 @@ def test_exposure_context_limits_text_search_and_relations_to_its_view():
     assert [match.quote for match in context.search_text("Acme")] == ["Acme"]
     assert context.subject_excerpt(0, 3) == "Ada"
     assert context.find_relations(source_id="missing") == ()
+
+
+def test_tools_match_between_in_memory_and_exposure_contexts():
+    operation, _ = operation_for(text="Ada works at Acme.")
+    visible = operation.subject.visibility
+    ada = EntityRecord(
+        entity_id="topic:ada",
+        version_id="v1",
+        labels=("Topic",),
+        properties=Properties({"name": "Ada"}),
+        visibility=visible,
+        evidence_ids=(),
+    )
+    acme = EntityRecord(
+        entity_id="topic:acme",
+        version_id="v1",
+        labels=("Topic",),
+        properties=Properties({"name": "Acme"}),
+        visibility=visible,
+        evidence_ids=(),
+    )
+    works_for = RelationshipRecord(
+        relationship_id="rel:ada:acme",
+        version_id="v1",
+        source_id="topic:ada",
+        target_id="topic:acme",
+        predicate_id="worksFor",
+        properties=Properties({}),
+        visibility=visible,
+        evidence_ids=(),
+    )
+    result = ContextResult.from_records(
+        request=ContextRequest(subject_id="subject:one", scope=operation.exposure.scope),
+        provider=ArtifactSpec(
+            implementation="test:provider",
+            implementation_version="1",
+            config_fingerprint=json_fingerprint({}),
+        ),
+        entities=(ada, acme),
+        relationships=(works_for,),
+    )
+    exposure = ExposureSet(scope=operation.exposure.scope, contexts=(result.exposure(),))
+    exposed = ExposureParsingContext(operation.subject, exposure, (ada, acme), (works_for,))
+    in_memory = InMemoryParsingContext(
+        subject_id=operation.subject.revision.document.key.native_key,
+        subject_text=operation.subject.text,
+        info_horizon=operation.subject.visibility.timing.info_horizon,
+        entities=(
+            EntityView(entity_id="topic:ada", kind="Topic", name="Ada"),
+            EntityView(entity_id="topic:acme", kind="Topic", name="Acme"),
+        ),
+        relations=(
+            RelationView(source_id="topic:ada", target_id="topic:acme", relation="worksFor"),
+        ),
+    )
+    calls = [
+        ("search_entities", {"query": "ada"}),
+        ("get_entity", {"entity_id": "topic:ada"}),
+        ("list_relations", {"entity_id": "topic:ada"}),
+        ("neighbors", {"entity_id": "topic:ada"}),
+        ("find_relations", {"predicate": "worksFor"}),
+        ("search_subject_text", {"query": "Ada"}),
+        ("get_subject_excerpt", {"start": 0, "length": 3}),
+    ]
+    memory_tools = {tool.name: tool for tool in _tools_for(in_memory, JereLimits())}
+    exposure_tools = {tool.name: tool for tool in _tools_for(exposed, JereLimits())}
+
+    for name, args in calls:
+        assert exposure_tools[name].invoke(args) == memory_tools[name].invoke(args), name
 
 
 def test_relation_candidates_filter_source_target_and_predicate():

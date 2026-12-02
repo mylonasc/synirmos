@@ -304,7 +304,7 @@ def _run_optional_llm(job: WorkJob, cache_dir: str | None) -> tuple[AnalysisResu
         )
         model_id = "fake:scripted"
     else:
-        from ..processing.enrichment import build_chat_model
+        from ..processing.agentic import build_chat_model
 
         model = build_chat_model(job.llm)
         model_id = f"{job.llm.provider}:{job.llm.model}"

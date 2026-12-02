@@ -210,6 +210,26 @@ def test_implementations_use_domain_packages_not_flat_aliases():
             assert not targets & aliases, path
 
 
+def test_agent_model_factory_has_a_single_shared_owner():
+    owners = []
+    for path in (ROOT / "src/synirmos").rglob("*.py"):
+        package = ".".join(path.parent.relative_to(ROOT / "src").parts)
+        for node in ast.walk(ast.parse(path.read_text())):
+            if not isinstance(node, ast.FunctionDef) or node.name != "build_chat_model":
+                continue
+            first = node.args.args[0] if node.args.args else None
+            annotation = ast.unparse(first.annotation) if first and first.annotation else ""
+            if annotation.endswith("LLMSettings"):
+                owners.append((path.relative_to(ROOT).as_posix(), package))
+    assert owners == [("src/synirmos/processing/agentic/models.py", "synirmos.processing.agentic")]
+
+
+def test_enrichment_does_not_reintroduce_the_model_factory():
+    enrichment = importlib.import_module("synirmos.processing.enrichment")
+    assert not hasattr(enrichment, "build_chat_model")
+    assert importlib.import_module("synirmos.processing.agentic").build_chat_model is not None
+
+
 def test_metrics_count_methods_once(tmp_path):
     module = tmp_path / "src/synirmos/core/example.py"
     module.parent.mkdir(parents=True)

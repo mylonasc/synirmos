@@ -25,6 +25,14 @@ available on PyPI.
   uses those results for same-pin policy traversal and source citations.
   No on-disk migration; the existing lexical reference remains available.
 
+### Changed
+
+- The settings-based `build_chat_model` factory now lives in
+  `synirmos.processing.agentic.models` and is exported from
+  `synirmos.processing.agentic`; `synirmos.processing.enrichment` no longer
+  re-exports it. Provider-specific factories remain under
+  `synirmos.integrations.llm_providers`.
+
 ## [0.3.0]
 
 ### Added
