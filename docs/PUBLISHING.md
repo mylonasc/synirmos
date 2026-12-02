@@ -2,9 +2,8 @@
 
 The trusted publisher is `.github/workflows/publish-pypi.yml` in
 `mylonasc/synirmos`. It uses GitHub OIDC; do not add a PyPI password or API token
-to repository secrets. This workflow does not specify a GitHub environment; the
-PyPI publisher's environment field should therefore be left empty. If you later
-require an environment such as `pypi`, configure it on both sides together.
+to repository secrets. The publish job uses the GitHub environment `pypi`;
+the PyPI trusted-publisher registration must specify the same environment.
 
 ## Release a version
 

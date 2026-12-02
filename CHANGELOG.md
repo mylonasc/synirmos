@@ -5,6 +5,27 @@ available on PyPI.
 
 ## [Unreleased]
 
+## [0.3.0]
+
+### Added
+
+- Reviewed corpus-level ontology induction: propose new classes and relationships
+  from byte-verified source quotes, optionally use bounded context from a pinned
+  graph, and publish explicitly approved additions as a new ontology release.
+  Historical pins keep their original vocabulary; extraction cannot add terms.
+  See [ontology induction](docs/ONTOLOGY_INDUCTION.md).
+- GLiNER setup from an ontology release, using its names and class definitions
+  without maintaining a second vocabulary for the extractor.
+- An offline [quickstart notebook](examples/onto_kg/notebooks/00_quickstart.ipynb)
+  and a worked [induction notebook](examples/onto_kg/notebooks/09_ontology_induction.ipynb).
+- [KG Studio](apps/kg-studio/README.md), a separately versioned, local review app
+  in the repository. It is not part of the Synirmos wheel.
+
+### Changed
+
+- Updated the guides to describe supported workflows and limitations, with
+  Git and GitHub analysis covered in a [dedicated guide](docs/REPOSITORY_ANALYSIS.md).
+
 ## [0.2.1] - 2026-11-30
 
 ### Fixed
