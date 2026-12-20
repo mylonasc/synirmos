@@ -73,7 +73,12 @@ truncates docstrings at 1,000 characters. Parser v3 records AST byte coordinates
 over verified frozen blobs instead. The 35 focused tests passed, including
 Unicode, CRLF, BOM, repeated text and capture limits. Adjacent string literals
 are refused because their interiors do not have a single byte range.
-Next: verify combined-run scope, timing and publication.
+Combined-run and publication tests passed (10 cases). Three different horizons
+survive for commit, PR and docstring. Scoped evidence quotes match the original
+Python bytes after extraction, review and publication. The full local gate
+passed: 1,090 library tests, one opt-in skip, 93.70% coverage, 29 example tests
+including D5 and the final demo, build and installed-wheel smoke. Next: review
+the #1 audit and #36 implementation on `onto-kg-feature` before merging.
 Shared crash recovery (#16) is deferred under technical debt #73.
 Do not start [#71](https://github.com/mylonasc/synirmos/issues/71),
 tuning, or new configuration until explicitly requested.
@@ -94,7 +99,7 @@ skips cleanly without LanceDB. [PR #70](https://github.com/mylonasc/synirmos/pul
 is merged and its Python 3.11–3.13 quality checks passed.
 
 **Tracked debt:** #19 remote-authoritative Git capture; #20 provider-neutral
-repository consumers; #36 source-mapped docstring projection. See the
+repository consumers. See the
 [correctness review register](../reviews/PR23_CORRECTNESS_REVIEW.md) for remaining
 review issues. Debt does not waive slice acceptance.
 
@@ -264,7 +269,7 @@ for evidence. Notebook paths are under `examples/onto_kg/notebooks/`.
 | D2 | Explicit bounded text/bytes/file capture; symlink/decoding/limit cases; shared Markdown capability parity and plain text; Unicode/CRLF/BOM/repeated-text maps; deterministic chunking/cache invalidation; no hidden I/O or execution; bounded batches and byte-growth reporting | `D2_text_sources.ipynb` |
 | D3 | Model-free empty/in-memory/backend conformance; future-invisible/older-wins; endpoint/evidence/collection/approval filtering; staged excluded; truncation vs empty; cache identity; pinned concurrent writes; session reuse/close, index checks and honest work instrumentation | `D3_context_providers.ipynb` |
 | D4 | Same extraction API for standalone/repository text; interchangeable contexts; supplied Person/Organization/custom predicates; fake-model grounding/cache tests; rejected-never-written; explicit legacy-schema migration | `D4_extraction_profiles.ipynb` |
-| D5 | No-DB extraction and indexed standalone/composed runs; preserved PR/commit identities/horizons; pure projections/no hidden fetch; docstring source mapping explicitly deferred to #36; process restart/duplicate delivery preserve budgets/results; versioned jobs/replay; journal prefix integrity and nonquadratic append characterization | `D5_standalone_and_composed.ipynb` |
+| D5 | No-DB extraction and indexed standalone/composed runs; preserved PR/commit identities/horizons; pure projections including source-mapped Python docstrings (#36); shared restart and budget recovery deferred under #73; versioned jobs/replay; journal prefix integrity and nonquadratic append characterization | `D5_standalone_and_composed.ipynb` |
 | D6 | Synthetic ontology-guided indexing/resolution/replay/scoped retrieval; repository parity; no staged/future leakage; installed-wheel and CI notebook execution; accurate migration/API docs and verified backend scope | `D6_integration.ipynb` |
 
 The deferred #71 performance harness can vary cold/warm reads, corpus growth,
