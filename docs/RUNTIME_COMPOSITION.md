@@ -22,7 +22,7 @@ Restart duplicates replay idempotently: mapping intents fingerprint complete
 neutral payloads, so exact replay adds no commits; frozen sources never reopen
 mutable files. Job envelopes are versioned; unsupported versions are rejected.
 Durable job files do not provide general document execution or shared-ledger
-recovery. Python docstring projection is outside the supported document views (#36).
+recovery. Python docstring projection is opt-in (below).
 
 ## Explicit bounded-page continuation
 
@@ -51,8 +51,32 @@ identities with `OriginReference` bindings: commit messages, work-item bodies
 (`None` when absent) and repository paths at a captured commit. Projection is
 pure — no I/O, network, fetch or clock reads. Content bytes and observation
 timing travel through the explicit capture path (`TextDocumentSource`), never
-through the projection. Docstring projection remains explicitly deferred to
-techdebt #36; it requires explicit source maps for decoded/escaped text.
+through those identity helpers.
+
+### Python docstrings (#36)
+
+`docstrings_from_content(snapshot, content, data=blob, source_instance=instance,
+timing=timing, limits=limits)` takes one trusted `SnapshotContent` and matching
+`ParsedContent` from `ContentExtractor`. Reparse frozen blobs with
+`repository-content-v3` to obtain source offsets. Prior previews are cleaned
+and truncated and cannot establish original quotes. Job envelopes stay at v2.
+
+The helper checks the snapshot binding and blob SHA-256. It returns a bounded
+tuple of `CapturedDocument` values, ready for `TextDocumentSource` and
+`run_standalone` (see the D5 notebook). Use one repository-qualified source
+instance per access boundary and the corresponding `DocumentMapper` collection.
+Timing is explicit: observation time is the information horizon, even for a
+historical commit. Capture different commits in separate manifests.
+
+Keys are `docstring:<path>:<qualified name>:<definition line>` (`<module>:1`
+for the module). Moving a definition changes its key. Origin binds the snapshot
+and commit; `native_revision` is the blob OID. Add the start from
+`origin.field = docstring:bytes:<start>:<end>` to a chunk or evidence span to
+recover its half-open blob range. Retain the frozen revision and original blob.
+Quotes exclude delimiters but preserve escapes, indentation and line endings.
+Missing and empty docstrings yield no capture. Syntax errors, truncated symbol
+lists, adjacent concatenated literals and count or aggregate byte overflows
+fail the projection rather than returning partial evidence.
 
 ## Local jobs and journal persistence
 

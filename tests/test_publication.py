@@ -48,7 +48,7 @@ def _spec(name):
     )
 
 
-def build():
+def build(captured=None):
     from synirmos.processing.ontology.compiler import compile_schema
 
     registry = OntologyRegistry(updated_at=NOW)
@@ -66,7 +66,7 @@ def build():
     )
     release = registry.release("v1", at=NOW, created_by="test")
     schema = compile_schema(release)
-    captured = capture_text(
+    captured = captured or capture_text(
         "Ada works at Acme",
         document=TextDocument(key=SourceKey(source_instance="pub:test", native_key="one")),
         timing=TIMING,
@@ -138,8 +138,8 @@ def _writers(store, mappers, policy):
     return {id(mapper): store.writer(profile=mapper.profile, policy=policy) for mapper in mappers}
 
 
-def publish_corpus(tmp_path, *, run_id="t"):
-    release, schema, captured, parsed, chunks, operation = build()
+def publish_corpus(tmp_path, *, run_id="t", captured=None):
+    release, schema, captured, parsed, chunks, operation = build(captured)
     got = CapitalizedMentionFake(schema).propose(operation, run_id="run:1")
     valid, gaps = validate_proposal(got, schema, captured.data)
     assert gaps == ()
@@ -206,6 +206,38 @@ def publish_corpus(tmp_path, *, run_id="t"):
         )
         store.prepare_reads()
         yield store, receipt, staging, staged_id, resolution, schema, captured, writers, mappers
+
+
+def test_docstring_publication_quotes_address_original_python_bytes(tmp_path):
+    from synirmos.core.context import ContextRequest
+    from synirmos.processing.repository.content import ContentExtractor
+    from synirmos.sources.projections import docstrings_from_content
+    from tests.repository_fixtures import commit, git_index, ids, selection
+
+    blob = 'def π(): "Ada works at Acme"'.encode()
+    index = git_index(selection((commit("a" * 40),)))
+    parsed = ContentExtractor(lambda _: blob, ids()).extract(index)
+    (doc,) = docstrings_from_content(
+        parsed.snapshots[0],
+        parsed.contents[0],
+        data=blob,
+        source_instance="pub:test",
+        timing=TIMING,
+    )
+    start = int(doc.revision.document.origin.field.split(":")[-2])
+    for store, receipt, *_, mappers in publish_corpus(tmp_path, captured=doc):
+        scope = _scope(store, mappers)
+        with GestaltReadSessionFactory(store).open(scope) as session:
+            result = session.reader.read(ContextRequest(subject_id="q", scope=scope))
+        assert any(r.predicate_id == WORKS for r in result.relationships)
+        assert {e.evidence_id for e in result.evidence} == set(receipt.evidence_ids)
+        for record in result.evidence:
+            span = record.span
+            assert span.revision_id == doc.revision.revision_id
+            assert (
+                blob[start + span.start : start + span.end]
+                == record.properties.to_dict()["quote"].encode()
+            )
 
 
 def test_approved_publication_preserves_evidence_review_and_supports(tmp_path):

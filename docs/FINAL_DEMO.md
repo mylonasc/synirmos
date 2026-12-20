@@ -1,9 +1,15 @@
-# Final demonstration (Slice 8)
+# Final demonstration (Slice 6, #8)
 
-**#8 remains open:** the composed vertical executes with recorded competency
-answers ("Ada" plus supporting works-for relations with byte-verified quotes)
-and retrieval timings; workload-performance gates remain characterization-only
-by plan, not SLO claims. Reproducible CC0 corpus (`examples/onto_kg/corpus/`,
+The offline question is **which connections to Ada can the graph cite?**
+On `actors.md` (79 bytes), two chunks yielded two validated fixture relations:
+Actors → Ada and Beta → Ada. The positional fake incorrectly types Ada as an
+organization. The demo checks evidence and traversal, not factual accuracy.
+Empty, chunk-only and graph contexts exposed 0, 2 and 15 nodes at one pin.
+Reviewed replay reduced six domain entities to five, preserving both relations.
+Traversal returned two edges and ten citations; after the policy change it
+returned zero edges and eight citations. Timings are local observations only.
+
+The reproducible CC0 corpus (`examples/onto_kg/corpus/`,
 `manifest.json` pins SHA-256/bytes/capture/license) runs offline through
 capture, shared parsing, chunking, compiled-schema extraction, byte-verified
 validation, operation-identity staging with durable approve reviews,

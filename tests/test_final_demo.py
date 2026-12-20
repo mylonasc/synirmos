@@ -154,11 +154,6 @@ def test_final_demo_runs_offline_with_cited_evidence_and_policy_change(tmp_path)
             staged_ids.append(staged_id)
             publications.append(time.perf_counter() - started)
     assert staged_ids and all(publications)
-    # Retrieval cites chunk evidence; empty vs in-memory contexts differ explicitly.
-    empty = EmptyContextProvider().select(ContextRequest(subject_id="q", scope=scope))
-    assert empty.entities == ()
-    memory = InMemoryContextProvider().select(ContextRequest(subject_id="q", scope=scope))
-    assert memory.entities == ()
     # Publish the lexical layer, the ontology release and every approved proposal.
     document_mapper = DocumentMapper("demo:corpus", approval=ApprovalStatus.APPROVED)
     ontology_mapper = OntologyMapper()
@@ -293,12 +288,16 @@ def test_final_demo_runs_offline_with_cited_evidence_and_policy_change(tmp_path)
                     span.extract(data_by_revision[span.revision_id]) == citation["quote"].encode()
                 )
             assert got["entity_ids"]
-            # Competency answer: "Who works at Acme?" resolves to Ada with cited support.
-            from synirmos.core.context import ContextRequest as _ContextRequest
-
+            # Which connections to Ada can this fixture cite?
+            request = ContextRequest(subject_id="q", scope=scope_now)
             started_q = time.perf_counter()
-            full = session.reader.read(_ContextRequest(subject_id="q", scope=scope_now))
+            full = session.reader.read(request)
             query_ms = (time.perf_counter() - started_q) * 1000
+            passages = tuple(e for e in full.entities if "Chunk" in e.labels)
+            memory = InMemoryContextProvider(passages, evidence=full.evidence).select(request)
+            assert not EmptyContextProvider().select(request).entities
+            assert set(memory.entities) == set(passages) and memory.evidence
+            assert not memory.relationships and full.relationships
             names = {e.entity_id: e.properties.to_dict().get("name") for e in full.entities}
             assert "Ada" in {names[i] for i in got["entity_ids"]}
             works = [(s, p, o) for s, p, o in got["traversed"] if p == "onto:works_for"]

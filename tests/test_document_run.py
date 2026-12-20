@@ -1,13 +1,15 @@
 """D5 minimal run composition: standalone, indexed, combined and restart-safe."""
 
-from datetime import UTC, datetime
+from datetime import UTC, datetime, timedelta
 
 from synirmos.core.contracts import SourceKey, json_fingerprint
 from synirmos.core.documents import TextDocument
 from synirmos.core.graph import ApprovalStatus, GraphWriteBatch
 from synirmos.core.models import GraphSettings
 from synirmos.core.temporal import RevisionTiming, ValidInterval
+from synirmos.processing.repository.content import ContentExtractor
 from synirmos.runtime.documents import DocumentRunConfig, mapping_items, run_standalone
+from synirmos.sources.projections import docstrings_from_content
 from synirmos.sources.text_document import TextDocumentSource, capture_text
 from synirmos.storage.backends.gestaltdb import GestaltGraphStore
 from synirmos.storage.batches import iter_write_batches
@@ -96,14 +98,36 @@ def test_indexed_run_writes_and_reads_with_replay_idempotence(tmp_path):
 
 
 def test_combined_document_repository_run_preserves_identities_and_horizons(tmp_path):
-    source, config, captured = source_and_config(tmp_path)
-    run = run_standalone(source, config)
+    _, config, captured = source_and_config(tmp_path)
     mapper = DocumentMapper("documents:test", approval=ApprovalStatus.APPROVED)
     repo_mapper = RepositoryMapper(ids(), approval=ApprovalStatus.APPROVED)
     tip, boundary = commit("c" * 40), commit("b" * 40, committed_at=NOW)
     index, discovery_obj = (
         git_index(selection((tip,), (boundary,))),
         discovery(work_items=(work_item(10),)),
+    )
+    data = b'def f(): "Ada works at Acme"'
+    parsed = ContentExtractor(lambda _: data, ids()).extract(index)
+    snap = next(s for s in parsed.snapshots if s.commit_sha == tip.sha)
+    observed = NOW + timedelta(hours=2)
+    (docstring,) = docstrings_from_content(
+        snap,
+        parsed.content_for(snap.snapshot_id),
+        data=data,
+        source_instance=mapper.source_instance,
+        timing=RevisionTiming(
+            valid=ValidInterval(start=tip.committed_at), observed_at=observed, info_horizon=observed
+        ),
+    )
+    captures = (captured, docstring)
+    source = TextDocumentSource(mapper.source_instance, captures)
+    run = run_standalone(
+        source,
+        DocumentRunConfig(
+            source_instance=mapper.source_instance,
+            native_keys=tuple(c.revision.document.key.native_key for c in captures),
+            chunking=config.chunking,
+        ),
     )
     with GestaltGraphStore.create(
         GraphSettings(path=str(tmp_path / "g")),
@@ -127,7 +151,7 @@ def test_combined_document_repository_run_preserves_identities_and_horizons(tmp_
         )
         doc_writer = store.writer(profile=mapper.profile, policy=doc_policy)
         repo_writer = store.writer(profile=repo_mapper.profile, policy=repo_policy)
-        doc_items = mapping_items(run, mapper, {captured.revision.revision_id: captured.data})
+        doc_items = mapping_items(run, mapper, {c.revision.revision_id: c.data for c in captures})
         doc_context = mapper.context(run_id="t", capture_id="doc")
         for batch in iter_write_batches(
             doc_items, context=doc_context, payload_size=doc_writer.encoded_payload_bytes
@@ -147,5 +171,11 @@ def test_combined_document_repository_run_preserves_identities_and_horizons(tmp_
             store.current_node(captured.revision.document.document_id)["revision_id"]
             == captured.revision.revision_id
         )
-        assert store.current_node(ids().commit(tip.sha))["sha"] == tip.sha
-        assert store.current_node(ids().work_item("github", 10))["number"] == 10
+        projected = store.current_node(docstring.revision.document.document_id)
+        assert projected["revision_id"] == docstring.revision.revision_id
+        assert projected["prov_info_horizon"] == observed.isoformat()
+        git = store.current_node(ids().commit(tip.sha))
+        assert git["sha"] == tip.sha and git["prov_info_horizon"] == NOW.isoformat()
+        pr = store.current_node(ids().work_item("github", 10))
+        assert pr["number"] == 10
+        assert pr["prov_info_horizon"] == discovery_obj.work_items[0].observed_at.isoformat()
