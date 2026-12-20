@@ -30,12 +30,24 @@ reinterpret old IDs or convert existing graph data in place.
 review, revalidates candidates against the supplied schema/original bytes,
 resolves qualified mentions and publishes through the neutral writer.
 
-`ResolvedMapper` v2 retains evidence IDs, polarity, review provenance and distinct
-assertion/statement identity on entities, `MENTIONS` and domain relationships.
-Relationships derive identity from assertions, so independent supports and
+`ResolvedMapper` v3 distinguishes the canonical statement (subject, predicate,
+object and polarity) from the reviewed source support. `publish_approved` derives
+the domain assertion ID from the relation candidate (operation and local key),
+evidence fingerprint and review decision ID. Direct mapper callers must likewise
+keep `assertion_id` stable across resolution changes. Independent supports and
 contradictions remain separate and exact retries add no commits. Each evidence
 span is persisted as a scoped `Evidence` record. Domain visibility comes from
 the mapper; evidence retains the subject's observation scope.
+
+Replaying the same reviewed relation after a merge changes the endpoints and
+statement ID but reuses the edge and retry key. The writer raises
+`WriteConflictError` instead of appending another fact, even without documents
+or `MENTIONS`. To apply the merge, replay approved staging into a fresh store.
+
+**Breaking migration from v2:** domain assertion, edge and retry IDs and the
+resolved profile fingerprint change. Reproject into a new store and repin reads;
+do not mix v2 and v3 writes. The writer checks its configured profile against
+each batch, not a store-wide schema. `ResolutionMap` state remains v2.
 
 Unapproved/rejected, byte-mismatched and schema-drifted proposals fail closed.
 Publication uses existing bounded native batches, not a cross-file/database
@@ -44,8 +56,7 @@ do not grant write authority.
 
 ## Open work and evidence
 
-**#6 remains open:** retract already-published facts/supports while preserving
-independent supports, history and old-pin answers. Multi-collection approval
+Replaying a merge does not retract already-published facts. Multi-collection approval
 partitioning needs an explicit policy before broader use; the current composer
 is not a general authorization service.
 

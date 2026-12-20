@@ -33,6 +33,9 @@ available on PyPI.
 
 ### Changed
 
+- **Breaking:** resolved mapping v3 keys domain edges by reviewed source support.
+  Replaying a changed endpoint raises `WriteConflictError` even without `MENTIONS`
+  (#43). [Reproject v2 data into a fresh store](docs/RESOLUTION.md#approved-publication).
 - Simplified the JERE provider: no shared ledger, no token estimation or
   usage charge-back, no consent gate. The loop is bounded by attempts, tool
   steps, context and candidate limits; the model is injected and may live

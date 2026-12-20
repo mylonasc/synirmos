@@ -229,6 +229,10 @@ class GestaltGraphWriter:
     index/authentication work and on-disk index amplification are not hard-capped
     RSS/I/O/time guarantees. Database-dependent admission/publication shares one
     native scope; pure input/profile checks precede it.
+
+    A reused retry key with changed endpoints raises WriteConflictError.
+    Resolved v3 publication keys domain edges by reviewed source support,
+    so this check applies independently of document and MENTIONS writes.
     """
 
     def __init__(

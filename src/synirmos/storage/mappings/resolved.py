@@ -1,10 +1,7 @@
 """Support-preserving resolved publication; operation/assertion-bound intents.
 
-Breaking v2: entity, mention and domain-relationship records carry caller
-evidence IDs, review provenance and distinct assertion IDs instead of hardcoded
-empty evidence. Relationship identity derives from the assertion, so distinct
-supports remain distinct records; exact retries stay idempotent. Chunk nodes
-remain structural and carry no claim.
+Breaking v3: domain assertion IDs identify reviewed source supports across
+resolution changes. Canonical endpoints and statement IDs are payload only.
 """
 
 from __future__ import annotations
@@ -36,15 +33,15 @@ def _profile(domain_predicates: tuple[str, ...] = ()):
     predicates = tuple(sorted({MENTIONS, *domain_predicates}))
     return GraphProfile(
         profile_id="synirmos:resolved",
-        version="2",
+        version="3",
         mapping=ArtifactSpec(
             implementation="synirmos.storage.mappings.resolved:ResolvedMapper",
-            implementation_version="2",
+            implementation_version="3",
             config_fingerprint=json_fingerprint(
-                {"resolved": "support-preserving-v2", "predicates": list(predicates)}
+                {"resolved": "support-preserving-v3", "predicates": list(predicates)}
             ),
         ),
-        identity_version="resolved-logical-v2-neutral-intents-v1",
+        identity_version="resolved-logical-v3-neutral-intents-v1",
         labels=("Entity", "Chunk"),
         predicates=predicates,
         indexes=(IndexRequirement(entity_kind="node", property_name="prov_run_id"),),
@@ -185,6 +182,7 @@ class ResolvedMapper:
         evidence_ids: tuple[NonBlank, ...] = (),
         review: ReviewDecision | None = None,
     ) -> RelationshipWrite:
+        """Supply the same assertion_id for a support even if its statement changes."""
         if predicate_id not in self.domain_predicates or predicate_id == MENTIONS:
             raise ValueError(f"predicate {predicate_id!r} is not a configured domain predicate")
         if not isinstance(polarity, ClaimPolarity):
@@ -211,7 +209,7 @@ class ResolvedMapper:
                 visibility=visibility,
                 evidence_ids=evidence_ids,
             ),
-            contract_id("intent", "resolved-domain-v2", assertion_id),
+            contract_id("intent", "resolved-domain-v3", assertion_id),
         )
 
     def _write(self, value, version_key: str):

@@ -17,8 +17,8 @@ instructions.
 | D4 / #15 and #5, closed | Neutral extraction, verified evidence, and durable staging/review | Agent evaluation and runtime wiring: #9 |
 | #2/#3/#48, closed | Versioned ontology artifacts, v4 bundle publication, exact scoped reads, native compilation; frozen v3 reads | Full OWL/SHACL is out of scope |
 | #4, closed | Scoped lexical/vector/hybrid candidates carry pinned record and generation IDs without reprojecting the graph | Performance testing is deferred separately to #71 |
-| #6, closed | Reviewed reversible resolution and idempotent publication of independent supports | Published-fact retraction is not demonstrated; the layer-independent re-resolution guard remains #43 |
-| #7, closed | Opt-in candidate-first retrieval, exact ontology verification, selective graph reads and citations; lexical reference remains available | Cross-feature functional verification remains under #17 |
+| #6, closed | Reviewed reversible resolution and idempotent publication of independent supports | Published-fact retraction is not demonstrated; see #43 below for replay |
+| #7, closed | Opt-in candidate-first retrieval, exact ontology verification, selective graph reads and citations; lexical reference remains available | Cross-feature verification passed under #17 |
 | #8, closed | Offline public-document walkthrough with citations, identity review, historical replay and policy changes | Fixtures are not real-model evaluation; live-model reruns require consent/cost limits |
 | #9, closed | Explicitly configured chat-based JERE; optional local GLiNER also implements the neutral extractor interface | Agent evaluation remains opt-in; no live-model requirement |
 | D5 / #16, closed / deferred | Frozen resumable document pages, versioned jobs, journal append and pure repository projections | Shared restart and budget recovery is deferred under technical debt #73; not a #17 blocker |
@@ -52,9 +52,13 @@ includes reviewed induction. The release gate passed (1,041 library tests,
 one skipped, and installed-wheel smoke); the tracker audit also ran the 17
 focused induction cases successfully.
 
-**Next implementation action:** close the layer-independent re-resolution guard
-[#43](https://github.com/mylonasc/synirmos/issues/43), then continue agentic
-extraction (#9). Shared crash recovery (#16) is deferred under technical debt #73.
+**#43, verified on `onto-kg-feature`:** [resolved mapping v3](../RESOLUTION.md)
+keys domain edges by reviewed support. The resolved-only regression failed before
+the fix and all six publication tests now pass, including unchanged history on
+conflict and fresh-store replay. The full local gate passed: 1,086 library tests,
+one opt-in skip, 93.67% coverage, 29 example tests and installed-wheel smoke.
+Next: review the v3 identity change and fresh-store migration before merging.
+Shared crash recovery (#16) is deferred under technical debt #73.
 Do not start [#71](https://github.com/mylonasc/synirmos/issues/71),
 tuning, or new configuration until explicitly requested.
 
@@ -74,8 +78,7 @@ skips cleanly without LanceDB. [PR #70](https://github.com/mylonasc/synirmos/pul
 is merged and its Python 3.11–3.13 quality checks passed.
 
 **Tracked debt:** #19 remote-authoritative Git capture; #20 provider-neutral
-repository consumers; #36 source-mapped docstring projection; #43 duplicate-fact
-risk when a resolved-only store republishes under a merged map. See the
+repository consumers; #36 source-mapped docstring projection. See the
 [correctness review register](../reviews/PR23_CORRECTNESS_REVIEW.md) for remaining
 review issues. Debt does not waive slice acceptance.
 
