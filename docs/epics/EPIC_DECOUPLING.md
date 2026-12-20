@@ -15,9 +15,10 @@ instructions.
 | D0–D2 / #11–#13, closed | Neutral contracts; transactional writer; explicit capture and byte-mapped Markdown/plain-text chunking | Preserve provenance, capability parity and format boundaries in consumers |
 | D3 / #14, closed | Pinned, scoped reads and source evidence; empty, in-memory and graph contexts | #7 owns selective reads; #17 verifies integration. A result limit is not a physical-work limit |
 | D4 / #15 and #5, closed | Neutral extraction, verified evidence, and durable staging/review | Agent evaluation and runtime wiring: #9 |
-| #2/#3/#48, closed | Versioned ontology artifacts, v4 bundle publication, exact scoped reads, native compilation; frozen v3 reads | Full OWL/SHACL is out of scope |
+| #2/#3, closed | Versioned ontology artifacts, v4 bundle publication, exact scoped reads, native compilation; frozen v3 reads | Full OWL/SHACL is out of scope |
+| #48, closed | Completed ontology simplification track ([REFACTOR-ONTO](../../EPIC_REFACTOR_ONTO.md)): Stages 0–6 in #49–#55, hardening in #61/#64, superseding the earlier A–E simplification plan | Old Phase B2 (hierarchical retrieval expansion) was rejected in Stage 4; merged-class logical equivalence (old Phase C) remains optional and unimplemented |
 | #4, closed | Scoped lexical/vector/hybrid candidates carry pinned record and generation IDs without reprojecting the graph | Performance testing is deferred separately to #71 |
-| #6, closed | Reviewed reversible resolution and idempotent publication of independent supports | Published-fact retraction is not demonstrated; see #43 below for replay |
+| #6, closed | Reviewed reversible resolution and idempotent publication of independent supports | Published-fact retraction is tracked as technical debt in #81; #43 replay fix is merged |
 | #7, closed | Opt-in candidate-first retrieval, exact ontology verification, selective graph reads and citations; lexical reference remains available | Cross-feature verification passed under #17 |
 | #8, closed | Offline public-document walkthrough with citations, identity review, historical replay and policy changes | Fixtures are not real-model evaluation; live-model reruns require consent/cost limits |
 | #9, closed | Explicitly configured chat-based JERE; optional local GLiNER also implements the neutral extractor interface | Agent evaluation remains opt-in; no live-model requirement |
@@ -79,11 +80,11 @@ Python bytes after extraction, review and publication. The full local gate
 passed: 1,090 library tests, one opt-in skip, 93.70% coverage, 29 example tests
 including D5 and the final demo, build and installed-wheel smoke.
 
-**Next review:** [PR #80](https://github.com/mylonasc/synirmos/pull/80) from
-`onto-kg-feature` links #1 and #36 for closure on merge. Review #79 first to
-publish the tested 0.4.0 scope before including docstring projection.
-Shared crash recovery (#16) is deferred under technical debt #73.
-Do not start [#71](https://github.com/mylonasc/synirmos/issues/71),
+**Next review:** 0.4.0 is released; [PR #79](https://github.com/mylonasc/synirmos/pull/79)
+and [PR #80](https://github.com/mylonasc/synirmos/pull/80) are merged, and
+`onto-kg-feature` is synced with `main`. Published-fact retraction is deferred
+under technical debt #81; shared crash recovery (#16) is deferred under
+technical debt #73. Do not start [#71](https://github.com/mylonasc/synirmos/issues/71),
 tuning, or new configuration until explicitly requested.
 
 **#4/#7 implementation:** the [system map](../ISSUE_4_SCOPE.md) separates
@@ -102,7 +103,7 @@ skips cleanly without LanceDB. [PR #70](https://github.com/mylonasc/synirmos/pul
 is merged and its Python 3.11–3.13 quality checks passed.
 
 **Tracked debt:** #19 remote-authoritative Git capture; #20 provider-neutral
-repository consumers. See the
+repository consumers; #81 published-fact retraction. See the
 [correctness review register](../reviews/PR23_CORRECTNESS_REVIEW.md) for remaining
 review issues. Debt does not waive slice acceptance.
 
@@ -250,7 +251,7 @@ isolation, evidence, corrections/replay and resource-lifetime failures explicit.
 | #3 | Exact immutable persistence, selected native compilation, linked bindings and horizon-safe release reads |
 | #4 | Lexical content/occurrence graph and scoped, generation-qualified ranked candidates without a full graph read |
 | #5 | Dynamic schema IDs, evidence/endpoint validation, persisted candidates/gaps/reviews; mapper owns writes |
-| #6 | Qualified conservative resolution, reviewed reversible merges, distinct supports, idempotent publication and retraction |
+| #6 | Qualified conservative resolution, reviewed reversible merges, distinct supports and idempotent publication; published-fact retraction is deferred to #81 |
 | #7 | Approved same-pin ontology policy, selective graph hydration and scoped retrieval/citations |
 | #8 | Sole final public-document demonstration; licensing, context comparisons, cited answers and measured findings |
 | #9 | JERE prompts, tools, model plumbing, exposure adapter, evaluation and agent runtime wiring |
