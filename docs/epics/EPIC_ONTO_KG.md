@@ -1,10 +1,7 @@
 # EPIC: Ontology-driven knowledge graphs, documents first
 
-Parent **#1**, open. The document-first foundation (PR #23) and the opt-in JERE
-provider (PR #39) are on `main`; merging did not close the slices or parent
-epics. Read [the decoupling epic](EPIC_DECOUPLING.md) for the live execution
-status, shared architecture, acceptance and dependency gates. JERE evaluation
-and runtime wiring remain under #9.
+Parent **#1**. See [the decoupling epic](EPIC_DECOUPLING.md) for the live
+execution status, shared architecture, acceptance and dependency gates.
 
 ## Goal
 
@@ -70,13 +67,14 @@ tracker status; merging a feature does not by itself complete the parent epics.
 | 1 / #3 Persistence/compiler | Closed | Exact releases, horizon/pin safety, native bindings and schema conformance | `01_ontology_in_graph.ipynb` |
 | 2 / #4 Lexical/embeddings | Closed | Scope-bound ranked references without query-time graph reprojection | `02_lexical_embeddings.ipynb` |
 | 3 / #5 Guided extraction/staging | Closed | Dynamic vocabulary, schema/byte checks, rejected claims excluded with gaps, durable review and ontology binding | `03_guided_extraction.ipynb` |
-| 4 / #6 Resolution/publication | Open | Retraction of already-published facts; retain supports, evidence, reversal and idempotence | `04_resolution.ipynb` |
+| 4 / #6 Resolution/publication | Closed | Supports, evidence, reversal and idempotence; merges do not retract history | `04_resolution.ipynb` |
 | 5 / #7 Retrieval | Closed | Selective same-pin hydration, policy-driven traversal and actual citations; no global top-k then access filtering | `05_dynamic_retrieval.ipynb` |
-| 6 / #8 Final demonstration | Open | Final acceptance reconciliation after prerequisites; context comparisons, licensing, cited answers and measured findings | `06_final_demo.ipynb` |
+| 6 / #8 Final demonstration | Closed | Context comparisons, licensing, cited answers and [measured findings](../FINAL_DEMO.md) | `06_final_demo.ipynb` |
 
-The remaining functional gate under #10 is #17, including documented backend
-scope. Composed shared-budget recovery (#16) is deferred under #73 and does not
-block #17. See
+The integration gate #17 passed and #10 is closed. Composed shared-budget
+recovery (#16) is deferred under #73. The final fixture showed why byte-valid
+citations still need factual review: both edges were grounded, yet the fake
+misclassified Ada. Keep semantic evaluation separate from replay checks. See
 [decoupling sections 7–9](EPIC_DECOUPLING.md#7-scope-ownership-and-design-decisions)
 for ownership and the completion DAG. A notebook or closed issue alone is not
 proof that parent acceptance passed.

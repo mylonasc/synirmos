@@ -52,13 +52,18 @@ includes reviewed induction. The release gate passed (1,041 library tests,
 one skipped, and installed-wheel smoke); the tracker audit also ran the 17
 focused induction cases successfully.
 
-**#43, pushed for review in [PR #78](https://github.com/mylonasc/synirmos/pull/78):**
+**#43, merged in [PR #78](https://github.com/mylonasc/synirmos/pull/78):**
 [Resolved mapping v3](../RESOLUTION.md)
 keys domain edges by reviewed support. The resolved-only regression failed before
 the fix and all six publication tests now pass, including unchanged history on
 conflict and fresh-store replay. The full local gate passed: 1,086 library tests,
 one opt-in skip, 93.67% coverage, 29 example tests and installed-wheel smoke.
-Next: review the v3 identity change and fresh-store migration before merging.
+**Milestone audit (#1):** #10 closed after 73 focused tests passed on `56235f8`.
+The [final demo](../FINAL_DEMO.md) now compares a populated collection with
+empty and graph contexts at one pin (0/2/15 nodes). Both fixture relations
+survive the merge; the fake misclassifies Ada. See `D5_standalone_and_composed.ipynb`
+for repository composition. Next: review final evidence, prepare 0.4.0 and
+deliver #36 separately. Merging a version bump to main triggers PyPI publication.
 Shared crash recovery (#16) is deferred under technical debt #73.
 Do not start [#71](https://github.com/mylonasc/synirmos/issues/71),
 tuning, or new configuration until explicitly requested.
