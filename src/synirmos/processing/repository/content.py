@@ -11,6 +11,7 @@ from __future__ import annotations
 
 import ast
 import hashlib
+import re
 from collections.abc import Callable
 from pathlib import PurePosixPath
 from typing import Literal
@@ -39,7 +40,7 @@ ParseStatus = Literal[
 ]
 MediaType = Literal["markdown", "python", "code", "text", "binary", "unknown"]
 
-PARSER_VERSION = "repository-content-v2"
+PARSER_VERSION = "repository-content-v3"
 
 EXTENSION_LANGUAGES: dict[str, str] = {
     ".md": "markdown",
@@ -179,6 +180,13 @@ class ImportRecord(FrozenModel):
     line: int
 
 
+class DocstringSpan(FrozenModel):
+    """Half-open original blob bytes of the Python string expression."""
+
+    start: int
+    end: int
+
+
 class CodeSymbol(FrozenModel):
     symbol_id: str
     kind: Literal["class", "function", "method", "async-function", "async-method"]
@@ -190,12 +198,14 @@ class CodeSymbol(FrozenModel):
     decorators: tuple[str, ...] = ()
     bases: tuple[str, ...] = ()
     docstring: str | None = None
+    docstring_span: DocstringSpan | None = None
 
 
 class CodeDocument(FrozenModel):
     language: str
     shebang: str | None = None
     docstring: str | None = None
+    docstring_span: DocstringSpan | None = None
     imports: tuple[ImportRecord, ...] = ()
     symbols: tuple[CodeSymbol, ...] = ()
     symbols_truncated: bool = False
@@ -635,7 +645,7 @@ class ContentExtractor:
                 }
             )
         elif media_type in {"python", "code"}:
-            code = self._parse_code(oid, text, language or "text")
+            code = self._parse_code(oid, text, language or "text", data)
             parsed = base.model_copy(
                 update={
                     "text_bytes": len(data),
@@ -655,7 +665,7 @@ class ContentExtractor:
         return parsed
 
     # ------------------------------------------------------------------ code
-    def _parse_code(self, oid: str, text: str, language: str) -> CodeDocument:
+    def _parse_code(self, oid: str, text: str, language: str, data: bytes) -> CodeDocument:
         shebang = _shebang(text)
         if language != "python":
             return CodeDocument(language=language, shebang=shebang)
@@ -669,12 +679,17 @@ class ContentExtractor:
                 syntax_error=_syntax_error(error),
             )
 
+        # AST columns are UTF-8 bytes. _decode removes a leading BOM, and
+        # Python treats CRLF, bare CR and LF as one physical newline each.
+        starts = [3 if data.startswith(b"\xef\xbb\xbf") else 0]
+        starts.extend(m.end() for m in re.finditer(rb"\r\n?|\n", data))
         symbols: list[CodeSymbol] = []
         truncated = _collect_symbols(
             tree.body,
             prefix="",
             in_class=False,
             symbols=symbols,
+            starts=starts,
             limit=self.settings.max_symbols,
             content_id=self.ids.content(oid, "python"),
         )
@@ -683,6 +698,7 @@ class ContentExtractor:
             language=language,
             shebang=shebang,
             docstring=_truncate(ast.get_docstring(tree, clean=True), _MAX_DOCSTRING_CHARS),
+            docstring_span=_docstring_span(tree, starts),
             imports=imports[0],
             symbols=tuple(symbols),
             symbols_truncated=truncated,
@@ -859,12 +875,23 @@ def _unparse(node: ast.AST) -> str:
         return type(node).__name__
 
 
+def _docstring_span(node, starts: list[int]) -> DocstringSpan | None:
+    if not ast.get_docstring(node, clean=False):
+        return None
+    value = node.body[0].value
+    return DocstringSpan(
+        start=starts[value.lineno - 1] + value.col_offset,
+        end=starts[value.end_lineno - 1] + value.end_col_offset,
+    )
+
+
 def _collect_symbols(
     body: list[ast.stmt],
     *,
     prefix: str,
     in_class: bool,
     symbols: list[CodeSymbol],
+    starts: list[int],
     limit: int,
     content_id: str,
 ) -> bool:
@@ -885,6 +912,7 @@ def _collect_symbols(
                     decorators=tuple(_unparse(item) for item in node.decorator_list),
                     bases=tuple(_unparse(item) for item in node.bases),
                     docstring=_truncate(ast.get_docstring(node, clean=True), _MAX_DOCSTRING_CHARS),
+                    docstring_span=_docstring_span(node, starts),
                 )
             )
             if _collect_symbols(
@@ -892,6 +920,7 @@ def _collect_symbols(
                 prefix=qualname,
                 in_class=True,
                 symbols=symbols,
+                starts=starts,
                 limit=limit,
                 content_id=content_id,
             ):
@@ -914,6 +943,7 @@ def _collect_symbols(
                     end_line=node.end_lineno or node.lineno,
                     decorators=tuple(_unparse(item) for item in node.decorator_list),
                     docstring=_truncate(ast.get_docstring(node, clean=True), _MAX_DOCSTRING_CHARS),
+                    docstring_span=_docstring_span(node, starts),
                 )
             )
             if _collect_symbols(
@@ -921,6 +951,7 @@ def _collect_symbols(
                 prefix=qualname,
                 in_class=False,
                 symbols=symbols,
+                starts=starts,
                 limit=limit,
                 content_id=content_id,
             ):

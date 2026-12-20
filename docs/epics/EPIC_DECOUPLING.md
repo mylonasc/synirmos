@@ -62,8 +62,18 @@ one opt-in skip, 93.67% coverage, 29 example tests and installed-wheel smoke.
 The [final demo](../FINAL_DEMO.md) now compares a populated collection with
 empty and graph contexts at one pin (0/2/15 nodes). Both fixture relations
 survive the merge; the fake misclassifies Ada. See `D5_standalone_and_composed.ipynb`
-for repository composition. Next: review final evidence, prepare 0.4.0 and
-deliver #36 separately. Merging a version bump to main triggers PyPI publication.
+for repository composition. The test and notebook passed locally (`c9779b8`).
+
+**Release candidate:** [draft PR #79](https://github.com/mylonasc/synirmos/pull/79)
+passed the locked local gate, artifact validation and Python 3.11–3.13 CI. Merging the version bump
+to main triggers PyPI publication. Release review is separate from #36.
+
+**#36, source projection implemented:** the repository preview cleans and
+truncates docstrings at 1,000 characters. Parser v3 records AST byte coordinates
+over verified frozen blobs instead. The 35 focused tests passed, including
+Unicode, CRLF, BOM, repeated text and capture limits. Adjacent string literals
+are refused because their interiors do not have a single byte range.
+Next: verify combined-run scope, timing and publication.
 Shared crash recovery (#16) is deferred under technical debt #73.
 Do not start [#71](https://github.com/mylonasc/synirmos/issues/71),
 tuning, or new configuration until explicitly requested.
