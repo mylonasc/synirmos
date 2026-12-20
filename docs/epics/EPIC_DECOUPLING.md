@@ -52,7 +52,8 @@ includes reviewed induction. The release gate passed (1,041 library tests,
 one skipped, and installed-wheel smoke); the tracker audit also ran the 17
 focused induction cases successfully.
 
-**#43, verified on `onto-kg-feature`:** [resolved mapping v3](../RESOLUTION.md)
+**#43, pushed for review in [PR #78](https://github.com/mylonasc/synirmos/pull/78):**
+[Resolved mapping v3](../RESOLUTION.md)
 keys domain edges by reviewed support. The resolved-only regression failed before
 the fix and all six publication tests now pass, including unchanged history on
 conflict and fresh-store replay. The full local gate passed: 1,086 library tests,
