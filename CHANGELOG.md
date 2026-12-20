@@ -5,8 +5,13 @@ available on PyPI.
 
 ## [Unreleased]
 
+## [0.4.0]
+
 ### Added
 
+- Opt-in indexed retrieval ranks scoped passages, hydrates selected graph
+  records at the same pin and checks byte-backed citations. The offline
+  [integration gate](docs/INTEGRATION_GATE.md) exercises both retrieval paths.
 - Richer JERE context tools: bounded subject-text search with exact offsets and
   adjacent windows, exact subject excerpts, and relationship lookup filtered by
   source, target, or predicate. Outputs respect the observation limit, and
@@ -33,6 +38,8 @@ available on PyPI.
 
 ### Changed
 
+- Import `JereExtractor` from `synirmos.extraction.agentic` in place of
+  `BasicJereProvider`.
 - **Breaking:** resolved mapping v3 keys domain edges by reviewed source support.
   Replaying a changed endpoint raises `WriteConflictError` even without `MENTIONS`
   (#43). [Reproject v2 data into a fresh store](docs/RESOLUTION.md#approved-publication).
