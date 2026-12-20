@@ -77,8 +77,11 @@ Combined-run and publication tests passed (10 cases). Three different horizons
 survive for commit, PR and docstring. Scoped evidence quotes match the original
 Python bytes after extraction, review and publication. The full local gate
 passed: 1,090 library tests, one opt-in skip, 93.70% coverage, 29 example tests
-including D5 and the final demo, build and installed-wheel smoke. Next: review
-the #1 audit and #36 implementation on `onto-kg-feature` before merging.
+including D5 and the final demo, build and installed-wheel smoke.
+
+**Next review:** [PR #80](https://github.com/mylonasc/synirmos/pull/80) from
+`onto-kg-feature` links #1 and #36 for closure on merge. Review #79 first to
+publish the tested 0.4.0 scope before including docstring projection.
 Shared crash recovery (#16) is deferred under technical debt #73.
 Do not start [#71](https://github.com/mylonasc/synirmos/issues/71),
 tuning, or new configuration until explicitly requested.
