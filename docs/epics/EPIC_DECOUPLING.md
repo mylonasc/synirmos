@@ -17,12 +17,12 @@ instructions.
 | D4 / #15 and #5, closed | Neutral extraction, verified evidence, and durable staging/review | Agent evaluation and runtime wiring: #9 |
 | #2/#3/#48, closed | Versioned ontology artifacts, v4 bundle publication, exact scoped reads, native compilation; frozen v3 reads | Full OWL/SHACL is out of scope |
 | #4, closed | Scoped lexical/vector/hybrid candidates carry pinned record and generation IDs without reprojecting the graph | Performance testing is deferred separately to #71 |
-| #6, closed | Reviewed reversible resolution and idempotent publication of independent supports | Published-fact retraction is not demonstrated; the layer-independent re-resolution guard remains #43 |
-| #7, closed | Opt-in candidate-first retrieval, exact ontology verification, selective graph reads and citations; lexical reference remains available | Cross-feature functional verification remains under #17 |
-| #8, open | Offline public-document walkthrough with citations, identity review, historical replay and policy changes | Full acceptance after prerequisites; fixtures are not real-model evaluation |
-| #9, open | Explicitly configured chat-based JERE; optional local GLiNER also implements the neutral extractor interface | JERE prompts, tools, evaluation and production runtime wiring |
-| D5 / #16, deferred | Frozen resumable document pages, versioned jobs, journal append and pure repository projections | Shared restart and budget recovery is deferred under technical debt #73; not a #17 blocker |
-| D6 / #17, [PR #74](https://github.com/mylonasc/synirmos/pull/74) | Both retrieval paths return byte-verified citations for reviewed claims, exclude proposed and later-known passages, and report missing evidence after idempotent replay; CI passed on Python 3.11–3.13 | Review and merge of PR #74; no performance or crash-recovery gate |
+| #6, closed | Reviewed reversible resolution and idempotent publication of independent supports | Published-fact retraction is not demonstrated; see #43 below for replay |
+| #7, closed | Opt-in candidate-first retrieval, exact ontology verification, selective graph reads and citations; lexical reference remains available | Cross-feature verification passed under #17 |
+| #8, closed | Offline public-document walkthrough with citations, identity review, historical replay and policy changes | Fixtures are not real-model evaluation; live-model reruns require consent/cost limits |
+| #9, closed | Explicitly configured chat-based JERE; optional local GLiNER also implements the neutral extractor interface | Agent evaluation remains opt-in; no live-model requirement |
+| D5 / #16, closed / deferred | Frozen resumable document pages, versioned jobs, journal append and pure repository projections | Shared restart and budget recovery is deferred under technical debt #73; not a #17 blocker |
+| D6 / #17, closed / [PR #74](https://github.com/mylonasc/synirmos/pull/74) | Both retrieval paths return byte-verified citations for reviewed claims, exclude proposed and later-known passages, and report missing evidence after idempotent replay; CI passed on Python 3.11–3.13. Post-merge verification on `main` re-ran the four `tests/test_integration.py` cases and the `D6_integration` notebook execution test | No performance or crash-recovery gate; #71 owns performance and #73 owns shared recovery |
 | #71, deferred | Non-functional testing backlog for scoped search and cited retrieval | Opt-in benchmark harness and workload targets only when requested; not a gate for #4, #7, or #17 |
 | #46, closed / [PR #68](https://github.com/mylonasc/synirmos/pull/68) | Bounded reference induction in 0.3.0: byte-grounded corpus proposals, optional same-pin graph context, explicit review and a new ontology release | No automatic indexed induction integration; external bulk onboarding and recurring scheduling are separate |
 
@@ -52,9 +52,14 @@ includes reviewed induction. The release gate passed (1,041 library tests,
 one skipped, and installed-wheel smoke); the tracker audit also ran the 17
 focused induction cases successfully.
 
-**Next implementation action:** review and merge [#17](https://github.com/mylonasc/synirmos/pull/74),
-then begin agentic extraction (#9). Shared crash recovery (#16) is deferred under
-technical debt #73.
+**#43, pushed for review in [PR #78](https://github.com/mylonasc/synirmos/pull/78):**
+[Resolved mapping v3](../RESOLUTION.md)
+keys domain edges by reviewed support. The resolved-only regression failed before
+the fix and all six publication tests now pass, including unchanged history on
+conflict and fresh-store replay. The full local gate passed: 1,086 library tests,
+one opt-in skip, 93.67% coverage, 29 example tests and installed-wheel smoke.
+Next: review the v3 identity change and fresh-store migration before merging.
+Shared crash recovery (#16) is deferred under technical debt #73.
 Do not start [#71](https://github.com/mylonasc/synirmos/issues/71),
 tuning, or new configuration until explicitly requested.
 
@@ -74,8 +79,7 @@ skips cleanly without LanceDB. [PR #70](https://github.com/mylonasc/synirmos/pul
 is merged and its Python 3.11–3.13 quality checks passed.
 
 **Tracked debt:** #19 remote-authoritative Git capture; #20 provider-neutral
-repository consumers; #36 source-mapped docstring projection; #43 duplicate-fact
-risk when a resolved-only store republishes under a merged map. See the
+repository consumers; #36 source-mapped docstring projection. See the
 [correctness review register](../reviews/PR23_CORRECTNESS_REVIEW.md) for remaining
 review issues. Debt does not waive slice acceptance.
 

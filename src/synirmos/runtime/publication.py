@@ -51,7 +51,11 @@ def publish_approved(
     reads: dict[str, bytes],
     run_id: str,
 ) -> PublicationReceipt:
-    """Publish one approved staged proposal with evidence, review and supports."""
+    """Publish one approved staged proposal with evidence, review and supports.
+
+    Replaying a reviewed relation with different canonical endpoints conflicts
+    on its support key even when the subject has no chunk or MENTIONS edges.
+    """
     if not isinstance(run_id, str) or not run_id.strip():
         raise PublicationError("publication requires a nonblank run ID")
     record = staging.get(staged_id)
@@ -158,8 +162,7 @@ def publish_approved(
         )
         assertion_id = contract_id(
             "assertion",
-            statement_id,
-            operation.operation_id,
+            relation.candidate_id,  # operation + local key, independent of resolution
             json_fingerprint([e.model_dump(mode="json") for e in relation.evidence]),
             review.decision_id,
         )

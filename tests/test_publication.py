@@ -524,7 +524,7 @@ def test_reviewed_merge_republishes_both_facts_onto_one_survivor(tmp_path):
     )
     try:
         resolution = ResolutionMap()
-        publish_all(store_a, resolution)
+        original = publish_all(store_a, resolution)
         assert store_a.label_counts(("Entity", "Evidence")) == {"Entity": 4, "Evidence": 6}
         collision = resolution.candidates(PERSON, "Ada")
         assert len(collision) == 2  # surfaced, never auto-merged
@@ -539,11 +539,21 @@ def test_reviewed_merge_republishes_both_facts_onto_one_survivor(tmp_path):
         merged_map = ResolutionMap.from_state(resolution.to_state())
         assert merged_map.candidates(PERSON, "Ada") == (survivor,)
 
+        # No document layer or MENTIONS edges to catch a changed endpoint (#43).
+        before = scoped_read(store_a).relationships
+        assert [r.predicate_id for r in before] == [WORKS, WORKS]
+        assert len({r.source_id for r in before}) == 2
+        with pytest.raises(WriteConflictError, match="Retry key"):
+            publish_all(store_a, merged_map)
+        store_a.prepare_reads()
+        assert set(scoped_read(store_a).relationships) == set(before)
+
         store_b = GestaltGraphStore.create(
             GraphSettings(path=str(tmp_path / "gb")), run_id="t", node_indexes=("prov_run_id",)
         )
         try:
-            publish_all(store_b, merged_map)
+            merged = publish_all(store_b, merged_map)
+            assert [r.assertion_ids for r in merged] == [r.assertion_ids for r in original]
             assert store_b.label_counts(("Entity", "Evidence")) == {"Entity": 3, "Evidence": 6}
             publish_all(store_b, merged_map)  # idempotent replay of the same decisions
             assert store_b.label_counts(("Entity", "Evidence")) == {"Entity": 3, "Evidence": 6}
