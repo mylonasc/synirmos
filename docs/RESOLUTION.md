@@ -158,5 +158,7 @@ Tests: `tests/test_resolution.py`, `tests/test_publication.py`,
 `tests/test_reviewed_equality.py` (offline LMDB merge/unmerge, pin eligibility
 and the separate `EqualityReport`).
 Examples: `examples/onto_kg/notebooks/04_resolution.ipynb` for resolution/replay;
-`06_final_demo.ipynb` for reviewed publication and cited retrieval.
+`10_reviewed_identity.ipynb` for declared signals, candidate-only `resolve_identity`
+and the reviewed merge; `06_final_demo.ipynb` for reviewed publication and cited
+retrieval.
 See [staging](GUIDED_EXTRACTION.md) and [storage](STORAGE_PROFILES.md).
