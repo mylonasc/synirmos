@@ -10,19 +10,18 @@ merge-readiness commit. Do not close issues on partial acceptance.
 | Slice | State | Evidence or next action |
 | --- | --- | --- |
 | T0 — Upgrade and ontology | In progress | Locked GestaltDB 0.18.1; native LMDB smoke verifies independent valid, knowledge and commit cutoffs. The ontology baseline completed all ten v3/v4 fixture cases and interrupted-publication recovery. Transitive, symmetric and inverse declarations round-trip and execute natively without changing undeclared releases. Next: ordered chains and separate validation and identity declarations. |
-| T1 — Publication clocks and typed/signed inputs | In progress | Neutral writes stamp and audit native `knowledge_time` from `RevisionTiming.info_horizon`. 84 focused writer, read, ontology-persistence and publication checks passed; legacy retries do not rewrite old commits. Application read pushdown and the separation of claim, review and evidence visibility remain. |
+| T1 — Publication clocks and typed/signed inputs | In progress | Reviewed entity and relation candidates can carry explicit valid intervals. Reads gate facts at story time, reviewed visibility at the later of source and review, and cited evidence at the information cutoff on the same prefix. 116 focused checks include an earlier-valid flashback, exact bytes and denied source grant. Typed attributes, signed-world qualifiers, and index pushdown remain. |
 | T2 — Cited reasoning | Planned | Define a neutral session, proof/gap result and immutable RulePack, then wire a scoped native adapter. |
 | T3 — Reviewed lifecycle and equality | Planned | Land reviewed per-support correction/retraction and pinned merge/unmerge on unchanged mention IDs. |
 | T4 — Read performance and traversal | In progress | Implemented bounded, snapshot-local audit cache, exact-policy lookup for pinned reference retrieval, and denial exclusion on both retrieval paths. 82 focused tests passed with LanceDB. Rebuild the default hybrid sidecar for polarity-aware ranking of edge candidates before fanout. Same-session policy reuse and matching-corpus benchmark remain. |
 | T5 — Inferred retrieval and synthesis | Planned | Add opt-in inferred traversal and reviewed cross-chunk synthesis after T2; keep the raw extractor contract unchanged. |
 
-**Checkpoint verification:** `uv run --locked --extra rag python scripts/check.py`
+**Previous checkpoint verification:** `uv run --locked --extra rag python scripts/check.py`
 passed with 1,101 library tests, 28 example tests, 94% reported coverage, build
 and installed-wheel smoke. The live GLiNER checkpoint and uninstalled OpenAI
 and Ollama adapters account for the skips; LanceDB retrieval ran. This is not
-merge readiness. Next: settle claim/evidence/review clock semantics for T1 so
-a later source can cite an earlier-valid claim without backdating approval;
-ordered Horn chains can proceed independently.
+merge readiness. The active next step is same-pin ontology policy at the
+information cutoff and the cited point-Horn `ReasoningSession`.
 
 ## What upstream now covers
 
@@ -116,8 +115,9 @@ is `tests/test_ontology_document.py::test_property_entailment_round_trips_and_ex
    holder. Carry these through serialization, staging and reviewed publication;
    include semantic qualifiers in statement identity without collapsing
    distinct reviewed supports. Keep unqualified existing inputs in `world`.
-2. Stamp admitted native versions with source-derived `knowledge_time` and
-   verify stamps against neutral audit metadata. Prefer filter-only pushdown
+2. Stamp admitted native versions with effective `knowledge_time` (later of
+   source availability and the audited review, when present) and verify stamps
+   against neutral audit metadata. Prefer filter-only pushdown
    until native ordering is proven equivalent to neutral replay. Specify a
    checked legacy fallback or explicit non-destructive migration for unstamped
    versions, with no silent record loss. Keep source/artifact and event reads

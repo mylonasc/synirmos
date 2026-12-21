@@ -105,10 +105,10 @@ class InMemoryContextProvider:
         )
 
 
-def _visible_winners(records, scope, id_field):
+def _visible_winners(records, includes, id_field):
     winners = {}
     for item in records:
-        if not scope.includes(item.visibility):
+        if not includes(item.visibility):
             continue
         timing = item.visibility.timing
         key = (timing.valid.start, timing.info_horizon, timing.observed_at)
@@ -125,7 +125,7 @@ def _matching_entities(entities, scope, request) -> list:
     query = request.query
     kept = [
         e
-        for e in _visible_winners(entities, scope, "entity_id")
+        for e in _visible_winners(entities, scope.includes, "entity_id")
         if (query.entity_ids is None or e.entity_id in query.entity_ids)
         and (not query.text or query.text.lower() in e.model_dump_json().lower())
     ]
@@ -137,7 +137,7 @@ def _matching_relationships(relationships, scope, request, entities) -> list:
     entity_ids = {e.entity_id for e in entities}
     kept = [
         r
-        for r in _visible_winners(relationships, scope, "relationship_id")
+        for r in _visible_winners(relationships, scope.includes, "relationship_id")
         if (query.predicate_ids is None or r.predicate_id in query.predicate_ids)
         and (query.relationship_ids is None or r.relationship_id in query.relationship_ids)
         and (
@@ -154,7 +154,9 @@ def _matching_relationships(relationships, scope, request, entities) -> list:
 def with_visible_evidence(entities, relationships, evidence, scope):
     """Remove unavailable dependency closures with an explicit incomplete outcome."""
     before = len(entities) + len(relationships)
-    by_id = {e.evidence_id: e for e in _visible_winners(evidence, scope, "evidence_id")}
+    by_id = {
+        e.evidence_id: e for e in _visible_winners(evidence, scope.includes_evidence, "evidence_id")
+    }
     entities = [e for e in entities if set(e.evidence_ids) <= set(by_id)]
     entity_ids = {e.entity_id for e in entities}
     relationships = [

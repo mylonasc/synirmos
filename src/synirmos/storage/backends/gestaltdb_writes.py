@@ -116,7 +116,7 @@ class StoredWrite(ContractModel):
         write = self.write
         timing = write.visibility.timing
         valid = (timing.valid.start, timing.valid.end)
-        knowledge_time = timing.info_horizon if self.knowledge_stamped else None
+        knowledge_time = write.visibility.available_at if self.knowledge_stamped else None
         factory = NodeVersionWrite if isinstance(write, EntityWrite) else EdgeVersionWrite
         if write.intent.operation == WriteOperation.RETRACT:
             return factory.retraction(

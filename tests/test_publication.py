@@ -1,6 +1,6 @@
 """Reviewed support-preserving publication: staged approval to cited graph writes."""
 
-from datetime import UTC, datetime
+from datetime import UTC, datetime, timedelta
 
 import pytest
 
@@ -138,14 +138,25 @@ def _writers(store, mappers, policy):
     return {id(mapper): store.writer(profile=mapper.profile, policy=policy) for mapper in mappers}
 
 
-def publish_corpus(tmp_path, *, run_id="t", captured=None):
+def publish_corpus(tmp_path, *, run_id="t", captured=None, valid_interval=None, review_at=NOW):
     release, schema, captured, parsed, chunks, operation = build(captured)
     got = CapitalizedMentionFake(schema).propose(operation, run_id="run:1")
+    if valid_interval is not None:
+        got = got.model_copy(
+            update={
+                "entities": tuple(
+                    e.model_copy(update={"valid_interval": valid_interval}) for e in got.entities
+                ),
+                "relations": tuple(
+                    r.model_copy(update={"valid_interval": valid_interval}) for r in got.relations
+                ),
+            }
+        )
     valid, gaps = validate_proposal(got, schema, captured.data)
     assert gaps == ()
     staging = StagingStore(tmp_path / "staging.jsonl")
     staged_id = staging.stage(valid)
-    staging.review(staged_id, _review("d1"))
+    staging.review(staged_id, _review("d1").model_copy(update={"decided_at": review_at}))
     document_mapper = DocumentMapper("pub:test", approval=ApprovalStatus.APPROVED)
     ontology_mapper = OntologyMapper()
     resolved_mapper = ResolvedMapper(domain_predicates=(WORKS,))
@@ -273,7 +284,49 @@ def test_approved_publication_preserves_evidence_review_and_supports(tmp_path):
             assert "onto:works_for" in predicates
             works = next(r for r in result.relationships if r.predicate_id == "onto:works_for")
             assert works.properties.to_dict()["polarity"] == "positive"
-            assert works.properties.to_dict()["review_decision_id"] == "d1"
+        assert works.properties.to_dict()["review_decision_id"] == "d1"
+
+
+def test_flashback_claim_uses_event_source_review_and_commit_clocks(tmp_path):
+    from synirmos.core.context import ContextRequest
+
+    story_time = NOW - timedelta(days=20)
+    interval = ValidInterval(start=story_time, end=story_time + timedelta(days=1))
+    reviewed = NOW + timedelta(days=1)
+    for store, _, staging, staged, _, _, captured, _, mappers in publish_corpus(
+        tmp_path, valid_interval=interval, review_at=reviewed
+    ):
+        assert staging.get(staged)["candidates"].relations[0].valid_interval == interval
+
+        def read(valid, known, *, through=None, skip_source=False, store=store, mappers=mappers):
+            point = ReadPoint(valid_time=valid, info_horizon=known)
+            scope = _scope(store, mappers, point=point, through_commit=through)
+            if skip_source:
+                scope = scope.model_copy(
+                    update={"source_instances": (mappers[-1].source_instance,)}
+                )
+            with GestaltReadSessionFactory(store).open(scope) as session:
+                return session.reader.read(ContextRequest(subject_id="flashback", scope=scope))
+
+        assert not read(story_time, NOW - timedelta(seconds=1)).relationships
+        assert not read(story_time, NOW).relationships  # source captured; review not yet issued
+        assert not read(interval.end, reviewed).relationships  # half-open event interval
+        assert not read(story_time, reviewed, through=0).relationships
+        denied = read(story_time, reviewed, skip_source=True)
+        assert not denied.relationships and not denied.evidence and denied.gaps
+        first = read(story_time, reviewed)
+        (fact,) = first.relationships
+        assert fact.predicate_id == WORKS and fact.visibility.timing.valid == interval
+        assert fact.visibility.timing.info_horizon == NOW
+        assert fact.visibility.reviewed_at == reviewed
+        evidence = next(item for item in first.evidence if item.evidence_id in fact.evidence_ids)
+        assert evidence.visibility.timing.valid.start == NOW
+        assert (
+            evidence.span.extract(captured.data).decode() == evidence.properties.to_dict()["quote"]
+        )
+        assert (
+            read(story_time, reviewed, through=first.request.scope.snapshot.commit_horizon) == first
+        )
 
 
 def test_publication_replay_is_idempotent_and_unapproved_never_publishes(tmp_path):
@@ -394,14 +447,16 @@ def test_rejected_staging_never_publishes(tmp_path):
         assert store.label_counts(("Entity",)) == {"Entity": 0}
 
 
-def _scope(store, mappers):
+def _scope(store, mappers, *, point=None, through_commit=None):
     from synirmos.core.graph import ScopeGrant, ScopeRequest
     from synirmos.core.temporal import ReadPoint
 
     document_mapper, ontology_mapper, resolved_mapper = mappers
-    point = ReadPoint(valid_time=NOW, info_horizon=NOW)
+    point = point or ReadPoint(valid_time=NOW, info_horizon=NOW)
     pin = GestaltReadSessionFactory(store).pin(
-        graph_profile_fingerprint=resolved_mapper.profile.fingerprint, point=point
+        graph_profile_fingerprint=resolved_mapper.profile.fingerprint,
+        point=point,
+        through_commit=through_commit,
     )
     grant = ScopeGrant(
         principal_id="u",

@@ -6,14 +6,14 @@ from datetime import datetime
 from enum import StrEnum
 from typing import Literal, Self
 
-from pydantic import Field, StrictInt, field_validator, model_validator
+from pydantic import Field, StrictInt, field_validator, model_serializer, model_validator
 
 from .context import ExposureSet
 from .contracts import SHA256, ArtifactSpec, ContractModel, NonBlank, contract_id, json_fingerprint
 from .documents import ContentMismatchError, DocumentRevision, SourceSpan
 from .graph import ApprovalStatus, Visibility
 from .models import ensure_utc
-from .temporal import RevisionTiming
+from .temporal import RevisionTiming, ValidInterval
 
 
 class EvidenceSpan(ContractModel):
@@ -123,7 +123,18 @@ class ExtractionOperation(ContractModel):
         )
 
 
-class EntityCandidate(ContractModel):
+class _TemporalCandidate(ContractModel):
+    valid_interval: ValidInterval | None = None
+
+    @model_serializer(mode="wrap")
+    def preserve_default_candidate_identity(self, handler):
+        fields = handler(self)
+        if self.valid_interval is None:
+            fields.pop("valid_interval", None)
+        return fields
+
+
+class EntityCandidate(_TemporalCandidate):
     operation_id: NonBlank
     local_key: NonBlank
     name: NonBlank
@@ -150,7 +161,7 @@ class ClaimPolarity(StrEnum):
     NEGATIVE = "negative"
 
 
-class RelationCandidate(ContractModel):
+class RelationCandidate(_TemporalCandidate):
     operation_id: NonBlank
     local_key: NonBlank
     subject_key: NonBlank

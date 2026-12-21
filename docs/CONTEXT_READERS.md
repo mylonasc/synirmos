@@ -99,3 +99,18 @@ trusted application records and never authorizes approval. The
 
 Evidence: `tests/test_context.py`, `tests/test_context_paging.py`,
 `tests/test_read_sessions.py` and `tests/test_knowledge_contracts.py`.
+
+## Citation time for reviewed historical claims
+
+Domain records and their endpoints use `ReadPoint.valid_time`. A reviewed
+record is not eligible until `info_horizon` reaches both source availability
+and its recorded review. Referenced `EvidenceRecord` versions are selected at
+the information cutoff, including their own half-open availability interval,
+with the same grant and commit prefix. This lets an earlier-valid flashback
+cite a later-captured quote without treating the quote as a story-world fact.
+Unauthorized or unavailable dependencies are omitted with a coverage gap.
+
+Previously published records without `reviewed_at` do not acquire an invented
+review date. They remain readable with their recorded timing; replaying an old
+publication into an existing store with newly supplied review provenance may
+conflict on its immutable retry key. Do not overwrite the old version.

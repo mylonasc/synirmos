@@ -25,9 +25,12 @@ from .mappings.evidence import evidence_from_entity
 
 READER_ARTIFACT = ArtifactSpec(
     implementation="synirmos.storage.readers:GestaltScopedReader",
-    implementation_version="3",
+    implementation_version="4",
     config_fingerprint=json_fingerprint(
-        {"history": "native-mvcc-authenticated-audit-v2", "evidence": "evidence-record-v1"}
+        {
+            "history": "native-mvcc-authenticated-audit-v2",
+            "evidence": "evidence-at-information-cutoff",
+        }
     ),
 )
 # Native snapshot opening authenticates history; native iteration materializes
@@ -123,7 +126,9 @@ class GestaltScopedReader:
         needed = {i for item in (*entities, *relationships) for i in item.evidence_ids}
         evidence = []
         for evidence_id in sorted(needed):
-            record, _ = self._node_winner(evidence_id)
+            record, _ = self._winner(
+                self._view.iter_node_versions(evidence_id), includes=self._scope.includes_evidence
+            )
             if record is not None:
                 evidence.append(evidence_from_entity(record))
         entities, relationships, evidence, gaps = with_visible_evidence(
@@ -225,13 +230,14 @@ class GestaltScopedReader:
             raise ReadIntegrityError("native version and neutral audit disagree") from exc
         return audit
 
-    def _winner(self, versions):
+    def _winner(self, versions, *, includes=None):
+        includes = self._scope.includes if includes is None else includes
         winner, key, count = None, None, 0
         for version in versions:
             count += 1
             audit = self._audit(version)
             write = audit.write
-            if not self._scope.includes(write.visibility):
+            if not includes(write.visibility):
                 continue
             timing = write.visibility.timing
             candidate = (

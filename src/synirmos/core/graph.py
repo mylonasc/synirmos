@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import json
+from datetime import datetime
 from enum import StrEnum
 from typing import Annotated, Self
 
@@ -27,6 +28,7 @@ from .contracts import (
     json_fingerprint,
 )
 from .limits import ReadLimits
+from .models import ensure_utc
 from .temporal import ReadPoint, RevisionTiming
 
 _PropertyJSON = Annotated[str, WithJsonSchema({"type": "object", "additionalProperties": True})]
@@ -138,11 +140,29 @@ class Visibility(ContractModel):
     collection_ids: tuple[NonBlank, ...]
     approval: ApprovalStatus = ApprovalStatus.PROPOSED
     timing: RevisionTiming
+    reviewed_at: datetime | None = None
 
     @field_validator("collection_ids")
     @classmethod
     def canonical_membership(cls, values: tuple[str, ...]) -> tuple[str, ...]:
         return tuple(sorted(set(values)))
+
+    @field_validator("reviewed_at")
+    @classmethod
+    def review_utc(cls, value: datetime | None) -> datetime | None:
+        return None if value is None else ensure_utc(value)
+
+    @property
+    def available_at(self) -> datetime:
+        """Later of source availability and review, without changing either clock."""
+        return max(self.timing.info_horizon, self.reviewed_at or self.timing.info_horizon)
+
+    @model_serializer(mode="wrap")
+    def preserve_unreviewed_payload(self, handler):
+        fields = handler(self)
+        if self.reviewed_at is None:
+            fields.pop("reviewed_at", None)
+        return fields
 
 
 class GraphScope(ScopeGrant):
@@ -157,11 +177,22 @@ class GraphScope(ScopeGrant):
         return not (self.collection_ids and self.source_instances and self.approvals)
 
     def includes(self, visibility: Visibility) -> bool:
+        return self._admits(visibility) and visibility.timing.valid.contains(
+            self.snapshot.point.valid_time
+        )
+
+    def includes_evidence(self, visibility: Visibility) -> bool:
+        """Citation visibility is determined at the information cutoff, not story time."""
+        return self._admits(visibility) and visibility.timing.valid.contains(
+            self.snapshot.point.info_horizon
+        )
+
+    def _admits(self, visibility: Visibility) -> bool:
         return (
             visibility.source_instance in self.source_instances
             and bool(set(visibility.collection_ids).intersection(self.collection_ids))
             and visibility.approval in self.approvals
-            and self.snapshot.point.includes(visibility.timing)
+            and visibility.available_at <= self.snapshot.point.info_horizon
         )
 
 

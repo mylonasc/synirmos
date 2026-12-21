@@ -170,8 +170,9 @@ the supplied half-open source-valid interval and stores complete visibility,
 observation/horizon and evidence metadata without substituting DB commit time.
 No second temporal engine or idempotence database is introduced.
 
-New neutral versions also record native `knowledge_time` from the audited
-`RevisionTiming.info_horizon`. The adapter verifies the native stamp against
+New neutral versions also record native `knowledge_time` from audited source
+availability (`RevisionTiming.info_horizon`), raised to `Visibility.reviewed_at`
+when approval was later. The adapter verifies the native stamp against
 the neutral audit for each version, including corrections and payload-free
 retractions. Legacy versions remain unstamped; exact retries do not rewrite
 them. Standard scoped reads still use the neutral access and winner rules.

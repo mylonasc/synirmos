@@ -157,7 +157,6 @@ class ContextResult(ContractModel):
 
     @model_validator(mode="after")
     def visible_dependencies(self) -> Self:
-        records = (*self.entities, *self.relationships, *self.evidence)
         for items, field in (
             (self.entities, "entity_id"),
             (self.relationships, "relationship_id"),
@@ -166,7 +165,10 @@ class ContextResult(ContractModel):
             ids = [getattr(item, field) for item in items]
             if len(set(ids)) != len(ids):
                 raise ValueError(f"context contains duplicate {field} values")
-        if any(not self.request.scope.includes(item.visibility) for item in records):
+        scope = self.request.scope
+        if any(
+            not scope.includes(item.visibility) for item in (*self.entities, *self.relationships)
+        ) or any(not scope.includes_evidence(item.visibility) for item in self.evidence):
             raise ValueError("context contains a record outside the effective scope")
         entity_ids = {item.entity_id for item in self.entities}
         if any(
