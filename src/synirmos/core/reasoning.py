@@ -408,18 +408,41 @@ class RangeProofStep(ContractModel):
     premises: tuple[SignedGroundFact, ...]
 
 
-class RangeConclusion(ContractModel):
+class SignedConclusion(ContractModel):
     fact: SignedGroundFact
-    valid: ValidInterval
     steps: tuple[RangeProofStep, ...] = ()
     leaves: tuple[RangeProofLeaf, ...] = ()
     gaps: tuple[CoverageGap, ...] = ()
 
 
-class RangeObservation(ContractModel):
-    valid: ValidInterval
+class SignedObservation(ContractModel):
     support: RangeProofLeaf
     gaps: tuple[CoverageGap, ...] = ()
+
+
+class SignedPointResult(ContractModel):
+    snapshot: SnapshotPin
+    scope_fingerprint: SHA256
+    world: NonBlank
+    holder_agent_id: NonBlank | None = None
+    ontology_activation: NonBlank
+    rule_pack_fingerprint: SHA256 | None = None
+    program_digest: SHA256
+    observed: tuple[SignedObservation, ...] = ()
+    inferred: tuple[SignedConclusion, ...] = ()
+    gaps: tuple[CoverageGap, ...] = ()
+
+    @property
+    def complete(self) -> bool:
+        return not self.gaps and not any(item.gaps for item in (*self.observed, *self.inferred))
+
+
+class RangeConclusion(SignedConclusion):
+    valid: ValidInterval
+
+
+class RangeObservation(SignedObservation):
+    valid: ValidInterval
 
 
 class RangeReasoningResult(ContractModel):
@@ -458,6 +481,14 @@ class ReasoningSession(Protocol):
     ) -> PointReasoningResult: ...
 
     def evaluate_epistemic(self, query: EpistemicQuery) -> EpistemicResult: ...
+
+    def evaluate_signed_point(
+        self,
+        *,
+        predicate: str | None = None,
+        world: str = "world",
+        holder_agent_id: str | None = None,
+    ) -> SignedPointResult: ...
 
     def evaluate_range(
         self,

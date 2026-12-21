@@ -224,8 +224,16 @@ admitted explicit denial; a missing claim cannot satisfy it. Attribute values
 project as typed literals under their declared ontology predicate (with the
 entity or relationship record ID as subject). `RuleLiteral` is distinct from
 a plain entity string, and `RuleComparison` in `HornRule.where` provides
-kind-strict scalar comparisons. Use `evaluate_range()` for typed or signed
-packs; the positive-only point evaluator rejects them explicitly.
+kind-strict scalar comparisons. Call `reasoning.evaluate_signed_point(predicate=
+"inferred:review_needed")` at the pinned event instant, or `evaluate_range()`
+over a finite window. Both support the same typed and denied premises. The
+signed point call takes optional `world` and `holder_agent_id`, requires no
+event end, and reports `SignedPointResult` with observed supports, inferred
+proofs and explicit gaps. It uses as-asserted identities. `evaluate()` keeps
+its positive-only contract. Hosts implementing `ReasoningSession` must add
+`evaluate_signed_point`; stored rules and graph data require no migration.
+Run `uv run --locked pytest tests/test_range_reasoning.py -k signed_point`
+to compare the start and exclusive end of a denial with its range proof.
 
 `RangeAdmissionLimits` caps scanned neutral history versions, segments and
 winner memberships. The native engine applies `PointReasoningLimits` to each

@@ -39,6 +39,7 @@ from ..core.reasoning import (
     RangeReasoningResult,
     ReasoningLimitExceeded,
     RuleVariable,
+    SignedPointResult,
 )
 from ..core.temporal import ValidInterval
 from ..processing.ontology.context import OntologyContextProvider
@@ -57,7 +58,9 @@ def _native_program(ontology_program: Program, pack) -> Program:
     if pack is None:
         return ontology_program
     if any(rule.needs_typed_reasoning for rule in pack.rules):
-        raise ValueError("signed or typed RulePacks require evaluate_range()")
+        raise ValueError(
+            "signed or typed RulePacks require evaluate_range() or evaluate_signed_point()"
+        )
 
     def term(value):
         return Variable(value.variable) if isinstance(value, RuleVariable) else value
@@ -294,6 +297,25 @@ class GestaltPointReasoningSession:
             output_bytes=len(outcome.model_dump_json().encode("utf-8")),
         ).check(scope.limits)
         return outcome
+
+    def evaluate_signed_point(
+        self,
+        *,
+        predicate: str | None = None,
+        world: str = "world",
+        holder_agent_id: str | None = None,
+    ) -> SignedPointResult:
+        from .signed_reasoning import evaluate_signed_point
+
+        return evaluate_signed_point(
+            reader=self._reader,
+            pinned_program=self._pinned_program_context,
+            limits=self._limits,
+            frozen_reads=self._frozen_reads,
+            predicate=predicate,
+            world=world,
+            holder_agent_id=holder_agent_id,
+        )
 
     def evaluate_epistemic(self, query: EpistemicQuery) -> EpistemicResult:
         from .epistemic_reasoning import evaluate_epistemic

@@ -234,6 +234,7 @@ def test_reasoning_helpers_and_adapters_do_not_import_session():
     storage = Path(__file__).parents[1] / "src/synirmos/storage"
     for module in (
         "range_reasoning",
+        "signed_reasoning",
         "epistemic_reasoning",
         "identity_resolution",
         "positive_projection",

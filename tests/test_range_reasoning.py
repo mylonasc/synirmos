@@ -81,15 +81,15 @@ def _publish_pack(case):
     return KnowledgeStore(store, run_id="t").publish_rule_pack(pack, policy=policy), pack
 
 
-def _pin(case, rule_pack, *, known=REVIEW, through=None):
+def _pin(case, rule_pack, *, known=REVIEW, through=None, at=STORY, end=VALID.end):
     _, factory, _, _, base, *_ = case
     mapper = RulePackMapper()
     pin = factory.pin(
-        point=ReadPoint(valid_time=STORY, info_horizon=known),
+        point=ReadPoint(valid_time=at, info_horizon=known),
         graph_profile_fingerprint=base.snapshot.graph_profile_fingerprint,
         ontology_release=base.snapshot.ontology_release,
         rule_pack_id=rule_pack,
-        event_end=VALID.end,
+        event_end=end,
         through_commit=through,
     )
     return base.model_copy(
@@ -220,6 +220,37 @@ def test_retraction_reduces_the_conclusion_on_next_pin_but_not_the_old_pin(case)
     (current,) = _evaluate(case, _pin(case, key)).inferred
     assert current.valid == ValidInterval(start=DENIED.start, end=split)
     assert _evaluate(case, before) == old
+
+
+def test_signed_point_matches_range_at_denial_with_exact_supports(case):
+    _, factory, _, source, *_ = case
+    key, pack = _publish_pack(case)
+    _assert_denial(case)
+    expected = _evaluate(case, _pin(case, key))
+    reads = {source.revision.revision_id: source.data}
+    for instant in (STORY, DENIED.start, DENIED.end):
+        scope = _pin(case, key, at=instant, end=None)
+        with factory.open(scope) as session:
+            reasoning = GestaltPointReasoningSession(
+                session.reader, GraphOntologyContextProvider(), frozen_reads=reads
+            )
+            result = reasoning.evaluate_signed_point(predicate=HEAD)
+            assert result.snapshot == scope.snapshot and result.complete
+            assert result.rule_pack_fingerprint == pack.fingerprint
+            assert result.program_digest == expected.program_digest
+            assert bool(result.inferred) == DENIED.contains(instant)
+            if result.inferred:
+                assert result.inferred[0].leaves == expected.inferred[0].leaves
+                assert result.inferred[0].steps == expected.inferred[0].steps
+                score = reasoning.evaluate_signed_point(predicate=PRIORITY)
+                assert score.observed[0].support.fact.object == RuleLiteral(kind="integer", value=2)
+                limited = GestaltPointReasoningSession(
+                    session.reader,
+                    GraphOntologyContextProvider(),
+                    frozen_reads=reads,
+                    limits=PointReasoningLimits(max_source_bytes=1),
+                )
+                assert not limited.evaluate_signed_point(predicate=HEAD).complete
 
 
 def test_range_limits_and_unsigned_point_api_fail_explicitly(case):

@@ -10,7 +10,9 @@ Temporal follow-up (draft [#91](https://github.com/mylonasc/synirmos/pull/91)):
 the [integration epic](../../EPIC_TEMPORAL_REASONING-v2.md) tracks #83 validation-only
 plans and #90 remediation on `feature/temporal-improvements`. Native consistency
 and structural diagnostics stay separate from proposal admissibility and review.
-Exact v3/v4 replay passed. Next: T1 typed inputs and filtered reads.
+Exact v3/v4 replay passed. T1 now shares signed, typed projection across point
+and range evaluation; proof parity and half-open denial boundaries verified.
+Next: audited filter-only reads.
 
 This section records the current capabilities and acceptance gaps. Use Git,
 linked issues and PRs for delivery history, and the technical guides for operating
