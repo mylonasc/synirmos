@@ -129,12 +129,21 @@ def test_audit_cache_is_session_local_and_verifies_each_version(graph, monkeypat
         with pytest.raises(ReadIntegrityError, match="audit disagree"):
             reader._audit(replace(version, logical_id="not-a"))
         assert calls == [1]
+        stats = reader.audit_cache_stats
+        # One cold commit load; every later same-commit version reuses it.
+        assert stats["misses"] == 1 and stats["hits"] >= 3
+        assert stats["commits"] == 1 and stats["retained_bytes"] > 0
     assert not reader._audit_cache and reader._audit_cache_bytes == 0
+    closed = reader.audit_cache_stats
+    assert closed["commits"] == 0 and closed["retained_bytes"] == 0
+    assert closed["hits"] == stats["hits"] and closed["misses"] == stats["misses"]
 
     with GestaltReadSessionFactory(store).open(scope) as session:
         instrument(session.reader)
         session.reader.read(request)
         assert calls == [1, 1]
+        fresh = session.reader.audit_cache_stats
+        assert fresh["misses"] == 1 and fresh["hits"] >= 1  # counters are session-local
 
 
 @pytest.mark.parametrize("small_byte_budget", [False, True])

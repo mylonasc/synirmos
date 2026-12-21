@@ -215,11 +215,25 @@ class GraphOntologyContextProvider:
         return self._verify(result)
 
     def select_pinned(self, *, reader) -> ApprovedOntologyContext:
-        """Load only the exact activation and its persisted policy dependencies."""
+        """Load only the exact activation and its persisted policy dependencies.
+
+        The borrowed reader owns one immutable MVCC snapshot, so a policy
+        verified against this session's pin may be reused for the session's
+        lifetime. The memo lives on the reader and is keyed by that pin's
+        activation ID; it cannot cross a scope, pin or session.
+        """
         scope = reader.scope
         activation = scope.snapshot.ontology_release
         if activation is None:
             raise ValueError("exact ontology policy requires an ontology activation pin")
+
+        memo = getattr(reader, "ontology_policy_memo", None)
+        if memo is not None and (cached := memo.get(activation)) is not None:
+            if self._expected_release is not None and cached.release != self._expected_release:
+                raise ReadIntegrityError(
+                    "selected ontology differs from the expected exact release"
+                )
+            return cached
 
         def read(nodes, edges=()):
             return reader.read(
@@ -241,7 +255,7 @@ class GraphOntologyContextProvider:
             chunks = bundle.properties.to_dict().get("chunks", ())
             if chunks:
                 result = read((activation, bundle.entity_id, *(c["chunk_id"] for c in chunks)))
-            return self._verify(result)
+            return self._retain(memo, activation, self._verify(result))
         if props.get("format") != FORMAT:
             raise ReadIntegrityError("unsupported pinned ontology storage format")
         artifact_id = props["artifact_id"]
@@ -253,7 +267,15 @@ class GraphOntologyContextProvider:
         members = artifact.entities[0].properties.to_dict()["members"]
         nodes = tuple(m["record_id"] for m in members if m["kind"] == "entity")
         edges = tuple(m["record_id"] for m in members if m["kind"] == "relationship")
-        return self._verify(read((activation, artifact_id, *nodes), edges))
+        return self._retain(
+            memo, activation, self._verify(read((activation, artifact_id, *nodes), edges))
+        )
+
+    @staticmethod
+    def _retain(memo, activation: str, policy: ApprovedOntologyContext):
+        if memo is not None:
+            memo[activation] = policy
+        return policy
 
     def _verify(self, result: ContextResult) -> ApprovedOntologyContext:
         markers = _select_activations(result)

@@ -343,6 +343,7 @@ class GestaltPointReasoningSession:
         self._reader, self._ontology = reader, ontology
         self._frozen_reads, self._limits = dict(frozen_reads), limits or PointReasoningLimits()
         self._compiler = NativeOntologyCompiler()
+        self._program_context = None
         self._scope = reader.scope
         if (
             self._scope.approvals != (ApprovalStatus.APPROVED,)
@@ -353,6 +354,10 @@ class GestaltPointReasoningSession:
             )
 
     def _pinned_program_context(self):
+        # One immutable pin per session: after the first authenticated load the
+        # policy, fresh recompilation and rule pack are stable for this reader.
+        if self._program_context is not None:
+            return self._program_context
         scope = self._scope
         policy = self._ontology.select_pinned(reader=self._reader)
         if (
@@ -365,7 +370,13 @@ class GestaltPointReasoningSession:
             raise ValueError("reasoning compiler does not match the authenticated policy")
         pack, pack_usage = load_pinned_rule_pack(self._reader)
         usage = policy.context.usage
-        return policy, compiled, pack, usage if pack_usage is None else usage.add(pack_usage)
+        self._program_context = (
+            policy,
+            compiled,
+            pack,
+            usage if pack_usage is None else usage.add(pack_usage),
+        )
+        return self._program_context
 
     def evaluate(
         self, *, predicate: str | None = None, equality: EqualityPolicy | None = None

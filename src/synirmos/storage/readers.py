@@ -38,8 +38,8 @@ READER_ARTIFACT = ArtifactSpec(
 # Native snapshot opening authenticates history; native iteration materializes
 # commits/candidates. Do not claim physical work/byte/RSS/deadline guarantees.
 READ_CAPABILITIES = ReadCapabilities()
-_AUDIT_CACHE_MAX_COMMITS = 64
-_AUDIT_CACHE_MAX_BYTES = 8 * 1024 * 1024
+_AUDIT_CACHE_MAX_COMMITS = 256
+_AUDIT_CACHE_MAX_BYTES = 32 * 1024 * 1024
 
 
 def _winner_key(timing, version) -> tuple:
@@ -121,6 +121,12 @@ class GestaltScopedReader:
         self._closed = False
         self._audit_cache: OrderedDict[int, tuple[Mapping, int]] = OrderedDict()
         self._audit_cache_bytes = 0
+        self._audit_hits = 0
+        self._audit_misses = 0
+        # Exact pinned-ontology policies verified against this session's fixed
+        # pin. The reader owns the MVCC snapshot, so this memo cannot cross a
+        # scope, pin or session; it dies (or is cleared) when the session ends.
+        self.ontology_policy_memo: dict[str, object] = {}
 
     @property
     def scope(self) -> GraphScope:
@@ -134,6 +140,18 @@ class GestaltScopedReader:
         self._closed = True
         self._audit_cache.clear()
         self._audit_cache_bytes = 0
+        self.ontology_policy_memo.clear()
+
+    @property
+    def audit_cache_stats(self) -> dict:
+        """Session-local audit-table cache occupancy and hit/miss counts."""
+
+        return {
+            "hits": self._audit_hits,
+            "misses": self._audit_misses,
+            "commits": len(self._audit_cache),
+            "retained_bytes": self._audit_cache_bytes,
+        }
 
     def _ensure(self, request: ContextRequest) -> None:
         if self._closed:
@@ -220,8 +238,10 @@ class GestaltScopedReader:
 
     def _audit_intents(self, commit_id: int) -> Mapping:
         if cached := self._audit_cache.get(commit_id):
+            self._audit_hits += 1
             self._audit_cache.move_to_end(commit_id)
             return cached[0]
+        self._audit_misses += 1
         # Keep only the neutral audit table, detached by the native accessor.
         commit = self._snapshot.temporal.get_temporal_commit(commit_id)
         section = None if commit is None else commit.metadata.get("synirmos_graph")
