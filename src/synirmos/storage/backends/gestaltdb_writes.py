@@ -14,6 +14,7 @@ from typing import TYPE_CHECKING
 
 from gestaltdb.graphdb import Edge, GraphDB, Node
 from gestaltdb.versioning import EdgeVersion, EdgeVersionWrite, NodeVersion, NodeVersionWrite
+from pydantic import StrictBool
 
 from ...core.contracts import ContractModel, canonical_json
 from ...core.graph import (
@@ -58,10 +59,14 @@ class StoredWrite(ContractModel):
 
     context: WriteContext
     write: EntityWrite | RelationshipWrite
+    # Absent only in pre-horizon audits. New writes always opt in at admission.
+    knowledge_stamped: StrictBool = False
 
     @property
     def semantic_json(self) -> str:
-        return canonical_json(self.model_dump(mode="json", exclude={"context": {"run_id"}}))
+        return canonical_json(
+            self.model_dump(mode="json", exclude={"context": {"run_id"}, "knowledge_stamped": True})
+        )
 
     @property
     def kind(self) -> str:
@@ -109,10 +114,17 @@ class StoredWrite(ContractModel):
 
     def native(self) -> NodeVersionWrite | EdgeVersionWrite:
         write = self.write
-        valid = (write.visibility.timing.valid.start, write.visibility.timing.valid.end)
+        timing = write.visibility.timing
+        valid = (timing.valid.start, timing.valid.end)
+        knowledge_time = timing.info_horizon if self.knowledge_stamped else None
         factory = NodeVersionWrite if isinstance(write, EntityWrite) else EdgeVersionWrite
         if write.intent.operation == WriteOperation.RETRACT:
-            return factory.retraction(self.logical_id, valid=valid, version_id=self.version_id)
+            return factory.retraction(
+                self.logical_id,
+                valid=valid,
+                version_id=self.version_id,
+                knowledge_time=knowledge_time,
+            )
         entity = self.entity()
         if write.intent.operation == WriteOperation.CORRECT:
             return factory.correction(
@@ -120,8 +132,11 @@ class StoredWrite(ContractModel):
                 supersedes_version_id=write.intent.supersedes_version_id,
                 valid=valid,
                 version_id=self.version_id,
+                knowledge_time=knowledge_time,
             )
-        return factory.assertion(entity, valid, version_id=self.version_id)
+        return factory.assertion(
+            entity, valid, version_id=self.version_id, knowledge_time=knowledge_time
+        )
 
 
 def _entity_json(entity: Node | Edge | None) -> str:
@@ -146,6 +161,7 @@ def _verify_version(audit: StoredWrite, version: Version) -> None:
         or version.logical_id != audit.logical_id
         or version.operation != native.operation
         or version.valid != native.valid
+        or version.horizons != (native.horizons or {})
         or version.supersedes_version_id != native.supersedes_version_id
         or _entity_json(actual) != _entity_json(expected)
     ):
@@ -274,7 +290,7 @@ class GestaltGraphWriter:
         if batch.context.ontology_release != self.policy.ontology_release:
             raise WritePolicyError("Write context ontology release differs from trusted policy")
         writes = tuple(
-            StoredWrite(context=batch.context, write=w)
+            StoredWrite(context=batch.context, write=w, knowledge_stamped=True)
             for w in (*batch.entities, *batch.relationships)
         )
         if len(writes) > self.limits.max_records:
@@ -369,7 +385,7 @@ class GestaltGraphWriter:
         """
         self._owner._ensure_open("size a neutral batch")
         writes = [
-            StoredWrite(context=batch.context, write=w)
+            StoredWrite(context=batch.context, write=w, knowledge_stamped=True)
             for w in (*batch.entities, *batch.relationships)
         ]
         return self._encoded_bytes(self._owner._db, writes, self._metadata(writes, batch.context))

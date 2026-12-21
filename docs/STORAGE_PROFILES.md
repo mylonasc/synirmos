@@ -170,6 +170,14 @@ the supplied half-open source-valid interval and stores complete visibility,
 observation/horizon and evidence metadata without substituting DB commit time.
 No second temporal engine or idempotence database is introduced.
 
+New neutral versions also record native `knowledge_time` from the audited
+`RevisionTiming.info_horizon`. The adapter verifies the native stamp against
+the neutral audit for each version, including corrections and payload-free
+retractions. Legacy versions remain unstamped; exact retries do not rewrite
+them. Standard scoped reads still use the neutral access and winner rules.
+When issuing a native horizon query directly, account for unstamped legacy
+records and rebuild a v5 temporal index explicitly if needed.
+
 ### Retry identity, retraction and recovery
 
 `native_version_id(version_key)` derives a canonical UUID from the versioned
