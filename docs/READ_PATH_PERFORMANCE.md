@@ -285,6 +285,34 @@ and **all of it repeats, identically, on every read of the same pinned
 snapshot** — the decode *is* the integrity check, which is exactly why this
 cannot simply be deleted.
 
+### How close is the floor to what the hardware can do?
+
+Measured on the same 150-chunk corpus (1,658 versions, ~10 MB LMDB, idle
+machine) by `scripts/experiments/read_floor_breakdown.py`, each stage a real
+call on one pinned session, median of five repeats after warm-up:
+
+| Stage | Time | What it measures |
+| --- | --- | --- |
+| A raw LMDB byte scan, no decoding | **0.001 s** | page-cache supply rate for all 10 MB |
+| B native version discovery only (iterate, no audit) | 0.277 s | GestaltDB envelope decode + version objects + per-id grouping |
+| C B + audit decode + cross-check for **every** version | 0.593 s | the neutral audit layer (#88's floor) |
+| D one-pass winner maps, both kinds | 0.629 s | selection bookkeeping (~4% of scan) |
+| E full `reader.read()` | 0.808 s | + `_materialize`, visibility filtering, paging, selection digest |
+| F `GraphOntologyContextProvider().select()` | 0.815 s | the #88 scan path, warm |
+
+Component costs inside C (from `scripts/experiments/read_floor_micro.py`, same
+corpus): `json.loads` of one audit envelope 3.8 µs, `StoredWrite.model_validate_json`
+31 µs, `_verify_version` **120 µs**, `_materialize` 27 µs per delivered record;
+SHA-256 runs at ~2.5 GiB/s, so hashing 2.8 MB of audit bytes is noise.
+
+Conclusion: the scan is nowhere near a *hardware* limit — the storage layer
+supplies every byte in ~1 ms, 0.1% of the 0.8 s warm scan (the published
+1.15 s benchmark number is the same path cold: first-touch pages plus the
+one-time per-commit audit-table fill, ≈0.3 s). What remains is Python CPU:
+native version construction (~170 µs/version) and the audit layer (~190
+µs/version), of which the single largest owned component is `_verify_version`.
+The floor is the *integrity protocol*, not the disk.
+
 ### Why the decode memo was rejected (re-scoping #89)
 
 The earlier #89 proposal was an in-memory session-local memo keyed by
@@ -308,31 +336,53 @@ re-digests 1..horizon (this dominates per-id paths such as
 defensive-copy audit — GestaltDB deep-copies every payload into callers that
 immediately re-project into immutable neutral models.
 
-### Options, with expected effect
+### Options, ranked by measured headroom
 
-1. **Upstream: checksum memo + defensive-copy audit (#89).** Lowers the
-   per-lookup and per-version constants for targeted paths (reasoning's
-   cited-version verification, indexed retrieval) and the residual copy cost
-   on scans. Any change must keep "a caller can never corrupt store-owned
-   objects" and the tamper tests true.
-2. **Stop full-corpus reads for ranking.** The reference retriever reads the
-   entire authorized corpus to rank candidates. Scoped query pushdown
+Warm scan = 0.815 s over 1,658 versions. Each option's slice of that is now
+measured, so the ranking is by evidence, not guess:
+
+1. **Digest cross-check instead of entity rebuild in `_verify_version`**
+   (ours; ~0.20 s, the largest owned slice). Today every retained version
+   rebuilds the expected native entity and canonicalizes *both* sides to
+   compare (`entity()` + two `_entity_json` passes ≈ 120 µs/version). Storing
+   the write-time digest of the canonical entity projection in the audit
+   envelope and comparing digests keeps the tamper evidence — a mismatch still
+   fails closed — while removing the rebuild and one canonicalization. A
+   no-copy raw-bytes accessor upstream (#89b) would remove the second
+   canonicalization too.
+2. **Upstream: checksum memo + defensive-copy audit (#89).** The native
+   discovery slice (B = 0.277 s ≈ 170 µs/version, copy included) is GestaltDB's
+   cost; the checksum memo additionally dominates targeted per-id paths
+   (reasoning's cited-version verification, indexed retrieval). Any change
+   must keep "a caller can never corrupt store-owned objects" and the tamper
+   tests true.
+3. **Single-validation materialization** (ours; ~0.05 s). `StoredWrite` already
+   validates the inner write; `_materialize` and paging re-validate parts of
+   it. Passing the typed, already-validated object through is bounded and
+   safe, but small.
+4. **Stop full-corpus reads for ranking.** The reference retriever reads the
+   entire authorized corpus to rank candidates — every call pays the scan
+   again (13.1 s for 10 calls, ≈1.3 s each). Scoped query pushdown
    (`entity_ids`/`predicate_ids`/text filters already in the contract) and the
    polarity-aware hybrid sidecar (#84, LanceDB BM25/vectors) shrink the ranked
    candidate set *before* authentication, so only admitted candidates pay the
-   per-version pipeline. This is the lever that changes asymptotics for large
-   stores; option 1 only lowers the constant.
+   per-version pipeline. This is the only option that changes asymptotics for
+   large stores; options 1–3 lower the constant.
+5. **Multiprocessing scan partitioning** — only if the #71 SLO matrix demands
+   it; added complexity buys ~cores× on a CPU-bound pass with no I/O contention.
 
-Sub-second at 1,208 records (currently 1.15 s) needs option 1 or a few
-hundred ms of constant-factor work; sub-second *per query* over repeated
-calls needs option 2. The workload/SLO matrix that turns these into certified
-numbers remains #71.
+Sub-second at 1,208 records *cold* (currently 1.15 s) is within reach of
+option 1 alone (~0.2 s) plus the cold-start fill; sub-second *per query* over
+repeated calls needs option 4. The workload/SLO matrix that turns these into
+certified numbers remains #71.
 
 ## Reproducing
 
 ```bash
 uv run python scripts/benchmark_reads.py            # rebuild + measured reads, ~3 min
 uv run python scripts/benchmark_reads.py | tee bench-reads.json   # JSON goes to stdout
+uv run python scripts/experiments/read_floor_breakdown.py         # stage attribution vs the LMDB floor, ~2 min
+uv run python scripts/experiments/read_floor_micro.py             # audit component costs (needs the corpus above)
 ```
 
 Exit code is non-zero if reuse breaks or a gate is violated (warm

@@ -42,7 +42,14 @@ pins scan≡targeted equality (corrections/retractions/evidence), the
 one-native-pass guard and continuation round-trips, and the
 indexed-retrieval test now forbids full-scan winner selection. #89 is
 re-scoped to the upstream checksum-memo/defensive-copy floor after rejecting
-an in-memory decode memo.
+an in-memory decode memo. A follow-up floor measurement (`scripts/experiments/
+read_floor_breakdown.py`, `read_floor_micro.py`; documented in
+`docs/READ_PATH_PERFORMANCE.md`) attributes the warm 0.81 s scan as 1 ms raw
+LMDB supply / 0.27 s native decode / 0.32 s audit decode+cross-check (of which
+`_verify_version` alone is 120 µs/version) / 0.18 s materialise+paging: the
+floor is the integrity protocol in Python CPU, not the hardware, and the
+ranked next levers are a write-time entity-digest cross-check (ours), the #89
+upstream items, and candidate scoping (#84) for per-query asymptotics.
 
 ## What upstream now covers
 
