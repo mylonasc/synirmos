@@ -25,6 +25,7 @@ from .common import (
     require_consent,
     strip_fences,
 )
+from .discourse import DiscourseLimits, DiscourseWindow, RollingDiscourse
 from .evaluation import (
     EntityLabel,
     JereGold,
@@ -63,6 +64,8 @@ __all__ = [
     "AgentModelError",
     "AttemptJournal",
     "AttemptOutcome",
+    "DiscourseLimits",
+    "DiscourseWindow",
     "JereExtractor",
     "EntityLabel",
     "EntityView",
@@ -80,6 +83,7 @@ __all__ = [
     "ProposerVocabulary",
     "RelationLabel",
     "RelationView",
+    "RollingDiscourse",
     "TextMatch",
     "attempt_fingerprint",
     "build_chat_model",

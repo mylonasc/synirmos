@@ -21,6 +21,7 @@ fake proposals/hash embeddings are not real-model quality evidence.
 | `10_reviewed_identity.ipynb` | T3 (#85) | Declared identity signals, candidate-only `resolve_identity`, reviewed reversible `ReviewedSameAs` joins |
 | `11_inferred_retrieval.ipynb` | T5 (#84/#87) | Opt-in declared-step traversal: labeled `derived` edges citing observed bases, plus native point-reasoning conformance |
 | `12_reviewed_synthesis.ipynb` | T5 (#87) | Reviewed cross-chunk synthesis: per-span byte proofs across revisions, scope/horizon guards, reversible retraction |
+| `13_discourse_context.ipynb` | T5 (#87) | Bounded rolling discourse window feeding a windowed JERE proposal: capture/horizon binding, reuse of published canonical entities, cache-identity change |
 
 All listed notebooks exist and are executed by the offline notebook test suite.
 Passing them is evidence for their fixtures, not completion of all epic acceptance.
