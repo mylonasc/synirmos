@@ -200,6 +200,24 @@ class EqualityReport(ContractModel):
     gaps: tuple[CoverageGap, ...] = ()
 
 
+class SegmentEquality(ContractModel):
+    """Reviewed equivalence actually applied inside one exact range segment."""
+
+    valid: ValidInterval
+    digest: SHA256
+    supports: tuple[EqualitySupport, ...] = ()
+    classes: tuple[EqualityClass, ...] = ()
+
+
+class RangeEqualityReport(ContractModel):
+    """Per-segment equivalence justifications; observed and derived facts stay separate."""
+
+    snapshot: SnapshotPin
+    scope_fingerprint: SHA256
+    segments: tuple[SegmentEquality, ...] = ()
+    gaps: tuple[CoverageGap, ...] = ()
+
+
 class QuoteCitation(ContractModel):
     evidence_id: NonBlank
     version_id: NonBlank
@@ -361,6 +379,15 @@ class RangeReasoningResult(ContractModel):
     observed: tuple[RangeObservation, ...] = ()
     inferred: tuple[RangeConclusion, ...] = ()
     gaps: tuple[CoverageGap, ...] = ()
+    # Segment-local equivalence is reported apart from facts, never merged into them.
+    equality: RangeEqualityReport | None = None
+
+    @model_serializer(mode="wrap")
+    def preserve_unequalized_identity(self, handler):
+        fields = handler(self)
+        if self.equality is None:
+            fields.pop("equality", None)
+        return fields
 
     @property
     def complete(self) -> bool:
@@ -384,4 +411,5 @@ class ReasoningSession(Protocol):
         world: str = "world",
         holder_agent_id: str | None = None,
         admission: RangeAdmissionLimits | None = None,
+        equality: EqualityPolicy | None = None,
     ) -> RangeReasoningResult: ...

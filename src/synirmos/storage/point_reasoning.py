@@ -424,6 +424,7 @@ class GestaltPointReasoningSession:
         world: str = "world",
         holder_agent_id: str | None = None,
         admission: RangeAdmissionLimits | None = None,
+        equality: EqualityPolicy | None = None,
     ) -> RangeReasoningResult:
         from .range_reasoning import evaluate_range
 
@@ -434,6 +435,7 @@ class GestaltPointReasoningSession:
             world=world,
             holder_agent_id=holder_agent_id,
             admission=admission,
+            equality=equality,
         )
 
     def _evaluate_inputs(self, predicate, result_fields, context, program, inputs, missing_time):

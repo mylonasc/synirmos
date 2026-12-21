@@ -3,6 +3,7 @@
 from datetime import datetime
 
 from gestaltdb.ontology import TYPE_PREDICATE
+from gestaltdb.reasoning.equality import EqualityScope, SameAs, canonicalize
 from gestaltdb.reasoning.model import ReasoningLimitError, Variable
 from gestaltdb.reasoning.signed import Denied, SignedProgram, SignedRule, evaluate_signed
 from gestaltdb.reasoning.terms import Literal
@@ -14,8 +15,12 @@ from ..core.extraction import ClaimFrame, ClaimPolarity
 from ..core.graph import Properties
 from ..core.limits import ReadUsage, UnsupportedReadError
 from ..core.reasoning import (
+    EqualityClass,
+    EqualityPolicy,
+    EqualitySupport,
     RangeAdmissionLimits,
     RangeConclusion,
+    RangeEqualityReport,
     RangeObservation,
     RangeProofLeaf,
     RangeProofStep,
@@ -23,10 +28,12 @@ from ..core.reasoning import (
     ReasoningLimitExceeded,
     RuleLiteral,
     RuleVariable,
+    SegmentEquality,
     SignedGroundFact,
 )
 from ..core.temporal import ValidInterval
 from ..processing.ontology.models import OntologyStatus
+from .mappings.equality import REVIEWED_LABEL, read_decision
 from .point_reasoning import _gap, _native_limits, _Quotes
 from .range_reads import range_segments
 from .readers import GestaltScopedReader
@@ -160,7 +167,67 @@ class _SourceProjection:
                     edge, edge.predicate_id, edge.relationship_id, relation=True
                 ):
                     add(attribute, edge.relationship_id, edge)
-        return rows, incomplete
+        return rows, entities, incomplete
+
+
+def _segment_equality(segment, rows, individuals, policy: EqualityPolicy, scope, limits):
+    """Apply reviewed links admitted over this exact segment; facts stay separate."""
+    supports, gaps = [], []
+    for node in segment.entities:
+        if node.labels != (REVIEWED_LABEL,):
+            continue
+        decision = read_decision(node)
+        if not {decision.left_id, decision.right_id} <= individuals:
+            gaps.append(
+                _gap(
+                    "equality-endpoints-unadmitted",
+                    "An approved identity decision cites individuals outside the admitted scope.",
+                )
+            )
+            continue
+        supports.append(
+            EqualitySupport(decision=decision, record_id=node.entity_id, version_id=node.version_id)
+        )
+    if len(supports) > policy.max_links:
+        raise ReasoningLimitExceeded("range equality exceeded max_links")
+    views = tuple(
+        TypedFact(fact.predicate, (fact.values[0], fact.values[1]))
+        for fact in {key[0] for key in rows}
+        if fact.predicate != TYPE_PREDICATE and all(isinstance(term, str) for term in fact.values)
+    )
+    try:
+        mapping = canonicalize(
+            views,
+            tuple(SameAs(item.decision.left_id, item.decision.right_id) for item in supports),
+            scope=EqualityScope(scope_id=scope.fingerprint),
+            max_entities=limits.max_input_facts,
+        )
+    except ReasoningLimitError as exc:
+        raise ReasoningLimitExceeded(str(exc)) from exc
+    classes = tuple(
+        EqualityClass(representative=representative, members=members)
+        for representative, members in mapping.classes
+        if len(members) > 1
+    )
+    if len(classes) > policy.max_classes:
+        raise ReasoningLimitExceeded("range equality exceeded max_classes")
+    return supports, classes, mapping, gaps
+
+
+def _canonical_facts(rows, mapping):
+    """Rewrite individual endpoints only; record-keyed and literal terms are untouched."""
+
+    def term(value):
+        return mapping.representative(value) if isinstance(value, str) else value
+
+    rewritten = {}
+    for (fact, record_id, _), record in rows.items():
+        if fact.predicate == TYPE_PREDICATE:
+            current = TypedFact(fact.predicate, (term(fact.values[0]), fact.values[1]))
+        else:
+            current = type(fact)(fact.predicate, tuple(map(term, fact.values)))
+        rewritten.setdefault(current, (record_id, record))
+    return rewritten
 
 
 def _ground(fact) -> SignedGroundFact:
@@ -232,19 +299,42 @@ def _explain(fact, result, valid, inputs, quotes, max_nodes):
     )
 
 
-def _segment_results(segment, projection, program, predicate, quotes, limits, remaining):
-    rows, incomplete = projection.observations(segment)
+def _segment_results(
+    segment, projection, program, predicate, quotes, limits, remaining, equality, scope
+):
+    rows, individuals, incomplete = projection.observations(segment)
     if incomplete:
         return (
             (),
             (),
             (_gap("review-clock-unavailable", "A legacy range input lacks its review clock."),),
+            None,
         )
-    by_fact, observed = {}, []
-    # One deterministic version per leaf in a native witness, but retain
-    # independent observed supports in the separate observation list.
+    justification = None
+    equality_gaps = ()
+    observed = []
+    if equality is not None:
+        supports, classes, mapping, equality_gaps = _segment_equality(
+            segment, rows, individuals, equality, scope, limits
+        )
+        by_fact = _canonical_facts(rows, mapping)
+        if supports or classes:
+            justification = SegmentEquality(
+                valid=segment.valid,
+                digest=mapping.digest,
+                supports=tuple(
+                    sorted(supports, key=lambda item: (item.record_id, item.version_id))
+                ),
+                classes=classes,
+            )
+    else:
+        # One deterministic version per leaf in a native witness, but retain
+        # independent observed supports in the separate observation list.
+        by_fact = {}
+        for (fact, record_id, _), record in rows.items():
+            by_fact.setdefault(fact, (record_id, record))
+    # Observed assertions always show the as-asserted endpoints and their exact records.
     for (fact, record_id, _), record in rows.items():
-        by_fact.setdefault(fact, (record_id, record))
         if predicate is None or fact.predicate == predicate:
             if len(observed) >= remaining:
                 raise ReasoningLimitExceeded("range evaluation exceeded max_results")
@@ -263,14 +353,21 @@ def _segment_results(segment, projection, program, predicate, quotes, limits, re
         inferred.append(
             _explain(fact, result, segment.valid, by_fact, quotes, limits.max_witness_nodes)
         )
-    return observed, inferred, ()
+    return observed, inferred, equality_gaps, justification
 
 
-def evaluate_range(session, *, window, predicate, world, holder_agent_id, admission):
+def evaluate_range(session, *, window, predicate, world, holder_agent_id, admission, equality=None):
     reader = session._reader
     if not isinstance(reader, GestaltScopedReader):
         raise UnsupportedReadError("range evaluation requires audited version history")
     scope = reader.scope
+    if equality is not None and (world != "world" or holder_agent_id is not None):
+        raise ValueError("read-time identity equality applies only to the shared world frame")
+    equality = (
+        None
+        if equality is None
+        else EqualityPolicy.model_validate(equality.model_dump(mode="json"))
+    )
     window = (
         scope.snapshot.event_window
         if window is None
@@ -292,6 +389,7 @@ def evaluate_range(session, *, window, predicate, world, holder_agent_id, admiss
     limits = session._limits
     projection = _SourceProjection(compiled, policy.release, frame, limits.max_input_facts)
     observed, inferred, segments, gaps = [], [], [], []
+    justifications, equality_gaps = [], []
     quotes = _Quotes((), session._frozen_reads, limits.max_source_bytes)
     for segment in range_segments(
         reader,
@@ -306,7 +404,7 @@ def evaluate_range(session, *, window, predicate, world, holder_agent_id, admiss
             gaps.extend(segment.gaps)
             continue
         quotes.evidence.update((item.evidence_id, item) for item in segment.evidence)
-        assertions, conclusions, missing = _segment_results(
+        assertions, conclusions, missing, justification = _segment_results(
             segment,
             projection,
             program,
@@ -314,10 +412,29 @@ def evaluate_range(session, *, window, predicate, world, holder_agent_id, admiss
             quotes,
             limits,
             limits.max_results - len(observed) - len(inferred),
+            equality,
+            scope,
         )
         observed.extend(assertions)
         inferred.extend(conclusions)
         gaps.extend(missing)
+        if justification is not None:
+            justifications.append(justification)
+        for item in missing:
+            if item not in equality_gaps:
+                equality_gaps.append(item)
+    report = (
+        None
+        if equality is None
+        else RangeEqualityReport(
+            snapshot=scope.snapshot,
+            scope_fingerprint=scope.fingerprint,
+            segments=tuple(justifications),
+            gaps=tuple(equality_gaps),
+        )
+    )
+    if report is not None:
+        gaps.extend(gap for gap in report.gaps if gap not in gaps)
     outcome = RangeReasoningResult(
         snapshot=scope.snapshot,
         scope_fingerprint=scope.fingerprint,
@@ -331,6 +448,7 @@ def evaluate_range(session, *, window, predicate, world, holder_agent_id, admiss
         observed=tuple(observed),
         inferred=tuple(inferred),
         gaps=tuple(gaps),
+        equality=report,
     )
     ReadUsage(
         results=len(observed) + len(inferred),

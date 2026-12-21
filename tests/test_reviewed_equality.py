@@ -61,7 +61,7 @@ class World:
     mappers: tuple
     pack_id: str
 
-    def pin(self, *, known=REVIEW, valid=STORY, through=None) -> ScopeGrant:
+    def pin(self, *, known=REVIEW, valid=STORY, through=None, event_end=None) -> ScopeGrant:
         return self.scope.model_copy(
             update={
                 "snapshot": GestaltReadSessionFactory(self.store).pin(
@@ -70,6 +70,7 @@ class World:
                     ontology_release=self.scope.snapshot.ontology_release,
                     rule_pack_id=self.pack_id,
                     through_commit=through,
+                    event_end=event_end,
                 )
             }
         )
@@ -337,6 +338,15 @@ def _pairs(result):
     return {(item.fact.subject, item.fact.object) for item in result.inferred}
 
 
+def _range(w, scope, **query):
+    with w.sessions().open(scope) as session:
+        return GestaltPointReasoningSession(
+            session.reader,
+            GraphOntologyContextProvider(),
+            frozen_reads={w.captured.revision.revision_id: w.captured.data},
+        ).evaluate_range(predicate=SENIOR, **query)
+
+
 def _target(record):
     return PublishedEqualityRef(entity_id=record.entity_id, version_id=record.version_id)
 
@@ -542,6 +552,87 @@ def test_revision_supersedes_the_decision_and_becomes_eligible_at_its_own_clock(
             review=_review_at("identity:1d", revised_at, rationale="wider"),
             valid=ValidInterval(start=STORY - timedelta(days=1), end=VALID.end),
         )
+
+
+def test_range_equality_binds_each_decision_to_the_segments_it_covers(world):
+    morning = ValidInterval(start=STORY, end=STORY + timedelta(hours=12))
+    later = ValidInterval(start=STORY + timedelta(hours=12), end=STORY + timedelta(days=1))
+    _merge(world, valid=morning)
+    scope = world.pin(known=DECISION, event_end=STORY + timedelta(days=1))
+
+    apart = _range(world, scope)
+    assert apart.equality is None
+    assert set(apart.segments) == {morning, later}
+
+    joined = _range(world, scope, equality=EqualityPolicy())
+    (justification,) = joined.equality.segments
+    assert justification.valid == morning
+    (support,) = justification.supports
+    assert (support.decision.decision_id, support.decision.rationale) == (
+        "identity:1",
+        "same person",
+    )
+    assert justification.digest.startswith("sha256:")
+    first, second = sorted((world.works.source_id, world.alias.entity_id))
+
+    def by_segment(result):
+        pairs = {}
+        for item in result.inferred:
+            pairs.setdefault(item.valid, set()).add((item.fact.subject, item.fact.object))
+        return pairs
+
+    assert len(by_segment(apart)[morning]) == 4 and len(by_segment(apart)[later]) == 4
+    assert by_segment(joined)[morning] == {(first, first)}
+    assert len(by_segment(joined)[later]) == 4  # the decision does not cover this segment
+    leaf_ids = {leaf.record_id for item in joined.inferred for leaf in item.leaves}
+    asserted = _observed(world, scope)
+    assert leaf_ids <= set(asserted)
+    assert all(
+        leaf.version_id == asserted[leaf.record_id].version_id
+        for item in joined.inferred
+        for leaf in item.leaves
+    )
+
+    (record,) = _decisions(world, world.pin(known=DECISION)).values()
+    _unmerge(world, target=_target(record), valid=morning)
+
+    reopened = world.pin(known=UNMERGE, event_end=STORY + timedelta(days=1))
+    apart_again = _range(world, reopened, equality=EqualityPolicy())
+    assert apart_again.equality.segments == () and apart_again.equality.gaps == ()
+    assert all(len(pairs) == 4 for pairs in by_segment(apart_again).values())
+    # The historical pin still reports the decision over the segment it covered.
+    assert len(_range(world, scope, equality=EqualityPolicy()).equality.segments) == 1
+
+
+def test_range_equality_reports_unadmitted_endpoints_per_segment(world):
+    wide = ValidInterval(start=STORY, end=STORY + timedelta(days=2))
+    _merge(world, valid=wide)
+    scope = world.pin(known=DECISION, event_end=STORY + timedelta(days=2))
+    result = _range(world, scope, equality=EqualityPolicy())
+    assert len(result.equality.segments) == 1  # only while the endpoints are admitted
+    codes = [gap.code for gap in result.gaps]
+    assert codes.count("equality-endpoints-unadmitted") == 1
+    assert not result.complete
+
+    with pytest.raises(ValueError, match="shared world frame"):
+        _range(world, scope, equality=EqualityPolicy(), world="dream")
+
+
+def test_range_equality_bounds_are_per_segment(world):
+    second, third = (
+        _bare_entity(world, "entity:alias-two"),
+        _bare_entity(world, "entity:alias-three"),
+    )
+    _merge(world, key="identity:a", left_id=second.entity_id, right_id=third.entity_id)
+    _merge(world, key="identity:b")
+    scope = world.pin(known=DECISION, event_end=STORY + timedelta(days=1))
+    joined = _range(world, scope, equality=EqualityPolicy())
+    assert len(joined.equality.segments) == 1 and len(joined.equality.segments[0].classes) == 2
+
+    with pytest.raises(ReasoningLimitExceeded, match="range equality exceeded max_links"):
+        _range(world, scope, equality=EqualityPolicy(max_links=1))
+    with pytest.raises(ReasoningLimitExceeded, match="range equality exceeded max_classes"):
+        _range(world, scope, equality=EqualityPolicy(max_classes=1))
 
 
 def test_identity_decisions_fail_closed_on_endpoints_timing_and_authority(world):

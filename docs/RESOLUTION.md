@@ -45,16 +45,20 @@ pinned ontology's active classes, the decision cannot be backdated before the
 review pin, and review must run at the current commit head so a stale pin
 cannot hide a decision someone else already recorded.
 
-Reasoning applies decisions only on opt-in: `ReasoningSession.evaluate(...,
-equality=EqualityPolicy(max_links=..., max_classes=...))` canonicalizes scope-
-admitted facts with native scoped equality and returns a separate
-`EqualityReport` (decision supports, equivalence classes, digest and gaps).
+Reasoning applies decisions only on opt-in: `store` reasoning sessions canonicalize
+scope-admitted facts with native scoped equality and report justifications apart
+from facts. `evaluate(..., equality=EqualityPolicy(max_links=..., max_classes=...))`
+returns an `EqualityReport` (decision supports, equivalence classes, digest and
+gaps); `evaluate_range(...)` returns a `RangeEqualityReport` whose per-segment
+entries bind exactly the decisions admitted over that segment's event window.
 Observed and derived facts never carry a synthetic `same_as`; proof leaves stay
 tied to their original record/version IDs, and unadmitted endpoints surface as
-`equality-endpoints-unadmitted` gaps instead of silent merges. `valid_time` and
-`info_horizon` pins decide which decisions are eligible: a pin before the
-decision clock keeps people apart, the decision clock joins them, and an
-unmerge restores separation at later pins without touching observed supports.
+`equality-endpoints-unadmitted` gaps instead of silent merges. Equality is
+restricted to the shared world frame; epistemic queries are never canonicalized.
+`valid_time` and `info_horizon` pins decide which decisions are eligible: a pin
+before the decision clock keeps people apart, the decision clock joins them, and
+an unmerge restores separation at later pins without touching observed supports.
+Range equality also honors `max_links`/`max_classes` per segment.
 
 ## Approved publication
 
