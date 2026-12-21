@@ -33,6 +33,7 @@ from .core.supports import (
     ReviewedEqualityUnmerge,
     ReviewedSupportChange,
 )
+from .core.synthesis import SynthesisDecision, SynthesisRetraction
 from .core.temporal import ReadPoint, RevisionTiming, ValidInterval
 from .parsing.chunking import ChunkingSettings, LangChainChunker
 from .parsing.text import TextParser
@@ -274,6 +275,68 @@ class KnowledgeStore:
         writer = self._store.writer(profile=mapper.profile, policy=policy)
         return unmerge_reviewed_equality(
             decision,
+            reader=reader,
+            ontology=ontology,
+            mapper=mapper,
+            writer=writer,
+            run_id=self._run_id,
+        )
+
+    def record_synthesis(
+        self,
+        session: Session,
+        decision: SynthesisDecision,
+        revisions: Mapping[str, bytes],
+        *,
+        policy: WritePolicy,
+        source_instance: str = "synthesis:reviewed",
+    ):
+        """Publish one host-approved cross-chunk synthesis as an audited temporal record.
+
+        ``revisions`` must carry the frozen bytes of every cited source revision;
+        each span is re-verified against its own revision before anything is written.
+        """
+        from .runtime.synthesis import record_reviewed_synthesis
+        from .storage.mappings.ontology import GraphOntologyContextProvider
+        from .storage.mappings.synthesis import SynthesisMapper
+
+        reader = self._review_reader(session)
+        ontology = GraphOntologyContextProvider(
+            expected_release=session._ontology.release
+        ).select_pinned(reader=reader)
+        mapper = SynthesisMapper(source_instance=source_instance)
+        writer = self._store.writer(profile=mapper.profile, policy=policy)
+        return record_reviewed_synthesis(
+            decision,
+            reader=reader,
+            ontology=ontology,
+            revisions=dict(revisions),
+            mapper=mapper,
+            writer=writer,
+            run_id=self._run_id,
+        )
+
+    def retract_synthesis(
+        self,
+        session: Session,
+        retraction: SynthesisRetraction,
+        *,
+        policy: WritePolicy,
+        source_instance: str = "synthesis:reviewed",
+    ):
+        """Retract one exact approved synthesis version; nothing observed is rewritten."""
+        from .runtime.synthesis import retract_reviewed_synthesis
+        from .storage.mappings.ontology import GraphOntologyContextProvider
+        from .storage.mappings.synthesis import SynthesisMapper
+
+        reader = self._review_reader(session)
+        ontology = GraphOntologyContextProvider(
+            expected_release=session._ontology.release
+        ).select_pinned(reader=reader)
+        mapper = SynthesisMapper(source_instance=source_instance)
+        writer = self._store.writer(profile=mapper.profile, policy=policy)
+        return retract_reviewed_synthesis(
+            retraction,
             reader=reader,
             ontology=ontology,
             mapper=mapper,

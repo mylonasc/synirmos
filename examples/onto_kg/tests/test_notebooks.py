@@ -25,6 +25,7 @@ def test_expected_notebooks_exist():
         "09_ontology_induction.ipynb",
         "10_reviewed_identity.ipynb",
         "11_inferred_retrieval.ipynb",
+        "12_reviewed_synthesis.ipynb",
         "D0_contracts.ipynb",
         "D1_graph_profiles.ipynb",
         "D2_text_sources.ipynb",
