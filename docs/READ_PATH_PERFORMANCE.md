@@ -289,7 +289,8 @@ cannot simply be deleted.
 
 Measured on the same 150-chunk corpus (1,658 versions, ~10 MB LMDB, idle
 machine) by `scripts/experiments/read_floor_breakdown.py`, each stage a real
-call on one pinned session, median of five repeats after warm-up:
+call on one pinned session, median of five repeats after warm-up (pre-digest
+baseline; after the digest slice below, C/E/F are 0.532 / 0.757 / 0.765 s):
 
 | Stage | Time | What it measures |
 | --- | --- | --- |
@@ -306,12 +307,51 @@ corpus): `json.loads` of one audit envelope 3.8 µs, `StoredWrite.model_validate
 SHA-256 runs at ~2.5 GiB/s, so hashing 2.8 MB of audit bytes is noise.
 
 Conclusion: the scan is nowhere near a *hardware* limit — the storage layer
-supplies every byte in ~1 ms, 0.1% of the 0.8 s warm scan (the published
-1.15 s benchmark number is the same path cold: first-touch pages plus the
-one-time per-commit audit-table fill, ≈0.3 s). What remains is Python CPU:
-native version construction (~170 µs/version) and the audit layer (~190
-µs/version), of which the single largest owned component is `_verify_version`.
-The floor is the *integrity protocol*, not the disk.
+supplies every byte in ~1 ms, 0.1% of the 0.8 s warm scan (the same path cold
+adds first-touch pages plus the one-time per-commit audit-table fill, ≈0.05 s
+on the current machine; the 1.15 s figure reported in #88 was that same path
+on an earlier, loaded machine — always compare same-machine baselines). What
+remains is Python CPU: native version construction (~170 µs/version) and the
+audit layer (~190 µs/version), of which the single largest owned component was
+`_verify_version`. The floor is the *integrity protocol*, not the disk.
+
+### Shipped: digest cross-check instead of the entity rebuild
+
+Every publication audit now carries `entity_digest`, the SHA-256 of the
+canonical entity projection computed once at write time. With it present,
+`_verify_version` hashes the stored projection and compares digests instead of
+rebuilding the expected entity and canonicalizing both sides; retraction is
+the digest of the null projection. Pre-digest audits (older stores) take the
+old rebuild path, so existing history keeps identical evidence. The write-side
+current-projection check (`_Admission.destination`) uses the same comparison,
+with tombstoned nodes keeping the rebuild path.
+
+Tamper evidence is unchanged: a forged native projection fails because its
+hash no longer matches the authorized digest; a forged audit payload — even
+one carrying a *correct digest for the forged content* — fails because the
+digest no longer matches what the store actually recorded. Both cases are
+covered in `tests/test_audit_digest.py`, and
+`tests/test_one_pass_reads.py` now pins that a full-scope read canonicalizes
+each stored projection exactly once.
+
+The field is derived from the write and excluded from `semantic_json`, so it
+can never split or merge a logical identity. **Version note:** stored audit
+envelopes gained a field; `StoredWrite` forbids extra keys, so older Synirmos
+readers fail closed on stores published by this version (they are not
+silently mis-read), and this version reads older stores through the rebuild
+fallback. No destructive conversion of existing stores.
+
+Measured effect on the same machine, same corpus, minutes apart
+(`752b1ad` vs this slice): cold whole-graph scan 0.811 → **0.755 s**, retrieve
+×10 8.55 → **7.99 s**, point reason ×10 8.30 → **7.71 s**; warm attribution
+moves from audit decode+verify 0.318 → **0.255 s** and warm scan 0.809 →
+**0.765 s**. The owned gain is the ~40–50 ms per scan that the rebuild and its
+second canonicalization cost — real, but only ~6%: constant-factor work of
+this kind cannot cross the 0.27 s native-decode floor, and against a loaded
+earlier machine's 1.15 s the same code reads 0.755 s today mostly because the
+baseline moved. The lever that changes *per-query* cost at scale stays
+candidate scoping (#84), and the largest remaining constant-factor slices are
+upstream (#89).
 
 ### Why the decode memo was rejected (re-scoping #89)
 
@@ -341,21 +381,18 @@ immediately re-project into immutable neutral models.
 Warm scan = 0.815 s over 1,658 versions. Each option's slice of that is now
 measured, so the ranking is by evidence, not guess:
 
-1. **Digest cross-check instead of entity rebuild in `_verify_version`**
-   (ours; ~0.20 s, the largest owned slice). Today every retained version
-   rebuilds the expected native entity and canonicalizes *both* sides to
-   compare (`entity()` + two `_entity_json` passes ≈ 120 µs/version). Storing
-   the write-time digest of the canonical entity projection in the audit
-   envelope and comparing digests keeps the tamper evidence — a mismatch still
-   fails closed — while removing the rebuild and one canonicalization. A
-   no-copy raw-bytes accessor upstream (#89b) would remove the second
-   canonicalization too.
+1. **~~Digest cross-check instead of entity rebuild in `_verify_version`~~
+   (shipped, see above).** Removed ~40 ms/scan (~6%); the projected larger
+   win assumed `_verify_version`'s full 120 µs/version was rebuild-related,
+   but only ~45 µs is — the rest is `native()` and property work that the
+   comparison still needs, plus per-version decode overhead. A no-copy
+   raw-bytes accessor upstream (#89) would remove the last canonicalization.
 2. **Upstream: checksum memo + defensive-copy audit (#89).** The native
    discovery slice (B = 0.277 s ≈ 170 µs/version, copy included) is GestaltDB's
-   cost; the checksum memo additionally dominates targeted per-id paths
-   (reasoning's cited-version verification, indexed retrieval). Any change
-   must keep "a caller can never corrupt store-owned objects" and the tamper
-   tests true.
+   cost and is now the largest single slice of the scan; the checksum memo
+   additionally dominates targeted per-id paths (reasoning's cited-version
+   verification, indexed retrieval). Any change must keep "a caller can never
+   corrupt store-owned objects" and the tamper tests true.
 3. **Single-validation materialization** (ours; ~0.05 s). `StoredWrite` already
    validates the inner write; `_materialize` and paging re-validate parts of
    it. Passing the typed, already-validated object through is bounded and
@@ -383,6 +420,8 @@ uv run python scripts/benchmark_reads.py            # rebuild + measured reads, 
 uv run python scripts/benchmark_reads.py | tee bench-reads.json   # JSON goes to stdout
 uv run python scripts/experiments/read_floor_breakdown.py         # stage attribution vs the LMDB floor, ~2 min
 uv run python scripts/experiments/read_floor_micro.py             # audit component costs (needs the corpus above)
+uv run python scripts/experiments/verify_cost_split.py            # entity()/native()/canonicalization split
+uv run python scripts/experiments/version_prop_cost.py            # native version property access cost
 ```
 
 Exit code is non-zero if reuse breaks or a gate is violated (warm

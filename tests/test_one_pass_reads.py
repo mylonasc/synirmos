@@ -121,3 +121,26 @@ def test_paged_full_scan_round_trips_and_rejects_foreign_continuations(graph):
             )
     assert [e.entity_id for e in (*page1.entities, *page2.entities)] == ["a", "b", "c", "d"]
     assert page2.status == "complete"
+
+
+def test_full_scan_digests_each_stored_projection_exactly_once(world, monkeypatch):
+    """The digest cross-check replaces the two-sided rebuild: one canonicalization per version."""
+    from synirmos.core.context import ContextRequest
+    from synirmos.storage.backends import gestaltdb_writes as writes
+
+    store, _receipt, _captured, _writers, _mappers = world
+    scope = _pin(world)
+    original = writes._entity_json
+    counted: list = []
+
+    def counting(entity):
+        counted.append(entity)
+        return original(entity)
+
+    monkeypatch.setattr(writes, "_entity_json", counting)
+    with GestaltReadSessionFactory(store).open(scope) as session:
+        result = session.reader.read(ContextRequest(subject_id="q", scope=scope))
+    assert result.entities and result.relationships
+    versions = sum(len(commit.versions) for commit in store._db.temporal.iter_temporal_commits())
+    assert versions > 1  # the corpus really is multi-version
+    assert len(counted) == versions

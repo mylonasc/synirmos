@@ -10,13 +10,13 @@ from __future__ import annotations
 import uuid
 from collections.abc import Mapping
 from dataclasses import dataclass, field
-from typing import TYPE_CHECKING
+from typing import TYPE_CHECKING, Self
 
 from gestaltdb.graphdb import Edge, GraphDB, Node
 from gestaltdb.versioning import EdgeVersion, EdgeVersionWrite, NodeVersion, NodeVersionWrite
 from pydantic import StrictBool
 
-from ...core.contracts import ContractModel, canonical_json
+from ...core.contracts import ContractModel, NonBlank, canonical_json, content_digest
 from ...core.graph import (
     EntityWrite,
     GraphProfile,
@@ -61,11 +61,33 @@ class StoredWrite(ContractModel):
     write: EntityWrite | RelationshipWrite
     # Absent only in pre-horizon audits. New writes always opt in at admission.
     knowledge_stamped: StrictBool = False
+    # Derived at publication from the canonical entity projection this audit
+    # authorizes; readers compare digests instead of rebuilding and
+    # re-serializing both sides. Absent only in pre-digest audits, which keep
+    # the rebuild comparison. Excluded from semantic identity: it is a pure
+    # function of the write, so it can never split or merge a logical identity.
+    entity_digest: NonBlank | None = None
+
+    @classmethod
+    def stamped(
+        cls,
+        *,
+        context: WriteContext,
+        write: EntityWrite | RelationshipWrite,
+        knowledge_stamped: bool,
+    ) -> Self:
+        """One publication audit with its projection digest computed once, at write time."""
+
+        audit = cls(context=context, write=write, knowledge_stamped=knowledge_stamped)
+        return audit.model_copy(update={"entity_digest": _projection_digest(audit)})
 
     @property
     def semantic_json(self) -> str:
         return canonical_json(
-            self.model_dump(mode="json", exclude={"context": {"run_id"}, "knowledge_stamped": True})
+            self.model_dump(
+                mode="json",
+                exclude={"context": {"run_id"}, "knowledge_stamped": True, "entity_digest": True},
+            )
         )
 
     @property
@@ -152,11 +174,37 @@ def _entity_json(entity: Node | Edge | None) -> str:
     return canonical_json(value)
 
 
+_NULL_ENTITY_DIGEST = content_digest(b"null")
+
+
+def _projection_digest(audit: StoredWrite) -> str:
+    """Digest of the full current projection this audit authorizes (never a tombstone)."""
+
+    return content_digest(_entity_json(audit.entity()).encode("utf-8"))
+
+
+def _projection_matches(audit: StoredWrite, actual: Node | Edge | None) -> bool:
+    """Whether the stored projection equals what this audit authorizes, failing closed.
+
+    With a publication-time digest the check is the hash of the stored
+    projection against the authorized digest — the retraction digest is the
+    digest of the null projection. Pre-digest audits rebuild the expected
+    entity and compare canonical JSON exactly as before, so old stores keep
+    identical evidence.
+    """
+
+    if audit.entity_digest is None:
+        retract = audit.write.intent.operation == WriteOperation.RETRACT
+        return _entity_json(actual) == _entity_json(None if retract else audit.entity())
+    retract = audit.write.intent.operation == WriteOperation.RETRACT
+    authorized = _NULL_ENTITY_DIGEST if retract else audit.entity_digest
+    return content_digest(_entity_json(actual).encode("utf-8")) == authorized
+
+
 def _verify_version(audit: StoredWrite, version: Version) -> None:
     native = audit.native()
     expected_type = NodeVersion if audit.kind == "node" else EdgeVersion
     actual = version.node if isinstance(version, NodeVersion) else version.edge
-    expected = None if audit.write.intent.operation == WriteOperation.RETRACT else audit.entity()
     if (
         not isinstance(version, expected_type)
         or version.version_id != audit.version_id
@@ -166,7 +214,7 @@ def _verify_version(audit: StoredWrite, version: Version) -> None:
         or version.horizons != (native.horizons or {})
         or version.supersedes_version_id != native.supersedes_version_id
         or version.reason != native.reason
-        or _entity_json(actual) != _entity_json(expected)
+        or not _projection_matches(audit, actual)
     ):
         raise WriteConflictError("Native version and its neutral audit payload disagree")
 
@@ -232,11 +280,19 @@ class _Admission:
             latest = self.audit(version)
             history.append(version)
         current = self.db.get_node(logical_id) if kind == "node" else self.db.get_edge(logical_id)
-        expected = None
-        if latest is not None:
-            retract = latest.write.intent.operation == WriteOperation.RETRACT
-            expected = None if retract and kind == "edge" else latest.entity(tombstone=retract)
-        if _entity_json(current) != _entity_json(expected):
+        retract = latest is not None and latest.write.intent.operation == WriteOperation.RETRACT
+        if latest is None or (retract and kind == "edge"):
+            expected_projection = current is None
+        elif not retract and latest.entity_digest is not None:
+            expected_projection = (
+                content_digest(_entity_json(current).encode("utf-8")) == latest.entity_digest
+            )
+        else:
+            # Tombstoned nodes and pre-digest history keep the rebuild comparison.
+            expected_projection = _entity_json(current) == _entity_json(
+                latest.entity(tombstone=retract)
+            )
+        if not expected_projection:
             raise WriteConflictError(
                 "Current projection differs from authenticated destination history"
             )
@@ -297,7 +353,7 @@ class GestaltGraphWriter:
         if batch.context.ontology_release != self.policy.ontology_release:
             raise WritePolicyError("Write context ontology release differs from trusted policy")
         writes = tuple(
-            StoredWrite(context=batch.context, write=w, knowledge_stamped=True)
+            StoredWrite.stamped(context=batch.context, write=w, knowledge_stamped=True)
             for w in (*batch.entities, *batch.relationships)
         )
         if len(writes) > self.limits.max_records:
@@ -467,7 +523,7 @@ class GestaltGraphWriter:
         """
         self._owner._ensure_open("size a neutral batch")
         writes = [
-            StoredWrite(context=batch.context, write=w, knowledge_stamped=True)
+            StoredWrite.stamped(context=batch.context, write=w, knowledge_stamped=True)
             for w in (*batch.entities, *batch.relationships)
         ]
         return self._encoded_bytes(self._owner._db, writes, self._metadata(writes, batch.context))
