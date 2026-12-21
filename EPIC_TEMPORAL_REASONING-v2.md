@@ -217,7 +217,9 @@ pinned policy load is 9.9 ms cold, 0.0 s across 20 warm loads with zero
 warm exact-release re-reads, and `retrieve()` x10 takes 20.2 s dominated by
 the authorized corpus-ranking scan rather than activation authentication.
 Repeated-read decode cost is deferred to #89; the formal scale matrix stays
-in #71. Default hybrid generation recipe v3 adds
+in #71. Mechanism detail (glossary, storage/pipeline diagrams, resolved
+quadratic causes and the fresh per-scan profile breakdown behind #89) is in
+`docs/READ_PATH_PERFORMANCE.md`. Default hybrid generation recipe v3 adds
 edge polarity to candidate metadata; rebuild sidecars explicitly. Hydrated
 edges always get a same-pin polarity check, including older custom recipes
 that do not have polarity in their metadata (where denials can consume the

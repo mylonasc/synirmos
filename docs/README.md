@@ -31,7 +31,7 @@ work and the technical guides for the boundaries of each integration.
 | Runtime and answers | [Run composition/recovery](RUNTIME_COMPOSITION.md), [retrieval/citations](RETRIEVAL.md), [synthetic integration](INTEGRATION_GATE.md), [final demo](FINAL_DEMO.md) |
 | Model providers and search | [OpenAI/Ollama and LanceDB hybrid retrieval](LLM_HYBRID_RAG.md) |
 | Repository analysis and visual review | [Git and GitHub analysis](REPOSITORY_ANALYSIS.md), [KG Studio](../apps/kg-studio/README.md) |
-| Backend and release | [GestaltDB capabilities/measurements](GESTALTDB_SCALE_REVIEW.md), [PyPI publishing](PUBLISHING.md) |
+| Backend and release | [GestaltDB capabilities/measurements](GESTALTDB_SCALE_REVIEW.md), [read-path performance and #88/#89 mechanics](READ_PATH_PERFORMANCE.md), [PyPI publishing](PUBLISHING.md) |
 
 ## Status and history conventions
 
