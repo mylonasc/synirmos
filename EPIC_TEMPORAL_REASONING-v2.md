@@ -1,0 +1,176 @@
+# Epic: Temporal and epistemic reasoning in Synirmos (v2)
+
+**Integration:** `feature/temporal-improvements` → `main` after review. Owns
+Synirmos [#81][s81] and [#83][s83]–[#88][s88]. Ship small verified commits to
+the integration branch. Remove the temporary `AGENTS.md` block only in the
+merge-readiness commit. Do not close issues on partial acceptance.
+
+## Execution status
+
+| Slice | State | Evidence or next action |
+| --- | --- | --- |
+| T0 — Upgrade and ontology | Planned | Lock GestaltDB 0.18.1, run the ontology baseline and existing LMDB regressions, then extend the ontology document and compiler. |
+| T1 — Publication clocks and typed/signed inputs | Planned | Settle the read/write clock and version-identity contracts before changing publication. |
+| T2 — Cited reasoning | Planned | Define a neutral session, proof/gap result and immutable RulePack, then wire a scoped native adapter. |
+| T3 — Reviewed lifecycle and equality | Planned | Land reviewed per-support correction/retraction and pinned merge/unmerge on unchanged mention IDs. |
+| T4 — Read performance and traversal | Planned, independent | Start the authenticated read-cache and polarity fix while the temporal contracts evolve. |
+| T5 — Inferred retrieval and synthesis | Planned | Add opt-in inferred traversal and reviewed cross-chunk synthesis after T2; keep the raw extractor contract unchanged. |
+
+## What upstream now covers
+
+Synirmos 0.4.0 uses GestaltDB 0.17.0. The dependency target is
+[GestaltDB 0.18.1][release], not a Synirmos release:
+
+- [GestaltDB #613][g613] ships indexed version horizons (`knowledge_time`,
+  `HorizonPolicy`, `GraphReadView`) including older-prefix intersection.
+  Synirmos still owns capture/review policy and authorization. A legacy v5
+  temporal index can serve unfiltered historical reads; prepare/rebuild it
+  explicitly before using horizon queries. Rebuilding an index does not stamp
+  legacy versions with knowledge coordinates.
+- [GestaltDB #614][g614] ships `ComposedReasoningContext` for equality, signed
+  temporal closure, and bounded modal queries over a shared view. It does not
+  confer `ScopeGrant` authority, review identity, or feed inferred closure
+  conclusions back into the modal evaluator.
+- [GestaltDB #615][g615] ships `PinnedTemporalTypedSource` /
+  `project_temporal_range`, bounded numeric/interval filters and facets, and
+  signed/comparison/cross-world stored rule premises. Reuse the projection and
+  filter contracts where the admitted input supports them. Keep read-only query
+  evaluation separate from `graph.rules.run` / `maintain`, which can write.
+- [GestaltDB #616][g616] remains open: fast authenticated batch commit metadata
+  and bounded enumeration of all minimal supports. Neither blocks first-witness
+  reasoning. Do not advertise a single witness or ranked supplied supports as an
+  exhaustive enumeration.
+
+## Non-negotiable contracts
+
+- Keep **event validity**, **source availability** (`info_horizon` with
+  `observed_at` retained as capture evidence), and **database commit horizon**
+  independent. Half-open intervals use the neutral `ValidInterval`. Never infer
+  source availability from chapter number, a model date, or the database commit
+  clock. At the same story time, a later source horizon can reveal earlier facts.
+- Gate domain claims at the query's event point/range. Resolve frozen evidence
+  revisions, approved ontology/rules and review decisions at their applicable
+  information/authority horizon, not by demanding that the text or rulebook
+  existed at the story time. Use the same commit prefix and grant, and never
+  backdate a review to make new policy visible in an old pin.
+- Scope before evaluation: only approved admitted records, endpoints, world
+  accessibility links, equality decisions, and evidence. A native database pin
+  authenticates history but is not a Synirmos grant. Do not evaluate against the
+  full store and redact inferred answers later. Keep model/caller suggestions
+  untrusted; don't silently read latest, widen the scope, or repair indexes.
+- Distinguish observed assertions, equality justifications, and derived facts.
+  Keep approval separate from epistemic `supported`, `refuted`, `both`, or
+  `unknown`. Explicit denial is not absence; belief-holder identity is not
+  source/extractor identity. Use declared accessibility links for modal queries.
+- Keep native classes in adapters. Bound admitted facts, interval endpoints,
+  derivations/proofs, modal states, and cache entries/bytes; report limits and
+  missing evidence explicitly. Do not treat caps as guarantees of time or RSS.
+
+## Delivery order and acceptance
+
+### T0 — Dependency, schema, and ontology foundation ([#83][s83])
+
+1. Raise `pyproject.toml` to `gestaltdb[lmdb,arrow]>=0.18.1,<0.19`, lock 0.18.1,
+   rerun `scripts/ontology_baseline.py`, and update the capability inventory.
+2. Verify v3/v4 exact activation and compilation bindings on LMDB; if a compiler
+   revision changes, use explicit verified reactivation/migration rather than
+   bypassing integrity checks or rewriting old pins. Test before and after
+   append/reopen. Document any required index preparation.
+3. Extend canonical Turtle/policy manifest round-trips with transitive,
+   symmetric, inverse and ordered property-chain declarations first, then the
+   other admitted Horn constructs, validation-only constraints and identity
+   signals. Retain closed-world multi-class extraction alternatives; do not
+   compile them as simultaneous logical domain/range requirements. Reject
+   unsupported declarations instead of discarding them.
+
+### T1 — Publish typed, temporal, and signed inputs ([#85][s85], [#86][s86])
+
+1. Add datatype declarations, schema-admitted attributes separate from reserved
+   graph/provenance keys, per-candidate event intervals, polarity, world and
+   holder. Carry these through serialization, staging and reviewed publication;
+   include semantic qualifiers in statement identity without collapsing
+   distinct reviewed supports. Keep unqualified existing inputs in `world`.
+2. Stamp admitted native versions with source-derived `knowledge_time` and
+   verify stamps against neutral audit metadata. Prefer filter-only pushdown
+   until native ordering is proven equivalent to neutral replay. Specify a
+   checked legacy fallback or explicit non-destructive migration for unstamped
+   versions, with no silent record loss. Keep source/artifact and event reads
+   distinct even when their times happen to agree.
+3. Prove a flashback is invisible before it is known, and visible with an exact
+   byte-verified citation at its earlier valid time after it is known. Cover
+   out-of-order backfills, changed MVCC prefix, reserved-key collisions, and
+   invalid literal types.
+
+### T2 — Offline, cited `ReasoningSession` ([#84][s84], [#86][s86])
+
+1. Pin an immutable, content-fingerprinted RulePack alongside the exact approved
+   ontology, independently of extraction schema. Make the session borrow the
+   authorized reader; it must not outlive that reader. Start with compiled Horn
+   inference and first-witness citations on a small approved LMDB fixture.
+2. Integrate typed range, signed claims and modal accessibility via native
+   adapters. The adapter must present scope-admitted inputs before evaluation;
+   if a native adapter cannot honor that boundary directly, use a scoped
+   projection rather than pass it the live database. Don't conflate positive
+   typed projection with signed range, or globally canonicalize an opaque
+   belief world without an explicit equality policy.
+3. Return dated conclusions separately from observations, with exact leaf
+   versions, independently verified frozen byte spans, and distinct proof and
+   coverage gaps. Verify all four truth statuses, absent accessibility, and no
+   leakage across approval, collection/source grant, or information horizons.
+
+### T3 — Correction, retraction, and identity ([#81][s81], [#87][s87])
+
+Publish reviewed, idempotent correction/retraction of a **specific support**,
+carrying actor, reason, timing, target version and retained audit/evidence.
+Persist reversible approved aliases without rewriting observed endpoints. Use
+native `resolve_history` candidates for review only. Confirm one support can be
+withdrawn without erasing corroboration; a merge can change a deduction only
+in eligible pins, and unmerge restores separation after reopen.
+
+### T4 — Measured reads and polarity ([#88][s88], part of [#84][s84])
+
+Avoid refetching/decoding authenticated commit audit sections for each record.
+Cache inside the borrowed session only, with bounded retention and per-version
+verification intact. Separate exact ontology activation loading (`select_pinned`)
+from selection of corpus hits; same-session reuse never crosses scope or pin.
+Compare the same ~150-chunk LMDB workload against the reported ~12 s scan and
+sub-second target, including cache/miss counts and integrity/concurrent-write
+tests. The bounded reference retriever can still scan its authorized corpus to
+rank hits; do not describe that as an indexed search. Both retrieval paths must
+exclude explicitly negative edges from ordinary positive traversal.
+
+### T5 — Inferred retrieval and cross-chunk synthesis ([#84][s84], [#87][s87])
+
+Once T2 is stable, support opt-in inverse/bidirectional and subproperty
+traversal, then opt-in labeled, cited inferred edges in reference and indexed
+retrieval. Add a reviewed synthesis record for several spans from the same
+authorized scope. Verify each against its own frozen bytes and bound the
+rolling discourse context by capture and information horizon. Keep chunk-level
+extraction single-subject and leave standard retrieval observed-only by default.
+
+## Merge gates
+
+- Offline executable LMDB demo: query one story date at early and late
+  information horizons, with a belief, a later objective denial, and a
+  later-known earlier-valid flashback. Replay the early pin after append/reopen,
+  then demonstrate reviewed retraction and reversible equality. Every cited
+  result either traces to exact bytes or is labeled incomplete.
+- Run focused conformance, ontology baseline, install/wheel, migration and
+  integrity checks and the full `uv run --locked python scripts/check.py` gate;
+  record the matching #88 benchmark and optional-dependency coverage explicitly.
+- Record implemented vs. remaining issue acceptance in this epic, document
+  migration/index behavior, then remove the temporary branch block and present
+  the integration branch for review. Upstream #616 is not a merge blocker.
+
+[s81]: https://github.com/mylonasc/synirmos/issues/81
+[s83]: https://github.com/mylonasc/synirmos/issues/83
+[s84]: https://github.com/mylonasc/synirmos/issues/84
+[s85]: https://github.com/mylonasc/synirmos/issues/85
+[s86]: https://github.com/mylonasc/synirmos/issues/86
+[s87]: https://github.com/mylonasc/synirmos/issues/87
+[s88]: https://github.com/mylonasc/synirmos/issues/88
+[release]: https://github.com/mylonasc/gestaltdb/releases/tag/v0.18.1
+[g613]: https://github.com/mylonasc/gestaltdb/issues/613
+[g614]: https://github.com/mylonasc/gestaltdb/issues/614
+[g615]: https://github.com/mylonasc/gestaltdb/issues/615
+[g616]: https://github.com/mylonasc/gestaltdb/issues/616

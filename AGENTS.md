@@ -66,6 +66,17 @@
 
 ## Branches
 
+<!-- BEGIN TEMPORAL REASONING INTEGRATION (temporary) -->
+> **Temporal reasoning — integration branch.** Target `feature/temporal-improvements`
+> for Synirmos #81 and #83–#88, including GestaltDB #613–#616 integration.
+> This overrides the older `onto-kg-feature` target for this work only. Follow
+> [EPIC_TEMPORAL_REASONING-v2.md](EPIC_TEMPORAL_REASONING-v2.md) and update its
+> execution status at each checkpoint; use the older decoupling epic for shared
+> invariants. Commit and push tested slices to the integration branch. Remove
+> this entire block in the final merge-readiness commit, after the epic gates
+> pass; do not merge automatically.
+<!-- END TEMPORAL REASONING INTEGRATION (temporary) -->
+
 - Land all commits related to the ontology-driven KG feature (ONTO-KG,
   parent #1, slices #2–#8 and decoupling #10–#17) on `onto-kg-feature`, not
   `main`. Open PRs against `main` from that branch when a slice is done.
