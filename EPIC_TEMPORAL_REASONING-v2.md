@@ -32,8 +32,20 @@ proof parity and exclusive end in `tests/test_range_reasoning.py`. T1 filter-onl
 pushdown verified in `tests/test_one_pass_reads.py`: opt-in per pin, checked
 fallback for legacy versions, fail-closed index disagreement. Full locked gate:
 1,233 library tests passed (2 skipped), 93.08% coverage, 32 example tests passed
-(1 skipped), build and installed-wheel smoke passed. Next: integrated LMDB demo
-and #88 measurement; remaining named Horn scope tracked in #83.
+(1 skipped), build and installed-wheel smoke passed.
+
+Integrated gate: `uv run --locked pytest -qs tests/test_temporal_story.py` holds
+one story date fixed. Alice's belief remains supported as the objective answer
+changes from unknown to refuted to both, then supported after reviewed withdrawal.
+It verifies cited bytes, exact early/late replay after append and reopen, and
+reversible reviewed equality. Full locked gate: 1,234 passed, 2 skipped, 93.08%
+coverage; 32 examples passed, 1 skipped; wheel smoke passed. #88 matching fixture
+(`uv run --locked python scripts/benchmark_reads.py`, Python 3.11.14, 0.18.1):
+150 chunks, 1,208 records, 304 commits; full scan 0.754 s, cold pinned select
+0.0096 s, median retrieval 0.7968 s and point evaluation 0.7757 s over ten runs,
+zero warm exact-release reads, peak RSS 158,960 KiB, no threshold violations.
+These numbers cover the default reader, not the optional horizon filter or #71
+capacity matrix. Remaining: named Horn scope in #83 and final review.
 
 | Slice | State | Evidence or next action |
 | --- | --- | --- |
