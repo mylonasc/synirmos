@@ -2,11 +2,13 @@
 
 from .document import OntologyDocument
 from .models import (
+    ClassKey,
     OntologyClass,
     OntologyProperty,
     OntologyRelease,
     OntologyStatus,
     PropertyEntailment,
+    PropertyIdentity,
     class_id_for,
     property_id_for,
 )
@@ -14,6 +16,7 @@ from .registry import OntologyRegistry
 from .seed import seed_document_ontology
 
 __all__ = [
+    "ClassKey",
     "OntologyClass",
     "OntologyDocument",
     "OntologyProperty",
@@ -21,6 +24,7 @@ __all__ = [
     "OntologyRelease",
     "OntologyStatus",
     "PropertyEntailment",
+    "PropertyIdentity",
     "class_id_for",
     "property_id_for",
     "seed_document_ontology",

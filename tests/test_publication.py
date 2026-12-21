@@ -28,7 +28,13 @@ from synirmos.extraction.subjects import subject_for_span
 from synirmos.extraction.validation import validate_proposal
 from synirmos.parsing.chunking import ChunkingSettings, LangChainChunker
 from synirmos.parsing.text import TextParser
-from synirmos.processing.ontology.models import OntologyClass, OntologyProperty, PropertyEntailment
+from synirmos.processing.ontology.models import (
+    ClassKey,
+    OntologyClass,
+    OntologyProperty,
+    PropertyEntailment,
+    PropertyIdentity,
+)
 from synirmos.processing.ontology.registry import OntologyRegistry
 from synirmos.resolution import ResolutionMap
 from synirmos.runtime.publication import PublicationError, publish_approved
@@ -50,6 +56,9 @@ PERSON = "onto:person"
 ORG = "onto:organization"
 WORKS = "onto:works_for"
 PRIORITY = "onto:priority"
+REPRESENTS = "onto:represents"
+BADGE = "onto:badge"
+BADGE_CLASS = "onto:badge_tag"
 
 
 def _spec(name):
@@ -62,7 +71,7 @@ def _spec(name):
     )
 
 
-def build(captured=None, *, with_inverse=False, with_attributes=False):
+def build(captured=None, *, with_inverse=False, with_attributes=False, with_identity=False):
     from synirmos.processing.ontology.compiler import compile_schema
 
     registry = OntologyRegistry(updated_at=NOW)
@@ -92,6 +101,37 @@ def build(captured=None, *, with_inverse=False, with_attributes=False):
                 datatype=DatatypeProperty(kind="integer", relation_predicates=(WORKS,)),
             ),
             at=NOW,
+        )
+    if with_identity:
+        registry, _ = registry.register_class(
+            OntologyClass(class_id=BADGE_CLASS, name="Badge Tag"), at=NOW
+        )
+        registry, _ = registry.register_property(
+            OntologyProperty(
+                property_id=REPRESENTS,
+                name="represents",
+                domains=(PERSON,),
+                ranges=(ORG,),
+                identity=PropertyIdentity(inverse_functional=True),
+            ),
+            at=NOW,
+        )
+        registry, _ = registry.register_property(
+            OntologyProperty(
+                property_id=BADGE, name="badge", domains=(PERSON,), ranges=(BADGE_CLASS,)
+            ),
+            at=NOW,
+        )
+        registry = registry.model_copy(
+            update={
+                "version": registry.version + 1,
+                "classes": tuple(
+                    item.model_copy(update={"keys": (ClassKey(properties=(BADGE,)),)})
+                    if item.class_id == PERSON
+                    else item
+                    for item in registry.classes
+                ),
+            }
         )
     release = registry.release("v1", at=NOW, created_by="test")
     schema = compile_schema(release)
@@ -176,9 +216,13 @@ def publish_corpus(
     review_at=NOW,
     with_inverse=False,
     with_claim_fields=False,
+    with_identity=False,
 ):
     release, schema, captured, parsed, chunks, operation = build(
-        captured, with_inverse=with_inverse, with_attributes=with_claim_fields
+        captured,
+        with_inverse=with_inverse,
+        with_attributes=with_claim_fields,
+        with_identity=with_identity,
     )
     got = CapitalizedMentionFake(schema).propose(operation, run_id="run:1")
     if with_claim_fields:

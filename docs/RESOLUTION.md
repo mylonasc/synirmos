@@ -60,6 +60,34 @@ before the decision clock keeps people apart, the decision clock joins them, and
 an unmerge restores separation at later pins without touching observed supports.
 Range equality also honors `max_links`/`max_classes` per segment.
 
+## Ontology identity declarations and candidates
+
+A release can declare identity *signals*: `PropertyIdentity(functional=...,
+inverse_functional=...)` on object properties and `ClassKey(properties=...)`
+(1..64 distinct property IDs) key groups on classes. Datatype properties cannot
+carry them. In the canonical pair, FP/IFP travel as
+`owl:FunctionalProperty`/`owl:InverseFunctionalProperty` typing triples; key
+groups live only in the policy manifest because `owl:hasKey` needs an RDF list
+and blank nodes are not an exchange form — strict import rejects `owl:hasKey`
+instead of dropping it, and manifest identity claims must match the document.
+Undeclared releases keep their previous fingerprints and native programs:
+declarations add no native axioms and are recorded as extraction-only signals
+(`identity:functional:...`, `identity:inverse-functional:...`, `key:<class>:...`)
+in the compilation binding.
+
+`resolve_identity(IdentityPolicy(max_work=..., max_matches=...))` on a pinned
+reasoning session runs native `resolve` with `infer=False` over the same
+scope-admitted projection used by point reasoning and returns an
+`IdentityResolutionReport`: the pinned snapshot/scope/activation, the
+declarations in effect, and cited candidates (each pair names its declaration
+plus the asserting records/versions). It applies nothing — candidates never
+rewrite stored records or enter equality reports. A join still requires the
+reviewed merge above; scans are bounded and exceeding `max_work`/`max_matches`
+raises `ReasoningLimitExceeded` rather than truncating silently.
+
+Tests: `tests/test_ontology_identity.py` (round-trips, guards, compilation
+neutrality) and the `signals_world` cases in `tests/test_reviewed_equality.py`.
+
 ## Approved publication
 
 `runtime.publication.publish_approved` requires a currently APPROVED staged
@@ -121,9 +149,9 @@ offline LMDB example. No migration is required for existing unreviewed intents.
 ## Open work and evidence
 
 Replaying staged resolution into an already-published store does not retract
-already-published facts; range reasoning and ontology identity declarations
-(`HasKey`, `InverseFunctionalProperty`) with candidate-only `resolve` remain
-open. Multi-collection approval partitioning needs an explicit policy before
+already-published facts; cross-chunk reviewed synthesis remains open
+(identity declarations and candidate-only `resolve` landed with this slice).
+Multi-collection approval partitioning needs an explicit policy before
 broader use; the current composer is not a general authorization service.
 
 Tests: `tests/test_resolution.py`, `tests/test_publication.py`,

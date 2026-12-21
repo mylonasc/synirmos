@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 from datetime import datetime
+from enum import StrEnum
 from math import isfinite
 from typing import Annotated, Literal, Protocol, Self
 
@@ -218,6 +219,61 @@ class RangeEqualityReport(ContractModel):
     gaps: tuple[CoverageGap, ...] = ()
 
 
+class IdentityDeclarationKind(StrEnum):
+    FUNCTIONAL = "functional"
+    INVERSE_FUNCTIONAL = "inverse_functional"
+    HAS_KEY = "has_key"
+
+
+class IdentityPolicy(ContractModel):
+    """Report-only scan of declared identity signals; applying a match stays reviewed."""
+
+    max_work: _PositiveInt = 1_000_000
+    max_matches: _PositiveInt = 1024
+
+
+class IdentityDeclarationSignal(ContractModel):
+    """One declaration in effect at the pinned activation."""
+
+    kind: IdentityDeclarationKind
+    source_id: NonBlank
+    properties: tuple[NonBlank, ...] = ()
+
+
+class IdentityPremise(ContractModel):
+    """One scope-admitted assertion supporting a candidate, cited to its record."""
+
+    subject: NonBlank
+    predicate: NonBlank
+    object: NonBlank
+    record_id: NonBlank
+    version_id: NonBlank
+
+
+class IdentityCandidate(ContractModel):
+    """A declaration-derived same-entity candidate; never applied to stored data."""
+
+    left_id: NonBlank
+    right_id: NonBlank
+    declaration: IdentityDeclarationSignal
+    premises: tuple[IdentityPremise, ...] = Field(min_length=1)
+
+
+class IdentityResolutionReport(ContractModel):
+    """Candidates and their citations kept apart from facts; resolution applies nothing."""
+
+    snapshot: SnapshotPin
+    scope_fingerprint: SHA256
+    ontology_activation: NonBlank
+    declarations: tuple[IdentityDeclarationSignal, ...] = ()
+    candidates: tuple[IdentityCandidate, ...] = ()
+    gaps: tuple[CoverageGap, ...] = ()
+
+    @property
+    def complete(self) -> bool:
+        return not self.gaps
+
+
 class QuoteCitation(ContractModel):
     evidence_id: NonBlank
     version_id: NonBlank
@@ -413,3 +469,7 @@ class ReasoningSession(Protocol):
         admission: RangeAdmissionLimits | None = None,
         equality: EqualityPolicy | None = None,
     ) -> RangeReasoningResult: ...
+
+    def resolve_identity(
+        self, policy: IdentityPolicy | None = None
+    ) -> IdentityResolutionReport: ...

@@ -94,6 +94,12 @@ def _check_references(release: OntologyRelease) -> None:
         for parent in cls.parent_ids:
             if parent not in known:
                 raise ValueError(f"unknown parent class {parent!r}")
+        for key in cls.keys:
+            for member in key.properties:
+                if member not in prop_ids:
+                    raise ValueError(f"unknown key property {member!r}")
+                if member not in objects:
+                    raise ValueError("key properties must be object properties")
     for prop in release.properties:
         for parent in prop.parent_ids:
             if parent not in prop_ids:

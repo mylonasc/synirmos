@@ -2,9 +2,10 @@
 
 Follows INV-02 option 3: the Turtle document carries the native-admissible
 semantic subset (classes, properties, hierarchy, singleton domain/range,
-annotations); the sibling JSON manifest carries aliases, lifecycle metadata
-and extraction-only alternatives, bound to the document by SHA-256. The
-current v3 release/storage implementation is untouched (S1-05).
+identity-property typing, annotations); the sibling JSON manifest carries
+aliases, lifecycle metadata, HasKey groups and extraction-only alternatives,
+bound to the document by SHA-256. The current v3 release/storage
+implementation is untouched (S1-05).
 
 The native GestaltDB importer accepts the emitted documents in strict mode;
 it counts annotations but does not preserve them, which is exactly why the
@@ -22,7 +23,14 @@ from datetime import UTC, datetime
 from ...core.attributes import DatatypeProperty
 from ...core.contracts import json_fingerprint
 from ...core.models import ensure_utc
-from .models import OntologyClass, OntologyProperty, OntologyStatus, PropertyEntailment
+from .models import (
+    ClassKey,
+    OntologyClass,
+    OntologyProperty,
+    OntologyStatus,
+    PropertyEntailment,
+    PropertyIdentity,
+)
 from .registry import OntologyRegistry
 
 __all__ = [
@@ -130,7 +138,10 @@ def export_ontology_document(
     only singleton domain/range classes become `rdfs:domain`/`rdfs:range`.
     Multi-class alternatives are extraction policy, not RDFS semantics
     (conjunction in RDFS would contradict their disjunctive meaning), and live
-    in the manifest. Triples are added in sorted order, keeping the bytes
+    in the manifest. Identity signal typing (`owl:FunctionalProperty`/
+    `owl:InverseFunctionalProperty`) is carried here; HasKey groups live only
+    in the manifest because `owl:hasKey` needs an RDF list and blank nodes are
+    not an exchange form. Triples are added in sorted order, keeping the bytes
     deterministic for a given registry.
     """
 
@@ -165,6 +176,8 @@ def export_ontology_document(
             triples.append((subject, _RDFS + "range", _iri(prop.ranges[0], base_iri), False))
         if prop.entailment is not None:
             triples.extend(_entailment_triples(subject, prop.entailment, base_iri))
+        if prop.identity is not None:
+            triples.extend(_identity_triples(subject, prop.identity))
 
     graph = rdflib.Graph()
     for subject, predicate, obj, is_literal in sorted(triples):
@@ -185,6 +198,13 @@ def _entailment_triples(subject: str, entailment: PropertyEntailment, base_iri: 
         yield subject, _RDF + "type", _OWL + "SymmetricProperty", False
     if entailment.inverse_of is not None:
         yield subject, _OWL + "inverseOf", _iri(entailment.inverse_of, base_iri), False
+
+
+def _identity_triples(subject: str, identity: PropertyIdentity):
+    if identity.functional:
+        yield subject, _RDF + "type", _OWL + "FunctionalProperty", False
+    if identity.inverse_functional:
+        yield subject, _RDF + "type", _OWL + "InverseFunctionalProperty", False
 
 
 def export_policy_manifest(
@@ -217,6 +237,7 @@ def export_policy_manifest(
                 "introduced_in": cls.introduced_in,
                 "definition": cls.definition,
                 "parent_ids": list(cls.parent_ids),
+                **({"keys": [list(key.properties) for key in cls.keys]} if cls.keys else {}),
             }
             for cls in sorted(registry.active_classes(), key=lambda c: c.class_id)
         },
@@ -233,6 +254,11 @@ def export_policy_manifest(
                 **(
                     {"entailment": prop.entailment.model_dump(mode="json")}
                     if prop.entailment is not None
+                    else {}
+                ),
+                **(
+                    {"identity": prop.identity.model_dump(mode="json")}
+                    if prop.identity is not None
                     else {}
                 ),
                 **({"datatype": prop.datatype.model_dump(mode="json")} if prop.datatype else {}),
@@ -438,6 +464,11 @@ def _add_statement(model: _DocumentModel, item_id: str, pred: str, obj, triple, 
             _add_domain_range(model, item_id, pred, local(obj), triple)
     elif pred == _OWL + "inverseOf":
         _add_inverse(model, item_id, local(obj), triple)
+    elif pred == _OWL + "hasKey":
+        model.note(
+            "owl:hasKey lists are not an exchange form; declare key groups in the policy manifest",
+            triple,
+        )
     elif pred in (_RDFS + "label", _RDFS + "comment"):
         if not isinstance(obj, rdflib.Literal):
             model.note("annotation must be a literal", triple)
@@ -451,6 +482,10 @@ def _add_declaration(model: _DocumentModel, item_id: str, obj_iri: str, triple) 
     entailment_types = {
         _OWL + "TransitiveProperty": "transitive",
         _OWL + "SymmetricProperty": "symmetric",
+    }
+    identity_types = {
+        _OWL + "FunctionalProperty": "functional",
+        _OWL + "InverseFunctionalProperty": "inverse_functional",
     }
     if obj_iri in (_OWL + "Class", _RDFS + "Class"):
         model.classes.setdefault(item_id, _new_item())
@@ -467,6 +502,9 @@ def _add_declaration(model: _DocumentModel, item_id: str, obj_iri: str, triple) 
         model.properties.setdefault(item_id, _new_item())["entailment"][
             entailment_types[obj_iri]
         ] = True
+    elif obj_iri in identity_types:
+        entry = model.properties.setdefault(item_id, _new_item())
+        entry["identity"][identity_types[obj_iri]] = True
     else:
         model.note("unsupported declaration", triple)
 
@@ -544,6 +582,10 @@ def _property_entailment(documented: dict) -> PropertyEntailment | None:
     return PropertyEntailment.model_validate(documented) if documented else None
 
 
+def _property_identity(documented: dict) -> PropertyIdentity | None:
+    return PropertyIdentity.model_validate(documented) if documented else None
+
+
 def _verify_property_manifest(item_id: str, entry: dict, policy: dict) -> None:
     if set(policy.get("parent_ids") or ()) != set(entry["parents"]):
         raise ValueError(f"manifest hierarchy differs from document for {item_id}")
@@ -556,6 +598,11 @@ def _verify_property_manifest(item_id: str, entry: dict, policy: dict) -> None:
         None if claimed is None else PropertyEntailment.model_validate(claimed)
     ) != _property_entailment(entry["entailment"]):
         raise ValueError(f"manifest entailment differs from document for {item_id}")
+    claimed = policy.get("identity")
+    if (None if claimed is None else PropertyIdentity.model_validate(claimed)) != (
+        _property_identity(entry["identity"])
+    ):
+        raise ValueError(f"manifest identity differs from document for {item_id}")
     _property_datatype(entry, policy, verify=True)
 
 
@@ -594,6 +641,10 @@ def _build_registry(
             aliases=tuple(_app(manifest, "classes", item_id).get("aliases", ())),
             status=OntologyStatus(_app(manifest, "classes", item_id).get("status", "active")),
             introduced_in=_app(manifest, "classes", item_id).get("introduced_in", "v1"),
+            keys=tuple(
+                ClassKey(properties=tuple(group))
+                for group in _app(manifest, "classes", item_id).get("keys", ())
+            ),
         )
         for item_id in class_order
     }
@@ -622,6 +673,7 @@ def _build_registry(
             status=OntologyStatus(_app(manifest, "properties", item_id).get("status", "active")),
             introduced_in=_app(manifest, "properties", item_id).get("introduced_in", "v1"),
             entailment=_property_entailment(model.properties[item_id]["entailment"]),
+            identity=_property_identity(model.properties[item_id]["identity"]),
             datatype=_property_datatype(
                 model.properties[item_id], _app(manifest, "properties", item_id)
             ),
@@ -645,6 +697,7 @@ def _new_item() -> dict:
         "domains": [],
         "ranges": [],
         "entailment": {},
+        "identity": {},
         "literal_range": None,
         "property_kind": None,
     }

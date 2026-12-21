@@ -33,6 +33,8 @@ from ..core.reasoning import (
     EqualityReport,
     EqualitySupport,
     GroundFact,
+    IdentityPolicy,
+    IdentityResolutionReport,
     InferredFact,
     PointReasoningLimits,
     PointReasoningResult,
@@ -437,6 +439,11 @@ class GestaltPointReasoningSession:
             admission=admission,
             equality=equality,
         )
+
+    def resolve_identity(self, policy: IdentityPolicy | None = None) -> IdentityResolutionReport:
+        from .identity_resolution import resolve_identity
+
+        return resolve_identity(self, policy=policy or IdentityPolicy())
 
     def _evaluate_inputs(self, predicate, result_fields, context, program, inputs, missing_time):
         limits = self._limits

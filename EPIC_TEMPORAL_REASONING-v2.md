@@ -9,21 +9,23 @@ merge-readiness commit. Do not close issues on partial acceptance.
 
 | Slice | State | Evidence or next action |
 | --- | --- | --- |
-| T0 — Upgrade and ontology | In progress | Locked GestaltDB 0.18.1; native LMDB smoke verifies independent valid, knowledge and commit cutoffs. The ontology baseline completed all ten v3/v4 fixture cases and interrupted-publication recovery. Transitive, symmetric and inverse declarations round-trip and execute natively without changing undeclared releases. Next: ordered chains and separate validation and identity declarations. |
+| T0 — Upgrade and ontology | In progress | Locked GestaltDB 0.18.1; native LMDB smoke verifies independent valid, knowledge and commit cutoffs. The ontology baseline completed all ten v3/v4 fixture cases and interrupted-publication recovery. Transitive, symmetric and inverse declarations round-trip and execute natively without changing undeclared releases. Next: ordered chains and separate validation-only constraints (identity signals landed with the T3/#87 slice). |
 | T1 — Publication clocks and typed/signed inputs | In progress | Earlier-valid flashbacks retain a later source and review cutoff. Ontology datatypes and reviewed entity/relation attributes now round-trip with exact scalar validation; signed claims preserve world and holder, and ordinary traversal excludes non-world claims. Native typed/range input projection and index pushdown remain. |
 | T2 — Cited reasoning | Verified for the bounded first release | Cited point-Horn, exact RulePacks, one-step modal queries, and typed/signed finite-range evaluation work on scoped LMDB. Explicit denial and a typed integer guard produce a cited result only on their shared interval. A later retraction changes the next pin, not the old one. |
-| T3 — Reviewed lifecycle and equality | In progress | Public `revise_support` preserves the exact assertion/evidence, writes a reviewed interval-scoped correction or tombstone, and rejects stale/conflicting decisions atomically. Pushed at `a2f0702`: `merge_entities`/`unmerge_entities` publish/withdraw an audited `ReviewedSameAs` node at the decision clock (revisions are reviewed CORRECT versions that inherit availability clocks), review requires the current commit head, and opt-in `EqualityPolicy` returns separate cited reports in point reasoning and per-segment `RangeEqualityReport`s in finite-range evaluation; unmerge restores separation with observed supports byte-identical. Next: ontology identity declarations (`HasKey`, `InverseFunctionalProperty`) with candidate-only `resolve`. |
+| T3 — Reviewed lifecycle and equality | In progress | Public `revise_support` preserves the exact assertion/evidence, writes a reviewed interval-scoped correction or tombstone, and rejects stale/conflicting decisions atomically. Pushed at `17d4111`: `merge_entities`/`unmerge_entities` publish/withdraw an audited `ReviewedSameAs` node at the decision clock (revisions are reviewed CORRECT versions that inherit availability clocks), review requires the current commit head, and opt-in `EqualityPolicy` returns separate cited reports in point reasoning and per-segment `RangeEqualityReport`s in finite-range evaluation; unmerge restores separation with observed supports byte-identical. Identity declarations (`PropertyIdentity` FP/IFP, `ClassKey` HasKey) now round-trip through Turtle typing triples plus manifest key groups, are recorded as extraction-only signals without changing the native program or undeclared release fingerprints, and feed a pinned report-only `resolve_identity` scan whose cited candidates never join anything; a merge still requires review. Next: push, then T4 measured reads and T5 inferred retrieval/cross-chunk synthesis. |
 | T4 — Read performance and traversal | In progress | Implemented bounded, snapshot-local audit cache, exact-policy lookup for pinned reference retrieval, and denial exclusion on both retrieval paths. 82 focused tests passed with LanceDB. Rebuild the default hybrid sidecar for polarity-aware ranking of edge candidates before fanout. Same-session policy reuse and matching-corpus benchmark remain. |
 | T5 — Inferred retrieval and synthesis | Planned | Add opt-in inferred traversal and reviewed cross-chunk synthesis after T2; keep the raw extractor contract unchanged. |
 
 **Checkpoint verification:** `uv run --locked --extra rag python scripts/check.py`
-passed with 1,126 library tests, 28 example tests, 93% reported coverage, build
+passed with 1,150 library tests, 28 example tests, 93.25% reported coverage, build
 and installed-wheel smoke. The live GLiNER checkpoint and uninstalled OpenAI
 and Ollama adapters account for the skips; LanceDB retrieval ran. This is not
-merge readiness. Since the reviewed-equality slice: ruff, 1,139 library tests
-(10 new `tests/test_reviewed_equality.py` LMDB cases covering merge/revision/
-unmerge replay, persistence, pin eligibility and per-segment range equality),
-and 28 example tests pass; the full gate reruns before the T3 close-out.
+merge readiness. Since the identity-declarations slice: ruff, 1,150 library
+tests (7 new `tests/test_ontology_identity.py` cases plus 4 new `signals_world`
+resolve cases in `tests/test_reviewed_equality.py`: cited IFP/HasKey candidates,
+no-effect-until-review, `max_matches`/`max_work` caps and undeclared-release
+emptiness), and 28 example tests pass. A resolution-notebook demonstration of
+the reviewed-identity seam is still owed before the #87 close-out.
 
 ## What upstream now covers
 
@@ -176,8 +178,10 @@ typed proof leaves, retraction and replay.
 
 Publish reviewed, idempotent correction/retraction of a **specific support**,
 carrying actor, reason, timing, target version and retained audit/evidence.
-Persist reversible approved aliases without rewriting observed endpoints. Use
-native `resolve_history` candidates for review only. Confirm one support can be
+Persist reversible approved aliases without rewriting observed endpoints. Run
+native `resolve` (`infer=False`) over scope-admitted pinned facts so declared
+functional/inverse-functional properties and class keys yield cited candidates
+for review only; candidates apply nothing. Confirm one support can be
 withdrawn without erasing corroboration; a merge can change a deduction only
 in eligible pins, and unmerge restores separation after reopen.
 

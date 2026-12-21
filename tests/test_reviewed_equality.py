@@ -4,6 +4,7 @@ from dataclasses import dataclass, replace
 from datetime import timedelta
 
 import pytest
+from gestaltdb.ontology import TYPE_PREDICATE
 
 from synirmos.core.context import ContextRequest, KnowledgeQuery
 from synirmos.core.extraction import ClaimFrame, ClaimPolarity
@@ -16,6 +17,7 @@ from synirmos.core.graph import (
 from synirmos.core.reasoning import (
     EqualityPolicy,
     HornRule,
+    IdentityPolicy,
     ReasoningLimitExceeded,
     RuleAtom,
     RulePack,
@@ -40,7 +42,15 @@ from synirmos.storage.point_reasoning import GestaltPointReasoningSession
 from synirmos.storage.readers import GestaltReadSessionFactory
 from synirmos.storage.write_policy import WritePolicy, WritePolicyError
 from tests.test_point_reasoning import EMPLOYS, REVIEW, STORY
-from tests.test_publication import NOW, WORKS, _scope, publish_corpus
+from tests.test_publication import (
+    BADGE,
+    BADGE_CLASS,
+    NOW,
+    REPRESENTS,
+    WORKS,
+    _scope,
+    publish_corpus,
+)
 
 PERSON = "onto:person"
 DECISION = REVIEW + timedelta(days=1)
@@ -49,6 +59,7 @@ SENIOR = "inferred:senior"
 ALIAS = "entity:alias-person"
 VALID = ValidInterval(start=STORY, end=STORY + timedelta(days=1))
 MAPPER = EqualityMapper()
+SIGNALS_MAPPER = ResolvedMapper(domain_predicates=(WORKS, EMPLOYS, REPRESENTS, BADGE))
 
 
 @dataclass(frozen=True)
@@ -90,9 +101,9 @@ def _granted(scope: ScopeGrant) -> ScopeGrant:
     )
 
 
-def _publish_alias(store, base, works):
+def _publish_alias(store, base, works, mapper=None):
     """One separately asserted person the same organization employs."""
-    mapper = ResolvedMapper(domain_predicates=(WORKS, EMPLOYS))
+    mapper = ResolvedMapper(domain_predicates=(WORKS, EMPLOYS)) if mapper is None else mapper
     writer = store.writer(
         profile=mapper.profile,
         policy=WritePolicy(
@@ -140,9 +151,9 @@ def _publish_alias(store, base, works):
     return entity
 
 
-def _bare_entity(world, canonical_id, class_id=PERSON):
+def _bare_entity(world, canonical_id, class_id=PERSON, mapper=None):
     """Another published individual, asserted without any domain relationship."""
-    mapper = ResolvedMapper(domain_predicates=(WORKS, EMPLOYS))
+    mapper = ResolvedMapper(domain_predicates=(WORKS, EMPLOYS)) if mapper is None else mapper
     writer = world.store.writer(
         profile=mapper.profile,
         policy=WritePolicy(
@@ -170,6 +181,42 @@ def _bare_entity(world, canonical_id, class_id=PERSON):
     )
     world.store.prepare_reads()
     return entity
+
+
+def _assertion(world, source_id, predicate, target_id, operation_id):
+    """One published object-property edge, used only as an identity signal."""
+    mapper = SIGNALS_MAPPER
+    writer = world.store.writer(
+        profile=mapper.profile,
+        policy=WritePolicy(
+            principal_id="signals-host",
+            authorization_fingerprint=world.scope.authorization_fingerprint,
+            source_instances=(mapper.source_instance,),
+            collection_ids=(mapper.collection_id,),
+            approvals=(ApprovalStatus.APPROVED,),
+        ),
+    )
+    relation = mapper.domain_relationship(
+        source_id,
+        predicate,
+        target_id,
+        polarity=ClaimPolarity.POSITIVE,
+        ontology_version="v1",
+        operation_id=operation_id,
+        visibility=world.works.visibility,
+        assertion_id=operation_id,
+        statement_id=ClaimFrame().statement_id(
+            source_id, predicate, target_id, ClaimPolarity.POSITIVE
+        ),
+        evidence_ids=world.works.evidence_ids,
+    )
+    writer.write(
+        GraphWriteBatch(
+            context=mapper.context(run_id="t", capture_id=operation_id), relationships=(relation,)
+        )
+    )
+    world.store.prepare_reads()
+    return relation
 
 
 def _publish_pack(store, base):
@@ -224,6 +271,43 @@ def world(tmp_path):
         pack_id = _publish_pack(store, base)
         # Re-pin after the extra publications: the world's default pin must
         # include the alias assertions and the rule artifact.
+        base = _granted(
+            _scope(
+                store,
+                mappers,
+                point=ReadPoint(valid_time=STORY, info_horizon=REVIEW),
+                ontology_release=mappers[1].release_id("v1"),
+            )
+        )
+        yield World(store, base, works, alias, captured, mappers, pack_id)
+
+
+@pytest.fixture
+def signals_world(tmp_path):
+    """The corpus plus declared IFP/key signals over two colleague individuals."""
+    for store, *_rest, captured, _writers, mappers in publish_corpus(
+        tmp_path, valid_interval=VALID, review_at=REVIEW, with_inverse=True, with_identity=True
+    ):
+        base = _granted(
+            _scope(
+                store,
+                mappers,
+                point=ReadPoint(valid_time=STORY, info_horizon=REVIEW),
+                ontology_release=mappers[1].release_id("v1"),
+            )
+        )
+        with GestaltReadSessionFactory(store).open(base) as session:
+            graph = session.reader.read(ContextRequest(subject_id="signals-fixture", scope=base))
+        (works,) = tuple(edge for edge in graph.relationships if edge.predicate_id == WORKS)
+        provisional = World(store, base, works, None, captured, mappers, "")
+        alias = _publish_alias(store, base, works, mapper=SIGNALS_MAPPER)
+        _bare_entity(provisional, "entity:badge-one", class_id=BADGE_CLASS, mapper=SIGNALS_MAPPER)
+        # The two persons represent the same organization and carry the same badge.
+        _assertion(provisional, works.source_id, REPRESENTS, works.target_id, "represents-ada")
+        _assertion(provisional, ALIAS, REPRESENTS, works.target_id, "represents-lovelace")
+        _assertion(provisional, works.source_id, BADGE, "entity:badge-one", "badge-ada")
+        _assertion(provisional, ALIAS, BADGE, "entity:badge-one", "badge-lovelace")
+        pack_id = _publish_pack(store, base)
         base = _granted(
             _scope(
                 store,
@@ -723,3 +807,91 @@ def test_identity_decisions_fail_closed_on_endpoints_timing_and_authority(world)
     )
     with pytest.raises(PublicationError, match="not the current approved identity decision"):
         _unmerge(world, ungranted, target=_target(record))
+
+
+def _resolve(world, scope, policy=None):
+    with world.sessions().open(scope) as session:
+        return GestaltPointReasoningSession(
+            session.reader,
+            GraphOntologyContextProvider(),
+            frozen_reads={world.captured.revision.revision_id: world.captured.data},
+        ).resolve_identity(policy)
+
+
+def test_declared_identity_signals_yield_cited_candidates_that_apply_nothing(signals_world):
+    scope = signals_world.pin()
+    report = _resolve(signals_world, scope)
+    assert report.complete
+    assert (report.snapshot, report.scope_fingerprint) == (scope.snapshot, scope.fingerprint)
+    assert report.ontology_activation == scope.snapshot.ontology_release
+
+    first, second = sorted((signals_world.works.source_id, signals_world.alias.entity_id))
+    assert {(c.left_id, c.right_id) for c in report.candidates} == {(first, second)}
+    assert {(c.declaration.kind.value, c.declaration.source_id) for c in report.candidates} == {
+        ("inverse_functional", REPRESENTS),
+        ("has_key", PERSON),
+    }
+    (key_signal,) = tuple(d for d in report.declarations if d.kind.value == "has_key")
+    assert (key_signal.source_id, key_signal.properties) == (PERSON, (BADGE,))
+
+    edges = {
+        (edge.source_id, edge.predicate_id, edge.target_id): edge
+        for edge in _context(signals_world, scope, predicate_ids=(REPRESENTS, BADGE)).relationships
+    }
+    entities = {record.entity_id: record for record in _context(signals_world, scope).entities}
+    for candidate in report.candidates:
+        for premise in candidate.premises:
+            if premise.predicate == TYPE_PREDICATE:
+                assert entities[premise.record_id].version_id == premise.version_id
+            else:
+                edge = edges[(premise.subject, premise.predicate, premise.object)]
+                assert (premise.record_id, premise.version_id) == (
+                    edge.relationship_id,
+                    edge.version_id,
+                )
+    (represents,) = tuple(
+        c for c in report.candidates if c.declaration.kind.value == "inverse_functional"
+    )
+    assert {(p.subject, p.predicate) for p in represents.premises} == {
+        (first, REPRESENTS),
+        (second, REPRESENTS),
+    }
+    (keyed,) = tuple(c for c in report.candidates if c.declaration.kind.value == "has_key")
+    assert len(keyed.premises) == 4  # two class memberships plus two badge assertions
+
+    # Reporting is not a decision: no equality record exists and reasoning is unchanged.
+    assert not _decisions(signals_world, scope)
+    apart = _conclusions(signals_world, scope)
+    assert apart.equality.classes == () and apart.equality.supports == ()
+    assert len(_pairs(apart)) == 4
+
+
+def test_candidates_join_nothing_until_the_pair_is_reviewed(signals_world):
+    report = _resolve(signals_world, signals_world.pin())
+    assert len(report.candidates) == 2
+
+    _merge(signals_world)
+    first, second = sorted((signals_world.works.source_id, signals_world.alias.entity_id))
+    merged = _conclusions(signals_world, signals_world.pin(known=DECISION))
+    (person,) = merged.equality.classes
+    assert set(person.members) == {first, second}
+    assert _pairs(merged) == {(first, first)}
+
+    # The pinned scan is stable across the decision: the candidate is the same,
+    # and joining still comes only from the reviewed merge.
+    after = _resolve(signals_world, signals_world.pin(known=DECISION))
+    assert after.ontology_activation == report.ontology_activation
+    assert {(c.left_id, c.right_id) for c in after.candidates} == {(first, second)}
+
+
+def test_identity_resolution_enforces_report_and_work_limits(signals_world):
+    with pytest.raises(ReasoningLimitExceeded, match="max_matches"):
+        _resolve(signals_world, signals_world.pin(), IdentityPolicy(max_matches=1))
+    with pytest.raises(ReasoningLimitExceeded):
+        _resolve(signals_world, signals_world.pin(), IdentityPolicy(max_work=1))
+
+
+def test_undeclared_releases_report_no_identity_signals(world):
+    report = _resolve(world, world.pin())
+    assert report.complete
+    assert report.declarations == () and report.candidates == ()

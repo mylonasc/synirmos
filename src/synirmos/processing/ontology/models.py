@@ -16,13 +16,14 @@ from datetime import datetime
 from enum import StrEnum
 from typing import Self
 
-from pydantic import StrictBool, model_serializer, model_validator
+from pydantic import Field, StrictBool, field_validator, model_serializer, model_validator
 
 from ...core.attributes import DatatypeProperty
 from ...core.contracts import SHA256, ArtifactSpec, ContractModel, NonBlank
 from ...core.models import FrozenModel
 
 __all__ = [
+    "ClassKey",
     "CompilationBinding",
     "ONTOLOGY_ID_PATTERN",
     "OntologyClass",
@@ -30,6 +31,7 @@ __all__ = [
     "OntologyRelease",
     "OntologyStatus",
     "PropertyEntailment",
+    "PropertyIdentity",
     "class_id_for",
     "property_id_for",
 ]
@@ -70,6 +72,7 @@ class OntologyClass(FrozenModel):
     aliases: tuple[str, ...] = ()
     status: OntologyStatus = OntologyStatus.ACTIVE
     introduced_in: str = "v1"
+    keys: tuple[ClassKey, ...] = ()
 
     def __init__(self, **data) -> None:
         super().__init__(**data)
@@ -77,6 +80,15 @@ class OntologyClass(FrozenModel):
             raise ValueError(f"Invalid ontology class ID: {self.class_id!r}")
         if not self.name.strip():
             raise ValueError("Ontology class names must not be blank")
+
+    @model_serializer(mode="wrap")
+    def serialize(self, handler):
+        # Existing release fingerprints are hash-bound to the field layout;
+        # a class without key declarations keeps the pre-identity layout.
+        data = handler(self)
+        if not self.keys:
+            data.pop("keys", None)
+        return data
 
 
 class PropertyEntailment(FrozenModel):
@@ -95,6 +107,35 @@ class PropertyEntailment(FrozenModel):
         return self
 
 
+class PropertyIdentity(FrozenModel):
+    """Functional/inverse-functional signals; declarations never approve merges."""
+
+    functional: StrictBool = False
+    inverse_functional: StrictBool = False
+
+    @model_validator(mode="after")
+    def check_declarations(self) -> Self:
+        if not (self.functional or self.inverse_functional):
+            raise ValueError("empty property identity declaration")
+        return self
+
+
+class ClassKey(FrozenModel):
+    """One HasKey group: class members distinguished by these object properties."""
+
+    properties: tuple[str, ...] = Field(min_length=1, max_length=64)
+
+    @field_validator("properties")
+    @classmethod
+    def check_ids(cls, value: tuple[str, ...]) -> tuple[str, ...]:
+        if len(set(value)) != len(value):
+            raise ValueError("key properties must be distinct")
+        for item in value:
+            if not ONTOLOGY_ID_PATTERN.fullmatch(item):
+                raise ValueError("key properties must be ontology property IDs")
+        return value
+
+
 class OntologyProperty(FrozenModel):
     property_id: str
     name: str
@@ -107,6 +148,7 @@ class OntologyProperty(FrozenModel):
     status: OntologyStatus = OntologyStatus.ACTIVE
     introduced_in: str = "v1"
     entailment: PropertyEntailment | None = None
+    identity: PropertyIdentity | None = None
     datatype: DatatypeProperty | None = None
 
     def __init__(self, **data) -> None:
@@ -116,10 +158,15 @@ class OntologyProperty(FrozenModel):
         if not self.name.strip():
             raise ValueError("Ontology property names must not be blank")
         if self.datatype is not None and (
-            self.ranges or self.parent_ids or self.entailment or self.contextualizing
+            self.ranges
+            or self.parent_ids
+            or self.entailment
+            or self.identity
+            or self.contextualizing
         ):
             raise ValueError(
-                "datatype properties cannot declare object ranges, parents, traversal, or Horn axioms"
+                "datatype properties cannot declare object ranges, parents, traversal, "
+                "Horn axioms, or identity signals"
             )
 
     @model_serializer(mode="wrap")
@@ -129,6 +176,8 @@ class OntologyProperty(FrozenModel):
         data = handler(self)
         if self.entailment is None:
             data.pop("entailment", None)
+        if self.identity is None:
+            data.pop("identity", None)
         if self.datatype is None:
             data.pop("datatype", None)
         return data

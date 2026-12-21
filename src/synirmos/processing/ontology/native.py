@@ -60,12 +60,23 @@ class NativeOntologyCompiler:
         for cls in release.classes:
             if cls.status == OntologyStatus.ACTIVE:
                 axioms.extend(SubClassOf(cls.class_id, p) for p in cls.parent_ids)
+                for key in cls.keys:
+                    # HasKey groups feed candidate resolution only; native
+                    # equality/identity resolution is invoked at read time.
+                    extraction_only.append(f"key:{cls.class_id}:{','.join(sorted(key.properties))}")
         for prop in release.properties:
             if prop.status != OntologyStatus.ACTIVE:
                 continue
             if prop.datatype is not None:
                 extraction_only.append(f"datatype:{prop.property_id}")
                 continue
+            if prop.identity is not None:
+                # Identity signals are review-candidate inputs for native
+                # `resolve`, not compiled entailment; no native axiom is emitted.
+                if prop.identity.functional:
+                    extraction_only.append(f"identity:functional:{prop.property_id}")
+                if prop.identity.inverse_functional:
+                    extraction_only.append(f"identity:inverse-functional:{prop.property_id}")
             axioms.extend(SubPropertyOf(prop.property_id, p) for p in prop.parent_ids)
             if prop.entailment is not None:
                 native_mapping = HORN_MAPPING
