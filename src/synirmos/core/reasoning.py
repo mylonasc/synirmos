@@ -1,12 +1,13 @@
 """Neutral values for bounded, cited point entailment; no storage dependencies."""
 
 from datetime import datetime
-from typing import Annotated, Protocol, Self
+from typing import Annotated, Literal, Protocol, Self
 
 from pydantic import Field, StrictInt, field_validator, model_validator
 
 from .contracts import SHA256, ContractModel, NonBlank, json_fingerprint
 from .documents import SourceSpan
+from .extraction import ClaimPolarity
 from .graph import SnapshotPin
 from .models import CoverageGap, ensure_utc
 
@@ -24,6 +25,7 @@ class PointReasoningLimits(ContractModel):
     max_witness_nodes: _PositiveInt = 128
     max_results: _PositiveInt = 100
     max_source_bytes: _PositiveInt = 8 * 1024 * 1024
+    max_modal_states: _PositiveInt = 256
 
 
 class ReasoningLimitExceeded(RuntimeError):
@@ -121,6 +123,61 @@ class InferredFact(ContractModel):
     gaps: tuple[CoverageGap, ...] = ()
 
 
+ModalOperator = Literal["BELIEVES", "KNOWS", "POSSIBLE", "NECESSARY"]
+ClaimStatus = Literal["supported", "refuted", "both", "unknown"]
+
+
+class EpistemicQuery(ContractModel):
+    fact: GroundFact
+    world: NonBlank = "world"
+    operator: ModalOperator | None = None
+    agent: NonBlank | None = None
+    holder_agent_id: NonBlank | None = None
+
+    @model_validator(mode="after")
+    def modal_requires_agent(self) -> Self:
+        if (self.operator is None) != (self.agent is None):
+            raise ValueError("modal operator and agent must be supplied together")
+        if (
+            self.operator in ("BELIEVES", "KNOWS")
+            and self.holder_agent_id is not None
+            and self.holder_agent_id != self.agent
+        ):
+            raise ValueError("a belief or knowledge query cannot substitute another holder")
+        return self
+
+
+class WorldAccessibility(ContractModel):
+    from_world: NonBlank
+    to_world: NonBlank
+    agent: NonBlank
+    kind: Literal["belief", "knowledge", "modal"]
+
+
+class SignedSupport(ContractModel):
+    world: NonBlank
+    holder_agent_id: NonBlank | None = None
+    polarity: ClaimPolarity
+    leaf: ProofLeaf
+
+
+class AccessibilitySupport(ContractModel):
+    link: WorldAccessibility
+    record_id: NonBlank
+    version_id: NonBlank
+
+
+class EpistemicResult(ContractModel):
+    snapshot: SnapshotPin
+    scope_fingerprint: SHA256
+    query: EpistemicQuery
+    # None means no safe evaluation; UNKNOWN is a genuine open-world outcome.
+    status: ClaimStatus | None = None
+    supports: tuple[SignedSupport, ...] = ()
+    accessibility: tuple[AccessibilitySupport, ...] = ()
+    gaps: tuple[CoverageGap, ...] = ()
+
+
 class PointReasoningResult(ContractModel):
     snapshot: SnapshotPin
     scope_fingerprint: SHA256
@@ -141,3 +198,5 @@ class ReasoningSession(Protocol):
     """Read-only point entailment bound to an authorized, borrowed graph reader."""
 
     def evaluate(self, *, predicate: str | None = None) -> PointReasoningResult: ...
+
+    def evaluate_epistemic(self, query: EpistemicQuery) -> EpistemicResult: ...

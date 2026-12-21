@@ -27,7 +27,7 @@ from .core.graph import (
     Visibility,
 )
 from .core.models import ensure_utc
-from .core.reasoning import PointReasoningLimits, ReasoningSession, RulePack
+from .core.reasoning import PointReasoningLimits, ReasoningSession, RulePack, WorldAccessibility
 from .core.temporal import ReadPoint, RevisionTiming, ValidInterval
 from .parsing.chunking import ChunkingSettings, LangChainChunker
 from .parsing.text import TextParser
@@ -357,6 +357,29 @@ class KnowledgeStore:
 
         mapper = RulePackMapper(source_instance=source_instance)
         record = mapper.project(pack)
+        writer = self._store.writer(profile=mapper.profile, policy=policy)
+        writer.write(
+            GraphWriteBatch(
+                context=mapper.context(run_id=self._run_id, record_id=record.entity_id),
+                entities=(record,),
+            )
+        )
+        return record.entity_id
+
+    def publish_world_accessibility(
+        self,
+        link: WorldAccessibility,
+        *,
+        timing: RevisionTiming,
+        policy: WritePolicy,
+        source_instance: str = "reasoning:world-access",
+    ) -> str:
+        """Explicitly approve an accessibility link; holder fields never create one."""
+        from .core.graph import GraphWriteBatch
+        from .storage.mappings.accessibility import WorldAccessMapper
+
+        mapper = WorldAccessMapper(source_instance)
+        record = mapper.project(link, timing)
         writer = self._store.writer(profile=mapper.profile, policy=policy)
         writer.write(
             GraphWriteBatch(

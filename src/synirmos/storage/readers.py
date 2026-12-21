@@ -264,6 +264,23 @@ class GestaltScopedReader:
     def _edge_winner(self, edge_id: str, *, includes=None) -> tuple[RelationshipRecord | None, int]:
         return self._winner(self._view.iter_edge_versions(edge_id), includes=includes)
 
+    def _reasoning_version(self, record):
+        """Audit native metadata only for an already admitted neutral event record."""
+        self._ensure(ContextRequest(subject_id="reasoning:version", scope=self._scope))
+        if not self._scope.includes(record.visibility):
+            raise ReadIntegrityError("reasoning record is outside the pinned event scope")
+        lookup = (
+            self._view.get_edge_version
+            if isinstance(record, RelationshipRecord)
+            else self._view.get_node_version
+        )
+        version = lookup(record.version_id)
+        if version is None or self._audit(version).write.model_dump(
+            exclude={"intent"}
+        ) != record.model_dump(exclude={"version_id"}):
+            raise ReadIntegrityError("reasoning record differs from the audited pinned version")
+        return version
+
 
 class PinnedReadSession:
     """Own native MVCC + temporal views; borrowed readers cannot outlive them."""

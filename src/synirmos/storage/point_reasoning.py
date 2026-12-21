@@ -24,6 +24,8 @@ from ..core.limits import ReadUsage
 from ..core.models import CoverageGap, CoverageStatus
 from ..core.ports.knowledge import KnowledgeReader
 from ..core.reasoning import (
+    EpistemicQuery,
+    EpistemicResult,
     GroundFact,
     InferredFact,
     PointReasoningLimits,
@@ -69,7 +71,11 @@ def _native_program(ontology_program: Program, pack) -> Program:
 
 def _project(context, release):
     classes = {c.class_id for c in release.classes if c.status == OntologyStatus.ACTIVE}
-    predicates = {p.property_id for p in release.properties if p.status == OntologyStatus.ACTIVE}
+    predicates = {
+        p.property_id
+        for p in release.properties
+        if p.status == OntologyStatus.ACTIVE and p.datatype is None
+    }
     leaves, missing_time = {}, False
     entity_ids = set()
     for record in context.entities:
@@ -281,11 +287,24 @@ class GestaltPointReasoningSession:
         ).check(scope.limits)
         return outcome
 
+    def evaluate_epistemic(self, query: EpistemicQuery) -> EpistemicResult:
+        from .epistemic_reasoning import evaluate_epistemic
+
+        return evaluate_epistemic(
+            self._reader, self._ontology, self._scope, self._frozen_reads, self._limits, query
+        )
+
     def _evaluate_inputs(self, predicate, result_fields, context, program, inputs, missing_time):
         limits = self._limits
         native_limits = ReasoningLimits(
             **limits.model_dump(
-                exclude={"schema_version", "max_results", "max_witness_nodes", "max_source_bytes"}
+                exclude={
+                    "schema_version",
+                    "max_results",
+                    "max_witness_nodes",
+                    "max_source_bytes",
+                    "max_modal_states",
+                }
             )
         )
         facts = tuple(value[0] for value in inputs.values())

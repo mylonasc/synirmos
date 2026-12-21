@@ -174,3 +174,27 @@ not authorize access or create a modal accessibility link. Positive reference
 and indexed retrieval exclude denials and non-default worlds. Rebuild the
 default hybrid sidecar (recipe v4) to filter qualified edges before fanout;
 hydration also checks the pinned record.
+
+### Four-valued and modal point queries
+
+```python
+from synirmos.core.reasoning import EpistemicQuery, GroundFact
+
+fact = GroundFact(subject=ada_id, predicate="onto:works_for", object=acme_id)
+objective = reasoning.evaluate_epistemic(EpistemicQuery(fact=fact))
+belief = reasoning.evaluate_epistemic(
+    EpistemicQuery(fact=fact, operator="BELIEVES", agent="alice")
+)
+```
+
+Direct atom status is `supported`, `refuted`, `both`, or `unknown`. An
+incomplete input returns `status=None` with a gap; it does not assert absence.
+Modal queries support one `BELIEVES`, `KNOWS`, `POSSIBLE`, or `NECESSARY`
+operator over a ground atom. Belief and knowledge use that agent's held claims.
+A trusted host publishes an explicit `WorldAccessibility` with
+`store.publish_world_accessibility(link, timing=timing, policy=write_policy)`.
+The default source is `reasoning:world-access`; the link source and collection
+must also be granted. A missing link does not authorize access and evaluates
+to `unknown`. The response identifies audited accessibility versions and
+cites observed claim supports, not RulePack-derived facts. Range and nested
+modal formulas are not exposed by this adapter.

@@ -11,17 +11,18 @@ merge-readiness commit. Do not close issues on partial acceptance.
 | --- | --- | --- |
 | T0 — Upgrade and ontology | In progress | Locked GestaltDB 0.18.1; native LMDB smoke verifies independent valid, knowledge and commit cutoffs. The ontology baseline completed all ten v3/v4 fixture cases and interrupted-publication recovery. Transitive, symmetric and inverse declarations round-trip and execute natively without changing undeclared releases. Next: ordered chains and separate validation and identity declarations. |
 | T1 — Publication clocks and typed/signed inputs | In progress | Earlier-valid flashbacks retain a later source and review cutoff. Ontology datatypes and reviewed entity/relation attributes now round-trip with exact scalar validation; signed claims preserve world and holder, and ordinary traversal excludes non-world claims. Native typed/range input projection and index pushdown remain. |
-| T2 — Cited reasoning | In progress | Cited point-Horn now supports persisted, exact ontology-bound RulePacks. 43 focused checks include deterministic replay, changed-pack and altered-pin rejection, visibility and grant checks. Signed/range and modal evaluation remain. |
+| T2 — Cited reasoning | In progress | Cited point-Horn supports persisted, exact ontology-bound RulePacks. Four-valued atom status and one-step modal queries use a finite, scope-admitted projection with audited source versions and explicit approved accessibility. Signed rule premises and finite-range inference remain. |
 | T3 — Reviewed lifecycle and equality | Planned | Land reviewed per-support correction/retraction and pinned merge/unmerge on unchanged mention IDs. |
 | T4 — Read performance and traversal | In progress | Implemented bounded, snapshot-local audit cache, exact-policy lookup for pinned reference retrieval, and denial exclusion on both retrieval paths. 82 focused tests passed with LanceDB. Rebuild the default hybrid sidecar for polarity-aware ranking of edge candidates before fanout. Same-session policy reuse and matching-corpus benchmark remain. |
 | T5 — Inferred retrieval and synthesis | Planned | Add opt-in inferred traversal and reviewed cross-chunk synthesis after T2; keep the raw extractor contract unchanged. |
 
 **Checkpoint verification:** `uv run --locked --extra rag python scripts/check.py`
-passed with 1,106 library tests, 28 example tests, 94% reported coverage, build
+passed with 1,117 library tests, 28 example tests, 93% reported coverage, build
 and installed-wheel smoke. The live GLiNER checkpoint and uninstalled OpenAI
 and Ollama adapters account for the skips; LanceDB retrieval ran. This is not
-merge readiness. Next: expose signed point status with exact citations, then
-add signed range/modal admission without handing the engine an unscoped store.
+merge readiness. Next: bind an explicit event range to the pin, then admit
+typed and signed histories over that range without handing native adapters an
+unscoped store or treating denials as closed-world absence.
 
 ## What upstream now covers
 
@@ -144,13 +145,21 @@ is `tests/test_ontology_document.py::test_property_entailment_round_trips_and_ex
    coverage gaps. Verify all four truth statuses, absent accessibility, and no
    leakage across approval, collection/source grant, or information horizons.
 
-The first adapter is deliberately positive point-Horn only. An exact ontology
+The Horn adapter evaluates positive facts at one point. An exact ontology
 activation and membership are read at the information cutoff; that lookup
 does not admit event data at a different time. Domain facts still come from
 the approved event-time view on the same pin. The evaluator omits previously
 reviewed rows without an authenticated decision clock, with a coverage gap,
 and never treats negative or agent-world edges as positive facts. The offline
 LMDB example is `tests/test_point_reasoning.py`.
+
+`evaluate_epistemic` separately evaluates a ground atom or one modal operator
+over that atom. Worlds and approved temporal accessibility links are projected
+from the scoped event context; a holder qualifier alone does not create a
+link. Modal status does not include RulePack-derived conclusions. Input gaps
+prevent evaluation, as distinct from the open-world `unknown` status. Verify
+belief vs. a refuted objective claim, conflicting signs and replay in
+`tests/test_epistemic_reasoning.py`.
 
 ### T3 — Correction, retraction, and identity ([#81][s81], [#87][s87])
 
