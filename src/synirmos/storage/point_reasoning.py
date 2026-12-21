@@ -4,6 +4,7 @@ from collections.abc import Mapping
 
 from gestaltdb.ontology import TYPE_PREDICATE
 from gestaltdb.reasoning.engine import DatalogEngine
+from gestaltdb.reasoning.equality import EqualityScope, SameAs, canonicalize
 from gestaltdb.reasoning.model import (
     Atom,
     Fact,
@@ -14,6 +15,7 @@ from gestaltdb.reasoning.model import (
     Variable,
 )
 from gestaltdb.reasoning.protocols import Evidence
+from gestaltdb.reasoning.typed import TypedFact
 
 from ..core.context import ContextRequest, EvidenceRecord, ResultStatus
 from ..core.contracts import contract_id
@@ -26,6 +28,10 @@ from ..core.ports.knowledge import KnowledgeReader
 from ..core.reasoning import (
     EpistemicQuery,
     EpistemicResult,
+    EqualityClass,
+    EqualityPolicy,
+    EqualityReport,
+    EqualitySupport,
     GroundFact,
     InferredFact,
     PointReasoningLimits,
@@ -42,6 +48,7 @@ from ..core.temporal import ValidInterval
 from ..processing.ontology.context import OntologyContextProvider
 from ..processing.ontology.models import OntologyStatus
 from ..processing.ontology.native import NativeOntologyCompiler
+from .mappings.equality import REVIEWED_LABEL, read_decision
 from .mappings.rule_pack import load_pinned_rule_pack
 
 
@@ -136,6 +143,90 @@ def _project(context, release):
         )
         leaves[evidence.reference_id] = (evidence, edge, edge.relationship_id)
     return leaves, missing_time
+
+
+def _canonical(mapping, fact: Fact) -> Fact:
+    """Apply the reviewed representative; ontology class names are never individuals."""
+    if fact.predicate == TYPE_PREDICATE:
+        return Fact(mapping.representative(fact.subject), fact.predicate, fact.object)
+    return Fact(
+        mapping.representative(fact.subject),
+        fact.predicate,
+        mapping.representative(fact.object),
+    )
+
+
+def _individuals(inputs) -> set[str]:
+    return {
+        evidence.fact.subject
+        for evidence, _, _ in inputs.values()
+        if evidence.fact.predicate == TYPE_PREDICATE
+    }
+
+
+def _equality(context, inputs, policy: EqualityPolicy, scope, limits):
+    """Apply approved reviewed links over admitted individuals at this exact pin."""
+    admitted, supports, gaps = _individuals(inputs), [], []
+    for record in context.entities:
+        if record.labels != (REVIEWED_LABEL,):
+            continue
+        decision = read_decision(record)
+        if (
+            not {decision.left_id, decision.right_id} <= admitted
+            or decision.left_id == decision.right_id
+        ):
+            gaps.append(
+                _gap(
+                    "equality-endpoints-unadmitted",
+                    "An approved identity decision cites individuals outside the admitted scope.",
+                )
+            )
+            continue
+        supports.append(
+            EqualitySupport(
+                decision=decision, record_id=record.entity_id, version_id=record.version_id
+            )
+        )
+    if len(supports) > policy.max_links:
+        raise ReasoningLimitExceeded("equality evaluation exceeded max_links")
+    views = tuple(
+        TypedFact(evidence.fact.predicate, (evidence.fact.subject, evidence.fact.object))
+        for evidence, _, _ in inputs.values()
+        if evidence.fact.predicate != TYPE_PREDICATE
+    )
+    try:
+        mapping = canonicalize(
+            views,
+            tuple(SameAs(item.decision.left_id, item.decision.right_id) for item in supports),
+            scope=EqualityScope(scope_id=scope.fingerprint),
+            max_entities=limits.max_input_facts,
+        )
+    except ReasoningLimitError as exc:
+        raise ReasoningLimitExceeded(str(exc)) from exc
+    classes = tuple(
+        EqualityClass(representative=representative, members=members)
+        for representative, members in mapping.classes
+        if len(members) > 1
+    )
+    if len(classes) > policy.max_classes:
+        raise ReasoningLimitExceeded("equality evaluation exceeded max_classes")
+    rewritten = {
+        reference: (
+            Evidence(_canonical(mapping, evidence.fact), evidence.reference_id),
+            record,
+            record_id,
+        )
+        for reference, (evidence, record, record_id) in inputs.items()
+    }
+    report = EqualityReport(
+        snapshot=scope.snapshot,
+        scope_fingerprint=scope.fingerprint,
+        digest=mapping.digest,
+        supports=tuple(sorted(supports, key=lambda item: (item.record_id, item.version_id))),
+        classes=classes,
+        gaps=tuple(gaps),
+    )
+    return rewritten, report
 
 
 class _Quotes:
@@ -274,7 +365,9 @@ class GestaltPointReasoningSession:
         usage = policy.context.usage
         return policy, compiled, pack, usage if pack_usage is None else usage.add(pack_usage)
 
-    def evaluate(self, *, predicate: str | None = None) -> PointReasoningResult:
+    def evaluate(
+        self, *, predicate: str | None = None, equality: EqualityPolicy | None = None
+    ) -> PointReasoningResult:
         if predicate is not None and (not isinstance(predicate, str) or not predicate.strip()):
             raise ValueError("predicate must be absent or a nonblank string")
         scope = self._scope
@@ -287,6 +380,7 @@ class GestaltPointReasoningSession:
             native_revision=compiled.binding.native_revision,
             rule_pack_fingerprint=None if pack is None else pack.fingerprint,
             program_digest=program.digest,
+            equality=None,
         )
         request = ContextRequest(subject_id="reasoning:point", scope=scope)
         context = self._reader.read(request)
@@ -302,6 +396,10 @@ class GestaltPointReasoningSession:
             outcome = PointReasoningResult(**result_fields, gaps=gaps)
         else:
             inputs, missing_time = _project(context, policy.release)
+            if equality is not None:
+                inputs, result_fields["equality"] = _equality(
+                    context, inputs, equality, scope, self._limits
+                )
             outcome = self._evaluate_inputs(
                 predicate, result_fields, context, program, inputs, missing_time
             )
@@ -366,7 +464,7 @@ class GestaltPointReasoningSession:
             )
             if missing_time
             else ()
-        )
+        ) + (result_fields["equality"].gaps if result_fields["equality"] else ())
         return PointReasoningResult(
             **result_fields,
             gaps=gaps,

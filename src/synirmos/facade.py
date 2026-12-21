@@ -28,7 +28,11 @@ from .core.graph import (
 )
 from .core.models import ensure_utc
 from .core.reasoning import PointReasoningLimits, ReasoningSession, RulePack, WorldAccessibility
-from .core.supports import ReviewedSupportChange
+from .core.supports import (
+    ReviewedEqualityMerge,
+    ReviewedEqualityUnmerge,
+    ReviewedSupportChange,
+)
 from .core.temporal import ReadPoint, RevisionTiming, ValidInterval
 from .parsing.chunking import ChunkingSettings, LangChainChunker
 from .parsing.text import TextParser
@@ -198,9 +202,7 @@ class KnowledgeStore:
         from .storage.mappings.ontology import GraphOntologyContextProvider
         from .storage.mappings.resolved import ResolvedMapper
 
-        reader = session.reader
-        if reader._store is not self._store:
-            raise ValueError("review session belongs to a different knowledge store")
+        reader = self._review_reader(session)
         ontology = GraphOntologyContextProvider(
             expected_release=session._ontology.release
         ).select_pinned(reader=reader)
@@ -222,6 +224,68 @@ class KnowledgeStore:
             run_id=self._run_id,
             frozen_reads=frozen_reads,
         )
+
+    def merge_entities(
+        self,
+        session: Session,
+        decision: ReviewedEqualityMerge,
+        *,
+        policy: WritePolicy,
+        source_instance: str = "resolution:reviewed-identity",
+    ):
+        """Publish one host-approved identity decision as an audited temporal record."""
+        from .runtime.equality import merge_reviewed_equality
+        from .storage.mappings.equality import EqualityMapper
+        from .storage.mappings.ontology import GraphOntologyContextProvider
+
+        reader = self._review_reader(session)
+        ontology = GraphOntologyContextProvider(
+            expected_release=session._ontology.release
+        ).select_pinned(reader=reader)
+        mapper = EqualityMapper(source_instance=source_instance)
+        writer = self._store.writer(profile=mapper.profile, policy=policy)
+        return merge_reviewed_equality(
+            decision,
+            reader=reader,
+            ontology=ontology,
+            mapper=mapper,
+            writer=writer,
+            run_id=self._run_id,
+        )
+
+    def unmerge_entities(
+        self,
+        session: Session,
+        decision: ReviewedEqualityUnmerge,
+        *,
+        policy: WritePolicy,
+        source_instance: str = "resolution:reviewed-identity",
+    ):
+        """Retract one exact approved identity decision; separation is restored on read."""
+        from .runtime.equality import unmerge_reviewed_equality
+        from .storage.mappings.equality import EqualityMapper
+        from .storage.mappings.ontology import GraphOntologyContextProvider
+
+        reader = self._review_reader(session)
+        ontology = GraphOntologyContextProvider(
+            expected_release=session._ontology.release
+        ).select_pinned(reader=reader)
+        mapper = EqualityMapper(source_instance=source_instance)
+        writer = self._store.writer(profile=mapper.profile, policy=policy)
+        return unmerge_reviewed_equality(
+            decision,
+            reader=reader,
+            ontology=ontology,
+            mapper=mapper,
+            writer=writer,
+            run_id=self._run_id,
+        )
+
+    def _review_reader(self, session: Session):
+        reader = session.reader
+        if reader._store is not self._store:
+            raise ValueError("review session belongs to a different knowledge store")
+        return reader
 
     def __enter__(self) -> KnowledgeStore:
         return self

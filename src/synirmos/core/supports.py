@@ -1,12 +1,14 @@
 """Public, backend-neutral contracts for reviewed published-support amendments."""
 
+from datetime import datetime
 from typing import Self
 
-from pydantic import model_validator
+from pydantic import field_validator, model_validator
 
 from .contracts import ContractModel, NonBlank, contract_id
 from .extraction import ClaimPolarity
 from .graph import ApprovedVersionReview, Properties, RelationshipRecord, WriteOperation
+from .models import ensure_utc
 from .temporal import ValidInterval
 
 
@@ -52,3 +54,80 @@ class ReviewedSupportChange(ContractModel):
     @property
     def version_key(self) -> str:
         return contract_id("published-support-review", self.review.decision_id)
+
+
+class ReviewedSameAs(ContractModel):
+    """Audited payload of one approved identity decision; observed records stay intact."""
+
+    left_id: NonBlank
+    right_id: NonBlank
+    decision_id: NonBlank
+    actor_id: NonBlank
+    rationale: NonBlank
+    decided_at: datetime
+
+    @field_validator("decided_at")
+    @classmethod
+    def utc(cls, value: datetime) -> datetime:
+        return ensure_utc(value)
+
+    @model_validator(mode="after")
+    def distinct_individuals(self) -> Self:
+        if self.left_id == self.right_id:
+            raise ValueError("an identity decision requires two distinct individuals")
+        return self
+
+    @property
+    def endpoints(self) -> tuple[str, str]:
+        first, second = sorted((self.left_id, self.right_id))
+        return first, second
+
+
+class PublishedEqualityRef(ContractModel):
+    """Exact audited decision record and the version it targets."""
+
+    entity_id: NonBlank
+    version_id: NonBlank
+
+
+class ReviewedEqualityMerge(ContractModel):
+    """Approve that two published individuals denote the same entity over an interval."""
+
+    left_id: NonBlank
+    right_id: NonBlank
+    valid: ValidInterval
+    review: ApprovedVersionReview
+    revision: PublishedEqualityRef | None = None
+
+    @model_validator(mode="after")
+    def distinct_individuals(self) -> Self:
+        if self.left_id == self.right_id:
+            raise ValueError("an identity decision requires two distinct individuals")
+        return self
+
+    @property
+    def decision(self) -> ReviewedSameAs:
+        return ReviewedSameAs(
+            left_id=self.left_id,
+            right_id=self.right_id,
+            decision_id=self.review.decision_id,
+            actor_id=self.review.actor_id,
+            rationale=self.review.rationale,
+            decided_at=self.review.decided_at,
+        )
+
+    @property
+    def version_key(self) -> str:
+        return contract_id("reviewed-equality-merge", self.review.decision_id)
+
+
+class ReviewedEqualityUnmerge(ContractModel):
+    """Retract one exact approved decision version; nothing observed is rewritten."""
+
+    target: PublishedEqualityRef
+    review: ApprovedVersionReview
+    valid: ValidInterval
+
+    @property
+    def version_key(self) -> str:
+        return contract_id("reviewed-equality-unmerge", self.review.decision_id)

@@ -19,10 +19,42 @@ is a structural requirement, not authentication of the caller.
   observed while merged cannot leak into the survivor on unmerge. Independent
   merges reverse independently; chained merges require outer-first reversal.
 - `to_state()`/`from_state()` preserves restart state; unknown formats fail.
+- `ResolutionMap` stays an in-process mention map. Durable graph identity
+  decisions are separate audited records (next section); merges never rewrite
+  this map or the observed entity/mention versions.
 
 Breaking migration: `canonical_key(class, name)` and name-derived canonical IDs
 are removed. Reconstruct trusted mention/resolution state explicitly; do not
 reinterpret old IDs or convert existing graph data in place.
+
+## Reviewed identity merge/unmerge on graph storage
+
+`store.merge_entities(session, ReviewedEqualityMerge(...), policy=...)` publishes
+one approved decision as an audited `ReviewedSameAs` **node record** in the
+`resolution:reviewed-identity` collection — not as an edge and not as a rewrite
+of the endpoints. Each record pins actor, rationale, decision ID, decision clock
+(`decided_at`), the event-valid interval and evidence. Identity is per endpoint
+pair: resubmitting an identical approved decision replays with no new commit,
+while a changed decision must supply `revision=PublishedEqualityRef(entity_id,
+version_id)` targeting the current version. `store.unmerge_entities` retracts
+that exact version; the retraction retains the original payload as audit and may
+only narrow validity.
+
+Review is fail-closed: endpoints must be visible published individuals of the
+pinned ontology's active classes, the decision cannot be backdated before the
+review pin, and review must run at the current commit head so a stale pin
+cannot hide a decision someone else already recorded.
+
+Reasoning applies decisions only on opt-in: `ReasoningSession.evaluate(...,
+equality=EqualityPolicy(max_links=..., max_classes=...))` canonicalizes scope-
+admitted facts with native scoped equality and returns a separate
+`EqualityReport` (decision supports, equivalence classes, digest and gaps).
+Observed and derived facts never carry a synthetic `same_as`; proof leaves stay
+tied to their original record/version IDs, and unadmitted endpoints surface as
+`equality-endpoints-unadmitted` gaps instead of silent merges. `valid_time` and
+`info_horizon` pins decide which decisions are eligible: a pin before the
+decision clock keeps people apart, the decision clock joins them, and an
+unmerge restores separation at later pins without touching observed supports.
 
 ## Approved publication
 
@@ -42,7 +74,8 @@ the mapper; evidence retains the subject's observation scope.
 Replaying the same reviewed relation after a merge changes the endpoints and
 statement ID but reuses the edge and retry key. The writer raises
 `WriteConflictError` instead of appending another fact, even without documents
-or `MENTIONS`. To apply the merge, replay approved staging into a fresh store.
+or `MENTIONS`. Review-approved graph identity no longer needs that replay: the
+decision record above applies at read time under `EqualityPolicy`.
 
 **Breaking migration from v2:** domain assertion, edge and retry IDs and the
 resolved profile fingerprint change. Reproject into a new store and repin reads;
@@ -83,11 +116,15 @@ offline LMDB example. No migration is required for existing unreviewed intents.
 
 ## Open work and evidence
 
-Replaying a merge does not retract already-published facts. Multi-collection approval
-partitioning needs an explicit policy before broader use; the current composer
-is not a general authorization service.
+Replaying staged resolution into an already-published store does not retract
+already-published facts; range reasoning and ontology identity declarations
+(`HasKey`, `InverseFunctionalProperty`) with candidate-only `resolve` remain
+open. Multi-collection approval partitioning needs an explicit policy before
+broader use; the current composer is not a general authorization service.
 
-Tests: `tests/test_resolution.py`, `tests/test_publication.py`.
+Tests: `tests/test_resolution.py`, `tests/test_publication.py`,
+`tests/test_reviewed_equality.py` (offline LMDB merge/unmerge, pin eligibility
+and the separate `EqualityReport`).
 Examples: `examples/onto_kg/notebooks/04_resolution.ipynb` for resolution/replay;
 `06_final_demo.ipynb` for reviewed publication and cited retrieval.
 See [staging](GUIDED_EXTRACTION.md) and [storage](STORAGE_PROFILES.md).

@@ -106,6 +106,12 @@ def _pin(
     )
 
 
+def current_commit(store, point: ReadPoint, graph_profile_fingerprint: str) -> int:
+    """Newest commit prefix a fresh view sees; lets review detect a stale pin."""
+    with _native_view(store, point, None) as (_, view):
+        return view.provenance.commit_horizon
+
+
 class GestaltScopedReader:
     """Borrow authenticated history/audit reads from an owned native snapshot."""
 

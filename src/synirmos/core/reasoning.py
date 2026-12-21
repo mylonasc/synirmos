@@ -22,6 +22,7 @@ from .documents import SourceSpan
 from .extraction import ClaimPolarity
 from .graph import SnapshotPin
 from .models import CoverageGap, ensure_utc
+from .supports import ReviewedSameAs
 from .temporal import ValidInterval
 
 _PositiveInt = Annotated[StrictInt, Field(gt=0)]
@@ -168,6 +169,37 @@ class RulePack(ContractModel):
         )
 
 
+class EqualityPolicy(ContractModel):
+    """Opt-in read-time equivalence; approved decisions never rewrite stored records."""
+
+    max_links: _PositiveInt = 512
+    max_classes: _PositiveInt = 256
+
+
+class EqualitySupport(ContractModel):
+    """One approved identity decision applied by this evaluation, with its audit."""
+
+    decision: ReviewedSameAs
+    record_id: NonBlank
+    version_id: NonBlank
+
+
+class EqualityClass(ContractModel):
+    representative: NonBlank
+    members: tuple[NonBlank, ...] = Field(min_length=2)
+
+
+class EqualityReport(ContractModel):
+    """Equivalence classes and their reviewed justifications, kept apart from facts."""
+
+    snapshot: SnapshotPin
+    scope_fingerprint: SHA256
+    digest: SHA256
+    supports: tuple[EqualitySupport, ...] = ()
+    classes: tuple[EqualityClass, ...] = ()
+    gaps: tuple[CoverageGap, ...] = ()
+
+
 class QuoteCitation(ContractModel):
     evidence_id: NonBlank
     version_id: NonBlank
@@ -261,6 +293,15 @@ class PointReasoningResult(ContractModel):
     observed: tuple[GroundFact, ...] = ()
     inferred: tuple[InferredFact, ...] = ()
     gaps: tuple[CoverageGap, ...] = ()
+    # Read-time equivalence is reported separately from observed and derived facts.
+    equality: EqualityReport | None = None
+
+    @model_serializer(mode="wrap")
+    def preserve_unequalized_identity(self, handler):
+        fields = handler(self)
+        if self.equality is None:
+            fields.pop("equality", None)
+        return fields
 
     @property
     def complete(self) -> bool:
@@ -329,7 +370,9 @@ class RangeReasoningResult(ContractModel):
 class ReasoningSession(Protocol):
     """Read-only point entailment bound to an authorized, borrowed graph reader."""
 
-    def evaluate(self, *, predicate: str | None = None) -> PointReasoningResult: ...
+    def evaluate(
+        self, *, predicate: str | None = None, equality: EqualityPolicy | None = None
+    ) -> PointReasoningResult: ...
 
     def evaluate_epistemic(self, query: EpistemicQuery) -> EpistemicResult: ...
 
