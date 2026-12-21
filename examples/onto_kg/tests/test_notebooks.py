@@ -23,6 +23,8 @@ def test_expected_notebooks_exist():
         "00_quickstart.ipynb",
         "07_jere_to_kg.ipynb",
         "09_ontology_induction.ipynb",
+        "10_reviewed_identity.ipynb",
+        "11_inferred_retrieval.ipynb",
         "D0_contracts.ipynb",
         "D1_graph_profiles.ipynb",
         "D2_text_sources.ipynb",

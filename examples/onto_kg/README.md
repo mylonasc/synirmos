@@ -18,6 +18,8 @@ fake proposals/hash embeddings are not real-model quality evidence.
 | [`07_jere_to_kg.ipynb`](notebooks/07_jere_to_kg.ipynb) | JERE (#9) | Propose and review a fact, then inspect the published graph and source quote in GestaltDB’s interactive viewer |
 | [`08_gliner_extractor.ipynb`](notebooks/08_gliner_extractor.ipynb) | Extractor port | Runs the real 74M GLiNER2.5 checkpoint on CPU through the same propose/validate seam (needs the optional `gliner` extra; without it the cells print install guidance rather than fake output) |
 | [`09_ontology_induction.ipynb`](notebooks/09_ontology_induction.ipynb) | Ontology induction (#46) | Grounds new terms in source quotes, reviews and publishes a new release, then compares extraction under the old and new pins (scripted models, real temporary store) |
+| `10_reviewed_identity.ipynb` | T3 (#85) | Declared identity signals, candidate-only `resolve_identity`, reviewed reversible `ReviewedSameAs` joins |
+| `11_inferred_retrieval.ipynb` | T5 (#84/#87) | Opt-in declared-step traversal: labeled `derived` edges citing observed bases, plus native point-reasoning conformance |
 
 All listed notebooks exist and are executed by the offline notebook test suite.
 Passing them is evidence for their fixtures, not completion of all epic acceptance.
