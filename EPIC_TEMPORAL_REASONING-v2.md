@@ -7,6 +7,13 @@ merge-readiness commit. Do not close issues on partial acceptance.
 
 ## Execution status
 
+**Review hold — [#90](https://github.com/mylonasc/synirmos/issues/90).**
+T5-3 (`c77899e`) and the local T0-A draft are blocked for acceptance.
+Focused probes reproduced late-review and unchecked snapshot admission,
+order-dependent compiler mapping and malformed manifest values dropping chains.
+Add failing regression tests first; verify capture membership and deterministic
+bindings before resuming merge gates. This supersedes the completion notes below.
+
 | Slice | State | Evidence or next action |
 | --- | --- | --- |
 | T0 — Upgrade and ontology | In progress | Locked GestaltDB 0.18.1; native LMDB smoke verifies independent valid, knowledge and commit cutoffs. The ontology baseline completed all ten v3/v4 fixture cases and interrupted-publication recovery. Transitive, symmetric and inverse declarations round-trip and execute natively without changing undeclared releases. Next: ordered chains and separate validation-only constraints (identity signals landed with the T3/#87 slice). |
