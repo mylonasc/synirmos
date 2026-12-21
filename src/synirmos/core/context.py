@@ -48,10 +48,60 @@ class ContextRequest(ContractModel):
     scope: GraphScope
     query: KnowledgeQuery = Field(default_factory=KnowledgeQuery)
     continuation: NonBlank | None = None
+    ontology_policy: bool = False
+
+    @model_validator(mode="after")
+    def exact_ontology_query(self) -> Self:
+        if self.ontology_policy and (
+            self.scope.snapshot.ontology_release is None
+            or self.query.entity_ids is None
+            or self.query.relationship_ids is None
+            or self.query.text
+        ):
+            raise ValueError(
+                "information-clock policy reads require a pinned ontology and exact IDs"
+            )
+        return self
+
+    @model_serializer(mode="wrap")
+    def preserve_event_request_identity(self, handler):
+        fields = handler(self)
+        if not self.ontology_policy:
+            fields.pop("ontology_policy", None)
+        return fields
+
+    def includes(self, visibility: Visibility) -> bool:
+        return (
+            self.scope.includes_evidence(visibility)
+            if self.ontology_policy
+            else self.scope.includes(visibility)
+        )
+
+    def admits_entity(self, entity: EntityRecord) -> bool:
+        return not self.ontology_policy or (
+            entity.entity_id in (self.query.entity_ids or ())
+            and entity.labels in _POLICY_NODE_LABELS
+        )
+
+    def admits_relationship(self, edge: RelationshipRecord) -> bool:
+        return not self.ontology_policy or (
+            edge.relationship_id in (self.query.relationship_ids or ())
+            and edge.predicate_id in {"SUBCLASS_OF", "SUBPROPERTY_OF"}
+        )
 
     @property
     def fingerprint(self) -> str:
         return json_fingerprint(self.model_dump(mode="json"))
+
+
+_POLICY_NODE_LABELS = {
+    ("OntologyArtifact",),
+    ("OntologyRelease",),
+    ("OntologyClass",),
+    ("OntologyProperty",),
+    ("OntologyBundle",),
+    ("OntologyBundleChunk",),
+}
 
 
 class EvidenceRecord(ContractModel):
@@ -166,9 +216,15 @@ class ContextResult(ContractModel):
             if len(set(ids)) != len(ids):
                 raise ValueError(f"context contains duplicate {field} values")
         scope = self.request.scope
-        if any(
-            not scope.includes(item.visibility) for item in (*self.entities, *self.relationships)
-        ) or any(not scope.includes_evidence(item.visibility) for item in self.evidence):
+        if (
+            any(
+                not self.request.includes(item.visibility)
+                for item in (*self.entities, *self.relationships)
+            )
+            or any(not scope.includes_evidence(item.visibility) for item in self.evidence)
+            or any(not self.request.admits_entity(item) for item in self.entities)
+            or any(not self.request.admits_relationship(item) for item in self.relationships)
+        ):
             raise ValueError("context contains a record outside the effective scope")
         entity_ids = {item.entity_id for item in self.entities}
         if any(

@@ -89,8 +89,8 @@ class InMemoryContextProvider:
         # Admit the entire frozen corpus before selection. This bounds candidate
         # records, not repeated serialization, Python heap, CPU time or RSS.
         _admit_corpus(request, candidates)
-        entities = _matching_entities(self._entities, scope, request)
-        relationships = _matching_relationships(self._relationships, scope, request, entities)
+        entities = _matching_entities(self._entities, request)
+        relationships = _matching_relationships(self._relationships, request, entities)
         entities, relationships, evidence, gaps = with_visible_evidence(
             entities, relationships, self._evidence, scope
         )
@@ -121,24 +121,26 @@ def _visible_winners(records, includes, id_field):
     return [winners[k][1] for k in sorted(winners)]
 
 
-def _matching_entities(entities, scope, request) -> list:
+def _matching_entities(entities, request) -> list:
     query = request.query
     kept = [
         e
-        for e in _visible_winners(entities, scope.includes, "entity_id")
+        for e in _visible_winners(entities, request.includes, "entity_id")
         if (query.entity_ids is None or e.entity_id in query.entity_ids)
+        and request.admits_entity(e)
         and (not query.text or query.text.lower() in e.model_dump_json().lower())
     ]
     return sorted(kept, key=lambda e: e.entity_id)
 
 
-def _matching_relationships(relationships, scope, request, entities) -> list:
+def _matching_relationships(relationships, request, entities) -> list:
     query = request.query
     entity_ids = {e.entity_id for e in entities}
     kept = [
         r
-        for r in _visible_winners(relationships, scope.includes, "relationship_id")
+        for r in _visible_winners(relationships, request.includes, "relationship_id")
         if (query.predicate_ids is None or r.predicate_id in query.predicate_ids)
+        and request.admits_relationship(r)
         and (query.relationship_ids is None or r.relationship_id in query.relationship_ids)
         and (
             query.entity_ids is None

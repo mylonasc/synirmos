@@ -47,6 +47,13 @@ def _validity(visibility: Visibility, interval: ValidInterval | None) -> Visibil
     )
 
 
+def _quote_properties(span) -> Properties:
+    fields = {"quote": span.quote}
+    if span.encoding != "utf-8":
+        fields["encoding"] = span.encoding
+    return Properties(fields)
+
+
 def publish_approved(
     *,
     staging: StagingStore,
@@ -116,7 +123,7 @@ def publish_approved(
                         evidence_id=evidence_id,
                         version_id=contract_id("evidence-version", evidence_id),
                         visibility=subject.visibility,
-                        properties=Properties({"quote": span.quote}),
+                        properties=_quote_properties(span),
                         span=span.span,
                     )
                 )
@@ -186,7 +193,7 @@ def publish_approved(
                         evidence_id=evidence_id,
                         version_id=contract_id("evidence-version", evidence_id),
                         visibility=subject.visibility,
-                        properties=Properties({"quote": span.quote}),
+                        properties=_quote_properties(span),
                         span=span.span,
                     )
                 )

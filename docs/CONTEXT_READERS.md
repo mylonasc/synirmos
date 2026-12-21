@@ -114,3 +114,27 @@ Previously published records without `reviewed_at` do not acquire an invented
 review date. They remain readable with their recorded timing; replaying an old
 publication into an existing store with newly supplied review provenance may
 conflict on its immutable retry key. Do not overwrite the old version.
+
+## Cited point reasoning
+
+With an open `KnowledgeStore.session(...)` using an explicit ontology activation,
+pass the original bytes keyed by immutable revision ID:
+
+```python
+reasoning = session.reasoning(frozen_reads={revision_id: original_bytes})
+result = reasoning.evaluate(predicate="onto:employs")
+```
+
+`result.observed` and `result.inferred` are separate. Each inference can return
+the rules used, the leaf record versions, and byte-verified quotes. Check
+`result.complete` and the gap lists before treating the evidence as complete.
+Missing/invalid bytes never produce a verified quote; budget exhaustion throws
+an explicit error instead of returning an incomplete logical closure. This is
+positive point-Horn reasoning, not a signed, modal, or range query. It does
+not modify storage. The reasoning session must not outlive its reader.
+
+The exact ontology activation can be newer than the story date, provided it
+was visible by `info_horizon` and is in the pinned commit prefix and grant.
+Only explicitly selected ontology records can use that clock for policy reads.
+Run `uv run --locked pytest -q tests/test_point_reasoning.py` for the offline
+LMDB example.

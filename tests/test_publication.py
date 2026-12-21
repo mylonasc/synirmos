@@ -15,7 +15,7 @@ from synirmos.extraction.subjects import subject_for_span
 from synirmos.extraction.validation import validate_proposal
 from synirmos.parsing.chunking import ChunkingSettings, LangChainChunker
 from synirmos.parsing.text import TextParser
-from synirmos.processing.ontology.models import OntologyClass, OntologyProperty
+from synirmos.processing.ontology.models import OntologyClass, OntologyProperty, PropertyEntailment
 from synirmos.processing.ontology.registry import OntologyRegistry
 from synirmos.resolution import ResolutionMap
 from synirmos.runtime.publication import PublicationError, publish_approved
@@ -48,7 +48,7 @@ def _spec(name):
     )
 
 
-def build(captured=None):
+def build(captured=None, *, with_inverse=False):
     from synirmos.processing.ontology.compiler import compile_schema
 
     registry = OntologyRegistry(updated_at=NOW)
@@ -61,9 +61,14 @@ def build(captured=None):
             domains=(PERSON,),
             ranges=(ORG,),
             contextualizing=True,
+            entailment=PropertyEntailment(inverse_of="onto:employs") if with_inverse else None,
         ),
         at=NOW,
     )
+    if with_inverse:
+        registry, _ = registry.register_property(
+            OntologyProperty(property_id="onto:employs", name="Employs"), at=NOW
+        )
     release = registry.release("v1", at=NOW, created_by="test")
     schema = compile_schema(release)
     captured = captured or capture_text(
@@ -138,8 +143,12 @@ def _writers(store, mappers, policy):
     return {id(mapper): store.writer(profile=mapper.profile, policy=policy) for mapper in mappers}
 
 
-def publish_corpus(tmp_path, *, run_id="t", captured=None, valid_interval=None, review_at=NOW):
-    release, schema, captured, parsed, chunks, operation = build(captured)
+def publish_corpus(
+    tmp_path, *, run_id="t", captured=None, valid_interval=None, review_at=NOW, with_inverse=False
+):
+    release, schema, captured, parsed, chunks, operation = build(
+        captured, with_inverse=with_inverse
+    )
     got = CapitalizedMentionFake(schema).propose(operation, run_id="run:1")
     if valid_interval is not None:
         got = got.model_copy(
@@ -447,7 +456,7 @@ def test_rejected_staging_never_publishes(tmp_path):
         assert store.label_counts(("Entity",)) == {"Entity": 0}
 
 
-def _scope(store, mappers, *, point=None, through_commit=None):
+def _scope(store, mappers, *, point=None, through_commit=None, ontology_release=None):
     from synirmos.core.graph import ScopeGrant, ScopeRequest
     from synirmos.core.temporal import ReadPoint
 
@@ -457,6 +466,7 @@ def _scope(store, mappers, *, point=None, through_commit=None):
         graph_profile_fingerprint=resolved_mapper.profile.fingerprint,
         point=point,
         through_commit=through_commit,
+        ontology_release=ontology_release,
     )
     grant = ScopeGrant(
         principal_id="u",

@@ -9,7 +9,7 @@ advanced use.
 
 from __future__ import annotations
 
-from collections.abc import Iterator
+from collections.abc import Iterator, Mapping
 from contextlib import contextmanager
 from dataclasses import dataclass
 from datetime import datetime
@@ -27,6 +27,7 @@ from .core.graph import (
     Visibility,
 )
 from .core.models import ensure_utc
+from .core.reasoning import PointReasoningLimits, ReasoningSession
 from .core.temporal import ReadPoint, RevisionTiming, ValidInterval
 from .parsing.chunking import ChunkingSettings, LangChainChunker
 from .parsing.text import TextParser
@@ -154,6 +155,20 @@ class Session:
             ontology=GraphOntologyContextProvider(expected_release=self._ontology.release),
             expected_release_id=self._ontology.activation_id,
             **bounds,
+        )
+
+    def reasoning(
+        self, *, frozen_reads: Mapping[str, bytes], limits: PointReasoningLimits | None = None
+    ) -> ReasoningSession:
+        """Borrow bounded point entailment at this pin, with host-supplied frozen bytes."""
+        from .storage.mappings.ontology import GraphOntologyContextProvider
+        from .storage.point_reasoning import GestaltPointReasoningSession
+
+        return GestaltPointReasoningSession(
+            self.reader,
+            GraphOntologyContextProvider(expected_release=self._ontology.release),
+            frozen_reads=frozen_reads,
+            limits=limits,
         )
 
 
@@ -296,7 +311,9 @@ class KnowledgeStore:
             known_at=known_at,
             ontology_profile=ontology_profile,
         ) as inner:
-            selected = GraphOntologyContextProvider().select(reader=inner.reader)
+            provider = GraphOntologyContextProvider()
+            select = provider.select if activation_id is None else provider.select_pinned
+            selected = select(reader=inner.reader)
             return PublishedRelease(release=selected.release, activation_id=selected.activation_id)
 
     @contextmanager

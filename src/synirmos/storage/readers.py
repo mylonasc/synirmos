@@ -161,10 +161,11 @@ class GestaltScopedReader:
     def _collect_entities(self, node_ids, request) -> list:
         kept = []
         for logical_id in node_ids:
-            record, _ = self._node_winner(logical_id)
+            record, _ = self._node_winner(logical_id, includes=request.includes)
             if (
                 record is not None
                 and "Evidence" not in record.labels
+                and request.admits_entity(record)
                 and (
                     not request.query.text
                     or request.query.text.lower() in record.model_dump_json().lower()
@@ -176,8 +177,8 @@ class GestaltScopedReader:
     def _collect_relationships(self, edge_ids, request, entities) -> list:
         kept, entity_ids = [], {e.entity_id for e in entities}
         for edge_id in edge_ids:
-            record, _ = self._edge_winner(edge_id)
-            if record is None:
+            record, _ = self._edge_winner(edge_id, includes=request.includes)
+            if record is None or not request.admits_relationship(record):
                 continue
             if (
                 request.query.predicate_ids is not None
@@ -255,11 +256,11 @@ class GestaltScopedReader:
         model = EntityRecord if audit.kind == "node" else RelationshipRecord
         return model(**audit.write.model_dump(exclude={"intent"}), version_id=version_id), count
 
-    def _node_winner(self, logical_id: str) -> tuple[EntityRecord | None, int]:
-        return self._winner(self._view.iter_node_versions(logical_id))
+    def _node_winner(self, logical_id: str, *, includes=None) -> tuple[EntityRecord | None, int]:
+        return self._winner(self._view.iter_node_versions(logical_id), includes=includes)
 
-    def _edge_winner(self, edge_id: str) -> tuple[RelationshipRecord | None, int]:
-        return self._winner(self._view.iter_edge_versions(edge_id))
+    def _edge_winner(self, edge_id: str, *, includes=None) -> tuple[RelationshipRecord | None, int]:
+        return self._winner(self._view.iter_edge_versions(edge_id), includes=includes)
 
 
 class PinnedReadSession:

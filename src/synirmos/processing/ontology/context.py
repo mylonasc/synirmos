@@ -39,7 +39,12 @@ class ApprovedOntologyContext(ContractModel):
         ):
             raise ValueError("ontology policy has no visible approved activation")
         point = scope.snapshot.point
-        if self.release.created_at > min(point.valid_time, point.info_horizon):
+        policy_cutoff = (
+            point.info_horizon
+            if self.context.request.ontology_policy
+            else min(point.valid_time, point.info_horizon)
+        )
+        if self.release.created_at > policy_cutoff:
             raise ValueError("ontology policy release is beyond the source horizon")
         if (
             self.compilation.release_fingerprint != self.release.fingerprint

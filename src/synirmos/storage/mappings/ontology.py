@@ -219,7 +219,7 @@ class GraphOntologyContextProvider:
         scope = reader.scope
         activation = scope.snapshot.ontology_release
         if activation is None:
-            raise ValueError("indexed retrieval requires an exact ontology activation pin")
+            raise ValueError("exact ontology policy requires an ontology activation pin")
 
         def read(nodes, edges=()):
             return reader.read(
@@ -227,6 +227,7 @@ class GraphOntologyContextProvider:
                     subject_id="ontology:exact-release",
                     scope=scope,
                     query=KnowledgeQuery(entity_ids=nodes, relationship_ids=edges),
+                    ontology_policy=True,
                 )
             )
 
