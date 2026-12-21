@@ -10,7 +10,7 @@ merge-readiness commit. Do not close issues on partial acceptance.
 | Slice | State | Evidence or next action |
 | --- | --- | --- |
 | T0 — Upgrade and ontology | In progress | Locked GestaltDB 0.18.1; native LMDB smoke verifies independent valid, knowledge and commit cutoffs. The ontology baseline completed all ten v3/v4 fixture cases and interrupted-publication recovery. Transitive, symmetric and inverse declarations round-trip and execute natively without changing undeclared releases. Next: ordered chains and separate validation and identity declarations. |
-| T1 — Publication clocks and typed/signed inputs | In progress | Reviewed entity and relation candidates can carry explicit valid intervals. Reads gate facts at story time, reviewed visibility at the later of source and review, and cited evidence at the information cutoff on the same prefix. 116 focused checks include an earlier-valid flashback, exact bytes and denied source grant. Typed attributes, signed-world qualifiers, and index pushdown remain. |
+| T1 — Publication clocks and typed/signed inputs | In progress | Earlier-valid flashbacks retain a later source and review cutoff. Ontology datatypes and reviewed entity/relation attributes now round-trip with exact scalar validation; signed claims preserve world and holder, and ordinary traversal excludes non-world claims. Native typed/range input projection and index pushdown remain. |
 | T2 — Cited reasoning | In progress | Cited point-Horn now supports persisted, exact ontology-bound RulePacks. 43 focused checks include deterministic replay, changed-pack and altered-pin rejection, visibility and grant checks. Signed/range and modal evaluation remain. |
 | T3 — Reviewed lifecycle and equality | Planned | Land reviewed per-support correction/retraction and pinned merge/unmerge on unchanged mention IDs. |
 | T4 — Read performance and traversal | In progress | Implemented bounded, snapshot-local audit cache, exact-policy lookup for pinned reference retrieval, and denial exclusion on both retrieval paths. 82 focused tests passed with LanceDB. Rebuild the default hybrid sidecar for polarity-aware ranking of edge candidates before fanout. Same-session policy reuse and matching-corpus benchmark remain. |
@@ -20,8 +20,8 @@ merge-readiness commit. Do not close issues on partial acceptance.
 passed with 1,106 library tests, 28 example tests, 94% reported coverage, build
 and installed-wheel smoke. The live GLiNER checkpoint and uninstalled OpenAI
 and Ollama adapters account for the skips; LanceDB retrieval ran. This is not
-merge readiness. Next: admit typed and signed input with explicit epistemic
-world and holder qualifiers.
+merge readiness. Next: expose signed point status with exact citations, then
+add signed range/modal admission without handing the engine an unscoped store.
 
 ## What upstream now covers
 

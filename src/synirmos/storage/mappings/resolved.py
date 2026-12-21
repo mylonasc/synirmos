@@ -9,7 +9,7 @@ from __future__ import annotations
 from dataclasses import dataclass
 
 from ...core.contracts import NonBlank, contract_id, json_fingerprint
-from ...core.extraction import ClaimPolarity, ReviewDecision
+from ...core.extraction import ClaimFrame, ClaimPolarity, ReviewDecision
 from ...core.graph import (
     ApprovalStatus,
     EntityValue,
@@ -62,6 +62,13 @@ def _review_properties(review: ReviewDecision | None) -> dict:
     }
 
 
+def _attributes(value: Properties | None) -> dict:
+    fields = {} if value is None else value.to_dict()
+    if any(not key.startswith("onto:") for key in fields):
+        raise ValueError("domain attributes require ontology-qualified keys")
+    return {"attributes": fields} if fields else {}
+
+
 @dataclass(frozen=True)
 class ResolvedMapper:
     source_instance: str = "resolution:canonical"
@@ -98,6 +105,7 @@ class ResolvedMapper:
         assertion_id: str,
         evidence_ids: tuple[NonBlank, ...] = (),
         review: ReviewDecision | None = None,
+        attributes: Properties | None = None,
     ) -> EntityWrite:
         if not isinstance(assertion_id, str) or not assertion_id.strip():
             raise ValueError("published entities require a nonblank assertion ID")
@@ -113,6 +121,7 @@ class ResolvedMapper:
                         "operation_id": operation_id,
                         "assertion_id": assertion_id,
                         **_review_properties(review),
+                        **_attributes(attributes),
                     }
                 ),
                 visibility=visibility,
@@ -174,6 +183,8 @@ class ResolvedMapper:
         object_id: str,
         *,
         polarity: ClaimPolarity = ClaimPolarity.POSITIVE,
+        frame: ClaimFrame | None = None,
+        attributes: Properties | None = None,
         ontology_version: str,
         operation_id: str,
         visibility: Visibility,
@@ -187,6 +198,12 @@ class ResolvedMapper:
             raise ValueError(f"predicate {predicate_id!r} is not a configured domain predicate")
         if not isinstance(polarity, ClaimPolarity):
             raise ValueError("domain relationships require a ClaimPolarity")
+        if frame is not None:
+            frame = ClaimFrame.model_validate(frame.model_dump(mode="json"))
+            if frame.qualifiers() and statement_id != frame.statement_id(
+                subject_id, predicate_id, object_id, polarity
+            ):
+                raise ValueError("qualified statement ID does not match its frame")
         for label, value in (("assertion ID", assertion_id), ("statement ID", statement_id)):
             if not isinstance(value, str) or not value.strip():
                 raise ValueError(f"published domain relations require a nonblank {label}")
@@ -199,6 +216,8 @@ class ResolvedMapper:
                 properties=Properties(
                     {
                         "polarity": polarity.value,
+                        **({} if frame is None else frame.qualifiers()),
+                        **_attributes(attributes),
                         "ontology_version": ontology_version,
                         "operation_id": operation_id,
                         "assertion_id": assertion_id,

@@ -18,6 +18,7 @@ from typing import Self
 
 from pydantic import StrictBool, model_serializer, model_validator
 
+from ...core.attributes import DatatypeProperty
 from ...core.contracts import SHA256, ArtifactSpec, ContractModel, NonBlank
 from ...core.models import FrozenModel
 
@@ -106,6 +107,7 @@ class OntologyProperty(FrozenModel):
     status: OntologyStatus = OntologyStatus.ACTIVE
     introduced_in: str = "v1"
     entailment: PropertyEntailment | None = None
+    datatype: DatatypeProperty | None = None
 
     def __init__(self, **data) -> None:
         super().__init__(**data)
@@ -113,6 +115,12 @@ class OntologyProperty(FrozenModel):
             raise ValueError(f"Invalid ontology property ID: {self.property_id!r}")
         if not self.name.strip():
             raise ValueError("Ontology property names must not be blank")
+        if self.datatype is not None and (
+            self.ranges or self.parent_ids or self.entailment or self.contextualizing
+        ):
+            raise ValueError(
+                "datatype properties cannot declare object ranges, parents, traversal, or Horn axioms"
+            )
 
     @model_serializer(mode="wrap")
     def serialize(self, handler):
@@ -121,6 +129,8 @@ class OntologyProperty(FrozenModel):
         data = handler(self)
         if self.entailment is None:
             data.pop("entailment", None)
+        if self.datatype is None:
+            data.pop("datatype", None)
         return data
 
 

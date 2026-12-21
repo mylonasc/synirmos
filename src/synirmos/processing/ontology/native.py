@@ -63,6 +63,9 @@ class NativeOntologyCompiler:
         for prop in release.properties:
             if prop.status != OntologyStatus.ACTIVE:
                 continue
+            if prop.datatype is not None:
+                extraction_only.append(f"datatype:{prop.property_id}")
+                continue
             axioms.extend(SubPropertyOf(prop.property_id, p) for p in prop.parent_ids)
             if prop.entailment is not None:
                 native_mapping = HORN_MAPPING

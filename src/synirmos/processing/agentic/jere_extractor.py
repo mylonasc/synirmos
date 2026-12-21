@@ -350,6 +350,8 @@ class JereExtractor:
                     class_id=class_id,
                     evidence=spans,
                     reuse_entity_id=reuse,
+                    attributes=item.get("attributes", {}),
+                    valid_interval=item.get("valid_interval"),
                 )
             )
         relations: list[RelationCandidate] = []
@@ -381,6 +383,10 @@ class JereExtractor:
                     predicate_id=predicate_id,
                     object_key=object_key,
                     polarity=ClaimPolarity(polarity),
+                    epistemic_world=item.get("epistemic_world", "world"),
+                    holder_agent_id=item.get("holder_agent_id"),
+                    attributes=item.get("attributes", {}),
+                    valid_interval=item.get("valid_interval"),
                     evidence=spans,
                 )
             )

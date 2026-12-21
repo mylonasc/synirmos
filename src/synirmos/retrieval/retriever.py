@@ -82,10 +82,12 @@ def _load_policy(scope: GraphScope, reader, ontology, expected_release_id: str |
 
 
 def _positive_edge(record: RelationshipRecord) -> bool:
-    """Legacy structural edges without a polarity are positive; denials are not links."""
+    """Ordinary traversal admits only positive, unqualified world-state edges."""
+    fields = record.properties.to_dict()
     return (
-        record.properties.to_dict().get("polarity", ClaimPolarity.POSITIVE)
-        == ClaimPolarity.POSITIVE
+        fields.get("polarity", ClaimPolarity.POSITIVE) == ClaimPolarity.POSITIVE
+        and fields.get("epistemic_world", "world") == "world"
+        and fields.get("holder_agent_id") is None
     )
 
 

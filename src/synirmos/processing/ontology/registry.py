@@ -269,7 +269,7 @@ class OntologyRegistry(FrozenModel):
         """
 
         prop = next((p for p in self.properties if p.property_id == property_id), None)
-        if prop is None or prop.status is not OntologyStatus.ACTIVE:
+        if prop is None or prop.status is not OntologyStatus.ACTIVE or prop.datatype is not None:
             return False
         subject = next((c for c in self.classes if c.class_id == subject_class_id), None)
         obj = next((c for c in self.classes if c.class_id == object_class_id), None)

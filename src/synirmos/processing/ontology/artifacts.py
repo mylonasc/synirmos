@@ -89,6 +89,7 @@ def _check_unique(release: OntologyRelease) -> None:
 def _check_references(release: OntologyRelease) -> None:
     known = {c.class_id for c in release.classes}
     prop_ids = {p.property_id for p in release.properties}
+    objects = {p.property_id for p in release.properties if p.datatype is None}
     for cls in release.classes:
         for parent in cls.parent_ids:
             if parent not in known:
@@ -97,12 +98,18 @@ def _check_references(release: OntologyRelease) -> None:
         for parent in prop.parent_ids:
             if parent not in prop_ids:
                 raise ValueError(f"unknown parent property {parent!r}")
+            if parent not in objects:
+                raise ValueError("an object property cannot inherit a datatype property")
         for side in (*prop.domains, *prop.ranges):
             if side not in known:
                 raise ValueError(f"unknown domain/range class {side!r}")
         inverse = None if prop.entailment is None else prop.entailment.inverse_of
         if inverse is not None and inverse not in prop_ids:
             raise ValueError(f"unknown inverse property {inverse!r}")
+        if inverse is not None and inverse not in objects:
+            raise ValueError("an inverse must reference an object property")
+        if prop.datatype and not set(prop.datatype.relation_predicates) <= objects:
+            raise ValueError("edge attribute owners must be declared object properties")
 
 
 def _check_aliases(release: OntologyRelease) -> None:

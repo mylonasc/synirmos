@@ -4,10 +4,23 @@ from datetime import UTC, datetime, timedelta
 
 import pytest
 
+from synirmos.core.attributes import DatatypeProperty
 from synirmos.core.contracts import SourceKey, contract_id, json_fingerprint
 from synirmos.core.documents import TextDocument
-from synirmos.core.extraction import ExtractionOperation, ExtractionProfile, ReviewDecision
-from synirmos.core.graph import ApprovalStatus, ScopeGrant, ScopeRequest, SnapshotPin, Visibility
+from synirmos.core.extraction import (
+    ClaimPolarity,
+    ExtractionOperation,
+    ExtractionProfile,
+    ReviewDecision,
+)
+from synirmos.core.graph import (
+    ApprovalStatus,
+    Properties,
+    ScopeGrant,
+    ScopeRequest,
+    SnapshotPin,
+    Visibility,
+)
 from synirmos.core.models import GraphSettings
 from synirmos.core.temporal import ReadPoint, RevisionTiming, ValidInterval
 from synirmos.extraction.fakes import CapitalizedMentionFake
@@ -36,6 +49,7 @@ TIMING = RevisionTiming(valid=ValidInterval(start=NOW), observed_at=NOW, info_ho
 PERSON = "onto:person"
 ORG = "onto:organization"
 WORKS = "onto:works_for"
+PRIORITY = "onto:priority"
 
 
 def _spec(name):
@@ -48,7 +62,7 @@ def _spec(name):
     )
 
 
-def build(captured=None, *, with_inverse=False):
+def build(captured=None, *, with_inverse=False, with_attributes=False):
     from synirmos.processing.ontology.compiler import compile_schema
 
     registry = OntologyRegistry(updated_at=NOW)
@@ -68,6 +82,16 @@ def build(captured=None, *, with_inverse=False):
     if with_inverse:
         registry, _ = registry.register_property(
             OntologyProperty(property_id="onto:employs", name="Employs"), at=NOW
+        )
+    if with_attributes:
+        registry, _ = registry.register_property(
+            OntologyProperty(
+                property_id=PRIORITY,
+                name="Priority",
+                domains=(PERSON,),
+                datatype=DatatypeProperty(kind="integer", relation_predicates=(WORKS,)),
+            ),
+            at=NOW,
         )
     release = registry.release("v1", at=NOW, created_by="test")
     schema = compile_schema(release)
@@ -144,12 +168,41 @@ def _writers(store, mappers, policy):
 
 
 def publish_corpus(
-    tmp_path, *, run_id="t", captured=None, valid_interval=None, review_at=NOW, with_inverse=False
+    tmp_path,
+    *,
+    run_id="t",
+    captured=None,
+    valid_interval=None,
+    review_at=NOW,
+    with_inverse=False,
+    with_claim_fields=False,
 ):
     release, schema, captured, parsed, chunks, operation = build(
-        captured, with_inverse=with_inverse
+        captured, with_inverse=with_inverse, with_attributes=with_claim_fields
     )
     got = CapitalizedMentionFake(schema).propose(operation, run_id="run:1")
+    if with_claim_fields:
+        got = got.model_copy(
+            update={
+                "entities": tuple(
+                    e.model_copy(update={"attributes": Properties({PRIORITY: 2})})
+                    if e.class_id == PERSON
+                    else e
+                    for e in got.entities
+                ),
+                "relations": tuple(
+                    r.model_copy(
+                        update={
+                            "attributes": Properties({PRIORITY: 7}),
+                            "epistemic_world": "alice:belief",
+                            "holder_agent_id": "alice",
+                            "polarity": ClaimPolarity.NEGATIVE,
+                        }
+                    )
+                    for r in got.relations
+                ),
+            }
+        )
     if valid_interval is not None:
         got = got.model_copy(
             update={

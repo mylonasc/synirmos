@@ -31,6 +31,7 @@ def validate_proposal(
     for entity in candidates.entities:
         try:
             schema.check_class(entity.class_id)
+            schema.check_attributes(entity.attributes, owner=entity.class_id)
             for evidence in entity.evidence:
                 evidence.verify(original)
         except ContentMismatchError as exc:
@@ -68,6 +69,7 @@ def validate_proposal(
                 subjects[relation.subject_key].class_id,
                 subjects[relation.object_key].class_id,
             )
+            schema.check_attributes(relation.attributes, owner=relation.predicate_id, relation=True)
             for evidence in relation.evidence:
                 evidence.verify(original)
         except ContentMismatchError as exc:

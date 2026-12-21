@@ -143,6 +143,7 @@ def publish_approved(
                 assertion_id=assertion_id,
                 evidence_ids=tuple(candidate_evidence),
                 review=review,
+                attributes=candidate.attributes,
             )
         )
         if subject.chunk_occurrence_id is not None:
@@ -170,12 +171,11 @@ def publish_approved(
             raise PublicationError(f"relation endpoint is not a resolved entity: {exc}") from exc
         subject_candidate = next(e for e in valid.entities if e.local_key == relation.subject_key)
         object_candidate = next(e for e in valid.entities if e.local_key == relation.object_key)
-        statement_id = contract_id(
-            "statement",
+        statement_id = relation.frame.statement_id(
             subject_id,
             relation.predicate_id,
             object_id,
-            relation.polarity.value,
+            relation.polarity,
         )
         assertion_id = contract_id(
             "assertion",
@@ -209,6 +209,8 @@ def publish_approved(
                 relation.predicate_id,
                 object_id,
                 polarity=relation.polarity,
+                frame=relation.frame,
+                attributes=relation.attributes,
                 ontology_version=ontology_version,
                 operation_id=operation.operation_id,
                 visibility=_validity(published_visibility, relation.valid_interval),

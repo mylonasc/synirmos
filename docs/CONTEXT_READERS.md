@@ -156,3 +156,21 @@ ungranted, or mismatched pack fails rather than running newer rules. Results
 include the verified pack fingerprint and the executable program digest.
 Existing packless pins remain valid. See `tests/test_rule_pack.py` for an
 offline replay with a newer pack published after the original snapshot.
+
+### Typed and world-qualified inputs
+
+Author an `OntologyProperty` with `datatype=DatatypeProperty(kind="integer")`
+to admit scalar attributes. Its ontology ID is the attribute key. Entity
+owners are declared through `domains`; edge owners are explicit in
+`relation_predicates`. `string`, `integer`, `float`, `boolean`, and ISO 8601
+`datetime` with an offset are supported; string enumeration and edge owners
+are manifest policy. Imports check that the XSD range and manifest agree.
+Datatype properties are not binary object predicates. Publication stores
+attributes under the `attributes` namespace, not in reserved record fields.
+
+Relations may carry `epistemic_world`, `holder_agent_id`, and `polarity`.
+The default `world` has no holder. A holder needs a distinct world and does
+not authorize access or create a modal accessibility link. Positive reference
+and indexed retrieval exclude denials and non-default worlds. Rebuild the
+default hybrid sidecar (recipe v4) to filter qualified edges before fanout;
+hydration also checks the pinned record.

@@ -88,7 +88,11 @@ class ScopedGraphCandidates:
         if self._links is None:
             links: dict[str, list[GraphLink]] = {}
             for row in self._index.relation_metadata():
-                if row.get("polarity", "positive") != "positive":
+                if (
+                    row.get("polarity", "positive") != "positive"
+                    or row.get("epistemic_world", "world") != "world"
+                    or row.get("holder_agent_id") is not None
+                ):
                     continue
                 link = GraphLink(
                     row["graph_id"],
