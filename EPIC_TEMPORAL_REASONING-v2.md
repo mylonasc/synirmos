@@ -56,7 +56,13 @@ audits carry a write-time projection digest, verification compares digests,
 and same-machine before/after measures cold scan 0.811→0.755 s, retrieve x10
 8.55→7.99 s, reason x10 8.30→7.71 s — a ~6% constant-factor cut, confirming
 the remaining big slices are upstream #89 and candidate scoping, not more
-owned per-version work.
+owned per-version work. The two #89 items are now specified upstream with
+code-level specs and acceptance: [gestaltdb#621][g621] (immutable-prefix
+visibility-checksum memo in `ensure_temporal_indexes`, dominating targeted
+per-id paths) and [gestaltdb#622][g622] (no per-read `copy_payload` deepcopy —
+frozen or borrowed payloads, isolating the 0.277 s discovery slice). #89
+remains open as the integration tracker until a GestaltDB release ships them
+and the targeted-lookup paths are re-measured on the same harness.
 
 ## What upstream now covers
 
@@ -288,3 +294,5 @@ extraction single-subject and leave standard retrieval observed-only by default.
 [g614]: https://github.com/mylonasc/gestaltdb/issues/614
 [g615]: https://github.com/mylonasc/gestaltdb/issues/615
 [g616]: https://github.com/mylonasc/gestaltdb/issues/616
+[g621]: https://github.com/mylonasc/gestaltdb/issues/621
+[g622]: https://github.com/mylonasc/gestaltdb/issues/622

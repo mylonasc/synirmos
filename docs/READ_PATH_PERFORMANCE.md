@@ -387,12 +387,14 @@ measured, so the ranking is by evidence, not guess:
    but only ~45 µs is — the rest is `native()` and property work that the
    comparison still needs, plus per-version decode overhead. A no-copy
    raw-bytes accessor upstream (#89) would remove the last canonicalization.
-2. **Upstream: checksum memo + defensive-copy audit (#89).** The native
-   discovery slice (B = 0.277 s ≈ 170 µs/version, copy included) is GestaltDB's
-   cost and is now the largest single slice of the scan; the checksum memo
-   additionally dominates targeted per-id paths (reasoning's cited-version
-   verification, indexed retrieval). Any change must keep "a caller can never
-   corrupt store-owned objects" and the tamper tests true.
+2. **Upstream: checksum memo + defensive-copy audit — filed as
+   [gestaltdb#621][g621] and [gestaltdb#622][g622], tracked for integration
+   by #89.** The native discovery slice (B = 0.277 s ≈ 170 µs/version, copy
+   included) is GestaltDB's cost and is now the largest single slice of the
+   scan; the checksum memo additionally dominates targeted per-id paths
+   (reasoning's cited-version verification, indexed retrieval). Any change
+   must keep "a caller can never corrupt store-owned objects" and the tamper
+   tests true — both upstream issues carry that as explicit acceptance.
 3. **Single-validation materialization** (ours; ~0.05 s). `StoredWrite` already
    validates the inner write; `_materialize` and paging re-validate parts of
    it. Passing the typed, already-validated object through is bounded and
@@ -438,3 +440,5 @@ retraction/correction winners, continuation round-trip),
 [#71]: https://github.com/mylonasc/synirmos/issues/71
 [#88]: https://github.com/mylonasc/synirmos/issues/88
 [#89]: https://github.com/mylonasc/synirmos/issues/89
+[g621]: https://github.com/mylonasc/gestaltdb/issues/621
+[g622]: https://github.com/mylonasc/gestaltdb/issues/622
