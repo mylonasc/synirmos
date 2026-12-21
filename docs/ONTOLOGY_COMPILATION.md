@@ -48,6 +48,40 @@ model calls, evaluation or global rule activation. Tests execute real native
 Datalog rules with source-axiom origins for the admitted logical subset; this
 does not approve extracted facts, equality merges or autonomous publication.
 
+### Ordered property chains
+
+`OntologyProperty.chains` accepts `PropertyChainDeclaration(steps=(p, q, ...))`:
+an ordered composition of 2..8 declared ontology property IDs whose result is
+the declaring property itself (`r(X, Z) :- p(X, Y), q(Y, Z)`). Step order is
+significant and repetition is allowed; the declaring property cannot appear in
+its own steps (declare `transitive` instead), duplicate declarations are
+refused, and `validate_release` requires every step to be a declared object
+property of the same release. Chains are entailment, never extraction policy:
+they add no proposable predicate and change no domain/range admissibility.
+
+Chains are **manifest-only**. `owl:propertyChainAxiom` needs an RDF list whose
+head is a blank node, so the Turtle document never carries or derives chain
+declarations (the `owl:hasKey` blank-node precedent); strict import rejects any
+chain-axiom triple instead of discarding it, and manifest tampering
+(`{"chains": [...]}` edited or removed) fails closed against the manifest
+fingerprint. Removing the key from a verified manifest intentionally drops the
+chain. Only omission or an empty JSON array declares no chains. Other shapes
+(including `null`) fail even if the manifest digest was recomputed.
+
+A release that declares chains compiles through mapping
+`implementation_version` `3` (`CHAIN_MAPPING`, which nests the Horn config);
+entailment-only releases keep `2` and undeclared releases keep `1`, so every
+pre-chain release fingerprint, pin and compilation binding stays byte-identical.
+Mapping selection considers the whole active release, independent of property
+order. If a draft mixed release was activated with mapping 2, publish a new
+verified release rather than rewriting the old binding or bypassing verification.
+Chains are native-program entailment only: `retrieval.rules` keeps its
+single-step inverse/symmetric/subproperty expansions and never turns a chain
+into a retrieval `derived` rule (inference at query time stays the opt-in
+reasoning path). Tests:
+`tests/test_ontology_document.py::test_property_chain_round_trips_and_executes_natively`
+and the chain validation/rejection tests beside it.
+
 The binding is persisted in the ontology v3 artifact, authenticated by its
 final activation and re-derived/verified through `GraphOntologyContextProvider`
 on the borrowed retrieval reader's same pin/grant. The neutral provider port

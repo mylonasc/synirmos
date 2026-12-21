@@ -114,6 +114,10 @@ def _check_references(release: OntologyRelease) -> None:
             raise ValueError(f"unknown inverse property {inverse!r}")
         if inverse is not None and inverse not in objects:
             raise ValueError("an inverse must reference an object property")
+        for chain in prop.chains:
+            for step in chain.steps:
+                if step not in objects:
+                    raise ValueError(f"chain steps must be declared object properties: {step!r}")
         if prop.datatype and not set(prop.datatype.relation_predicates) <= objects:
             raise ValueError("edge attribute owners must be declared object properties")
 

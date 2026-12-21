@@ -8,6 +8,7 @@ from gestaltdb.ontology import (
     Domain,
     InverseOf,
     Ontology,
+    PropertyChainN,
     Range,
     SubClassOf,
     SubPropertyOf,
@@ -38,6 +39,13 @@ HORN_MAPPING = ArtifactSpec(
         {"base": NATIVE_MAPPING.config_fingerprint, "horn": ["inverse", "symmetric", "transitive"]}
     ),
 )
+CHAIN_MAPPING = ArtifactSpec(
+    implementation=NATIVE_MAPPING.implementation,
+    implementation_version="3",
+    config_fingerprint=json_fingerprint(
+        {"base": HORN_MAPPING.config_fingerprint, "property_chains": "ordered-2-8-steps"}
+    ),
+)
 
 
 @dataclass(frozen=True)
@@ -56,7 +64,7 @@ class NativeOntologyCompiler:
     def compile(self, release: OntologyRelease) -> CompiledRelease:
         schema = compile_schema(release)  # validates the exact release first
         axioms, extraction_only = [], []
-        native_mapping = NATIVE_MAPPING
+        has_chains = has_horn = False
         for cls in release.classes:
             if cls.status == OntologyStatus.ACTIVE:
                 axioms.extend(SubClassOf(cls.class_id, p) for p in cls.parent_ids)
@@ -79,13 +87,19 @@ class NativeOntologyCompiler:
                     extraction_only.append(f"identity:inverse-functional:{prop.property_id}")
             axioms.extend(SubPropertyOf(prop.property_id, p) for p in prop.parent_ids)
             if prop.entailment is not None:
-                native_mapping = HORN_MAPPING
+                has_horn = True
                 if prop.entailment.transitive:
                     axioms.append(Transitive(prop.property_id))
                 if prop.entailment.symmetric:
                     axioms.append(Symmetric(prop.property_id))
                 if prop.entailment.inverse_of is not None:
                     axioms.append(InverseOf(prop.property_id, prop.entailment.inverse_of))
+            if prop.chains:
+                # Ordered composition: the declaring property is the result.
+                # Chains are native entailment only; retrieval keeps single-step.
+                has_chains = True
+                for chain in prop.chains:
+                    axioms.append(PropertyChainN(steps=chain.steps, result=prop.property_id))
             for side, factory in (("domains", Domain), ("ranges", Range)):
                 choices = getattr(prop, side)
                 if len(choices) == 1:
@@ -101,7 +115,7 @@ class NativeOntologyCompiler:
             extraction_schema_fingerprint=schema.fingerprint,
             native_revision=native.revision_id,
             native_profile=native.profile,
-            mapping=native_mapping,
+            mapping=CHAIN_MAPPING if has_chains else HORN_MAPPING if has_horn else NATIVE_MAPPING,
             extraction_only_constraints=tuple(sorted(extraction_only)),
         )
         return CompiledRelease(binding=binding, schema=schema, native=native)

@@ -28,6 +28,7 @@ from .models import (
     OntologyClass,
     OntologyProperty,
     OntologyStatus,
+    PropertyChainDeclaration,
     PropertyEntailment,
     PropertyIdentity,
 )
@@ -257,6 +258,11 @@ def export_policy_manifest(
                     else {}
                 ),
                 **(
+                    {"chains": [chain.model_dump(mode="json") for chain in prop.chains]}
+                    if prop.chains
+                    else {}
+                ),
+                **(
                     {"identity": prop.identity.model_dump(mode="json")}
                     if prop.identity is not None
                     else {}
@@ -469,6 +475,12 @@ def _add_statement(model: _DocumentModel, item_id: str, pred: str, obj, triple, 
             "owl:hasKey lists are not an exchange form; declare key groups in the policy manifest",
             triple,
         )
+    elif pred == _OWL + "propertyChainAxiom":
+        model.note(
+            "owl:propertyChainAxiom lists are not an exchange form; declare ordered "
+            "chains in the policy manifest",
+            triple,
+        )
     elif pred in (_RDFS + "label", _RDFS + "comment"):
         if not isinstance(obj, rdflib.Literal):
             model.note("annotation must be a literal", triple)
@@ -586,6 +598,15 @@ def _property_identity(documented: dict) -> PropertyIdentity | None:
     return PropertyIdentity.model_validate(documented) if documented else None
 
 
+def _property_chains(policy: dict) -> tuple[PropertyChainDeclaration, ...]:
+    # Chains are manifest-only: owl:propertyChainAxiom needs RDF lists and blank
+    # nodes, so the document side never carries them (HasKey precedent).
+    claimed = policy.get("chains", [])
+    if not isinstance(claimed, list):
+        raise ValueError("manifest chains must be an array")
+    return tuple(PropertyChainDeclaration.model_validate(item) for item in claimed)
+
+
 def _verify_property_manifest(item_id: str, entry: dict, policy: dict) -> None:
     if set(policy.get("parent_ids") or ()) != set(entry["parents"]):
         raise ValueError(f"manifest hierarchy differs from document for {item_id}")
@@ -673,6 +694,7 @@ def _build_registry(
             status=OntologyStatus(_app(manifest, "properties", item_id).get("status", "active")),
             introduced_in=_app(manifest, "properties", item_id).get("introduced_in", "v1"),
             entailment=_property_entailment(model.properties[item_id]["entailment"]),
+            chains=_property_chains(_app(manifest, "properties", item_id)),
             identity=_property_identity(model.properties[item_id]["identity"]),
             datatype=_property_datatype(
                 model.properties[item_id], _app(manifest, "properties", item_id)

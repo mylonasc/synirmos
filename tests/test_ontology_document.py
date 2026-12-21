@@ -11,12 +11,20 @@ from pathlib import Path
 
 import pytest
 
+from synirmos.core.attributes import DatatypeProperty
 from synirmos.processing.ontology.compiler import compile_schema
 from synirmos.processing.ontology.document import OntologyDocument, load_seed_document
-from synirmos.processing.ontology.models import OntologyClass, OntologyProperty, PropertyEntailment
+from synirmos.processing.ontology.models import (
+    OntologyClass,
+    OntologyProperty,
+    PropertyChainDeclaration,
+    PropertyEntailment,
+)
+from synirmos.processing.ontology.native import NativeOntologyCompiler
 from synirmos.processing.ontology.rdf import (
     DEFAULT_BASE_IRI,
     document_canonical_hash,
+    import_ontology_document,
     manifest_fingerprint,
 )
 from synirmos.processing.ontology.registry import OntologyRegistry
@@ -213,3 +221,246 @@ def test_property_entailment_rejects_unknown_inverse_and_empty_declarations():
     )
     with pytest.raises(ValueError, match="unknown inverse property"):
         registry.release("v1", at=AT, created_by="test")
+
+
+def _chain_registry() -> OntologyRegistry:
+    registry = OntologyRegistry(updated_at=AT)
+    for class_id, name in (
+        ("onto:person", "Person"),
+        ("onto:organization", "Organization"),
+        ("onto:place", "Place"),
+    ):
+        registry, _ = registry.register_class(OntologyClass(class_id=class_id, name=name), at=AT)
+    for prop in (
+        OntologyProperty(
+            property_id="onto:works_for",
+            name="Works for",
+            domains=("onto:person",),
+            ranges=("onto:organization",),
+        ),
+        OntologyProperty(
+            property_id="onto:located_in",
+            name="Located in",
+            domains=("onto:organization",),
+            ranges=("onto:place",),
+        ),
+        OntologyProperty(
+            property_id="onto:works_at_place",
+            name="Works at place",
+            chains=(PropertyChainDeclaration(steps=("onto:works_for", "onto:located_in")),),
+        ),
+    ):
+        registry, _ = registry.register_property(prop, at=AT)
+    return registry
+
+
+def test_property_chain_round_trips_and_executes_natively(tmp_path):
+    from gestaltdb.reasoning.engine import DatalogEngine
+    from gestaltdb.reasoning.model import Fact, ReasoningLimits
+
+    registry = _chain_registry()
+    release = registry.release("v1", at=AT, created_by="test")
+    document = OntologyDocument.from_registry(registry, version="v1")
+    document.write(tmp_path, "plot")
+    loaded = OntologyDocument.read(tmp_path, "plot")
+    assert loaded == document and loaded.author() == registry
+    # Chains are manifest-only: the RDF list form of owl:propertyChainAxiom is
+    # not an exchange form (HasKey blank-node precedent).
+    assert b"propertyChainAxiom" not in document.document
+    assert document.manifest["properties"]["onto:works_at_place"]["chains"] == [
+        {"steps": ["onto:works_for", "onto:located_in"]}
+    ]
+    compiled = loaded.compile(at=AT, created_by="test")
+    assert compiled.binding.mapping.implementation_version == "3"
+    assert compiled.binding.release_fingerprint == release.fingerprint
+    result = DatalogEngine().evaluate(
+        compiled.native.program,
+        [
+            Fact("ada", "onto:works_for", "northwind"),
+            Fact("northwind", "onto:located_in", "london"),
+        ],
+        limits=ReasoningLimits(),
+    )
+    assert Fact("ada", "onto:works_at_place", "london") in result
+    # order is significant: swapping the steps derives nothing for these facts
+    swapped = OntologyRegistry(
+        updated_at=AT,
+        classes=registry.active_classes(),
+        properties=(
+            *(p for p in registry.active_properties() if p.property_id != "onto:works_at_place"),
+            OntologyProperty(
+                property_id="onto:works_at_place",
+                name="Works at place",
+                chains=(PropertyChainDeclaration(steps=("onto:located_in", "onto:works_for")),),
+            ),
+        ),
+    )
+    swapped_compiled = NativeOntologyCompiler().compile(
+        swapped.release("v1", at=AT, created_by="t")
+    )
+    swapped_result = DatalogEngine().evaluate(
+        swapped_compiled.native.program,
+        [
+            Fact("ada", "onto:works_for", "northwind"),
+            Fact("northwind", "onto:located_in", "london"),
+        ],
+        limits=ReasoningLimits(),
+    )
+    assert Fact("ada", "onto:works_at_place", "london") not in swapped_result
+
+
+def test_chain_mapping_independent_of_property_order():
+    registry = _chain_registry()
+    registry, _ = registry.register_property(
+        OntologyProperty(
+            property_id="onto:z", name="Z", entailment=PropertyEntailment(symmetric=True)
+        ),
+        at=AT,
+    )
+    compiler = NativeOntologyCompiler()
+    bindings = []
+    for order in (registry.properties, registry.properties[::-1]):
+        release = registry.model_copy(update={"properties": order}).release(
+            "v1", at=AT, created_by="test"
+        )
+        bindings.append(compiler.compile(release).binding)
+    assert bindings[0].release_fingerprint == bindings[1].release_fingerprint
+    assert bindings[0].native_revision == bindings[1].native_revision
+    assert bindings[0].mapping == bindings[1].mapping
+    assert bindings[0].mapping.implementation_version == "3"
+
+
+@pytest.mark.parametrize("invalid", [False, {}, 0, None, "", {"steps": []}])
+def test_manifest_rejects_non_array_chains(invalid):
+    document = OntologyDocument.from_registry(_chain_registry(), version="v1")
+    manifest = document.manifest
+    manifest["properties"]["onto:works_at_place"]["chains"] = invalid
+    manifest["manifest_fingerprint"] = manifest_fingerprint(manifest)
+    with pytest.raises(ValueError, match="chains must be an array"):
+        OntologyDocument(document.version, document.base_iri, document.document, manifest)
+
+
+def test_chains_do_not_change_undeclared_releases():
+    assert "chains" not in OntologyProperty(property_id="onto:plain", name="Plain").model_dump(
+        mode="json"
+    )
+    registry = OntologyRegistry(
+        updated_at=AT, properties=(OntologyProperty(property_id="onto:plain", name="Plain"),)
+    )
+    compiled = NativeOntologyCompiler().compile(registry.release("v1", at=AT, created_by="test"))
+    assert compiled.binding.mapping.implementation_version == "1"
+    with_entailment = OntologyRegistry(
+        updated_at=AT,
+        properties=(
+            OntologyProperty(
+                property_id="onto:precedes",
+                name="Precedes",
+                entailment=PropertyEntailment(transitive=True),
+            ),
+        ),
+    )
+    horn = NativeOntologyCompiler().compile(with_entailment.release("v1", at=AT, created_by="test"))
+    assert horn.binding.mapping.implementation_version == "2"
+
+
+def test_property_chain_declarations_validate():
+    with pytest.raises(ValueError, match="between 2 and 8 steps"):
+        PropertyChainDeclaration(steps=("onto:a",))
+    with pytest.raises(ValueError, match="between 2 and 8 steps"):
+        PropertyChainDeclaration(steps=tuple(f"onto:p{i}" for i in range(9)))
+    with pytest.raises(ValueError, match="chain steps must be ontology property IDs"):
+        PropertyChainDeclaration(steps=("external", "onto:b"))
+    with pytest.raises(ValueError, match="cannot derive from themselves"):
+        OntologyProperty(
+            property_id="onto:r",
+            name="R",
+            chains=(PropertyChainDeclaration(steps=("onto:r", "onto:r")),),
+        )
+    with pytest.raises(ValueError, match="duplicate property chain declarations"):
+        OntologyProperty(
+            property_id="onto:r",
+            name="R",
+            chains=(
+                PropertyChainDeclaration(steps=("onto:a", "onto:b")),
+                PropertyChainDeclaration(steps=("onto:a", "onto:b")),
+            ),
+        )
+    with pytest.raises(ValueError, match="datatype properties cannot declare property chains"):
+        OntologyProperty(
+            property_id="onto:d",
+            name="D",
+            datatype=DatatypeProperty(kind="string"),
+            chains=(PropertyChainDeclaration(steps=("onto:a", "onto:b")),),
+        )
+    registry = OntologyRegistry(
+        updated_at=AT,
+        properties=(
+            OntologyProperty(
+                property_id="onto:has_name",
+                name="has name",
+                datatype=DatatypeProperty(kind="string"),
+            ),
+            OntologyProperty(
+                property_id="onto:result",
+                name="result",
+                chains=(PropertyChainDeclaration(steps=("onto:has_name", "onto:missing")),),
+            ),
+        ),
+    )
+    with pytest.raises(ValueError, match="chain steps must be declared object properties"):
+        registry.release("v1", at=AT, created_by="test")
+
+
+def test_manifest_chain_tampering_fails_closed():
+    document = OntologyDocument.from_registry(_chain_registry(), version="v1")
+    contradicted = json.loads(json.dumps(document.manifest))
+    contradicted["properties"]["onto:works_at_place"]["chains"] = [{"steps": ["onto:works_for"]}]
+    contradicted["manifest_fingerprint"] = manifest_fingerprint(contradicted)
+    with pytest.raises(ValueError, match="between 2 and 8 steps"):
+        OntologyDocument(document.version, document.base_iri, document.document, contradicted)
+    stripped = json.loads(json.dumps(document.manifest))
+    del stripped["properties"]["onto:works_at_place"]["chains"]
+    stripped["manifest_fingerprint"] = manifest_fingerprint(stripped)
+    rebuilt = OntologyDocument(document.version, document.base_iri, document.document, stripped)
+    rebuilt_prop = next(
+        p for p in rebuilt.author().active_properties() if p.property_id == "onto:works_at_place"
+    )
+    assert rebuilt_prop.chains == ()  # manifest is authoritative; absence drops the chain
+    stripped["properties"]["onto:works_at_place"]["chains"] = []
+    stripped["manifest_fingerprint"] = manifest_fingerprint(stripped)
+    assert (
+        OntologyDocument(document.version, document.base_iri, document.document, stripped).author()
+        == rebuilt.author()
+    )
+
+
+def test_turtle_chain_axioms_are_rejected_not_silently_dropped():
+    turtle = (
+        f"@prefix : <{DEFAULT_BASE_IRI}> .\n"
+        "@prefix owl: <http://www.w3.org/2002/07/owl#> .\n"
+        ":works_for a owl:ObjectProperty .\n"
+        ":located_in a owl:ObjectProperty .\n"
+        ":works_at_place a owl:ObjectProperty .\n"
+        ":works_at_place owl:propertyChainAxiom ( :works_for :located_in ) .\n"
+    ).encode()
+    with pytest.raises(ValueError, match="propertyChainAxiom|blank nodes"):
+        import_ontology_document(turtle, at=AT)
+    imported = import_ontology_document(turtle, at=AT, strict=False)
+    assert any(
+        "propertyChainAxiom" in problem or "blank nodes" in problem
+        for problem in imported.report.unrecognized
+    )
+    assert all(not prop.chains for prop in imported.registry.active_properties())
+
+
+def test_chains_are_not_single_step_retrieval_rules():
+    from synirmos.retrieval.rules import derived_facts, traversal_rules
+
+    release = _chain_registry().release("v1", at=AT, created_by="test")
+    rules = traversal_rules(release, ("onto:works_for", "onto:located_in", "onto:works_at_place"))
+    assert rules.subproperty_parents == {}
+    assert rules.inverse_flips == {}
+    assert not rules.symmetric_flips
+    # the composition is native entailment; one observed edge expands to nothing
+    assert derived_facts(rules, "ada", "onto:works_for", "northwind") == ()
+    assert derived_facts(rules, "northwind", "onto:located_in", "london") == ()

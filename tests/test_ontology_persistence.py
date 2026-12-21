@@ -7,7 +7,13 @@ from synirmos.core.graph import ApprovalStatus, GraphWriteBatch
 from synirmos.core.models import GraphSettings
 from synirmos.core.temporal import ReadPoint
 from synirmos.processing.ontology.compiler import compile_schema
-from synirmos.processing.ontology.models import OntologyClass
+from synirmos.processing.ontology.models import (
+    OntologyClass,
+    OntologyProperty,
+    PropertyChainDeclaration,
+    PropertyEntailment,
+)
+from synirmos.processing.ontology.native import NativeOntologyCompiler
 from synirmos.processing.ontology.registry import OntologyRegistry
 from synirmos.storage.backends.gestaltdb import GestaltGraphStore
 from synirmos.storage.batches import iter_write_batches
@@ -71,6 +77,42 @@ def write_release(store, release, mapper, policy):
     ):
         writer.write(batch)
     store.prepare_reads()
+
+
+def test_mixed_chain_binding_after_append_and_reopen(tmp_path):
+    mapper = OntologyMapper()
+    policy = WritePolicy(
+        principal_id="t",
+        authorization_fingerprint=json_fingerprint("p"),
+        source_instances=(mapper.source_instance,),
+        collection_ids=(mapper.collection_id,),
+        approvals=(ApprovalStatus.APPROVED,),
+    )
+    registry = registry_v1()
+    original = registry.release("v1", at=T1, created_by="test")
+    registry, _ = registry.register_property(
+        OntologyProperty(
+            property_id="onto:related",
+            name="Related",
+            entailment=PropertyEntailment(symmetric=True),
+            chains=(PropertyChainDeclaration(steps=("onto:works_for",) * 3),),
+        ),
+        at=T2,
+    )
+    mixed = registry.release("v2", at=T2, created_by="test", supersedes="v1")
+    settings = GraphSettings(path=str(tmp_path / "mixed"))
+    with GestaltGraphStore.create(settings, run_id="t", node_indexes=("prov_run_id",)) as store:
+        write_release(store, original, mapper, policy)
+        first = scope_at(store, T1, T1)
+        write_release(store, mixed, mapper, policy)
+        second = scope_at(store, T2, T2)
+    with GestaltGraphStore.open(settings, run_id="replay") as store:
+        for scope, expected, version in ((first, original, "1"), (second, mixed, "3")):
+            restored = load_active_release(store, scope)
+            assert restored == expected
+            binding = NativeOntologyCompiler().compile(restored).binding
+            assert binding.mapping.implementation_version == version
+            assert binding == NativeOntologyCompiler().compile(expected).binding
 
 
 def test_full_ontology_roundtrip(tmp_path):

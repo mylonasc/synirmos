@@ -31,6 +31,7 @@ __all__ = [
     "OntologyRelease",
     "OntologyStatus",
     "PropertyEntailment",
+    "PropertyChainDeclaration",
     "PropertyIdentity",
     "class_id_for",
     "property_id_for",
@@ -107,6 +108,28 @@ class PropertyEntailment(FrozenModel):
         return self
 
 
+class PropertyChainDeclaration(FrozenModel):
+    """Ordered role composition whose result is the declaring property.
+
+    ``PropertyChainDeclaration(steps=(p, q))`` on ``r`` means
+    ``r(X, Z) :- p(X, Y), q(Y, Z)``: step order is significant, repetition is
+    allowed, and the composition is native entailment — it is never a
+    single-step retrieval expansion.
+    """
+
+    steps: tuple[str, ...]
+
+    @field_validator("steps")
+    @classmethod
+    def check_steps(cls, value: tuple[str, ...]) -> tuple[str, ...]:
+        if not 2 <= len(value) <= 8:
+            raise ValueError("property chains must declare between 2 and 8 steps")
+        for item in value:
+            if not ONTOLOGY_ID_PATTERN.fullmatch(item):
+                raise ValueError("chain steps must be ontology property IDs")
+        return value
+
+
 class PropertyIdentity(FrozenModel):
     """Functional/inverse-functional signals; declarations never approve merges."""
 
@@ -148,6 +171,7 @@ class OntologyProperty(FrozenModel):
     status: OntologyStatus = OntologyStatus.ACTIVE
     introduced_in: str = "v1"
     entailment: PropertyEntailment | None = None
+    chains: tuple[PropertyChainDeclaration, ...] = ()
     identity: PropertyIdentity | None = None
     datatype: DatatypeProperty | None = None
 
@@ -168,6 +192,15 @@ class OntologyProperty(FrozenModel):
                 "datatype properties cannot declare object ranges, parents, traversal, "
                 "Horn axioms, or identity signals"
             )
+        if self.chains:
+            if self.datatype is not None:
+                raise ValueError("datatype properties cannot declare property chains")
+            if len({chain.steps for chain in self.chains}) != len(self.chains):
+                raise ValueError("duplicate property chain declarations")
+            if any(self.property_id in chain.steps for chain in self.chains):
+                raise ValueError(
+                    "property chains cannot derive from themselves; declare transitivity instead"
+                )
 
     @model_serializer(mode="wrap")
     def serialize(self, handler):
@@ -176,6 +209,8 @@ class OntologyProperty(FrozenModel):
         data = handler(self)
         if self.entailment is None:
             data.pop("entailment", None)
+        if not self.chains:
+            data.pop("chains", None)
         if self.identity is None:
             data.pop("identity", None)
         if self.datatype is None:
