@@ -100,6 +100,9 @@ def _check_references(release: OntologyRelease) -> None:
         for side in (*prop.domains, *prop.ranges):
             if side not in known:
                 raise ValueError(f"unknown domain/range class {side!r}")
+        inverse = None if prop.entailment is None else prop.entailment.inverse_of
+        if inverse is not None and inverse not in prop_ids:
+            raise ValueError(f"unknown inverse property {inverse!r}")
 
 
 def _check_aliases(release: OntologyRelease) -> None:

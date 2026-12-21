@@ -9,12 +9,20 @@ merge-readiness commit. Do not close issues on partial acceptance.
 
 | Slice | State | Evidence or next action |
 | --- | --- | --- |
-| T0 — Upgrade and ontology | In progress | Locked GestaltDB 0.18.1; 49 focused capability, v3/v4 ontology and pinned-reader tests passed. Native LMDB smoke proves that valid, knowledge and commit cutoffs are independent. Next: record ontology fixture baseline and extend ontology interchange/compiler. |
+| T0 — Upgrade and ontology | In progress | Locked GestaltDB 0.18.1; native LMDB smoke verifies independent valid, knowledge and commit cutoffs. The ontology baseline completed all ten v3/v4 fixture cases and interrupted-publication recovery. Transitive, symmetric and inverse declarations round-trip and execute natively without changing undeclared releases. Next: ordered chains and separate validation and identity declarations. |
 | T1 — Publication clocks and typed/signed inputs | In progress | Neutral writes stamp and audit native `knowledge_time` from `RevisionTiming.info_horizon`. 84 focused writer, read, ontology-persistence and publication checks passed; legacy retries do not rewrite old commits. Application read pushdown and the separation of claim, review and evidence visibility remain. |
 | T2 — Cited reasoning | Planned | Define a neutral session, proof/gap result and immutable RulePack, then wire a scoped native adapter. |
 | T3 — Reviewed lifecycle and equality | Planned | Land reviewed per-support correction/retraction and pinned merge/unmerge on unchanged mention IDs. |
 | T4 — Read performance and traversal | In progress | Implemented bounded, snapshot-local audit cache, exact-policy lookup for pinned reference retrieval, and denial exclusion on both retrieval paths. 82 focused tests passed with LanceDB. Rebuild the default hybrid sidecar for polarity-aware ranking of edge candidates before fanout. Same-session policy reuse and matching-corpus benchmark remain. |
 | T5 — Inferred retrieval and synthesis | Planned | Add opt-in inferred traversal and reviewed cross-chunk synthesis after T2; keep the raw extractor contract unchanged. |
+
+**Checkpoint verification:** `uv run --locked --extra rag python scripts/check.py`
+passed with 1,101 library tests, 28 example tests, 94% reported coverage, build
+and installed-wheel smoke. The live GLiNER checkpoint and uninstalled OpenAI
+and Ollama adapters account for the skips; LanceDB retrieval ran. This is not
+merge readiness. Next: settle claim/evidence/review clock semantics for T1 so
+a later source can cite an earlier-valid claim without backdating approval;
+ordered Horn chains can proceed independently.
 
 ## What upstream now covers
 
@@ -82,6 +90,24 @@ Synirmos 0.4.0 uses GestaltDB 0.17.0. The dependency target is
    signals. Retain closed-world multi-class extraction alternatives; do not
    compile them as simultaneous logical domain/range requirements. Reject
    unsupported declarations instead of discarding them.
+
+The first Horn increment is usable through `OntologyProperty.entailment`.
+For example, register `onto:follows` and then author:
+
+```python
+from synirmos.processing.ontology import OntologyProperty, PropertyEntailment
+
+precedes = OntologyProperty(
+    property_id="onto:precedes",
+    name="Precedes",
+    entailment=PropertyEntailment(transitive=True, inverse_of="onto:follows"),
+)
+```
+
+`OntologyDocument` emits the corresponding OWL statements and verifies that
+the manifest agrees with the document. Properties without declarations retain
+their existing release and compilation identity. The offline executable check
+is `tests/test_ontology_document.py::test_property_entailment_round_trips_and_executes`.
 
 ### T1 — Publish typed, temporal, and signed inputs ([#85][s85], [#86][s86])
 

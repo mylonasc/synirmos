@@ -6,6 +6,7 @@ from .models import (
     OntologyProperty,
     OntologyRelease,
     OntologyStatus,
+    PropertyEntailment,
     class_id_for,
     property_id_for,
 )
@@ -19,6 +20,7 @@ __all__ = [
     "OntologyRegistry",
     "OntologyRelease",
     "OntologyStatus",
+    "PropertyEntailment",
     "class_id_for",
     "property_id_for",
     "seed_document_ontology",

@@ -159,6 +159,12 @@ store. Measured numbers and the exact environment are recorded in
 [`S0-06_BASELINE.md`](S0-06_BASELINE.md). The lower-level LMDB/history probes
 remain in `scripts/characterize_gestaltdb.py`.
 
+The T0 rerun against locked GestaltDB 0.18.1 and Python 3.11.14 completed all
+five scales in both v3 and v4 and verified interrupted-publication recovery:
+the partial prefix had no visible activation, and completing publication
+restored an exact readable release. This is a compatibility fixture, not a
+throughput comparison with the historical 0.17.0 measurements.
+
 ## Open questions
 
 1. How should Synirmos adopt native ordered horizons without changing replay

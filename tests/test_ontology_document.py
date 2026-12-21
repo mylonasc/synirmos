@@ -13,7 +13,7 @@ import pytest
 
 from synirmos.processing.ontology.compiler import compile_schema
 from synirmos.processing.ontology.document import OntologyDocument, load_seed_document
-from synirmos.processing.ontology.models import OntologyClass
+from synirmos.processing.ontology.models import OntologyClass, OntologyProperty, PropertyEntailment
 from synirmos.processing.ontology.rdf import (
     DEFAULT_BASE_IRI,
     document_canonical_hash,
@@ -144,3 +144,72 @@ def test_compile_from_document_matches_the_direct_path():
     )
     assert compiled.binding.release_fingerprint == RELEASE_FINGERPRINT
     assert compiled.binding.extraction_schema_fingerprint == SCHEMA_FINGERPRINT
+
+
+def test_property_entailment_round_trips_and_executes(tmp_path):
+    from gestaltdb.reasoning.engine import DatalogEngine
+    from gestaltdb.reasoning.model import Fact, ReasoningLimits
+
+    registry = OntologyRegistry(updated_at=AT)
+    follows = OntologyProperty(property_id="onto:follows", name="Follows")
+    precedes = OntologyProperty(
+        property_id="onto:precedes",
+        name="Precedes",
+        entailment=PropertyEntailment(transitive=True, inverse_of=follows.property_id),
+    )
+    conflicts = OntologyProperty(
+        property_id="onto:conflicts",
+        name="Conflicts",
+        entailment=PropertyEntailment(symmetric=True),
+    )
+    for prop in (follows, precedes, conflicts):
+        registry, _ = registry.register_property(prop, at=AT)
+    document = OntologyDocument.from_registry(registry, version="v1")
+    document.write(tmp_path, "plot")
+    loaded = OntologyDocument.read(tmp_path, "plot")
+    assert loaded == document and loaded.author() == registry
+    assert all(
+        token in document.document
+        for token in (b"owl:TransitiveProperty", b"owl:SymmetricProperty", b"owl:inverseOf")
+    )
+    compiled = loaded.compile(at=AT, created_by="test")
+    result = DatalogEngine().evaluate(
+        compiled.native.program,
+        [
+            Fact("a", precedes.property_id, "b"),
+            Fact("b", precedes.property_id, "c"),
+            Fact("a", conflicts.property_id, "b"),
+        ],
+        limits=ReasoningLimits(),
+    )
+    assert Fact("a", precedes.property_id, "c") in result
+    assert Fact("c", follows.property_id, "a") in result
+    assert Fact("b", conflicts.property_id, "a") in result
+    assert compiled.binding.mapping.implementation_version == "2"
+
+    contradicted = document.manifest
+    contradicted["properties"][precedes.property_id]["entailment"]["transitive"] = False
+    contradicted["manifest_fingerprint"] = manifest_fingerprint(contradicted)
+    with pytest.raises(ValueError, match="entailment differs from document"):
+        OntologyDocument(document.version, document.base_iri, document.document, contradicted)
+
+
+def test_property_entailment_rejects_unknown_inverse_and_empty_declarations():
+    with pytest.raises(ValueError, match="empty property entailment"):
+        PropertyEntailment()
+    with pytest.raises(ValueError, match="must be an ontology property ID"):
+        PropertyEntailment(inverse_of="external")
+    with pytest.raises(ValueError, match="Extra inputs"):
+        PropertyEntailment.model_validate({"symmetric": True, "unknown": True})
+    registry = OntologyRegistry(
+        updated_at=AT,
+        properties=(
+            OntologyProperty(
+                property_id="onto:precedes",
+                name="Precedes",
+                entailment=PropertyEntailment(inverse_of="onto:missing"),
+            ),
+        ),
+    )
+    with pytest.raises(ValueError, match="unknown inverse property"):
+        registry.release("v1", at=AT, created_by="test")

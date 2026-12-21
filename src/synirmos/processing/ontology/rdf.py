@@ -21,7 +21,7 @@ from datetime import UTC, datetime
 
 from ...core.contracts import json_fingerprint
 from ...core.models import ensure_utc
-from .models import OntologyClass, OntologyProperty, OntologyStatus
+from .models import OntologyClass, OntologyProperty, OntologyStatus, PropertyEntailment
 from .registry import OntologyRegistry
 
 __all__ = [
@@ -147,6 +147,8 @@ def export_ontology_document(
             triples.append((subject, _RDFS + "domain", _iri(prop.domains[0], base_iri), False))
         if len(prop.ranges) == 1:
             triples.append((subject, _RDFS + "range", _iri(prop.ranges[0], base_iri), False))
+        if prop.entailment is not None:
+            triples.extend(_entailment_triples(subject, prop.entailment, base_iri))
 
     graph = rdflib.Graph()
     for subject, predicate, obj, is_literal in sorted(triples):
@@ -158,6 +160,15 @@ def export_ontology_document(
             )
         )
     return graph.serialize(format="turtle").encode("utf-8")
+
+
+def _entailment_triples(subject: str, entailment: PropertyEntailment, base_iri: str):
+    if entailment.transitive:
+        yield subject, _RDF + "type", _OWL + "TransitiveProperty", False
+    if entailment.symmetric:
+        yield subject, _RDF + "type", _OWL + "SymmetricProperty", False
+    if entailment.inverse_of is not None:
+        yield subject, _OWL + "inverseOf", _iri(entailment.inverse_of, base_iri), False
 
 
 def export_policy_manifest(
@@ -203,6 +214,11 @@ def export_policy_manifest(
                 "ranges": list(prop.ranges),
                 "parent_ids": list(prop.parent_ids),
                 "contextualizing": prop.contextualizing,
+                **(
+                    {"entailment": prop.entailment.model_dump(mode="json")}
+                    if prop.entailment is not None
+                    else {}
+                ),
             }
             for prop in sorted(registry.active_properties(), key=lambda p: p.property_id)
         },
@@ -393,6 +409,8 @@ def _add_statement(model: _DocumentModel, item_id: str, pred: str, obj, triple, 
             model.note("domain/range target outside the ontology namespace", triple)
         else:
             _add_domain_range(model, item_id, pred, local(obj), triple)
+    elif pred == _OWL + "inverseOf":
+        _add_inverse(model, item_id, local(obj), triple)
     elif pred in (_RDFS + "label", _RDFS + "comment"):
         if not isinstance(obj, rdflib.Literal):
             model.note("annotation must be a literal", triple)
@@ -403,12 +421,31 @@ def _add_statement(model: _DocumentModel, item_id: str, pred: str, obj, triple, 
 
 
 def _add_declaration(model: _DocumentModel, item_id: str, obj_iri: str, triple) -> None:
+    entailment_types = {
+        _OWL + "TransitiveProperty": "transitive",
+        _OWL + "SymmetricProperty": "symmetric",
+    }
     if obj_iri in (_OWL + "Class", _RDFS + "Class"):
         model.classes.setdefault(item_id, _new_item())
     elif obj_iri in (_OWL + "ObjectProperty", _OWL + "DatatypeProperty", _RDF + "Property"):
         model.properties.setdefault(item_id, _new_item())
+    elif obj_iri in entailment_types:
+        model.properties.setdefault(item_id, _new_item())["entailment"][
+            entailment_types[obj_iri]
+        ] = True
     else:
         model.note("unsupported declaration", triple)
+
+
+def _add_inverse(model: _DocumentModel, item_id: str, target: str | None, triple) -> None:
+    if target is None:
+        model.note("inverse property target outside the ontology namespace", triple)
+        return
+    entailment = model.properties.setdefault(item_id, _new_item())["entailment"]
+    if "inverse_of" in entailment and entailment["inverse_of"] != target:
+        model.note("multiple inverse properties are not supported", triple)
+        return
+    entailment["inverse_of"] = target
 
 
 def _add_domain_range(model: _DocumentModel, item_id: str, pred: str, target: str, triple) -> None:
@@ -466,16 +503,25 @@ def _verify_manifest(
         if set(claimed or ()) != set(entry["parents"]):
             raise ValueError(f"manifest hierarchy differs from document for {item_id}")
     for item_id, entry in model.properties.items():
-        claimed = (properties.get(item_id) or {}).get("parent_ids", ())
-        if set(claimed or ()) != set(entry["parents"]):
-            raise ValueError(f"manifest hierarchy differs from document for {item_id}")
-        claimed_policy = properties.get(item_id) or {}
-        for side in ("domains", "ranges"):
-            documented = entry[side]
-            if documented and list(claimed_policy.get(side, ())) != documented:
-                raise ValueError(
-                    f"manifest {side} contradicts the document singleton for {item_id}"
-                )
+        _verify_property_manifest(item_id, entry, properties[item_id] or {})
+
+
+def _property_entailment(documented: dict) -> PropertyEntailment | None:
+    return PropertyEntailment.model_validate(documented) if documented else None
+
+
+def _verify_property_manifest(item_id: str, entry: dict, policy: dict) -> None:
+    if set(policy.get("parent_ids") or ()) != set(entry["parents"]):
+        raise ValueError(f"manifest hierarchy differs from document for {item_id}")
+    for side in ("domains", "ranges"):
+        documented = entry[side]
+        if documented and list(policy.get(side, ())) != documented:
+            raise ValueError(f"manifest {side} contradicts the document singleton for {item_id}")
+    claimed = policy.get("entailment")
+    if (
+        None if claimed is None else PropertyEntailment.model_validate(claimed)
+    ) != _property_entailment(entry["entailment"]):
+        raise ValueError(f"manifest entailment differs from document for {item_id}")
 
 
 def _build_registry(
@@ -520,6 +566,7 @@ def _build_registry(
             ),
             status=OntologyStatus(_app(manifest, "properties", item_id).get("status", "active")),
             introduced_in=_app(manifest, "properties", item_id).get("introduced_in", "v1"),
+            entailment=_property_entailment(model.properties[item_id]["entailment"]),
         )
         for item_id in property_order
     }
@@ -535,7 +582,7 @@ def _build_registry(
 
 
 def _new_item() -> dict:
-    return {"parents": [], "domains": [], "ranges": []}
+    return {"parents": [], "domains": [], "ranges": [], "entailment": {}}
 
 
 def _parents(item_id: str, documented: list, manifest: dict | None, kind: str) -> tuple[str, ...]:

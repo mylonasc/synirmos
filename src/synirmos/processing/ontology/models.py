@@ -14,6 +14,9 @@ from __future__ import annotations
 import re
 from datetime import datetime
 from enum import StrEnum
+from typing import Self
+
+from pydantic import StrictBool, model_serializer, model_validator
 
 from ...core.contracts import SHA256, ArtifactSpec, ContractModel, NonBlank
 from ...core.models import FrozenModel
@@ -25,6 +28,7 @@ __all__ = [
     "OntologyProperty",
     "OntologyRelease",
     "OntologyStatus",
+    "PropertyEntailment",
     "class_id_for",
     "property_id_for",
 ]
@@ -74,6 +78,22 @@ class OntologyClass(FrozenModel):
             raise ValueError("Ontology class names must not be blank")
 
 
+class PropertyEntailment(FrozenModel):
+    """Opt-in Horn declarations, independent of extraction and review policy."""
+
+    transitive: StrictBool = False
+    symmetric: StrictBool = False
+    inverse_of: str | None = None
+
+    @model_validator(mode="after")
+    def check_declarations(self) -> Self:
+        if self.inverse_of is not None and not ONTOLOGY_ID_PATTERN.fullmatch(self.inverse_of):
+            raise ValueError("inverse_of must be an ontology property ID")
+        if not (self.transitive or self.symmetric or self.inverse_of):
+            raise ValueError("empty property entailment declaration")
+        return self
+
+
 class OntologyProperty(FrozenModel):
     property_id: str
     name: str
@@ -85,6 +105,7 @@ class OntologyProperty(FrozenModel):
     contextualizing: bool = False
     status: OntologyStatus = OntologyStatus.ACTIVE
     introduced_in: str = "v1"
+    entailment: PropertyEntailment | None = None
 
     def __init__(self, **data) -> None:
         super().__init__(**data)
@@ -92,6 +113,15 @@ class OntologyProperty(FrozenModel):
             raise ValueError(f"Invalid ontology property ID: {self.property_id!r}")
         if not self.name.strip():
             raise ValueError("Ontology property names must not be blank")
+
+    @model_serializer(mode="wrap")
+    def serialize(self, handler):
+        # Existing release fingerprints and persisted compilation bindings are
+        # hash-bound to the field layout. No declaration means the old layout.
+        data = handler(self)
+        if self.entailment is None:
+            data.pop("entailment", None)
+        return data
 
 
 class OntologyRelease(FrozenModel):

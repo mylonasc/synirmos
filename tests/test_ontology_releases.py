@@ -88,6 +88,31 @@ def test_metadata_and_introduced_in_roundtrip_exactly(store):
     assert load_active_release(store, scope_at(store, T1, T1)) == release
 
 
+@pytest.mark.parametrize("bundle", [False, True])
+def test_property_entailment_persists_without_changing_an_earlier_pin(store, bundle):
+    from synirmos.processing.ontology.models import PropertyEntailment
+    from synirmos.storage.mappings.ontology_bundle import OntologyBundleMapper
+
+    mapper = OntologyBundleMapper() if bundle else OntologyMapper()
+    registry = registry_v1()
+    baseline = registry.release("baseline", at=T1, created_by="test")
+    write(store, baseline, mapper)
+    historical = scope_at(store, T2, T2)
+
+    updated = registry.model_copy(
+        update={
+            "properties": tuple(
+                prop.model_copy(update={"entailment": PropertyEntailment(transitive=True)})
+                for prop in registry.properties
+            )
+        }
+    )
+    extended = updated.release("extended", at=T2, created_by="test", supersedes="baseline")
+    write(store, extended, mapper)
+    assert load_active_release(store, scope_at(store, T2, T2)) == extended
+    assert load_active_release(store, historical) == baseline
+
+
 def test_members_all_precede_hierarchy_and_activate_with_tiny_batches(store):
     from synirmos.processing.ontology.models import OntologyClass, OntologyProperty
 

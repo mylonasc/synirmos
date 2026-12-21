@@ -6,10 +6,13 @@ from gestaltdb.ontology import (
     CompiledOntology,
     CompiledSchemaCache,
     Domain,
+    InverseOf,
     Ontology,
     Range,
     SubClassOf,
     SubPropertyOf,
+    Symmetric,
+    Transitive,
 )
 
 from ...core.contracts import ArtifactSpec, json_fingerprint
@@ -26,6 +29,13 @@ NATIVE_MAPPING = ArtifactSpec(
             "domain_range": "singletons-only",
             "alternatives": "explicit-extraction-only",
         }
+    ),
+)
+HORN_MAPPING = ArtifactSpec(
+    implementation=NATIVE_MAPPING.implementation,
+    implementation_version="2",
+    config_fingerprint=json_fingerprint(
+        {"base": NATIVE_MAPPING.config_fingerprint, "horn": ["inverse", "symmetric", "transitive"]}
     ),
 )
 
@@ -46,6 +56,7 @@ class NativeOntologyCompiler:
     def compile(self, release: OntologyRelease) -> CompiledRelease:
         schema = compile_schema(release)  # validates the exact release first
         axioms, extraction_only = [], []
+        native_mapping = NATIVE_MAPPING
         for cls in release.classes:
             if cls.status == OntologyStatus.ACTIVE:
                 axioms.extend(SubClassOf(cls.class_id, p) for p in cls.parent_ids)
@@ -53,6 +64,14 @@ class NativeOntologyCompiler:
             if prop.status != OntologyStatus.ACTIVE:
                 continue
             axioms.extend(SubPropertyOf(prop.property_id, p) for p in prop.parent_ids)
+            if prop.entailment is not None:
+                native_mapping = HORN_MAPPING
+                if prop.entailment.transitive:
+                    axioms.append(Transitive(prop.property_id))
+                if prop.entailment.symmetric:
+                    axioms.append(Symmetric(prop.property_id))
+                if prop.entailment.inverse_of is not None:
+                    axioms.append(InverseOf(prop.property_id, prop.entailment.inverse_of))
             for side, factory in (("domains", Domain), ("ranges", Range)):
                 choices = getattr(prop, side)
                 if len(choices) == 1:
@@ -68,7 +87,7 @@ class NativeOntologyCompiler:
             extraction_schema_fingerprint=schema.fingerprint,
             native_revision=native.revision_id,
             native_profile=native.profile,
-            mapping=NATIVE_MAPPING,
+            mapping=native_mapping,
             extraction_only_constraints=tuple(sorted(extraction_only)),
         )
         return CompiledRelease(binding=binding, schema=schema, native=native)
