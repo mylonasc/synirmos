@@ -33,8 +33,8 @@ are necessary, not proof of factual support.
 The full operation retains ontology release/profile/exposure identity.
 `publish_approved` rechecks approved review, schema and bytes before mapping
 evidence/supports to the graph; see [resolution/publication](RESOLUTION.md).
-Published-fact retraction is tracked as technical debt in
-[#81](https://github.com/mylonasc/synirmos/issues/81).
+To withdraw an already published relationship support, use the separate
+[reviewed support revision workflow](RESOLUTION.md#reviewed-support-revisions).
 
 ## Verification
 

@@ -54,6 +54,33 @@ Publication uses existing bounded native batches, not a cross-file/database
 transaction. Read scope, deserialized review values and schema conformity alone
 do not grant write authority.
 
+## Reviewed support revisions
+
+`store.revise_support(session, change, policy=write_policy)` withdraws one
+published domain **relationship support**, not every assertion of the same
+statement. The host supplies an `ApprovedVersionReview` (decision ID, actor,
+rationale and time), a `PublishedSupportRef.from_record(edge)` from the
+approved read session, and the event-valid interval to change. The write
+policy must authorize the exact ontology activation and affected records.
+
+Omit `correction` on `ReviewedSupportChange` to retract the support. For a
+correction, supply `SupportCorrection` with a new polarity and/or replacement
+typed attributes, and `frozen_reads=` with the cited original bytes. The
+correction keeps endpoints, predicate, holder, assertion ID and evidence;
+the schema and source bytes are rechecked. It does not reinterpret a mention
+or rewrite the original review. The new decision is retained in version audit.
+
+The change can only narrow the target's validity and cannot backdate review
+or change the original source availability. The target must still be the
+latest active support version in the write transaction, and must win over the
+requested interval. Reuse the original pin to replay an identical decision;
+it adds no commits. A different payload under the same decision ID or a fresh
+decision against a stale target fails. New pins see eligible corrections or
+retractions, while historical pins and corroborating supports remain intact.
+
+Run `uv run --locked pytest -q tests/test_reviewed_supports.py` for the
+offline LMDB example. No migration is required for existing unreviewed intents.
+
 ## Open work and evidence
 
 Replaying a merge does not retract already-published facts. Multi-collection approval

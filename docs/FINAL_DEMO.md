@@ -33,5 +33,7 @@ identity merge) and `tests/test_final_demo.py`.
 
 Recorded findings: cited answers carry byte-verified chunk/entity quotes with
 source spans; policy flips are data-driven; exact replays add no commits;
-serialization caps are not RSS/time guarantees; ANN/vector scale (#71),
-retraction of published facts (#81) and governance UI remain future work.
+serialization caps are not RSS/time guarantees; ANN/vector scale (#71) and
+governance UI remain future work. The separate offline
+[reviewed support workflow](RESOLUTION.md#reviewed-support-revisions)
+demonstrates published support retraction and correction (#81).

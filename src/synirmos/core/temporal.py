@@ -37,6 +37,11 @@ class ValidInterval(ContractModel):
             self.end is None or other.start < self.end
         )
 
+    def covers(self, other: ValidInterval) -> bool:
+        return self.start <= other.start and (
+            self.end is None or (other.end is not None and other.end <= self.end)
+        )
+
 
 class RevisionTiming(ContractModel):
     """Validity, capture time, and earliest *justified* application knowledge.

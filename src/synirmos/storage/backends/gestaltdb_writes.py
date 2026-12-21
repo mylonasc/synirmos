@@ -123,6 +123,8 @@ class StoredWrite(ContractModel):
                 self.logical_id,
                 valid=valid,
                 version_id=self.version_id,
+                supersedes_version_id=write.intent.supersedes_version_id,
+                reason=None if write.intent.review is None else write.intent.review.rationale,
                 knowledge_time=knowledge_time,
             )
         entity = self.entity()
@@ -163,6 +165,7 @@ def _verify_version(audit: StoredWrite, version: Version) -> None:
         or version.valid != native.valid
         or version.horizons != (native.horizons or {})
         or version.supersedes_version_id != native.supersedes_version_id
+        or version.reason != native.reason
         or _entity_json(actual) != _entity_json(expected)
     ):
         raise WriteConflictError("Native version and its neutral audit payload disagree")
@@ -178,6 +181,7 @@ class _Admission:
     audits: dict[str, StoredWrite] = field(default_factory=dict)
     commits: dict[int, Mapping] = field(default_factory=dict)
     destinations: dict[tuple[str, str], StoredWrite | None] = field(default_factory=dict)
+    destination_versions: dict[tuple[str, str], list[Version]] = field(default_factory=dict)
     payload_bytes: int = 0
 
     def audit(self, version: Version) -> StoredWrite:
@@ -221,10 +225,12 @@ class _Admission:
             else self.db.temporal.iter_edge_versions(logical_id)
         )
         latest = None
+        history = []
         # Conservative: authority must cover all retained destination versions,
         # not just an incoming record that claims a different source/collection.
         for version in versions:
             latest = self.audit(version)
+            history.append(version)
         current = self.db.get_node(logical_id) if kind == "node" else self.db.get_edge(logical_id)
         expected = None
         if latest is not None:
@@ -235,6 +241,7 @@ class _Admission:
                 "Current projection differs from authenticated destination history"
             )
         self.destinations[key] = latest
+        self.destination_versions[key] = history
         return latest
 
 
@@ -329,6 +336,8 @@ class GestaltGraphWriter:
             if audit.write.intent.operation == WriteOperation.RETRACT:
                 if previous is None or self._domain(previous) != self._domain(audit):
                     raise WriteConflictError("Retraction must retain the last destination payload")
+            if audit.write.intent.review is not None:
+                self._check_reviewed_change(audit, previous, admission)
             fresh.append(audit)
         return fresh
 
@@ -337,6 +346,79 @@ class GestaltGraphWriter:
         return canonical_json(
             audit.write.model_dump(mode="json", exclude={"intent", "visibility", "evidence_ids"})
         )
+
+    @staticmethod
+    def _check_reviewed_change(
+        audit: StoredWrite, previous: StoredWrite | None, admission: _Admission
+    ) -> None:
+        write = audit.write
+        review = write.intent.review
+        assert review is not None
+        if (
+            previous is None
+            or previous.version_id != write.intent.supersedes_version_id
+            or previous.write.intent.operation == WriteOperation.RETRACT
+        ):
+            raise WriteConflictError(
+                "reviewed change target is no longer the latest active version"
+            )
+        old = previous.write
+        valid = write.visibility.timing.valid
+        expected = old.visibility.model_copy(
+            update={
+                "reviewed_at": review.decided_at,
+                "timing": old.visibility.timing.model_copy(update={"valid": valid}),
+            }
+        )
+        if (
+            write.visibility != expected
+            or review.decided_at < old.visibility.available_at
+            or not old.visibility.timing.valid.covers(valid)
+            or write.evidence_ids != old.evidence_ids
+        ):
+            raise WriteConflictError(
+                "reviewed change cannot widen timing, rewind review, or replace evidence/visibility"
+            )
+        history = admission.destination_versions[audit.kind, audit.logical_id]
+
+        def key(version):
+            timing = admission.audit(version).write.visibility.timing
+            return (
+                timing.valid.start,
+                timing.info_horizon,
+                timing.observed_at,
+                version.commit_id,
+                version.commit_ordinal,
+            )
+
+        target_key = key(history[-1])
+        for version in history[:-1]:
+            other = admission.audit(version).write.visibility
+            if (
+                other.available_at <= review.decided_at
+                and other.timing.valid.overlaps(valid)
+                and key(version) > target_key
+            ):
+                raise WriteConflictError(
+                    "reviewed target does not win across the whole change interval"
+                )
+        if (
+            isinstance(old, RelationshipWrite)
+            and isinstance(write, RelationshipWrite)
+            and (old.source_id, old.predicate_id, old.target_id)
+            != (write.source_id, write.predicate_id, write.target_id)
+        ):
+            raise WriteConflictError(
+                "reviewed support changes cannot change assertion endpoints or predicate"
+            )
+        if write.intent.operation == WriteOperation.CORRECT and isinstance(old, RelationshipWrite):
+            mutable = {"polarity", "attributes", "statement_id"}
+
+            def retained(row):
+                return {k: v for k, v in row.properties.to_dict().items() if k not in mutable}
+
+            if retained(old) != retained(write):
+                raise WriteConflictError("reviewed corrections cannot rewrite support provenance")
 
     @staticmethod
     def _endpoints(fresh: list[StoredWrite], admission: _Admission) -> None:

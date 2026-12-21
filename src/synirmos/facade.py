@@ -28,6 +28,7 @@ from .core.graph import (
 )
 from .core.models import ensure_utc
 from .core.reasoning import PointReasoningLimits, ReasoningSession, RulePack, WorldAccessibility
+from .core.supports import ReviewedSupportChange
 from .core.temporal import ReadPoint, RevisionTiming, ValidInterval
 from .parsing.chunking import ChunkingSettings, LangChainChunker
 from .parsing.text import TextParser
@@ -182,6 +183,45 @@ class KnowledgeStore:
 
     def close(self) -> None:
         self._store.close()
+
+    def revise_support(
+        self,
+        session: Session,
+        change: ReviewedSupportChange,
+        *,
+        policy: WritePolicy,
+        frozen_reads: Mapping[str, bytes] | None = None,
+        source_instance: str = "resolution:canonical",
+    ):
+        """Record a trusted reviewed correction or retraction of one published support."""
+        from .runtime.supports import revise_published_support
+        from .storage.mappings.ontology import GraphOntologyContextProvider
+        from .storage.mappings.resolved import ResolvedMapper
+
+        reader = session.reader
+        if reader._store is not self._store:
+            raise ValueError("review session belongs to a different knowledge store")
+        ontology = GraphOntologyContextProvider(
+            expected_release=session._ontology.release
+        ).select_pinned(reader=reader)
+        mapper = ResolvedMapper(
+            source_instance=source_instance,
+            domain_predicates=tuple(
+                p.property_id
+                for p in ontology.release.properties
+                if p.datatype is None and p.status.value == "active"
+            ),
+        )
+        writer = self._store.writer(profile=mapper.profile, policy=policy)
+        return revise_published_support(
+            change,
+            reader=reader,
+            ontology=ontology,
+            mapper=mapper,
+            writer=writer,
+            run_id=self._run_id,
+            frozen_reads=frozen_reads,
+        )
 
     def __enter__(self) -> KnowledgeStore:
         return self

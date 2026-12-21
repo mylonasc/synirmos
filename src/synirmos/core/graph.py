@@ -283,18 +283,48 @@ class WriteOperation(StrEnum):
     RETRACT = "retract"
 
 
+class ApprovedVersionReview(ContractModel):
+    """Trusted host's decision audit; constructing it does not grant write access."""
+
+    decision_id: NonBlank
+    actor_id: NonBlank
+    rationale: NonBlank
+    decided_at: datetime
+
+    @field_validator("decided_at")
+    @classmethod
+    def utc(cls, value: datetime) -> datetime:
+        return ensure_utc(value)
+
+
 class VersionIntent(ContractModel):
     """Mapper-issued retry key, independent of incidental run IDs."""
 
     version_key: NonBlank
     operation: WriteOperation = WriteOperation.ASSERT
     supersedes_version_id: NonBlank | None = None
+    review: ApprovedVersionReview | None = None
 
     @model_validator(mode="after")
     def correction_target(self) -> Self:
-        if (self.operation == WriteOperation.CORRECT) != (self.supersedes_version_id is not None):
+        if self.review is not None:
+            if (
+                self.operation not in (WriteOperation.CORRECT, WriteOperation.RETRACT)
+                or self.supersedes_version_id is None
+            ):
+                raise ValueError(
+                    "reviewed changes require correction/retraction of an exact version"
+                )
+        elif (self.operation == WriteOperation.CORRECT) != (self.supersedes_version_id is not None):
             raise ValueError("only corrections require a supersedes_version_id")
         return self
+
+    @model_serializer(mode="wrap")
+    def preserve_legacy_identity(self, handler):
+        fields = handler(self)
+        if self.review is None:
+            fields.pop("review", None)
+        return fields
 
 
 class EntityWrite(EntityValue):

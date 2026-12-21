@@ -77,8 +77,11 @@ fingerprints; the descriptor does not compose conflicting profiles or perform
 index DDL. D1 owns that validation, explicit migration plans and native reuse.
 
 Neutral write values carry `VersionIntent` with mapper-issued stable version keys.
-Corrections require a superseded version; assertions/retractions do not accept a
-correction target. Native history still validates existence and publication.
+Corrections require a superseded version. A reviewed correction or retraction
+also carries the exact target version and `ApprovedVersionReview`; unreviewed
+retraction intents retain their original form. Native history still validates
+existence and publication, and the LMDB writer checks the reviewed target
+inside the same transaction that appends its replacement or tombstone.
 Retractions retain an explicit audit payload; writers must not project them as
 current assertions. Per-record source/time/evidence metadata is explicit, rather
 than silently overridden by duplicate batch defaults.

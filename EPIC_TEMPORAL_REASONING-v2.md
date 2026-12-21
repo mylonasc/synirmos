@@ -12,7 +12,7 @@ merge-readiness commit. Do not close issues on partial acceptance.
 | T0 — Upgrade and ontology | In progress | Locked GestaltDB 0.18.1; native LMDB smoke verifies independent valid, knowledge and commit cutoffs. The ontology baseline completed all ten v3/v4 fixture cases and interrupted-publication recovery. Transitive, symmetric and inverse declarations round-trip and execute natively without changing undeclared releases. Next: ordered chains and separate validation and identity declarations. |
 | T1 — Publication clocks and typed/signed inputs | In progress | Earlier-valid flashbacks retain a later source and review cutoff. Ontology datatypes and reviewed entity/relation attributes now round-trip with exact scalar validation; signed claims preserve world and holder, and ordinary traversal excludes non-world claims. Native typed/range input projection and index pushdown remain. |
 | T2 — Cited reasoning | Verified for the bounded first release | Cited point-Horn, exact RulePacks, one-step modal queries, and typed/signed finite-range evaluation work on scoped LMDB. Explicit denial and a typed integer guard produce a cited result only on their shared interval. A later retraction changes the next pin, not the old one. |
-| T3 — Reviewed lifecycle and equality | Planned | Land reviewed per-support correction/retraction and pinned merge/unmerge on unchanged mention IDs. |
+| T3 — Reviewed lifecycle and equality | In progress | Public `revise_support` preserves the exact assertion/evidence, writes a reviewed interval-scoped correction or tombstone, and rejects stale/conflicting decisions atomically. Next: persist reversible identity decisions and apply them at read time. |
 | T4 — Read performance and traversal | In progress | Implemented bounded, snapshot-local audit cache, exact-policy lookup for pinned reference retrieval, and denial exclusion on both retrieval paths. 82 focused tests passed with LanceDB. Rebuild the default hybrid sidecar for polarity-aware ranking of edge candidates before fanout. Same-session policy reuse and matching-corpus benchmark remain. |
 | T5 — Inferred retrieval and synthesis | Planned | Add opt-in inferred traversal and reviewed cross-chunk synthesis after T2; keep the raw extractor contract unchanged. |
 
@@ -20,9 +20,9 @@ merge-readiness commit. Do not close issues on partial acceptance.
 passed with 1,126 library tests, 28 example tests, 93% reported coverage, build
 and installed-wheel smoke. The live GLiNER checkpoint and uninstalled OpenAI
 and Ollama adapters account for the skips; LanceDB retrieval ran. This is not
-merge readiness. Next: public reviewed per-support correction/retraction (#81),
-then persisted merge/unmerge and pinned equality (#87). The range regression
-currently exercises a low-level audited retraction, not a neutral review API.
+merge readiness. The public support amendment path is verified separately
+from low-level range proof replay. Next: persisted merge/unmerge and pinned
+equality (#87).
 
 ## What upstream now covers
 
