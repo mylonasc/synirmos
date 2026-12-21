@@ -34,7 +34,9 @@ def test_indexed_retrieval_loads_only_selected_ids_and_cites_old_pin(
 ):
     pytest.importorskip("lancedb")
     release, mapper, unpinned = curated_graph(
-        graph_store, OntologyBundleMapper(max_chunk_bytes=512) if bundle else None
+        graph_store,
+        OntologyBundleMapper(max_chunk_bytes=512) if bundle else None,
+        with_denials=True,
     )
     old = _pin(graph_store, unpinned, mapper.release_id(release.version))
     owner = HybridVectorGraphStore(graph_store, tmp_path, _indexer(HashModel()))
@@ -65,7 +67,11 @@ def test_indexed_retrieval_loads_only_selected_ids_and_cites_old_pin(
     monkeypatch.setattr(GestaltScopedReader, "_discover_ids", selected)
     with owner.open_candidates(scope, key, ledger=ledger) as candidates:
         result = retrieve_indexed(
-            "Ada", candidates=candidates, ontology=GraphOntologyContextProvider(), mode="lexical"
+            "Ada",
+            candidates=candidates,
+            ontology=GraphOntologyContextProvider(),
+            mode="lexical",
+            max_fanout=1,
         )
         assert result["chunk_ids"] == ["chunk"] and result["entity_ids"] == ["ada"]
         assert result["status"] == "complete" and not result["gaps"]
@@ -73,6 +79,7 @@ def test_indexed_retrieval_loads_only_selected_ids_and_cites_old_pin(
         assert result["ontology_release_id"] == scope.snapshot.ontology_release
         assert result["traversed"] == ([] if flip else [("ada", "onto:works_for", "acme")])
         assert ("works" in seen) is not flip
+        assert not any(edge.startswith("a:denied:") for edge in seen)
         assert result["metrics"]["candidates"] is None
         assert not retrieve_indexed(
             "Ada",

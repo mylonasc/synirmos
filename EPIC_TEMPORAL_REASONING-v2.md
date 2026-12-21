@@ -13,7 +13,7 @@ merge-readiness commit. Do not close issues on partial acceptance.
 | T1 — Publication clocks and typed/signed inputs | Planned | Settle the read/write clock and version-identity contracts before changing publication. |
 | T2 — Cited reasoning | Planned | Define a neutral session, proof/gap result and immutable RulePack, then wire a scoped native adapter. |
 | T3 — Reviewed lifecycle and equality | Planned | Land reviewed per-support correction/retraction and pinned merge/unmerge on unchanged mention IDs. |
-| T4 — Read performance and traversal | Planned, independent | Start the authenticated read-cache and polarity fix while the temporal contracts evolve. |
+| T4 — Read performance and traversal | In progress | Implemented bounded, snapshot-local audit cache, exact-policy lookup for pinned reference retrieval, and denial exclusion on both retrieval paths. 82 focused tests passed with LanceDB. Rebuild the default hybrid sidecar for polarity-aware ranking of edge candidates before fanout. Same-session policy reuse and matching-corpus benchmark remain. |
 | T5 — Inferred retrieval and synthesis | Planned | Add opt-in inferred traversal and reviewed cross-chunk synthesis after T2; keep the raw extractor contract unchanged. |
 
 ## What upstream now covers
@@ -138,6 +138,15 @@ sub-second target, including cache/miss counts and integrity/concurrent-write
 tests. The bounded reference retriever can still scan its authorized corpus to
 rank hits; do not describe that as an indexed search. Both retrieval paths must
 exclude explicitly negative edges from ordinary positive traversal.
+
+The reader retains at most 64 commit audit tables and 8 MiB of estimated
+table/string size per borrowed session; oversized tables are read without
+retaining them. A cache hit still verifies the selected neutral audit row
+against the exact native version. Default hybrid generation recipe v3 adds
+edge polarity to candidate metadata; rebuild sidecars explicitly. Hydrated
+edges always get a same-pin polarity check, including older custom recipes
+that do not have polarity in their metadata (where denials can consume the
+candidate fanout until the sidecar is rebuilt).
 
 ### T5 — Inferred retrieval and cross-chunk synthesis ([#84][s84], [#87][s87])
 

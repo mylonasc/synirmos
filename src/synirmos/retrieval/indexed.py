@@ -9,7 +9,7 @@ from ..core.ports.knowledge import KnowledgeReader
 from ..embeddings.hybrid import ItemKind, MetadataFilter, SearchMode
 from ..processing.ontology.context import ApprovedOntologyContext
 from .graph_hybrid import GraphCandidate, GraphLink
-from .retriever import _citations, _require_arguments, contextual_predicates
+from .retriever import _citations, _positive_edge, _require_arguments, contextual_predicates
 
 
 class CandidateSession(Protocol):
@@ -140,6 +140,7 @@ def retrieve_indexed(
 
     mentions = candidates.outgoing(chunk_ids, ("MENTIONS",), fanout=max_fanout)
     reads.hydrate(links=mentions)
+    mentions = tuple(link for link in mentions if _positive_edge(reads.edges[link.relationship_id]))
     seeds = {link.target_id for link in mentions}
     visited, frontier, traversed = set(seeds), seeds, {}
     for _ in range(max_hops):
@@ -149,12 +150,20 @@ def retrieve_indexed(
             tuple(sorted(frontier)[:max_fanout]), allowed, fanout=max_fanout
         )
         reads.hydrate(links=links)
+        links = tuple(link for link in links if _positive_edge(reads.edges[link.relationship_id]))
         traversed.update((link.relationship_id, link) for link in links)
         frontier = {link.target_id for link in links} - visited
         visited.update(frontier)
 
+    # Hydrated denials are not part of the positive result or its citations.
+    selected_nodes = (*chunk_ids, *sorted(visited))
+    selected_edges = (*mentions, *traversed.values())
     citations, missing = _citations(
-        (*reads.entities.values(), *reads.edges.values()), tuple(reads.evidence.values())
+        (
+            *(reads.entities[key] for key in selected_nodes),
+            *(reads.edges[link.relationship_id] for link in selected_edges),
+        ),
+        tuple(reads.evidence.values()),
     )
     return {
         "query": query_text,

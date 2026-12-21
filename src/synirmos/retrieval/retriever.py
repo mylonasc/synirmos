@@ -7,7 +7,10 @@ ranked as if complete, and traversal never repeats whole-scope reads.
 
 from __future__ import annotations
 
-from ..core.graph import ApprovalStatus, GraphScope
+from ..core.context import ContextRequest, ResultStatus
+from ..core.extraction import ClaimPolarity
+from ..core.graph import ApprovalStatus, GraphScope, RelationshipRecord
+from ..core.limits import ReadLimitError
 from ..processing.ontology.artifacts import validate_release
 from ..processing.ontology.context import OntologyContextProvider
 from ..processing.ontology.models import OntologyRelease, OntologyStatus
@@ -51,14 +54,39 @@ def _require_arguments(
 
 
 def _load_policy(scope: GraphScope, reader, ontology, expected_release_id: str | None):
-    policy = ontology.select(reader=reader)
-    context = policy.context
-    if context.request.scope != scope:
+    activation = scope.snapshot.ontology_release
+    policy = (
+        ontology.select(reader=reader)
+        if activation is None
+        else ontology.select_pinned(reader=reader)
+    )
+    if policy.context.request.scope != scope:
         raise ValueError("ontology provider returned a different scope/pin")
-    if expected_release_id is not None and expected_release_id != policy.activation_id:
+    if any(
+        key is not None and key != policy.activation_id for key in (activation, expected_release_id)
+    ):
         raise ValueError("retrieval policy differs from the expected activation ID")
+    context = policy.context
+    if activation is not None:
+        # Exact policy selection does not also supply the reference search corpus.
+        request = ContextRequest(subject_id="retrieval:reference", scope=scope)
+        context = reader.read(request)
+        if context.request != request:
+            raise ValueError("reader returned a different retrieval selection")
+        if context.status != ResultStatus.COMPLETE:
+            raise ReadLimitError(
+                "reference retrieval requires a complete scoped selection", usage=context.usage
+            )
     context.usage.check(scope.limits)
     return policy, context
+
+
+def _positive_edge(record: RelationshipRecord) -> bool:
+    """Legacy structural edges without a polarity are positive; denials are not links."""
+    return (
+        record.properties.to_dict().get("polarity", ClaimPolarity.POSITIVE)
+        == ClaimPolarity.POSITIVE
+    )
 
 
 def _lexical_chunks(context, query_text: str, top_k: int):
@@ -75,7 +103,7 @@ def _lexical_chunks(context, query_text: str, top_k: int):
     mentions = [
         r
         for r in context.relationships
-        if r.predicate_id == "MENTIONS" and r.source_id in chunk_ids
+        if r.predicate_id == "MENTIONS" and r.source_id in chunk_ids and _positive_edge(r)
     ]
     return chunks, chunk_ids, mentions
 
@@ -83,7 +111,7 @@ def _lexical_chunks(context, query_text: str, top_k: int):
 def _traverse(context, seeds, allowed, max_hops: int, max_fanout: int):
     adjacency: dict[str, list] = {}
     for rel in context.relationships:
-        if rel.predicate_id in allowed:
+        if rel.predicate_id in allowed and _positive_edge(rel):
             adjacency.setdefault(rel.source_id, []).append(rel)
     visited, frontier, traversed = set(seeds), seeds, {}
     for _ in range(max_hops):

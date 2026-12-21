@@ -2,8 +2,10 @@
 
 from __future__ import annotations
 
+from collections import OrderedDict
 from collections.abc import Mapping
 from contextlib import ExitStack, contextmanager
+from sys import getsizeof
 
 from ..core.context import ContextRequest, ContextResult
 from ..core.contracts import ArtifactSpec, json_fingerprint
@@ -31,6 +33,8 @@ READER_ARTIFACT = ArtifactSpec(
 # Native snapshot opening authenticates history; native iteration materializes
 # commits/candidates. Do not claim physical work/byte/RSS/deadline guarantees.
 READ_CAPABILITIES = ReadCapabilities()
+_AUDIT_CACHE_MAX_COMMITS = 64
+_AUDIT_CACHE_MAX_BYTES = 8 * 1024 * 1024
 
 
 @contextmanager
@@ -81,6 +85,8 @@ class GestaltScopedReader:
         self._store, self._scope = store, scope
         self._snapshot, self._view = snapshot, view
         self._closed = False
+        self._audit_cache: OrderedDict[int, tuple[Mapping, int]] = OrderedDict()
+        self._audit_cache_bytes = 0
 
     @property
     def scope(self) -> GraphScope:
@@ -92,6 +98,8 @@ class GestaltScopedReader:
 
     def close(self) -> None:
         self._closed = True
+        self._audit_cache.clear()
+        self._audit_cache_bytes = 0
 
     def _ensure(self, request: ContextRequest) -> None:
         if self._closed:
@@ -175,14 +183,39 @@ class GestaltScopedReader:
                 kept.append(record)
         return kept
 
-    def _audit(self, version) -> StoredWrite:
-        # Use the same authenticated native snapshot for audit and payloads.
-        commit = self._snapshot.temporal.get_temporal_commit(version.commit_id)
+    def _audit_intents(self, commit_id: int) -> Mapping:
+        if cached := self._audit_cache.get(commit_id):
+            self._audit_cache.move_to_end(commit_id)
+            return cached[0]
+        # Keep only the neutral audit table, detached by the native accessor.
+        commit = self._snapshot.temporal.get_temporal_commit(commit_id)
         section = None if commit is None else commit.metadata.get("synirmos_graph")
         if not isinstance(section, Mapping) or section.get("format") != FORMAT:
             raise ReadIntegrityError("unsupported/missing neutral graph audit format")
         intents = section.get("intents")
-        raw = intents.get(version.version_id) if isinstance(intents, Mapping) else None
+        if not isinstance(intents, Mapping):
+            raise ReadIntegrityError("missing neutral audit payload")
+        # Bound retained table/string size, not temporary native decoding or RSS.
+        # Unexpected unrelated items do not prevent per-version verification,
+        # but a table with such items is never retained.
+        if all(type(k) is str and type(v) is str for k, v in intents.items()):
+            table = dict(intents)
+            size = getsizeof(table) + sum(
+                getsizeof(key) + getsizeof(raw) for key, raw in table.items()
+            )
+            if size <= _AUDIT_CACHE_MAX_BYTES:
+                while (
+                    len(self._audit_cache) >= _AUDIT_CACHE_MAX_COMMITS
+                    or self._audit_cache_bytes + size > _AUDIT_CACHE_MAX_BYTES
+                ):
+                    _, (_, dropped) = self._audit_cache.popitem(last=False)
+                    self._audit_cache_bytes -= dropped
+                self._audit_cache[commit_id] = (table, size)
+                self._audit_cache_bytes += size
+        return intents
+
+    def _audit(self, version) -> StoredWrite:
+        raw = self._audit_intents(version.commit_id).get(version.version_id)
         if not isinstance(raw, str):
             raise ReadIntegrityError("missing neutral audit payload")
         try:
