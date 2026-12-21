@@ -68,11 +68,19 @@ explicit bounded window (`processing/agentic/discourse.py`):
   and records whose `Visibility.available_at` (including review) exceeds the
   window horizon. It dedupes by ID, rolls oldest-first within the incoming
   record kind, accounts each admission once, and shares one
-  byte budget across both slots (budgets count serialized payload bytes, not
+  byte budget across records and evidence (budgets count serialized payload bytes, not
   fixed-length digests); a record that cannot fit even after rolling older ones
   out is refused without eviction. Direct construction, worker replay and JERE
-  also check the assembled snapshot. Rebuild invalid queued windows from
-  approved records; valid payloads retain their layout and cache identity.
+  also check the assembled snapshot.
+- **Migration (#90):** use the frozen `DocumentRevision.revision_id` as
+  `capture_id`. Pass exactly the cited, delivered `EvidenceRecord` values via
+  `rolling.window(evidence=...)`; leave space for these in the byte budget.
+  JERE and queued jobs require each record to cite evidence from this revision
+  with matching source, content and trusted receipt. Every cited span must end
+  before or at the next subject's start. Overlapping supports are ineligible.
+  The window cutoff cannot exceed the operation's information horizon.
+  Rebuild old windowed jobs from the approved pinned context. `discourse-window-v2`
+  covers the evidence payload and invalidates windowed cache entries only.
 - `JereExtractor(discourse=...)` merges the window into its existing
   `known_entities`/`known_relationships` (window first, no duplicate IDs) and
   puts `discourse.context_id` in the cache identity, so a windowed attempt can

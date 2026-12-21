@@ -199,6 +199,8 @@ class JereExtractor:
         if not isinstance(run_id, str) or not run_id.strip():
             raise ValueError("propose requires a nonblank run_id")
         subject = operation.subject
+        if self._discourse is not None:
+            self._discourse.verify_for(operation)
         self._report = ProposalReport()
         if not subject.text.strip():
             self._report = ProposalReport(abstained=True, reason="empty subject text")

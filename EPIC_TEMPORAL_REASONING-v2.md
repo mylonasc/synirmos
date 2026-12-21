@@ -14,7 +14,10 @@ mixed declarations and old pins after append/reopen (164 focused checks includin
 notebook 11). All ten v3/v4 baseline cases and interrupted recovery completed.
 T5-3: five failing regressions now pass; effective cutoff, uniqueness and caps
 are enforced on snapshots and replay. Bulk eviction measures only the incoming
-record (34 focused checks including notebook 13). Capture provenance remains.
+record (34 focused checks including notebook 13). Capture binding now requires
+the frozen revision and exact delivered evidence for earlier spans; rebuild
+windowed jobs per `docs/EXTRACTION_BOUNDARY.md`. Notebook 13 uses two spans
+of one revision. Remaining #90 work: isolate shared reasoning helpers and run CI.
 
 | Slice | State | Evidence or next action |
 | --- | --- | --- |

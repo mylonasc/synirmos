@@ -21,7 +21,9 @@ from typing import Self
 
 from pydantic import Field, field_validator, model_validator
 
+from ...core.context import EvidenceRecord
 from ...core.contracts import ContractModel, NonBlank, contract_id, json_fingerprint
+from ...core.extraction import ExtractionOperation
 from ...core.graph import ApprovalStatus, EntityRecord, RelationshipRecord
 from ...core.models import ensure_utc
 
@@ -53,6 +55,7 @@ class DiscourseWindow(ContractModel, revalidate_instances="always"):
     info_horizon: datetime
     entities: tuple[EntityRecord, ...] = ()
     relationships: tuple[RelationshipRecord, ...] = ()
+    evidence: tuple[EvidenceRecord, ...] = ()
     limits: DiscourseLimits = DiscourseLimits()
 
     @field_validator("info_horizon")
@@ -63,7 +66,11 @@ class DiscourseWindow(ContractModel, revalidate_instances="always"):
     @model_validator(mode="after")
     def validate_snapshot(self) -> Self:
         self.check_within_limits()
-        for kind, records in (("entity", self.entities), ("relationship", self.relationships)):
+        for kind, records in (
+            ("entity", self.entities),
+            ("relationship", self.relationships),
+            ("evidence", self.evidence),
+        ):
             seen = set()
             for record in records:
                 _check_record(record, kind, self.info_horizon)
@@ -73,6 +80,43 @@ class DiscourseWindow(ContractModel, revalidate_instances="always"):
                 seen.add(key)
         return self
 
+    def verify_for(self, operation: ExtractionOperation) -> None:
+        """Bind a selected window to this subject and trusted delivery receipts."""
+        subject = operation.subject
+        if self.capture_id != subject.revision.revision_id:
+            raise ValueError("discourse capture differs from subject revision")
+        exposure = operation.exposure
+        if self.info_horizon > exposure.scope.snapshot.point.info_horizon:
+            raise ValueError("discourse horizon exceeds operation scope")
+        delivered = {
+            ref.record_id: ref for ctx in exposure.contexts for ref in ctx.evidence_versions
+        }
+        required = set()
+        for record in (*self.entities, *self.relationships):
+            if not record.evidence_ids:
+                raise ValueError("discourse records require capture evidence")
+            required.update(record.evidence_ids)
+        if required != {item.evidence_id for item in self.evidence}:
+            raise ValueError("discourse requires exactly the cited capture evidence")
+        for item in self.evidence:
+            ref = delivered.get(item.evidence_id)
+            if (
+                ref is None
+                or ref.version_id != item.version_id
+                or ref.payload_fingerprint != json_fingerprint(item.model_dump(mode="json"))
+            ):
+                raise ValueError("discourse evidence does not match exposure")
+            span = item.span
+            if (
+                span is None
+                or span.revision_id != self.capture_id
+                or span.content != subject.revision.content
+                or span.end > subject.span.start
+                or span.start == span.end
+                or item.visibility.source_instance != subject.visibility.source_instance
+            ):
+                raise ValueError("discourse evidence must precede the subject in the same capture")
+
     @property
     def fingerprint(self) -> str:
         return json_fingerprint(
@@ -81,15 +125,18 @@ class DiscourseWindow(ContractModel, revalidate_instances="always"):
                 "info_horizon": self.info_horizon.isoformat(),
                 "entities": [item.model_dump(mode="json") for item in self.entities],
                 "relationships": [item.model_dump(mode="json") for item in self.relationships],
+                "evidence": [item.model_dump(mode="json") for item in self.evidence],
             }
         )
 
     @property
     def context_id(self) -> str:
-        return contract_id("discourse-window-v1", self.capture_id, self.fingerprint)
+        return contract_id("discourse-window-v2", self.capture_id, self.fingerprint)
 
     def context_bytes(self) -> int:
-        return sum(_payload_bytes(item) for item in (*self.entities, *self.relationships))
+        return sum(
+            _payload_bytes(item) for item in (*self.entities, *self.relationships, *self.evidence)
+        )
 
     def check_within_limits(self) -> None:
         if len(self.entities) > self.limits.max_entities:
@@ -147,13 +194,14 @@ class RollingDiscourse:
             "relationship",
         )
 
-    def window(self) -> DiscourseWindow:
+    def window(self, *, evidence: tuple[EvidenceRecord, ...] = ()) -> DiscourseWindow:
         return DiscourseWindow(
             capture_id=self._capture_id,
             info_horizon=self._info_horizon,
             entities=tuple(item for item, _ in self._entities.values()),
             relationships=tuple(item for item, _ in self._relationships.values()),
             limits=self._limits,
+            evidence=evidence,
         )
 
     def _admit(

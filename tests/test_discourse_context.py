@@ -15,6 +15,7 @@ from datetime import timedelta
 import pytest
 from langchain_core.messages import AIMessage
 
+from synirmos.core.context import ContextRequest, ContextResult, EvidenceRecord, ExposureSet
 from synirmos.core.graph import (
     ApprovalStatus,
     EntityRecord,
@@ -36,7 +37,6 @@ from synirmos.runtime.worker import JereJobSpec
 from tests.test_jere_basic import (
     NOW,
     TIMING,
-    exposed_operation,
     fake_tool_model,
     operation_for,
     tool_call,
@@ -142,7 +142,7 @@ def test_invalid_snapshot_refused_before_provider_use(tmp_path):
         update={"limits": DiscourseLimits(max_entities=0)}
     )
     with pytest.raises(ValueError, match="entity cap"):
-        topic_provider(tmp_path, (known,), discourse=invalid)
+        topic_provider(tmp_path, discourse=invalid)
     with pytest.raises(ValueError, match="byte budget"):
         window(limits=DiscourseLimits(max_context_bytes=512), entities=[entity("a", "x" * 900)])
 
@@ -235,8 +235,40 @@ def test_window_rejects_over_limit_snapshots():
         ).check_within_limits()
 
 
+def captured_topic(*, other=False, overlap=False):
+    prefix, text = "Sparse training. ", "Training covers sparse training."
+    operation, data = operation_for(prefix + text)
+    whole = operation.subject.span
+    start = len(prefix.encode())
+    subject = operation.subject.model_copy(
+        update={"text": text, "span": whole.model_copy(update={"start": start})}
+    )
+    support = operation_for(prefix + text, key="other")[0].subject.span if other else whole
+    proof = EvidenceRecord(
+        evidence_id="e:1",
+        version_id="v1",
+        visibility=visibility(),
+        span=support.model_copy(update={"end": start + int(overlap)}),
+    )
+    known = entity("topic:sparse", "sparse training").model_copy(
+        update={"evidence_ids": (proof.evidence_id,)}
+    )
+    scope = operation.exposure.scope
+    result = ContextResult.from_records(
+        request=ContextRequest(subject_id=subject.subject_id, scope=scope),
+        provider=operation.profile.task,
+        entities=(known,),
+        evidence=(proof,),
+    )
+    exposure = ExposureSet(scope=scope, contexts=(result.exposure(),))
+    snapshot = DiscourseWindow(
+        capture_id=whole.revision_id, info_horizon=NOW, entities=(known,), evidence=(proof,)
+    )
+    return operation.model_copy(update={"subject": subject, "exposure": exposure}), data, snapshot
+
+
 def test_job_spec_round_trips_discourse_through_the_queue():
-    operation, _ = operation_for("Ada works at Acme")
+    operation, _, snapshot = captured_topic()
     spec = JereJobSpec(
         operation=operation,
         extraction_schema=ExtractionSchema(
@@ -244,11 +276,19 @@ def test_job_spec_round_trips_discourse_through_the_queue():
         ),
         original_b64="aW5wdXQ=",
         llm=LLMSettings(enabled=True, privacy_consent=True),
-        discourse=window(entities=[entity("entity:ada", "Ada")]),
+        discourse=snapshot,
     )
     restored = JereJobSpec.model_validate_json(spec.model_dump_json())
     assert restored.discourse == spec.discourse
     assert restored.discourse.context_id == spec.discourse.context_id
+    for key, value, error in [
+        ("capture_id", "other", "subject revision"),
+        ("evidence", [], "cited capture evidence"),
+    ]:
+        payload = spec.model_dump(mode="json")
+        payload["discourse"][key] = value
+        with pytest.raises(ValueError, match=error):
+            JereJobSpec.model_validate(payload)
     for key, value, error in [
         ("max_entities", 0, "entity cap"),
         ("approval", "proposed", "not an approved"),
@@ -261,10 +301,10 @@ def test_job_spec_round_trips_discourse_through_the_queue():
             JereJobSpec.model_validate(payload)
 
 
-def topic_provider(tmp_path, known, *, discourse=None):
+def topic_provider(tmp_path, *, discourse=None):
     """Provider whose rolling window (only) admits the known topic record."""
     vocab = vocabulary(classes=("Topic",), predicates=("relatedTo",))
-    operation, data = exposed_operation(tmp_path, "Training covers sparse training.", known)
+    operation, data, _ = captured_topic()
     profile = operation.profile.model_copy(update={"schema_fingerprint": vocab.fingerprint})
     operation = operation.model_copy(update={"profile": profile})
     the_provider = JereExtractor(
@@ -301,11 +341,28 @@ def _final():
     )
 
 
-def test_rolling_window_feeds_known_state_but_not_the_subject(tmp_path):
-    known = entity("topic:sparse", "sparse training")
-    the_provider, operation, data = topic_provider(
-        tmp_path, (known,), discourse=window(entities=[known])
+@pytest.mark.parametrize("kwargs", [{"other": True}, {"overlap": True}])
+def test_exposed_but_wrong_capture_or_overlapping_evidence_is_refused(tmp_path, kwargs):
+    operation, _, snapshot = captured_topic(**kwargs)
+    provider, _, _ = topic_provider(tmp_path, discourse=snapshot)
+    with pytest.raises(ValueError, match="precede the subject"):
+        provider.propose(operation, run_id="test")
+    assert not provider.invocations
+
+
+def test_relabeling_evidence_cannot_bypass_exposure():
+    operation, _, snapshot = captured_topic(other=True)
+    proof = snapshot.evidence[0]
+    changed = proof.model_copy(
+        update={"span": proof.span.model_copy(update={"revision_id": snapshot.capture_id})}
     )
+    with pytest.raises(ValueError, match="does not match exposure"):
+        snapshot.model_copy(update={"evidence": (changed,)}).verify_for(operation)
+
+
+def test_rolling_window_feeds_known_state_but_not_the_subject(tmp_path):
+    _, _, snapshot = captured_topic()
+    the_provider, operation, data = topic_provider(tmp_path, discourse=snapshot)
     got = the_provider.propose(operation, run_id="run:1")
     assert got.entities[0].reuse_entity_id == "topic:sparse"
     for item in (*got.entities, *got.relations):
@@ -317,11 +374,11 @@ def test_rolling_window_feeds_known_state_but_not_the_subject(tmp_path):
 
 
 def test_windowed_and_unwindowed_attempts_never_share_a_cache_entry(tmp_path):
-    known = entity("topic:sparse", "sparse training")
-    plain, operation, _ = topic_provider(tmp_path, (known,))
+    _, _, snapshot = captured_topic()
+    plain, operation, _ = topic_provider(tmp_path)
     plain.propose(operation, run_id="run:1")
     assert plain.invocations == 1
-    windowed, operation2, _ = topic_provider(tmp_path, (known,), discourse=window(entities=[known]))
+    windowed, operation2, _ = topic_provider(tmp_path, discourse=snapshot)
     windowed.propose(operation2, run_id="run:1")
     # Same operation, same model script, same cache file — but the bound
     # discourse identity makes this a distinct attempt, never a stale hit.

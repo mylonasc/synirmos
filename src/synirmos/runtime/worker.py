@@ -26,6 +26,8 @@ from datetime import datetime
 from pathlib import Path
 from typing import Any, Literal
 
+from pydantic import model_validator
+
 from ..core.analysis import AnalysisResult, DecisionStatus
 from ..core.budgets import BudgetLedger
 from ..core.extraction import ExtractionCandidates, ExtractionOperation
@@ -107,6 +109,12 @@ class JereJobSpec(FrozenModel):
     fake_script: tuple[FakeChatMessage, ...] | None = None
     attempt_journal: str | None = None
     discourse: DiscourseWindow | None = None
+
+    @model_validator(mode="after")
+    def verify_discourse(self):
+        if self.discourse is not None:
+            self.discourse.verify_for(self.operation)
+        return self
 
 
 class WorkJob(FrozenModel):
