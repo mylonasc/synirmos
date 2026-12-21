@@ -12,7 +12,10 @@ plans and #90 remediation on `feature/temporal-improvements`. Native consistency
 and structural diagnostics stay separate from proposal admissibility and review.
 Exact v3/v4 replay passed. T1 now shares signed, typed projection across point
 and range evaluation; proof parity and half-open denial boundaries verified.
-Next: audited filter-only reads.
+Audited filter-only discovery is opt-in for repeated reads. Verified exact
+parity, legacy fallback and index disagreement handling. Full locked gate:
+1,233 library and 32 example tests passed, three optional skips, 93.08% coverage.
+Next: integrated temporal demo and #88 measurement; #83 remains open.
 
 This section records the current capabilities and acceptance gaps. Use Git,
 linked issues and PRs for delivery history, and the technical guides for operating

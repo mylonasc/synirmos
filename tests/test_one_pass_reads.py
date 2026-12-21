@@ -1,12 +1,15 @@
 """One-pass full-scope winner selection equals per-id reads exactly (#88)."""
 
+from datetime import timedelta
+
 import pytest
 
 from synirmos.core.context import ContextRequest, KnowledgeQuery
 from synirmos.core.graph import Properties, VersionIntent, WriteOperation
 from synirmos.core.limits import ReadLimits
+from synirmos.storage.errors import ReadIntegrityError
 from synirmos.storage.readers import GestaltReadSessionFactory
-from tests.test_context import edge, edge_write_for, grant, record, visibility, write_for
+from tests.test_context import NOW, edge, edge_write_for, grant, record, visibility, write_for
 from tests.test_read_reuse import _pin
 from tests.test_read_reuse import world as world_fixture
 from tests.test_read_sessions import graph as graph_fixture
@@ -22,6 +25,8 @@ def test_full_scan_read_matches_targeted_read_exactly(world):
     with GestaltReadSessionFactory(store).open(scope) as session:
         scan = session.reader.read(request)
         assert scan.entities and scan.relationships and scan.evidence
+        assert session.reader.prepare_horizon_filter()
+        assert session.reader.read(request) == scan
         targeted = session.reader.read(
             request.model_copy(
                 update={
@@ -39,6 +44,66 @@ def test_full_scan_read_matches_targeted_read_exactly(world):
     assert targeted.relationships == scan.relationships
     assert targeted.evidence == scan.evidence
     assert targeted.status == scan.status
+
+
+def test_filter_omits_late_review_before_audit_and_preserves_backfills(graph, monkeypatch):
+    store, publish = graph
+    late = visibility().model_copy(update={"reviewed_at": NOW + timedelta(microseconds=1)})
+    publish(write_for(record("future", late)))
+    publish(write_for(record("known", visibility())))
+    scope = grant(store=store)
+    publish(write_for(record("outside-prefix", visibility())))
+    with GestaltReadSessionFactory(store).open(scope) as session:
+        reader = session.reader
+        request = ContextRequest(subject_id="q", scope=scope)
+        expected = reader.read(request)
+        assert reader.prepare_horizon_filter()
+        audit = reader._audit
+        seen = []
+
+        def counted(version):
+            seen.append(version.logical_id)
+            return audit(version)
+
+        monkeypatch.setattr(reader, "_audit", counted)
+        assert reader.prepare_horizon_filter()
+        assert reader.read(request) == expected
+        assert seen == ["known"]
+
+
+def test_filter_rejects_incomplete_index_before_activation(graph, monkeypatch):
+    store, publish = graph
+    publish(write_for(record("known", visibility())))
+    scope = grant(store=store)
+    with GestaltReadSessionFactory(store).open(scope) as session:
+        reader = session.reader
+        original = reader._view.iter_node_versions
+
+        def incomplete(**kwargs):
+            return iter(()) if kwargs else original()
+
+        monkeypatch.setattr(reader._view, "iter_node_versions", incomplete)
+        with pytest.raises(ReadIntegrityError, match="horizon index"):
+            reader.prepare_horizon_filter()
+        assert reader.read(ContextRequest(subject_id="q", scope=scope)).entities
+
+
+def test_legacy_stamp_keeps_unfiltered_read(graph, monkeypatch):
+    from synirmos.storage.backends.gestaltdb_writes import StoredWrite
+
+    store, publish = graph
+    original = StoredWrite.stamped
+
+    def legacy(**kwargs):
+        return original(**{**kwargs, "knowledge_stamped": False})
+
+    monkeypatch.setattr(StoredWrite, "stamped", staticmethod(legacy))
+    publish(write_for(record("legacy", visibility())))
+    scope = grant(store=store)
+    with GestaltReadSessionFactory(store).open(scope) as session:
+        assert not session.reader.prepare_horizon_filter()
+        result = session.reader.read(ContextRequest(subject_id="q", scope=scope))
+        assert [e.entity_id for e in result.entities] == ["legacy"]
 
 
 def test_full_scan_selects_winners_in_one_native_pass_per_kind(world, monkeypatch):
@@ -85,6 +150,8 @@ def test_corrected_and_retracted_winners_match_between_scan_and_targeted(graph):
     request = ContextRequest(subject_id="q", scope=scope)
     with GestaltReadSessionFactory(store).open(scope) as session:
         scan = session.reader.read(request)
+        assert session.reader.prepare_horizon_filter()
+        assert session.reader.read(request) == scan
         targeted = session.reader.read(
             request.model_copy(
                 update={

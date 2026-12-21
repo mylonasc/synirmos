@@ -122,6 +122,7 @@ class GestaltScopedReader:
         self._store, self._scope = store, scope
         self._snapshot, self._view = snapshot, view
         self._closed = False
+        self._horizon_filter = False
         self._audit_cache: OrderedDict[int, tuple[Mapping, int]] = OrderedDict()
         self._audit_cache_bytes = 0
         self._audit_hits = 0
@@ -236,17 +237,59 @@ class GestaltScopedReader:
             for slot in best
         )
 
+    def prepare_horizon_filter(self) -> bool:
+        """Verify the native filter once for repeated scans of this exact snapshot.
+
+        A missing legacy stamp leaves discovery unfiltered. No index is built
+        here. Native result order never determines a logical record winner.
+        """
+        if self._closed:
+            raise ReadSessionClosedError("borrowed reader is closed")
+        self._store._ensure_open("prepare pinned horizon filter")
+        if not self._horizon_filter:
+            self._horizon_filter = self._verify_filter(
+                self._view.iter_node_versions
+            ) and self._verify_filter(self._view.iter_edge_versions)
+        return self._horizon_filter
+
+    def _verify_filter(self, versions) -> bool:
+        cutoff = self._scope.snapshot.point.info_horizon
+        selected = iter(versions(knowledge_horizon=cutoff))
+        # Both iterators enumerate commit/ordinal order. Compare incrementally,
+        # including backfills and tombstones; keep no per-version allow-list.
+        for version in versions():
+            audit = self._audit(version)
+            if not audit.knowledge_stamped:
+                return False
+            if audit.write.visibility.available_at <= cutoff:
+                hit = next(selected, None)
+                if hit is None or (hit.commit_id, hit.version_id) != (
+                    version.commit_id,
+                    version.version_id,
+                ):
+                    raise ReadIntegrityError("native horizon index differs from audited history")
+        if next(selected, None) is not None:
+            raise ReadIntegrityError("native horizon index includes unexpected versions")
+        return True
+
+    def _discovery(self, versions):
+        if self._horizon_filter:
+            return versions(knowledge_horizon=self._scope.snapshot.point.info_horizon)
+        return versions()
+
     def _node_winner_maps(self, request: ContextRequest) -> tuple[dict, dict]:
         """Node winners for the request policy and for evidence-cutoff reads."""
 
         return self._winner_maps(
-            self._view.iter_node_versions(),
+            self._discovery(self._view.iter_node_versions),
             request.includes,
             self._scope.includes_evidence,
         )
 
     def _edge_winner_map(self) -> dict:
-        (winners,) = self._winner_maps(self._view.iter_edge_versions(), self._scope.includes)
+        (winners,) = self._winner_maps(
+            self._discovery(self._view.iter_edge_versions), self._scope.includes
+        )
         return winners
 
     def _keep_entity(self, record: EntityRecord, request: ContextRequest) -> bool:

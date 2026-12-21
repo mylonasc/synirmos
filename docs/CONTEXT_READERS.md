@@ -48,6 +48,30 @@ exit path. Reuse amortizes native authentication/decode work. Readers do not
 repair indexes; readiness is checked before opening the snapshot, not against
 later live index changes during a pinned read.
 
+### Optional horizon filter for repeated full-scope reads
+
+```python
+with factory.open(scope) as session:
+    enabled = session.reader.prepare_horizon_filter()
+    results = [session.reader.read(request) for request in requests]
+```
+
+Use this on a trusted, pinned Gestalt session when many reads share a selective
+cutoff. Preparation costs an audited history scan and a native index comparison
+per kind. It verifies the exact sequence of versions through the commit pin,
+including backfills and tombstones. Only then do subsequent discovery scans
+pass the inclusive knowledge cutoff to GestaltDB. Synirmos still checks each
+candidate, authorizes records and selects the winner. Targeted histories keep
+their logical-ID index. GestaltDB can materialize matching locators; measure
+the workload before enabling this for broad cutoffs. One-shot reads default to
+the single-pass path.
+
+If an unstamped legacy version is found, preparation returns `False` and reads
+keep using audited history. A disagreement raises `ReadIntegrityError`. Prepare
+or rebuild legacy temporal indexes for horizon queries explicitly as an owner
+before opting in. Index preparation does not stamp old history. Pin, continuation
+and storage formats are unchanged. Executable checks: `tests/test_one_pass_reads.py`.
+
 Native authentication/materialization cannot enforce hard candidate, read-byte,
 RSS or deadline caps here. The adapter advertises those capabilities as **false**
 and refuses requested physical ceilings **before** opening a session, rather
