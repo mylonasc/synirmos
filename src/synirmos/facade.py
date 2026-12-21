@@ -283,6 +283,7 @@ class KnowledgeStore:
         known_at: ReadPoint,
         ontology_profile=None,
         rule_pack_id: str | None = None,
+        event_end: datetime | None = None,
     ) -> Iterator[Session]:
         """Capture the current native pin; retrieval verifies the full release there."""
 
@@ -292,6 +293,7 @@ class KnowledgeStore:
             known_at=known_at,
             ontology_profile=ontology_profile,
             rule_pack_id=rule_pack_id,
+            event_end=event_end,
         ) as inner:
             yield Session(inner, ontology=ontology)
 
@@ -319,7 +321,16 @@ class KnowledgeStore:
             return PublishedRelease(release=selected.release, activation_id=selected.activation_id)
 
     @contextmanager
-    def _scoped_read(self, *, activation_id, access, known_at, ontology_profile, rule_pack_id=None):
+    def _scoped_read(
+        self,
+        *,
+        activation_id,
+        access,
+        known_at,
+        ontology_profile,
+        rule_pack_id=None,
+        event_end=None,
+    ):
         from .storage.mappings.ontology_bundle import OntologyBundleMapper
         from .storage.readers import GestaltReadSessionFactory
 
@@ -330,6 +341,7 @@ class KnowledgeStore:
             graph_profile_fingerprint=profile.fingerprint,
             ontology_release=activation_id,
             rule_pack_id=rule_pack_id,
+            event_end=event_end,
         )
         grant = ScopeGrant(
             principal_id=access.principal_id,

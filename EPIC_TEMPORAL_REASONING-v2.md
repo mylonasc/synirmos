@@ -11,7 +11,7 @@ merge-readiness commit. Do not close issues on partial acceptance.
 | --- | --- | --- |
 | T0 — Upgrade and ontology | In progress | Locked GestaltDB 0.18.1; native LMDB smoke verifies independent valid, knowledge and commit cutoffs. The ontology baseline completed all ten v3/v4 fixture cases and interrupted-publication recovery. Transitive, symmetric and inverse declarations round-trip and execute natively without changing undeclared releases. Next: ordered chains and separate validation and identity declarations. |
 | T1 — Publication clocks and typed/signed inputs | In progress | Earlier-valid flashbacks retain a later source and review cutoff. Ontology datatypes and reviewed entity/relation attributes now round-trip with exact scalar validation; signed claims preserve world and holder, and ordinary traversal excludes non-world claims. Native typed/range input projection and index pushdown remain. |
-| T2 — Cited reasoning | In progress | Cited point-Horn supports persisted, exact ontology-bound RulePacks. Four-valued atom status and one-step modal queries use a finite, scope-admitted projection with audited source versions and explicit approved accessibility. Signed rule premises and finite-range inference remain. |
+| T2 — Cited reasoning | In progress | Cited point-Horn, exact RulePacks, and four-valued/one-step modal queries are in place. Finite event windows now participate in the authenticated pin; range admission reuses point winner rules and the information-clock citation resolver. 38 focused tests passed. Next: run native signed rules on each admitted segment. |
 | T3 — Reviewed lifecycle and equality | Planned | Land reviewed per-support correction/retraction and pinned merge/unmerge on unchanged mention IDs. |
 | T4 — Read performance and traversal | In progress | Implemented bounded, snapshot-local audit cache, exact-policy lookup for pinned reference retrieval, and denial exclusion on both retrieval paths. 82 focused tests passed with LanceDB. Rebuild the default hybrid sidecar for polarity-aware ranking of edge candidates before fanout. Same-session policy reuse and matching-corpus benchmark remain. |
 | T5 — Inferred retrieval and synthesis | Planned | Add opt-in inferred traversal and reviewed cross-chunk synthesis after T2; keep the raw extractor contract unchanged. |
@@ -20,9 +20,8 @@ merge-readiness commit. Do not close issues on partial acceptance.
 passed with 1,117 library tests, 28 example tests, 93% reported coverage, build
 and installed-wheel smoke. The live GLiNER checkpoint and uninstalled OpenAI
 and Ollama adapters account for the skips; LanceDB retrieval ran. This is not
-merge readiness. Next: bind an explicit event range to the pin, then admit
-typed and signed histories over that range without handing native adapters an
-unscoped store or treating denials as closed-world absence.
+merge readiness. The range pin and audited segmentation are now in place;
+next, project typed and signed inputs into native reasoning per segment.
 
 ## What upstream now covers
 

@@ -5,6 +5,7 @@ from __future__ import annotations
 from collections import OrderedDict
 from collections.abc import Mapping
 from contextlib import ExitStack, contextmanager
+from datetime import datetime
 from sys import getsizeof
 
 from ..core.context import ContextRequest, ContextResult
@@ -17,6 +18,7 @@ from ..core.graph import (
     WriteOperation,
 )
 from ..core.limits import ReadCapabilities, UnsupportedReadError
+from ..core.models import ensure_utc
 from ..core.ports.knowledge import ReadSessionClosedError
 from ..core.temporal import ReadPoint
 from .backends.gestaltdb_writes import FORMAT, StoredWrite, _verify_version
@@ -38,6 +40,23 @@ READER_ARTIFACT = ArtifactSpec(
 READ_CAPABILITIES = ReadCapabilities()
 _AUDIT_CACHE_MAX_COMMITS = 64
 _AUDIT_CACHE_MAX_BYTES = 8 * 1024 * 1024
+
+
+def _winner_key(timing, version) -> tuple:
+    return (
+        timing.valid.start,
+        timing.info_horizon,
+        timing.observed_at,
+        version.commit_id,
+        version.commit_ordinal,
+    )
+
+
+def _materialize(audit: StoredWrite, version_id: str):
+    if audit.write.intent.operation == WriteOperation.RETRACT:
+        return None
+    model = EntityRecord if audit.kind == "node" else RelationshipRecord
+    return model(**audit.write.model_dump(exclude={"intent"}), version_id=version_id)
 
 
 @contextmanager
@@ -65,7 +84,9 @@ def _native_view(store, point: ReadPoint, through_commit: int | None):
         yield snapshot, view
 
 
-def _pin(view, point, profile_fingerprint, ontology_release, rule_pack_id=None) -> SnapshotPin:
+def _pin(
+    view, point, profile_fingerprint, ontology_release, rule_pack_id=None, event_end=None
+) -> SnapshotPin:
     provenance = view.provenance
     fields = {
         "database_id": provenance.database_id,
@@ -77,6 +98,8 @@ def _pin(view, point, profile_fingerprint, ontology_release, rule_pack_id=None) 
     }
     if rule_pack_id is not None:
         fields["rule_pack_id"] = rule_pack_id
+    if event_end is not None:
+        fields["event_end"] = ensure_utc(event_end).isoformat()
     return SnapshotPin(
         snapshot_id="synirmos:temporal-v2:" + json_fingerprint(fields).removeprefix("sha256:"),
         **fields,
@@ -128,11 +151,9 @@ class GestaltScopedReader:
         needed = {i for item in (*entities, *relationships) for i in item.evidence_ids}
         evidence = []
         for evidence_id in sorted(needed):
-            record, _ = self._winner(
-                self._view.iter_node_versions(evidence_id), includes=self._scope.includes_evidence
-            )
-            if record is not None:
-                evidence.append(evidence_from_entity(record))
+            item = self._evidence_at_cutoff(evidence_id)
+            if item is not None:
+                evidence.append(item)
         entities, relationships, evidence, gaps = with_visible_evidence(
             entities, relationships, evidence, self._scope
         )
@@ -242,27 +263,20 @@ class GestaltScopedReader:
             write = audit.write
             if not includes(write.visibility):
                 continue
-            timing = write.visibility.timing
-            candidate = (
-                timing.valid.start,
-                timing.info_horizon,
-                timing.observed_at,
-                version.commit_id,
-                version.commit_ordinal,
-            )
+            candidate = _winner_key(write.visibility.timing, version)
             if key is None or candidate > key:
                 winner, key = (audit, version.version_id), candidate
-        if winner is None or winner[0].write.intent.operation == WriteOperation.RETRACT:
-            return None, count
-        audit, version_id = winner
-        model = EntityRecord if audit.kind == "node" else RelationshipRecord
-        return model(**audit.write.model_dump(exclude={"intent"}), version_id=version_id), count
+        return (None if winner is None else _materialize(*winner)), count
 
     def _node_winner(self, logical_id: str, *, includes=None) -> tuple[EntityRecord | None, int]:
         return self._winner(self._view.iter_node_versions(logical_id), includes=includes)
 
     def _edge_winner(self, edge_id: str, *, includes=None) -> tuple[RelationshipRecord | None, int]:
         return self._winner(self._view.iter_edge_versions(edge_id), includes=includes)
+
+    def _evidence_at_cutoff(self, evidence_id: str):
+        record, _ = self._node_winner(evidence_id, includes=self._scope.includes_evidence)
+        return None if record is None else evidence_from_entity(record)
 
     def _reasoning_version(self, record):
         """Audit native metadata only for an already admitted neutral event record."""
@@ -303,6 +317,7 @@ class PinnedReadSession:
                 scope.snapshot.graph_profile_fingerprint,
                 scope.snapshot.ontology_release,
                 scope.snapshot.rule_pack_id,
+                scope.snapshot.event_end,
             )
             if expected != scope.snapshot:
                 raise ValueError("snapshot pin does not match database/history/profile/point")
@@ -349,6 +364,7 @@ class GestaltReadSessionFactory:
         through_commit: int | None = None,
         ontology_release: str | None = None,
         rule_pack_id: str | None = None,
+        event_end: datetime | None = None,
     ) -> SnapshotPin:
         """Capture exact native temporal provenance for the trusted grant issuer.
 
@@ -357,7 +373,9 @@ class GestaltReadSessionFactory:
         The pin is reproducible after append/reopen; it grants no authorization.
         """
         with _native_view(self._store, point, through_commit) as (_, view):
-            return _pin(view, point, graph_profile_fingerprint, ontology_release, rule_pack_id)
+            return _pin(
+                view, point, graph_profile_fingerprint, ontology_release, rule_pack_id, event_end
+            )
 
     def open(self, scope: GraphScope) -> PinnedReadSession:
         return PinnedReadSession(self._store, scope)

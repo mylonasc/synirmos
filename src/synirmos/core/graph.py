@@ -29,7 +29,7 @@ from .contracts import (
 )
 from .limits import ReadLimits
 from .models import ensure_utc
-from .temporal import ReadPoint, RevisionTiming
+from .temporal import ReadPoint, RevisionTiming, ValidInterval
 
 _PropertyJSON = Annotated[str, WithJsonSchema({"type": "object", "additionalProperties": True})]
 
@@ -74,19 +74,35 @@ class SnapshotPin(ContractModel):
     ontology_release: NonBlank | None = None
     graph_profile_fingerprint: SHA256
     rule_pack_id: NonBlank | None = None
+    event_end: datetime | None = None
+
+    @field_validator("event_end")
+    @classmethod
+    def event_end_utc(cls, value: datetime | None) -> datetime | None:
+        return None if value is None else ensure_utc(value)
 
     @model_validator(mode="after")
     def pack_requires_ontology(self) -> Self:
         if self.rule_pack_id is not None and self.ontology_release is None:
             raise ValueError("a RulePack pin requires an exact ontology activation")
+        if self.event_end is not None and self.event_end <= self.point.valid_time:
+            raise ValueError("pinned event end must be later than the event start")
         return self
 
     @model_serializer(mode="wrap")
-    def preserve_packless_identity(self, handler):
+    def preserve_point_identity(self, handler):
         fields = handler(self)
         if self.rule_pack_id is None:
             fields.pop("rule_pack_id", None)
+        if self.event_end is None:
+            fields.pop("event_end", None)
         return fields
+
+    @property
+    def event_window(self) -> ValidInterval | None:
+        if self.event_end is None:
+            return None
+        return ValidInterval(start=self.point.valid_time, end=self.event_end)
 
 
 class ScopeRequest(ContractModel):
@@ -194,6 +210,21 @@ class GraphScope(ScopeGrant):
         return self._admits(visibility) and visibility.timing.valid.contains(
             self.snapshot.point.valid_time
         )
+
+    def admits_during(self, visibility: Visibility, window: ValidInterval) -> bool:
+        """Check membership and eligibility before an overlapping event row can schedule cuts."""
+        self.require_event_window(window)
+        return self._admits(visibility) and visibility.timing.valid.overlaps(window)
+
+    def require_event_window(self, window: ValidInterval) -> None:
+        authorized = self.snapshot.event_window
+        if (
+            authorized is None
+            or window.end is None
+            or window.start < authorized.start
+            or window.end > authorized.end
+        ):
+            raise ValueError("event window exceeds the trusted snapshot pin")
 
     def includes_evidence(self, visibility: Visibility) -> bool:
         """Citation visibility is determined at the information cutoff, not story time."""

@@ -198,3 +198,14 @@ must also be granted. A missing link does not authorize access and evaluates
 to `unknown`. The response identifies audited accessibility versions and
 cites observed claim supports, not RulePack-derived facts. Range and nested
 modal formulas are not exposed by this adapter.
+
+### Finite event windows
+
+A trusted host can issue a range-capable pin using `event_end=` on
+`store.session(...)` or `GestaltReadSessionFactory.pin(...)`. The authorized
+window is `[known_at.valid_time, event_end)` with one fixed information cutoff
+and commit prefix. The end is part of the pin identity. Ordinary point reads
+still use the original point; a point-only pin cannot authorize a range, and
+an explicit range cannot be widened by the consumer. See
+`tests/test_range_reads.py` for the audited segment and citation conformance
+checks.
