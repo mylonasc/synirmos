@@ -20,6 +20,7 @@ from ...core.contracts import ArtifactSpec, json_fingerprint
 from ...extraction.schema import ExtractionSchema
 from .compiler import compile_schema
 from .models import CompilationBinding, OntologyRelease, OntologyStatus
+from .validation import ValidationPlan, compile_validation
 
 NATIVE_MAPPING = ArtifactSpec(
     implementation="synirmos.processing.ontology.native:NativeOntologyCompiler",
@@ -53,6 +54,7 @@ class CompiledRelease:
     binding: CompilationBinding
     schema: ExtractionSchema
     native: CompiledOntology
+    validation: ValidationPlan | None = None
 
 
 class NativeOntologyCompiler:
@@ -109,13 +111,27 @@ class NativeOntologyCompiler:
                     # native axioms would incorrectly entail every class.
                     extraction_only.append(f"{side}:{prop.property_id}")
         native = self._cache.compile(Ontology("synirmos:ontology-logical-v1", axioms))
+        validation = compile_validation(release)
+        mapping = CHAIN_MAPPING if has_chains else HORN_MAPPING if has_horn else NATIVE_MAPPING
+        if validation:
+            mapping = ArtifactSpec(
+                implementation=mapping.implementation,
+                implementation_version="4",
+                config_fingerprint=json_fingerprint(
+                    {
+                        "base": mapping.config_fingerprint,
+                        "validation": validation.consistency.digest,
+                        "structural": validation.structural.digest,
+                    }
+                ),
+            )
         binding = CompilationBinding(
             release_fingerprint=release.fingerprint,
             release_artifact_fingerprint=json_fingerprint(release.model_dump(mode="json")),
             extraction_schema_fingerprint=schema.fingerprint,
             native_revision=native.revision_id,
             native_profile=native.profile,
-            mapping=CHAIN_MAPPING if has_chains else HORN_MAPPING if has_horn else NATIVE_MAPPING,
+            mapping=mapping,
             extraction_only_constraints=tuple(sorted(extraction_only)),
         )
-        return CompiledRelease(binding=binding, schema=schema, native=native)
+        return CompiledRelease(binding=binding, schema=schema, native=native, validation=validation)

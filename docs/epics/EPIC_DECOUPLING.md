@@ -6,6 +6,12 @@ Backend: GestaltDB **0.17.0**, verified on LMDB.
 
 ## Execution status — update during delivery
 
+Temporal follow-up (draft [#91](https://github.com/mylonasc/synirmos/pull/91)):
+the [integration epic](../../EPIC_TEMPORAL_REASONING-v2.md) tracks #83 validation-only
+plans and #90 remediation on `feature/temporal-improvements`. Native consistency
+and structural diagnostics stay separate from proposal admissibility and review.
+Exact v3/v4 replay passed. Next: T1 typed inputs and filtered reads.
+
 This section records the current capabilities and acceptance gaps. Use Git,
 linked issues and PRs for delivery history, and the technical guides for operating
 instructions.

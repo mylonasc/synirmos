@@ -14,9 +14,16 @@ from __future__ import annotations
 import re
 from datetime import datetime
 from enum import StrEnum
-from typing import Self
+from typing import Literal, Self
 
-from pydantic import Field, StrictBool, field_validator, model_serializer, model_validator
+from pydantic import (
+    Field,
+    StrictBool,
+    StrictInt,
+    field_validator,
+    model_serializer,
+    model_validator,
+)
 
 from ...core.attributes import DatatypeProperty
 from ...core.contracts import SHA256, ArtifactSpec, ContractModel, NonBlank
@@ -24,6 +31,10 @@ from ...core.models import FrozenModel
 
 __all__ = [
     "ClassKey",
+    "ClassValidation",
+    "CountBound",
+    "ExclusiveProperties",
+    "PropertyValidation",
     "CompilationBinding",
     "ONTOLOGY_ID_PATTERN",
     "OntologyClass",
@@ -65,6 +76,73 @@ def property_id_for(name: str) -> str:
     return f"onto:{slug}"
 
 
+class CountBound(FrozenModel):
+    property_id: str
+    minimum: StrictInt = Field(default=0, ge=0)
+    maximum: StrictInt | None = Field(default=None, ge=0)
+
+    @model_validator(mode="after")
+    def check_bounds(self) -> Self:
+        if self.maximum is not None and self.minimum > self.maximum:
+            raise ValueError("minimum exceeds maximum")
+        if not self.minimum and self.maximum is None:
+            raise ValueError("empty cardinality bound")
+        return self
+
+
+class ExclusiveProperties(FrozenModel):
+    properties: tuple[str, ...] = Field(min_length=2, max_length=64)
+    mode: Literal["one-of", "at-most-one"] = "one-of"
+
+    @field_validator("properties")
+    @classmethod
+    def distinct(cls, values: tuple[str, ...]) -> tuple[str, ...]:
+        if len(set(values)) != len(values):
+            raise ValueError("exclusive properties must be distinct")
+        return values
+
+
+class ClassValidation(FrozenModel):
+    """Structural constraints explicitly close this class for validation only."""
+
+    disjoint_with: tuple[str, ...] = ()
+    required: tuple[str, ...] = ()
+    cardinalities: tuple[CountBound, ...] = ()
+    exclusive: tuple[ExclusiveProperties, ...] = ()
+
+    @property
+    def closed(self) -> bool:
+        return bool(self.required or self.cardinalities or self.exclusive)
+
+    @model_validator(mode="after")
+    def check(self) -> Self:
+        if not self.closed and not self.disjoint_with:
+            raise ValueError("empty class validation declaration")
+        for group in (
+            self.disjoint_with,
+            self.required,
+            tuple(b.property_id for b in self.cardinalities),
+            tuple(frozenset(g.properties) for g in self.exclusive),
+        ):
+            if len(set(group)) != len(group):
+                raise ValueError("duplicate class validation constraint")
+        return self
+
+
+class PropertyValidation(FrozenModel):
+    disjoint_with: tuple[str, ...] = ()
+    irreflexive: StrictBool = False
+    functional_conflict: StrictBool = False
+
+    @model_validator(mode="after")
+    def check(self) -> Self:
+        if not (self.disjoint_with or self.irreflexive or self.functional_conflict):
+            raise ValueError("empty property validation declaration")
+        if len(set(self.disjoint_with)) != len(self.disjoint_with):
+            raise ValueError("duplicate disjoint property")
+        return self
+
+
 class OntologyClass(FrozenModel):
     class_id: str
     name: str
@@ -74,6 +152,7 @@ class OntologyClass(FrozenModel):
     status: OntologyStatus = OntologyStatus.ACTIVE
     introduced_in: str = "v1"
     keys: tuple[ClassKey, ...] = ()
+    validation: ClassValidation | None = None
 
     def __init__(self, **data) -> None:
         super().__init__(**data)
@@ -89,6 +168,8 @@ class OntologyClass(FrozenModel):
         data = handler(self)
         if not self.keys:
             data.pop("keys", None)
+        if self.validation is None:
+            data.pop("validation", None)
         return data
 
 
@@ -173,6 +254,7 @@ class OntologyProperty(FrozenModel):
     entailment: PropertyEntailment | None = None
     chains: tuple[PropertyChainDeclaration, ...] = ()
     identity: PropertyIdentity | None = None
+    validation: PropertyValidation | None = None
     datatype: DatatypeProperty | None = None
 
     def __init__(self, **data) -> None:
@@ -186,11 +268,12 @@ class OntologyProperty(FrozenModel):
             or self.parent_ids
             or self.entailment
             or self.identity
+            or self.validation
             or self.contextualizing
         ):
             raise ValueError(
                 "datatype properties cannot declare object ranges, parents, traversal, "
-                "Horn axioms, or identity signals"
+                "Horn axioms, object validation, or identity signals"
             )
         if self.chains:
             if self.datatype is not None:
@@ -213,6 +296,8 @@ class OntologyProperty(FrozenModel):
             data.pop("chains", None)
         if self.identity is None:
             data.pop("identity", None)
+        if self.validation is None:
+            data.pop("validation", None)
         if self.datatype is None:
             data.pop("datatype", None)
         return data

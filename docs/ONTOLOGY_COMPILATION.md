@@ -91,6 +91,43 @@ See `ONTOLOGY_PERSISTENCE.md` for explicit v1/v2 reconstruction, never silent da
 conversion, and `RETRIEVAL.md` for trust/budget/citation boundaries. Tests:
 `tests/test_ontology_artifact.py` and `tests/test_ontology_compilation.py`.
 
+## Validation-only plans (#83)
+
+Use `OntologyClass(validation=ClassValidation(...), ...)` and
+`OntologyProperty(validation=PropertyValidation(...), ...)`. Both accept
+`disjoint_with` referencing active members of the same kind. Object properties
+also admit `irreflexive=True` and `functional_conflict=True`. The latter reports
+conflicting values; it does not declare an identity signal. Turtle carries
+`owl:disjointWith`, `owl:propertyDisjointWith` and `owl:IrreflexiveProperty`.
+The verified manifest preserves declaration order, conflict checks and structural
+checks. Keep both files together. Review affected constraints before merging classes.
+
+`required`, `cardinalities` (`CountBound`) and `exclusive` (`ExclusiveProperties`)
+explicitly close the declaring class for the structural check. Supply only a
+finite, authorized set of facts known complete for those classes. A truncated or
+partially visible read cannot establish missing values. The native validators
+buffer facts; `max_violations` limits the report, not input size. Example:
+
+```python
+from gestaltdb.reasoning.validation import validate
+from gestaltdb.reasoning.structural import validate_structural
+
+plan = compiled.validation
+if plan is not None:
+    impossible = plan.unsatisfiable()  # static subclass/disjointness check
+    conflicts = validate(facts, plan.consistency, max_violations=100)
+    shapes = validate_structural(facts, plan.structural, max_violations=100)
+```
+
+`facts` here is a reusable collection of native `TypedFact` values. Reports
+are diagnostics, never new facts, automatic review decisions or equality.
+Run `uv run --locked pytest tests/test_ontology_validation.py` for the full
+offline example, including exact v3/v4 LMDB replay after reopen.
+
+**Migration:** publish a new release for new checks. Mapping version 4 binds
+both native suite digests and the base mapping; unchanged releases keep their
+old mapping and pins. No migration of stored graph data is required.
+
 ## Registry merges
 
 Reviewed registry class merges retain retired source records/aliases but rewrite

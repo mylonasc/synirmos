@@ -25,12 +25,14 @@ from ...core.contracts import json_fingerprint
 from ...core.models import ensure_utc
 from .models import (
     ClassKey,
+    ClassValidation,
     OntologyClass,
     OntologyProperty,
     OntologyStatus,
     PropertyChainDeclaration,
     PropertyEntailment,
     PropertyIdentity,
+    PropertyValidation,
 )
 from .registry import OntologyRegistry
 
@@ -155,6 +157,9 @@ def export_ontology_document(
     for cls in sorted(registry.active_classes(), key=lambda c: c.class_id):
         subject = _iri(cls.class_id, base_iri)
         triples.append((subject, _RDF + "type", _OWL + "Class", False))
+        if cls.validation:
+            for target in cls.validation.disjoint_with:
+                triples.append((subject, _OWL + "disjointWith", _iri(target, base_iri), False))
         triples.append((subject, _RDFS + "label", cls.name, True))
         if cls.definition:
             triples.append((subject, _RDFS + "comment", cls.definition, True))
@@ -179,6 +184,13 @@ def export_ontology_document(
             triples.extend(_entailment_triples(subject, prop.entailment, base_iri))
         if prop.identity is not None:
             triples.extend(_identity_triples(subject, prop.identity))
+        if prop.validation:
+            for target in prop.validation.disjoint_with:
+                triples.append(
+                    (subject, _OWL + "propertyDisjointWith", _iri(target, base_iri), False)
+                )
+            if prop.validation.irreflexive:
+                triples.append((subject, _RDF + "type", _OWL + "IrreflexiveProperty", False))
 
     graph = rdflib.Graph()
     for subject, predicate, obj, is_literal in sorted(triples):
@@ -239,6 +251,9 @@ def export_policy_manifest(
                 "definition": cls.definition,
                 "parent_ids": list(cls.parent_ids),
                 **({"keys": [list(key.properties) for key in cls.keys]} if cls.keys else {}),
+                **(
+                    {"validation": cls.validation.model_dump(mode="json")} if cls.validation else {}
+                ),
             }
             for cls in sorted(registry.active_classes(), key=lambda c: c.class_id)
         },
@@ -252,6 +267,11 @@ def export_policy_manifest(
                 "ranges": list(prop.ranges),
                 "parent_ids": list(prop.parent_ids),
                 "contextualizing": prop.contextualizing,
+                **(
+                    {"validation": prop.validation.model_dump(mode="json")}
+                    if prop.validation
+                    else {}
+                ),
                 **(
                     {"entailment": prop.entailment.model_dump(mode="json")}
                     if prop.entailment is not None
@@ -470,6 +490,13 @@ def _add_statement(model: _DocumentModel, item_id: str, pred: str, obj, triple, 
             _add_domain_range(model, item_id, pred, local(obj), triple)
     elif pred == _OWL + "inverseOf":
         _add_inverse(model, item_id, local(obj), triple)
+    elif pred in (_OWL + "disjointWith", _OWL + "propertyDisjointWith"):
+        target = local(obj)
+        if target is None:
+            model.note("disjoint target outside the ontology namespace", triple)
+        else:
+            members = model.classes if pred == _OWL + "disjointWith" else model.properties
+            members.setdefault(item_id, _new_item())["disjoint"].append(target)
     elif pred == _OWL + "hasKey":
         model.note(
             "owl:hasKey lists are not an exchange form; declare key groups in the policy manifest",
@@ -510,6 +537,8 @@ def _add_declaration(model: _DocumentModel, item_id: str, obj_iri: str, triple) 
         if other is not None and other != kind:
             model.note("property is declared both object and datatype", triple)
         entry["property_kind"] = kind
+    elif obj_iri == _OWL + "IrreflexiveProperty":
+        model.properties.setdefault(item_id, _new_item())["irreflexive"] = True
     elif obj_iri in entailment_types:
         model.properties.setdefault(item_id, _new_item())["entailment"][
             entailment_types[obj_iri]
@@ -647,6 +676,24 @@ def _property_datatype(
     return value
 
 
+def _validation(entry, policy, kind):
+    """Preserve manifest ordering, checking every RDF-expressible constraint."""
+    targets = sorted(entry["disjoint"])
+    if policy is None:
+        if not targets and not entry["irreflexive"]:
+            return None
+        if kind is ClassValidation:
+            return ClassValidation(disjoint_with=tuple(targets))
+        return PropertyValidation(disjoint_with=tuple(targets), irreflexive=entry["irreflexive"])
+    rule = kind.model_validate(policy["validation"]) if "validation" in policy else None
+    if (
+        sorted(rule.disjoint_with if rule else ()) != targets
+        or getattr(rule, "irreflexive", False) != entry["irreflexive"]
+    ):
+        raise ValueError("manifest validation differs from document")
+    return rule
+
+
 def _build_registry(
     model: _DocumentModel, manifest: dict | None, moment: datetime
 ) -> tuple[OntologyRegistry, list[str]]:
@@ -656,6 +703,11 @@ def _build_registry(
     built_classes = {
         item_id: OntologyClass(
             class_id=item_id,
+            validation=_validation(
+                model.classes[item_id],
+                None if manifest is None else _app(manifest, "classes", item_id),
+                ClassValidation,
+            ),
             name=_named(item_id, model.annotations, defaulted),
             definition=_defined(item_id, model.annotations, manifest, "classes"),
             parent_ids=_parents(item_id, model.classes[item_id]["parents"], manifest, "classes"),
@@ -672,6 +724,11 @@ def _build_registry(
     built_properties = {
         item_id: OntologyProperty(
             property_id=item_id,
+            validation=_validation(
+                model.properties[item_id],
+                None if manifest is None else _app(manifest, "properties", item_id),
+                PropertyValidation,
+            ),
             name=_named(item_id, model.annotations, defaulted),
             definition=_defined(item_id, model.annotations, manifest, "properties"),
             domains=tuple(
@@ -719,6 +776,8 @@ def _new_item() -> dict:
         "domains": [],
         "ranges": [],
         "entailment": {},
+        "disjoint": [],
+        "irreflexive": False,
         "identity": {},
         "literal_range": None,
         "property_kind": None,

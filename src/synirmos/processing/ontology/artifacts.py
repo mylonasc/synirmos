@@ -6,7 +6,7 @@ import hashlib
 import json
 from pathlib import Path
 
-from .models import OntologyRelease
+from .models import OntologyRelease, OntologyStatus
 
 
 def write_release_artifact(release: OntologyRelease, path: str | Path) -> Path:
@@ -72,9 +72,41 @@ def validate_release(release: OntologyRelease) -> None:
     """Fail closed on duplicates, dangling references and alias collisions."""
     _check_unique(release)
     _check_references(release)
+    _check_validation(release)
     _check_aliases(release)
     if release.fingerprint != _expected_fingerprint(release):
         raise ValueError("release fingerprint does not match content")
+
+
+def _check_validation(release: OntologyRelease) -> None:
+    classes = {c.class_id for c in release.classes if c.status == OntologyStatus.ACTIVE}
+    properties = {p.property_id for p in release.properties if p.status == OntologyStatus.ACTIVE}
+    objects = {
+        p.property_id for p in release.properties if p.property_id in properties and not p.datatype
+    }
+    for cls in release.classes:
+        rule = cls.validation
+        if rule is None:
+            continue
+        if (
+            cls.class_id not in classes
+            or cls.class_id in rule.disjoint_with
+            or not classes.issuperset(rule.disjoint_with)
+        ):
+            raise ValueError("class disjointness requires distinct active classes")
+        refs = set(rule.required)
+        refs.update(b.property_id for b in rule.cardinalities)
+        refs.update(p for group in rule.exclusive for p in group.properties)
+        if not refs <= properties:
+            raise ValueError("structural validation requires active properties")
+    for prop in release.properties:
+        rule = prop.validation
+        if rule is not None and (
+            prop.property_id not in objects
+            or prop.property_id in rule.disjoint_with
+            or not objects.issuperset(rule.disjoint_with)
+        ):
+            raise ValueError("property validation requires distinct active object properties")
 
 
 def _check_unique(release: OntologyRelease) -> None:

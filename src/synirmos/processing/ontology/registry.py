@@ -200,6 +200,12 @@ class OntologyRegistry(FrozenModel):
         if self.lookup_class(survivor_id) is not None:
             raise ValueError(f"Ontology class ID {survivor_id!r} already exists")
         absorbed = {m.class_id for m in members}
+        if any(
+            c.validation
+            and (c.class_id in absorbed or absorbed.intersection(c.validation.disjoint_with))
+            for c in self.active_classes()
+        ):
+            raise ValueError("review affected validation constraints before merging classes")
 
         def rewritten(ids):
             return tuple(sorted({survivor_id if i in absorbed else i for i in ids}))
