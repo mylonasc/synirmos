@@ -15,16 +15,18 @@ IDs and approves nothing.
 from __future__ import annotations
 
 import json
+from collections import OrderedDict
 from datetime import datetime
+from typing import Self
 
-from pydantic import Field, field_validator
+from pydantic import Field, field_validator, model_validator
 
 from ...core.contracts import ContractModel, NonBlank, contract_id, json_fingerprint
 from ...core.graph import ApprovalStatus, EntityRecord, RelationshipRecord
 from ...core.models import ensure_utc
 
 
-class DiscourseLimits(ContractModel):
+class DiscourseLimits(ContractModel, revalidate_instances="always"):
     """Hard caps on rolling state; window eviction is deterministic (oldest first)."""
 
     max_entities: int = Field(default=16, ge=0, le=256)
@@ -37,7 +39,14 @@ def _payload_bytes(item) -> int:
     return len(json.dumps(item.model_dump(mode="json"), sort_keys=True).encode("utf-8"))
 
 
-class DiscourseWindow(ContractModel):
+def _check_record(record, kind: str, horizon: datetime) -> None:
+    if record.visibility.approval is not ApprovalStatus.APPROVED:
+        raise ValueError(f"discourse {kind} is not an approved record")
+    if record.visibility.available_at > horizon:
+        raise ValueError(f"discourse {kind} is knowable only after the window horizon")
+
+
+class DiscourseWindow(ContractModel, revalidate_instances="always"):
     """One immutable bounded snapshot; insertion order (recency) is part of identity."""
 
     capture_id: NonBlank
@@ -50,6 +59,19 @@ class DiscourseWindow(ContractModel):
     @classmethod
     def horizon_utc(cls, value: datetime) -> datetime:
         return ensure_utc(value)
+
+    @model_validator(mode="after")
+    def validate_snapshot(self) -> Self:
+        self.check_within_limits()
+        for kind, records in (("entity", self.entities), ("relationship", self.relationships)):
+            seen = set()
+            for record in records:
+                _check_record(record, kind, self.info_horizon)
+                key = getattr(record, f"{kind}_id")
+                if key in seen:
+                    raise ValueError(f"duplicate discourse {kind} ID")
+                seen.add(key)
+        return self
 
     @property
     def fingerprint(self) -> str:
@@ -92,9 +114,10 @@ class RollingDiscourse:
             raise ValueError("discourse requires a nonblank capture ID")
         self._capture_id = capture_id
         self._info_horizon = ensure_utc(info_horizon)
-        self._limits = limits or DiscourseLimits()
-        self._entities: list[EntityRecord] = []
-        self._relationships: list[RelationshipRecord] = []
+        self._limits = DiscourseLimits.model_validate(limits or {})
+        self._entities: OrderedDict[str, tuple[EntityRecord, int]] = OrderedDict()
+        self._relationships: OrderedDict[str, tuple[RelationshipRecord, int]] = OrderedDict()
+        self._entity_bytes = self._relationship_bytes = 0
 
     @property
     def capture_id(self) -> str:
@@ -105,55 +128,50 @@ class RollingDiscourse:
         return self._info_horizon
 
     def add_entity(self, record: EntityRecord) -> None:
-        self._admit(
-            self._entities, self._relationships, record, self._limits.max_entities, "entity"
+        self._entity_bytes = self._admit(
+            self._entities,
+            self._entity_bytes,
+            self._relationship_bytes,
+            record,
+            self._limits.max_entities,
+            "entity",
         )
 
     def add_relationship(self, record: RelationshipRecord) -> None:
-        self._admit(
+        self._relationship_bytes = self._admit(
             self._relationships,
-            self._entities,
+            self._relationship_bytes,
+            self._entity_bytes,
             record,
             self._limits.max_relationships,
             "relationship",
         )
 
     def window(self) -> DiscourseWindow:
-        window = DiscourseWindow(
+        return DiscourseWindow(
             capture_id=self._capture_id,
             info_horizon=self._info_horizon,
-            entities=tuple(self._entities),
-            relationships=tuple(self._relationships),
+            entities=tuple(item for item, _ in self._entities.values()),
+            relationships=tuple(item for item, _ in self._relationships.values()),
             limits=self._limits,
         )
-        window.check_within_limits()
-        return window
 
-    def _admit(self, slot: list, other: list, record, cap: int, kind: str) -> None:
-        """Admit newest-last; the byte budget is shared across both slots."""
-        self._check_horizon(record, kind)
-        identity = "entity_id" if kind == "entity" else "relationship_id"
-        if any(getattr(existing, identity) == getattr(record, identity) for existing in slot):
-            return
-        candidate = [*slot, record][-cap:] if cap else []
-        if not candidate:
+    def _admit(
+        self, slot: OrderedDict, used: int, reserved: int, record, cap: int, kind: str
+    ) -> int:
+        """Evict only within the incoming slot, after ruling out failed admission."""
+        _check_record(record, kind, self._info_horizon)
+        key = getattr(record, f"{kind}_id")
+        if key in slot:
+            return used
+        if not cap:
             raise ValueError(f"discourse {kind} cap cannot admit any record")
-        reserved = self._bytes_of(other)
-        while (
-            len(candidate) > 1
-            and reserved + self._bytes_of(candidate) > self._limits.max_context_bytes
-        ):
-            candidate = candidate[1:]
-        if reserved + self._bytes_of(candidate) > self._limits.max_context_bytes:
+        size = _payload_bytes(record)
+        available = self._limits.max_context_bytes - reserved
+        if size > available:
             raise ValueError(f"discourse {kind} does not fit the context byte budget")
-        slot[:] = candidate
-
-    def _check_horizon(self, record, kind: str) -> None:
-        timing = record.visibility.timing
-        if record.visibility.approval is not ApprovalStatus.APPROVED:
-            raise ValueError(f"discourse {kind} is not an approved record")
-        if timing.info_horizon > self._info_horizon:
-            raise ValueError(f"discourse {kind} is knowable only after the window horizon")
-
-    def _bytes_of(self, records: list) -> int:
-        return sum(_payload_bytes(item) for item in records)
+        while len(slot) >= cap or used + size > available:
+            _, (_, removed) = slot.popitem(last=False)
+            used -= removed
+        slot[key] = record, size
+        return used + size

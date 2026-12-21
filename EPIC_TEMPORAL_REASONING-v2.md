@@ -11,7 +11,10 @@ merge-readiness commit. Do not close issues on partial acceptance.
 T0-A: seven failing regressions now pass. Mapping selection uses the highest
 active capability; only JSON arrays are admitted for manifest chains. Verified
 mixed declarations and old pins after append/reopen (164 focused checks including
-notebook 11). T5-3 is still blocked on snapshot admission and capture provenance.
+notebook 11). All ten v3/v4 baseline cases and interrupted recovery completed.
+T5-3: five failing regressions now pass; effective cutoff, uniqueness and caps
+are enforced on snapshots and replay. Bulk eviction measures only the incoming
+record (34 focused checks including notebook 13). Capture provenance remains.
 
 | Slice | State | Evidence or next action |
 | --- | --- | --- |

@@ -112,6 +112,64 @@ def test_post_horizon_and_unapproved_records_are_refused():
     assert rolling.window().entities == ()
 
 
+@pytest.mark.parametrize("kind", ["entity", "relationship"])
+def test_review_cutoff_and_distinct_ids_at_every_ingress(kind):
+    record = entity("a", "A") if kind == "entity" else relationship("r", "a", "b")
+    field = "entities" if kind == "entity" else "relationships"
+    rolling = RollingDiscourse(capture_id="capture:1", info_horizon=NOW)
+    add = getattr(rolling, f"add_{kind}")
+
+    def reviewed(at):
+        return record.model_copy(
+            update={"visibility": record.visibility.model_copy(update={"reviewed_at": at})}
+        )
+
+    exact = reviewed(NOW)
+    add(exact)
+    snapshot = rolling.window()
+    assert getattr(snapshot, field) == (exact,)
+    late = reviewed(NOW + timedelta(microseconds=1))
+    with pytest.raises(ValueError, match="window horizon"):
+        add(late)
+    for records, error in [((late,), "window horizon"), ((exact, exact), "duplicate")]:
+        with pytest.raises(ValueError, match=error):
+            DiscourseWindow.model_validate(snapshot.model_copy(update={field: records}))
+
+
+def test_invalid_snapshot_refused_before_provider_use(tmp_path):
+    known = entity("topic:sparse", "sparse training")
+    invalid = window(entities=[known]).model_copy(
+        update={"limits": DiscourseLimits(max_entities=0)}
+    )
+    with pytest.raises(ValueError, match="entity cap"):
+        topic_provider(tmp_path, (known,), discourse=invalid)
+    with pytest.raises(ValueError, match="byte budget"):
+        window(limits=DiscourseLimits(max_context_bytes=512), entities=[entity("a", "x" * 900)])
+
+
+def test_bulk_eviction_serializes_only_new_record(monkeypatch):
+    from synirmos.processing.agentic import discourse
+
+    rolling = RollingDiscourse(
+        capture_id="capture:1",
+        info_horizon=NOW,
+        limits=DiscourseLimits(max_entities=64, max_context_bytes=18000),
+    )
+    for i in range(32):
+        rolling.add_entity(entity(f"e:{i}", "small"))
+    sizes = []
+    measure = discourse._payload_bytes
+
+    def counted(record):
+        sizes.append(record.entity_id)
+        return measure(record)
+
+    monkeypatch.setattr(discourse, "_payload_bytes", counted)
+    rolling.add_entity(entity("large", "x" * 17000))
+    assert sizes == ["large"]
+    assert len(rolling.window().entities) <= 2
+
+
 def test_byte_budget_evicts_then_refuses():
     limits = DiscourseLimits(max_entities=10, max_relationships=10).model_copy(
         update={"max_context_bytes": 512}
@@ -191,6 +249,16 @@ def test_job_spec_round_trips_discourse_through_the_queue():
     restored = JereJobSpec.model_validate_json(spec.model_dump_json())
     assert restored.discourse == spec.discourse
     assert restored.discourse.context_id == spec.discourse.context_id
+    for key, value, error in [
+        ("max_entities", 0, "entity cap"),
+        ("approval", "proposed", "not an approved"),
+    ]:
+        payload = spec.model_dump(mode="json")
+        data = payload["discourse"]
+        target = data["limits"] if key == "max_entities" else data["entities"][0]["visibility"]
+        target[key] = value
+        with pytest.raises(ValueError, match=error):
+            JereJobSpec.model_validate(payload)
 
 
 def topic_provider(tmp_path, known, *, discourse=None):

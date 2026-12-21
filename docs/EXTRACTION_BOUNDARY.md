@@ -65,11 +65,14 @@ explicit bounded window (`processing/agentic/discourse.py`):
   binds capture, horizon and order, so equal content in a different capture or
   at a different horizon is a different window.
 - `RollingDiscourse` is the host-side selector. It refuses non-approved records
-  and records whose capture horizon is later than the window horizon, dedupes
-  by entity/relationship ID, rolls oldest-first within its caps, and shares one
+  and records whose `Visibility.available_at` (including review) exceeds the
+  window horizon. It dedupes by ID, rolls oldest-first within the incoming
+  record kind, accounts each admission once, and shares one
   byte budget across both slots (budgets count serialized payload bytes, not
   fixed-length digests); a record that cannot fit even after rolling older ones
-  out is refused, and `window()` re-checks the assembled snapshot.
+  out is refused without eviction. Direct construction, worker replay and JERE
+  also check the assembled snapshot. Rebuild invalid queued windows from
+  approved records; valid payloads retain their layout and cache identity.
 - `JereExtractor(discourse=...)` merges the window into its existing
   `known_entities`/`known_relationships` (window first, no duplicate IDs) and
   puts `discourse.context_id` in the cache identity, so a windowed attempt can

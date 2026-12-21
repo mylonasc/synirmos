@@ -151,6 +151,8 @@ class JereExtractor:
         self._settings = settings
         self._cache = cache
         self._vocabulary = vocabulary
+        if discourse is not None:
+            discourse = DiscourseWindow.model_validate(discourse)
         self._discourse = discourse
         self._known_entities = _merge_discourse(
             discourse.entities if discourse else (), known_entities, "entity_id"
