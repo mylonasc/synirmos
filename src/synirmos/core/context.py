@@ -123,10 +123,20 @@ class EvidenceRecord(ContractModel):
 _PAYLOAD_SECTION_KEYS = ("entities", "evidence", "relationships")  # canonical sort order
 
 
+def record_canonical_bytes(item: EntityRecord | RelationshipRecord | EvidenceRecord) -> bytes:
+    """One record's canonical JSON form as UTF-8 bytes.
+
+    Selection digests and usage accounting both consume this single serialization,
+    so one read path never dumps the same delivered record more than once.
+    """
+
+    return canonical_json(item.model_dump(mode="json")).encode("utf-8")
+
+
 def record_payload_bytes(item: EntityRecord | RelationshipRecord | EvidenceRecord) -> int:
     """UTF-8 length of one record's canonical JSON form (additive under lists)."""
 
-    return len(canonical_json(item.model_dump(mode="json")).encode("utf-8"))
+    return len(record_canonical_bytes(item))
 
 
 def payload_bytes_from(sections: Mapping[str, tuple[int, int]]) -> int:

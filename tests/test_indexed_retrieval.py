@@ -55,16 +55,21 @@ def test_indexed_retrieval_loads_only_selected_ids_and_cites_old_pin(
     key = owner.build(new, ledger).generation_id if flip else old_key
     scope = new if flip else old
 
-    original = GestaltScopedReader._discover_ids
+    original = GestaltScopedReader._collect_relationships
     seen = []
 
-    def selected(self, request):
+    def selected(self, edge_ids, request, entities):
         assert request.query.entity_ids is not None
         assert request.query.relationship_ids is not None
-        seen.extend(request.query.relationship_ids)
-        return original(self, request)
+        seen.extend(edge_ids)
+        return original(self, edge_ids, request, entities)
 
-    monkeypatch.setattr(GestaltScopedReader, "_discover_ids", selected)
+    def no_full_scan(self, *args, **kwargs):
+        raise AssertionError("indexed retrieval must not run a full-scope winner scan")
+
+    monkeypatch.setattr(GestaltScopedReader, "_collect_relationships", selected)
+    monkeypatch.setattr(GestaltScopedReader, "_node_winner_maps", no_full_scan)
+    monkeypatch.setattr(GestaltScopedReader, "_edge_winner_map", no_full_scan)
     with owner.open_candidates(scope, key, ledger=ledger) as candidates:
         result = retrieve_indexed(
             "Ada",

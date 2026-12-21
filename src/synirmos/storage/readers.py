@@ -27,7 +27,10 @@ from .mappings.evidence import evidence_from_entity
 
 READER_ARTIFACT = ArtifactSpec(
     implementation="synirmos.storage.readers:GestaltScopedReader",
-    implementation_version="4",
+    # v5: full-scope reads select winners in the single discovery pass and the
+    # continuation selection digest binds length-prefixed canonical record bytes;
+    # delivered records are unchanged, but continuation tokens from v4 do not carry over.
+    implementation_version="5",
     config_fingerprint=json_fingerprint(
         {
             "history": "native-mvcc-authenticated-audit-v2",
@@ -169,13 +172,30 @@ class GestaltScopedReader:
             if request.continuation is not None:
                 raise ValueError("Continuation offset outside empty selection")
             return ContextResult.from_records(request=request, provider=READER_ARTIFACT)
-        node_ids, edge_ids = self._discover_ids(request)
-        entities = self._collect_entities(node_ids, request)
-        relationships = self._collect_relationships(edge_ids, request, entities)
+        evidence_winners = None
+        if request.query.entity_ids is None:
+            # A full-scope discovery pass selects every node winner in that same
+            # pass; the per-id history lookups this replaces re-decoded the same
+            # versions and re-entered the native index-freshness gate per id.
+            node_winners, evidence_winners = self._node_winner_maps(request)
+            entities = self._admit_entities(node_winners, request)
+        else:
+            entities = self._collect_entities(sorted(request.query.entity_ids), request)
+        if request.query.relationship_ids is None:
+            relationships = self._admit_relationships(self._edge_winner_map(), request, entities)
+        else:
+            relationships = self._collect_relationships(
+                sorted(request.query.relationship_ids), request, entities
+            )
         needed = {i for item in (*entities, *relationships) for i in item.evidence_ids}
         evidence = []
         for evidence_id in sorted(needed):
-            item = self._evidence_at_cutoff(evidence_id)
+            if evidence_winners is None:
+                item = self._evidence_at_cutoff(evidence_id)
+            else:
+                winner = evidence_winners.get(evidence_id)
+                record = None if winner is None else _materialize(*winner)
+                item = None if record is None else evidence_from_entity(record)
             if item is not None:
                 evidence.append(item)
         entities, relationships, evidence, gaps = with_visible_evidence(
@@ -192,32 +212,81 @@ class GestaltScopedReader:
             gaps=gaps,
         )
 
-    def _discover_ids(self, request: ContextRequest) -> tuple[list[str], list[str]]:
-        nodes = (
-            request.query.entity_ids
-            if request.query.entity_ids is not None
-            else {v.logical_id for v in self._view.iter_node_versions()}
+    def _winner_maps(self, versions, *inclusions) -> tuple[dict, ...]:
+        """One native pass selecting the winner per logical id under each policy.
+
+        Winner state holds only the validated audit envelope and version id — the
+        neutral record materializes from the envelope alone — so native payload
+        objects are never retained, state stays linear in logical ids and dies
+        with the call. Every iterated version still pays the full audit decode
+        and cross-check; nothing about authentication is skipped or memoized.
+        """
+
+        best: list[dict] = [{} for _ in inclusions]
+        for version in versions:
+            audit = self._audit(version)
+            visibility = audit.write.visibility
+            key = _winner_key(visibility.timing, version)
+            for admits, slot in zip(inclusions, best, strict=True):
+                current = slot.get(version.logical_id)
+                if admits(visibility) and (current is None or key > current[0]):
+                    slot[version.logical_id] = (key, audit, version.version_id)
+        return tuple(
+            {logical_id: (audit, version_id) for logical_id, (_, audit, version_id) in slot.items()}
+            for slot in best
         )
-        edges = (
-            request.query.relationship_ids
-            if request.query.relationship_ids is not None
-            else {v.logical_id for v in self._view.iter_edge_versions()}
+
+    def _node_winner_maps(self, request: ContextRequest) -> tuple[dict, dict]:
+        """Node winners for the request policy and for evidence-cutoff reads."""
+
+        return self._winner_maps(
+            self._view.iter_node_versions(),
+            request.includes,
+            self._scope.includes_evidence,
         )
-        return sorted(nodes), sorted(edges)
+
+    def _edge_winner_map(self) -> dict:
+        (winners,) = self._winner_maps(self._view.iter_edge_versions(), self._scope.includes)
+        return winners
+
+    def _keep_entity(self, record: EntityRecord, request: ContextRequest) -> bool:
+        return (
+            "Evidence" not in record.labels
+            and request.admits_entity(record)
+            and (
+                not request.query.text
+                or request.query.text.lower() in record.model_dump_json().lower()
+            )
+        )
+
+    def _admit_entities(self, winners: dict, request: ContextRequest) -> list:
+        kept = []
+        for logical_id in sorted(winners):
+            record = _materialize(*winners[logical_id])
+            if record is not None and self._keep_entity(record, request):
+                kept.append(record)
+        return kept
+
+    def _admit_relationships(self, winners: dict, request: ContextRequest, entities) -> list:
+        kept, entity_ids = [], {e.entity_id for e in entities}
+        for logical_id in sorted(winners):
+            record = _materialize(*winners[logical_id])
+            if record is None or not request.admits_relationship(record):
+                continue
+            if (
+                request.query.predicate_ids is not None
+                and record.predicate_id not in request.query.predicate_ids
+            ):
+                continue
+            if record.source_id in entity_ids and record.target_id in entity_ids:
+                kept.append(record)
+        return kept
 
     def _collect_entities(self, node_ids, request) -> list:
         kept = []
         for logical_id in node_ids:
             record, _ = self._node_winner(logical_id, includes=request.includes)
-            if (
-                record is not None
-                and "Evidence" not in record.labels
-                and request.admits_entity(record)
-                and (
-                    not request.query.text
-                    or request.query.text.lower() in record.model_dump_json().lower()
-                )
-            ):
+            if record is not None and self._keep_entity(record, request):
                 kept.append(record)
         return kept
 

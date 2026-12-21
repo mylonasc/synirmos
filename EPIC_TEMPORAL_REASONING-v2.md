@@ -12,8 +12,8 @@ merge-readiness commit. Do not close issues on partial acceptance.
 | T0 — Upgrade and ontology | In progress | Locked GestaltDB 0.18.1; native LMDB smoke verifies independent valid, knowledge and commit cutoffs. The ontology baseline completed all ten v3/v4 fixture cases and interrupted-publication recovery. Transitive, symmetric and inverse declarations round-trip and execute natively without changing undeclared releases. Next: ordered chains and separate validation-only constraints (identity signals landed with the T3/#87 slice). |
 | T1 — Publication clocks and typed/signed inputs | In progress | Earlier-valid flashbacks retain a later source and review cutoff. Ontology datatypes and reviewed entity/relation attributes now round-trip with exact scalar validation; signed claims preserve world and holder, and ordinary traversal excludes non-world claims. Native typed/range input projection and index pushdown remain. |
 | T2 — Cited reasoning | Verified for the bounded first release | Cited point-Horn, exact RulePacks, one-step modal queries, and typed/signed finite-range evaluation work on scoped LMDB. Explicit denial and a typed integer guard produce a cited result only on their shared interval. A later retraction changes the next pin, not the old one. |
-| T3 — Reviewed lifecycle and equality | In progress | Public `revise_support` preserves the exact assertion/evidence, writes a reviewed interval-scoped correction or tombstone, and rejects stale/conflicting decisions atomically. Pushed at `17d4111`: `merge_entities`/`unmerge_entities` publish/withdraw an audited `ReviewedSameAs` node at the decision clock (revisions are reviewed CORRECT versions that inherit availability clocks), review requires the current commit head, and opt-in `EqualityPolicy` returns separate cited reports in point reasoning and per-segment `RangeEqualityReport`s in finite-range evaluation; unmerge restores separation with observed supports byte-identical. Identity declarations (`PropertyIdentity` FP/IFP, `ClassKey` HasKey) now round-trip through Turtle typing triples plus manifest key groups, are recorded as extraction-only signals without changing the native program or undeclared release fingerprints, and feed a pinned report-only `resolve_identity` scan whose cited candidates never join anything; a merge still requires review. Demonstrated end to end in `examples/onto_kg/notebooks/10_reviewed_identity.ipynb`. Next: T4 measured reads (#88) and T5 inferred retrieval/cross-chunk synthesis. |
-| T4 — Read performance and traversal | Implemented, measured | Bounded snapshot-local audit cache (raised to 256 commit tables / 32 MiB per session, `audit_cache_stats` exposed), session-local exact pinned-policy reuse (`GestaltScopedReader.ontology_policy_memo` keyed by the pinned activation; consumers with a different expected release still fail closed), per-reasoning-session program memo, and exact incremental payload accounting that removed the quadratic cumulative trial in `_fit_groups`. Measured by `scripts/benchmark_reads.py` on a 150-chunk/1208-record/303-commit LMDB store: whole-graph scan 2.07 s (was ~12 s and quadratic; an 888-record store reads in 0.88 s), exact `select_pinned` 9.9 ms cold and 0.0 s for 20 warm loads with 0 warm exact-release re-reads, retrieve x10 20.2 s dominated by the authorized corpus-ranking scan, audit cache 20,158 hits / 5,146 misses per session. New tests cover reuse per pin/session, wrong `expected_release` on the warm path, concurrent writes, and cache counters. Remaining per-version decode cost is tracked as #89. Rebuild the default hybrid sidecar for polarity-aware ranking of edge candidates before indexed fanout. |
+| T3 — Reviewed lifecycle and equality | In progress | Public `revise_support` preserves the exact assertion/evidence, writes a reviewed interval-scoped correction or tombstone, and rejects stale/conflicting decisions atomically. Pushed at `17d4111`: `merge_entities`/`unmerge_entities` publish/withdraw an audited `ReviewedSameAs` node at the decision clock (revisions are reviewed CORRECT versions that inherit availability clocks), review requires the current commit head, and opt-in `EqualityPolicy` returns separate cited reports in point reasoning and per-segment `RangeEqualityReport`s in finite-range evaluation; unmerge restores separation with observed supports byte-identical. Identity declarations (`PropertyIdentity` FP/IFP, `ClassKey` HasKey) now round-trip through Turtle typing triples plus manifest key groups, are recorded as extraction-only signals without changing the native program or undeclared release fingerprints, and feed a pinned report-only `resolve_identity` scan whose cited candidates never join anything; a merge still requires review. Demonstrated end to end in `examples/onto_kg/notebooks/10_reviewed_identity.ipynb`. Next: T5 inferred retrieval/cross-chunk synthesis. |
+| T4 — Read performance and traversal | Implemented, measured | Bounded snapshot-local audit cache (raised to 256 commit tables / 32 MiB per session, `audit_cache_stats` exposed), session-local exact pinned-policy reuse (`GestaltScopedReader.ontology_policy_memo` keyed by the pinned activation; consumers with a different expected release still fail closed), per-reasoning-session program memo, exact incremental payload accounting that removed the quadratic cumulative trial in `_fit_groups`, and one-pass winner selection: full-scope reads now select per-logical-id winners inside the discovery pass itself (reader artifact v5; evidence-cutoff reads ride the same pass; no native payloads retained; targeted reads keep the per-id history path) while the continuation selection digest reuses each record's canonical bytes instead of re-serializing. Measured by `scripts/benchmark_reads.py` on a 150-chunk/1208-record/303-commit LMDB store: whole-graph scan 1.15 s (was ~12 s quadratic, 2.07 s before the one-pass slice), exact `select_pinned` 9.9–13.6 ms cold and 0.0 s for 20 warm loads with 0 warm exact-release re-reads, retrieve x10 13.1 s and point reason x10 13.6 s (both ~1.3 s/call, scan-bound), audit cache ~17k hits / ~3k misses per session. New tests cover reuse per pin/session, wrong `expected_release` on the warm path, concurrent writes, cache counters, scan≡targeted equality, one-pass native iteration guards and continuation round-trips. Remaining per-version decode cost is tracked as #89, re-scoped to upstream visibility-checksum memo + defensive-copy audit after rejecting an in-memory decode memo (a hit must re-read and re-digest the envelope anyway; scalability policy is to remove recomputed constants, not cache them). Rebuild the default hybrid sidecar for polarity-aware ranking of edge candidates before indexed fanout. |
 | T5 — Inferred retrieval and synthesis | Planned | Add opt-in inferred traversal and reviewed cross-chunk synthesis after T2; keep the raw extractor contract unchanged. |
 
 **Checkpoint verification:** `uv run --locked --extra rag python scripts/check.py`
@@ -33,7 +33,16 @@ path, concurrent writes never refreshing a warm pin, one program load per
 reasoning session; audit hit/miss counter assertions; a decomposition-invariant
 test for incremental payload accounting) and `uv run python
 scripts/benchmark_reads.py` (exit 0; numbers above) pass; the remaining
-per-version decode cost is published as #89.
+per-version decode cost is published as #89. Since the one-pass read slice
+(reader artifact v5): ruff, the full gate (`1,159` library tests, `7+22`
+example tests, 93.30% coverage, build and wheel smoke) and a clean
+`scripts/benchmark_reads.py` (exit 0; whole-scope scan 1.15 s, retrieve x10
+13.1 s, point reason x10 13.6 s) pass; new `tests/test_one_pass_reads.py`
+pins scan≡targeted equality (corrections/retractions/evidence), the
+one-native-pass guard and continuation round-trips, and the
+indexed-retrieval test now forbids full-scan winner selection. #89 is
+re-scoped to the upstream checksum-memo/defensive-copy floor after rejecting
+an in-memory decode memo.
 
 ## What upstream now covers
 
@@ -208,22 +217,26 @@ exclude explicitly negative edges from ordinary positive traversal.
 The reader retains at most 256 commit audit tables and 32 MiB of estimated
 table/string size per borrowed session; oversized tables are read without
 retaining them. A cache hit still verifies the selected neutral audit row
-against the exact native version. Measured on the #88 harness
+against the exact native version. Full-scope reads (reader artifact v5)
+select winners inside the single native discovery pass — winner state is the
+validated audit envelope plus version id, never a native payload object —
+and the evidence-cutoff lookups reuse that same pass; targeted requests keep
+the per-id history path, and every iterated version still pays the full
+audit decode and cross-check. Measured on the #88 harness
 (`scripts/benchmark_reads.py`, 150 chunks/1208 records/303 commits, LMDB):
-the whole-graph `select` scan takes 2.07 s versus the reported ~12 s (the
-same scan read 12.3 s at 888 records before the accounting fix and is now
-linear), an 888-record store's full read is sub-second (0.88 s), exact
-pinned policy load is 9.9 ms cold, 0.0 s across 20 warm loads with zero
-warm exact-release re-reads, and `retrieve()` x10 takes 20.2 s dominated by
-the authorized corpus-ranking scan rather than activation authentication.
-Repeated-read decode cost is deferred to #89; the formal scale matrix stays
-in #71. Mechanism detail (glossary, storage/pipeline diagrams, resolved
-quadratic causes and the fresh per-scan profile breakdown behind #89) is in
-`docs/READ_PATH_PERFORMANCE.md`. Default hybrid generation recipe v3 adds
-edge polarity to candidate metadata; rebuild sidecars explicitly. Hydrated
-edges always get a same-pin polarity check, including older custom recipes
-that do not have polarity in their metadata (where denials can consume the
-candidate fanout until the sidecar is rebuilt).
+the whole-graph `select` scan takes 1.15 s (reported ~12 s quadratic, 12.3 s
+at 888 records after the audit fix, 2.07 s after incremental accounting),
+exact pinned policy load is 9.9–13.6 ms cold, 0.0 s across 20 warm loads with
+zero warm exact-release re-reads, `retrieve()` x10 takes 13.1 s and point
+reasoning x10 13.6 s — both scan-bound at ~1.3 s/call, with the residual
+per-version decode/verification floor re-scoped to #89 (upstream
+visibility-checksum memo and defensive-copy audit; an in-memory decode memo
+was rejected as both weakly effective and against the scalability direction).
+`docs/READ_PATH_PERFORMANCE.md` explains the mechanism end to end. Default
+hybrid generation recipe v3 adds edge polarity to candidate metadata; rebuild
+sidecars explicitly. Hydrated edges always get a same-pin polarity check,
+including older custom recipes that do not have polarity in their metadata
+(where denials can consume the candidate fanout until the sidecar is rebuilt).
 
 ### T5 — Inferred retrieval and cross-chunk synthesis ([#84][s84], [#87][s87])
 

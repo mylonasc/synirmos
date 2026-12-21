@@ -1,19 +1,22 @@
 # Read-path performance: what was fixed, what remains
 
-Written 2026-12-21, after slice T4/#88 (session read reuse) and while [#89]
-remains open. This document explains, in mechanism-level detail:
+Written 2026-12-21, after slice T4/#88 (session read reuse), and updated the same
+day after the one-pass winner-selection slice. This document explains, in
+mechanism-level detail:
 
 1. what made whole-corpus authenticated reads quadratic (> 10 s on a ~150-chunk
    store), and what removed that behavior;
-2. what still costs ~2 s per whole-scope read and ~2 s per `retrieve()` on the
-   same store, and which concrete options remain for sub-second behavior.
+2. what made every whole-scope read decode all history twice, and what removed
+   the second pass;
+3. what still costs ~1.15 s per whole-scope read and ~1.3 s per `retrieve()` on
+   the same store, and which concrete options remain for sub-second behavior.
 
 It is not the formal scale review — that is
 [GestaltDB capabilities/measurements](GESTALTDB_SCALE_REVIEW.md) plus the
 deferred workload/SLO matrix in [#71] — and no number here is a capacity claim.
 Every number below is reproducible with `scripts/benchmark_reads.py`
 (section "Reproducing"). Issues: [#88] (measured, kept open pending review),
-[#89] (remaining decode floor).
+[#89] (re-scoped to the upstream checksum/defensive-copy floor).
 
 ## Glossary
 
@@ -48,7 +51,8 @@ wrapped around it. Terms specific to this read path:
    │  usage accounting, dependency-closed groups, continuation
    ▼
  GestaltScopedReader (synirmos)                     ← "authenticated" layer
-   │  winner selection per logical ID
+   │  winner selection inside one native scan pass (full scope)
+   │  or per-id history lookup (targeted requests)
    │  audit envelope fetch + cross-check (_verify_version)
    │  audit-table cache (256 commits / 32 MiB, per session)
    │  ontology policy memo (per pinned activation)
@@ -200,87 +204,129 @@ tables*, not RSS or physical work; the benchmark thresholds are noise-tolerant
 gates, not SLOs; and #88 stays open because the sub-second bar is met at 888
 records but not at 1,208 (2.07 s > 1 s).
 
-## The remaining problem (#89): the per-read decode floor
+## Resolved (round two): every full-scope read decoded all history twice
 
-The scan is linear now, but each whole-scope read still pays ~1.7 ms per
-delivered record, and — because reference `retrieve()` deliberately reads the
-*full authorized corpus* for ranking — every `retrieve()` call pays the whole
-scan again (20.2 s for 10 calls). A fresh cProfile of one scan (7.08 s under
-the profiler vs 2.07 s native; cProfile overstates Python-heavy frames, so
-read the shape, not the split) shows where the time actually goes:
+With the quadratic accounting gone, the 1,208-record scan still cost 2.07 s.
+A fresh profile (7.08 s under cProfile vs 2.07 s native — read the shape, not
+the split) showed the scan paying the native decode pipeline twice:
 
-| Cost | Per scan (profiled) | Where |
+```
+  pass 1 (_discover_ids):  iter_node_versions()/iter_edge_versions()
+                           → materialize + deep-copy every visible version,
+                             keep only the logical IDs, throw the rest away
+  pass 2 (winner selection): iter_node_versions(logical_id) per id
+                           → re-materialize and re-copy the same versions,
+                             and each per-id history lookup re-enters the
+                             native index-freshness gate: 2,108 checksum
+                             gates → 658,835 KV get_metadata calls per scan
+```
+
+Fix (reader artifact v5): full-scope reads select winners **inside the
+discovery pass itself** (`GestaltScopedReader._winner_maps`). Per logical ID
+the reader retains only the winner's validated audit envelope and version id
+— the neutral record materializes from the envelope alone — so native payload
+objects are never held, selection state is linear in logical IDs, and it dies
+with the call. The evidence-cutoff lookups ride the same node pass under the
+evidence inclusion policy. Targeted reads (explicit `entity_ids`/
+`relationship_ids`, indexed retrieval, ontology policy reads) keep the per-id
+history path. Every iterated version still pays the full audit decode and
+`_verify_version` cross-check; nothing about authentication is skipped or
+memoized.
+
+Companion (same slice): `page_records` serialized each delivered record once
+for byte accounting and again — once per group occurrence, twice for shared
+endpoints — for the continuation selection fingerprint. The fingerprint is now
+a length-prefixed SHA-256 over each group entry's kind, id and *already
+computed* canonical record bytes, plus the canonical gaps list
+(`synirmos:selection:v2`). Integrity binding is unchanged (any content,
+order, grouping or gaps change alters the digest); continuation tokens from
+the old whole-structure digest do not carry over.
+
+| Measurement (same 1,208-record store) | v4 path | v5 one-pass |
 | --- | --- | --- |
-| defensive payload copies | 18,106 `copy_payload` calls → **1,570,850 recursive `deepcopy` calls**, 1.92 s cum | GestaltDB `TemporalReader.copy_payload` (`temporal_reads.py`) deep-copies every node/edge payload it hands to a caller so callers can never mutate the store's decoded objects |
-| index-freshness gate | **2,108 `visibility_checksum` calls → 658,835 KV `get_metadata`** (≈ one per commit per lookup), 1.21 s cum | `_iter_versions_by_logical_id` calls `ensure_temporal_indexes` per logical-ID history lookup, which re-digests the visibility markers of commits 1..horizon on every call |
-| version/audit decoding | 44,728 JSON decodes + 2,108 `StoredWrite.model_validate_json` + 28,725 model constructions | every iterated version: envelope JSON decode → SHA-256 digest check → pydantic validation → audit cross-check → `_materialize` rebuilds the neutral record (again validated) |
-| Synirmos re-serialization | `_fit_groups` 0.135 s tot + selection fingerprint + `payload_bytes` | `page_records` fingerprints the whole selection (`model_dump` of every record) for the continuation token; payload accounting now costs exactly one serialization per record |
+| whole-scope read | 2.07 s | **1.15 s** |
+| `retrieve()` ×10, one session | 20.2 s | **13.1 s** (≈1.3 s/call) |
+| point reason ×10 | 19.8 s | **13.6 s** (≈1.36 s/call) |
+| per-id index-freshness gates per scan | 2,108 | 0 (full path checks per commit) |
 
-Put differently, the per-version pipeline of one read is:
+Point reasoning is scan-bound too: each `evaluate()` performs a full-scope
+read to hydrate cited supports, then verifies each cited claim subject through
+targeted `_reasoning_version` lookups — so it picked up the same scan win,
+with the cited-version verification as its remaining remainder.
+
+## The remaining problem: the per-read decode floor
+
+The scan is linear and single-pass, but each whole-scope read still pays
+~0.95 ms per delivered record (1.15 s for 1,208 records), and reference
+`retrieve()` still reads the *full authorized corpus* for ranking — every
+call pays the scan again (13.1 s for 10 calls). The v4-scan profile shape
+still explains the floor; what remains after removing the double decode and
+the per-id freshness gates is the per-version pipeline:
+
+| Cost | v4 scan (profiled) | v5 status |
+| --- | --- | --- |
+| defensive payload copies | 18,106 `copy_payload` calls → **1,570,850 recursive `deepcopy` calls** | roughly halved (one pass, not two); what's left is GestaltDB copying each payload it hands to a caller (`copy_payload` in `temporal_reads.py`) |
+| index-freshness gate | **2,108 `visibility_checksum` calls → 658,835 KV `get_metadata`** | zero on the full-scope path (the full path checks visibility per commit); still per lookup on targeted per-id paths |
+| version/audit decoding | 44,728 JSON decodes + 2,108 `StoredWrite.model_validate_json` + 28,725 model constructions | still once per version — envelope JSON decode → SHA-256 digest check → pydantic validation → audit cross-check → `_materialize` rebuild — this **is** the floor |
+| Synirmos re-serialization | selection fingerprint + accounting | one canonical serialization per record; the selection digest reuses those exact bytes |
+
+Put differently, the per-version pipeline of one read is now:
 
 ```
  KV bytes ──digest──▶ envelope JSON ──pydantic──▶ native version ──deepcopy──▶ caller
                                                         │
         commit audit table ──JSON+pydantic──▶ StoredWrite ──cross-check──▶ neutral record
                                                                           │
-                                               selection fingerprint ◀────┘ (model_dump, twice)
+                                       (canonical bytes computed once and reused
+                                        for accounting *and* the selection digest)
 ```
 
 and **all of it repeats, identically, on every read of the same pinned
 snapshot** — the decode *is* the integrity check, which is exactly why this
 cannot simply be deleted.
 
-### Why a fix is a trust problem, not just caching
+### Why the decode memo was rejected (re-scoping #89)
 
-Memoizing validated models keyed by `version_id` is safe only if a hit still
-proves the stored bytes are unchanged since validation — otherwise the memo
-would bypass the very check that makes the read "authenticated". The memo must
-also be pin-local (never visible to another session/pin) and bounded, and the
-existing tamper tests (mutate stored bytes mid-session → next read must fail
-closed) must stay green. That analysis is why #89 is its own slice.
+The earlier #89 proposal was an in-memory session-local memo keyed by
+`version_id`. It is explicitly dropped:
+
+- A hit is only as trustworthy as a re-check of the stored envelope bytes (one
+  KV read + SHA-256 digest) — which is already most of the per-version floor.
+  The memo would remove only the JSON parse and pydantic validation while
+  retaining unbounded per-session memory.
+- Backing the same memo with an embedded KV store is circular: the backing
+  store *is* the KV bytes being re-checked.
+- The scalability policy is to remove recomputed constants, not cache them.
+  The full-scope path now contains none: every decoded version is
+  cross-checked against independently stored commitments exactly once.
+
+#89 now tracks what actually remains, mostly upstream in GestaltDB: (a) a
+visibility-checksum memo inside `ensure_temporal_indexes` — markers for
+commits ≤ a pinned horizon are immutable, yet each targeted per-id lookup
+re-digests 1..horizon (this dominates per-id paths such as
+`_reasoning_version` used by reasoning and indexed retrieval); and (b) a
+defensive-copy audit — GestaltDB deep-copies every payload into callers that
+immediately re-project into immutable neutral models.
 
 ### Options, with expected effect
 
-1. **Session-local decode memo in `GestaltScopedReader`** keyed by
-   `version_id`, same lifecycle as the audit cache: on a hit, re-check the raw
-   stored envelope bytes (one KV read + digest, both already performed) before
-   returning the previously validated model. Kills the JSON+pydantic column on
-   repeated reads — the fix for `retrieve()` ×N and reasoning ×N, not for the
-   first scan. #89's bar: repeated `retrieve()` p50 ≥ 2x faster without
-   weakening any integrity test.
-2. **One-pass winner materialization for full-scope reads.** The scan already
-   iterates all versions once in `_discover_ids`; the per-logical-ID history
-   lookups that follow re-enter native code and re-trigger the
-   `visibility_checksum` gate per ID. Bucketing versions by logical ID during
-   the initial commit pass and selecting winners from that pass removes the
-   658k KV gets and much of the 18k payload copies for the scan case.
-   Target: the 2.07 s floor itself, plausibly into sub-second for this corpus.
-3. **Upstream (GestaltDB) caching of the visibility checksum.** Markers for
-   commits ≤ a pinned horizon are immutable; re-digesting 1..horizon per
-   lookup is recomputing a constant. A `(store, indexed)`-keyed memo in
-   `ensure_temporal_indexes` would be the small native fix; option 2 avoids
-   needing it on the scan path.
-4. **Cheaper continuation fingerprints.** The selection fingerprint currently
-   serializes every delivered record. Per-group cached digests (or hashing the
-   already-computed per-record canonical bytes) keep continuation integrity at
-   a fraction of the cost.
-5. **Defensive-copy audit.** The 1.57M deepcopy calls are GestaltDB protecting
-   its decoded objects. Where Synirmos immediately re-projects into neutral
-   immutable models, that copy is wasted; evaluating a documented no-copy
-   native accessor (or copy-on-write payloads) is upstream-adjacent work. Any
-   change here must keep "a caller can never corrupt store-owned objects" true.
-6. **Stop full-corpus reads for ranking.** The reference retriever reads the
+1. **Upstream: checksum memo + defensive-copy audit (#89).** Lowers the
+   per-lookup and per-version constants for targeted paths (reasoning's
+   cited-version verification, indexed retrieval) and the residual copy cost
+   on scans. Any change must keep "a caller can never corrupt store-owned
+   objects" and the tamper tests true.
+2. **Stop full-corpus reads for ranking.** The reference retriever reads the
    entire authorized corpus to rank candidates. Scoped query pushdown
    (`entity_ids`/`predicate_ids`/text filters already in the contract) and the
    polarity-aware hybrid sidecar (#84, LanceDB BM25/vectors) shrink the ranked
    candidate set *before* authentication, so only admitted candidates pay the
    per-version pipeline. This is the lever that changes asymptotics for large
-   stores; options 1–5 lower the constant.
+   stores; option 1 only lowers the constant.
 
-Sub-second at 1,208 records needs the scan floor (option 2, plus 3/5 upstream
-or 4 for constants); sub-second *per query* over repeated calls needs the
-decode memo (1) and/or candidate scoping (6). The workload/SLO matrix that
-turns these into certified numbers remains #71.
+Sub-second at 1,208 records (currently 1.15 s) needs option 1 or a few
+hundred ms of constant-factor work; sub-second *per query* over repeated
+calls needs option 2. The workload/SLO matrix that turns these into certified
+numbers remains #71.
 
 ## Reproducing
 
@@ -294,7 +340,9 @@ Exit code is non-zero if reuse breaks or a gate is violated (warm
 `retrieve` ×10 < 30 s). Profiled scan for the table above: run one
 `GraphOntologyContextProvider().select(reader=...)` under `cProfile` on the
 same corpus. Test entry points: `tests/test_read_reuse.py` (memo locality,
-wrong-release fail-closed, cache counters),
+wrong-release fail-closed, cache counters), `tests/test_one_pass_reads.py`
+(full-scan≡targeted equality, one-pass native iteration guard,
+retraction/correction winners, continuation round-trip),
 `tests/test_context_paging.py` (byte-exact accounting decomposition),
 `tests/test_read_sessions.py`.
 

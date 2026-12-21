@@ -2,14 +2,16 @@
 
 from __future__ import annotations
 
+from hashlib import sha256
+
 from ..core.context import (
     ContextRequest,
     ContextResult,
     EvidenceRecord,
     payload_bytes_from,
-    record_payload_bytes,
+    record_canonical_bytes,
 )
-from ..core.contracts import ArtifactSpec, json_fingerprint
+from ..core.contracts import ArtifactSpec, canonical_json, json_fingerprint
 from ..core.graph import EntityRecord, RelationshipRecord
 from ..core.limits import ReadCapabilities, ReadLimitError, ReadUsage
 from ..core.models import CoverageGap, CoverageStatus
@@ -250,17 +252,16 @@ def page_records(
     gaps: tuple[CoverageGap, ...] = (),
 ):
     groups = _dependency_groups(entities, relationships, evidence)
-    selection = json_fingerprint(
-        {
-            "groups": [
-                [[kind, item.model_dump(mode="json")] for kind, item in group] for group in groups
-            ],
-            "gaps": [g.model_dump(mode="json") for g in gaps],
-        }
-    )
+    payloads: dict[tuple[str, str], bytes] = {}
+    for group in groups:
+        for kind, item in group:
+            key = (kind, getattr(item, _ID_FIELDS[kind]))
+            if key not in payloads:
+                payloads[key] = record_canonical_bytes(item)
+    selection = _selection_digest(groups, payloads, gaps)
     base = _base_fingerprint(request, provider, selection)
     offset = _offset(request, base, len(groups))
-    kept, consumed = _fit_groups(request, groups[offset:], candidates, read_bytes)
+    kept, consumed = _fit_groups(request, groups[offset:], candidates, read_bytes, payloads)
     continuation = f"{base}:{offset + consumed}" if offset + consumed < len(groups) else None
     return ContextResult.from_records(
         request=request,
@@ -312,26 +313,58 @@ def _dependency_groups(entities, relationships, evidence):
     return groups
 
 
-def _fit_groups(request, groups, candidates, read_bytes):
+_ID_FIELDS = {"entity": "entity_id", "relationship": "relationship_id", "evidence": "evidence_id"}
+
+
+def _selection_digest(groups, payloads: dict[tuple[str, str], bytes], gaps) -> str:
+    """Identity of the ordered dependency-closed selection.
+
+    Length-prefixed kind, id and canonical record bytes per group entry, a group
+    separator, then the canonical gaps list: any change to record content, order,
+    grouping or gaps changes the digest, exactly as the previous whole-structure
+    canonicalization did, but a record shared by several groups contributes its
+    already-computed bytes instead of being re-serialized per occurrence.
+    """
+
+    digest = sha256()
+    digest.update(b"synirmos:selection:v2\n")
+    for group in groups:
+        for kind, item in group:
+            identifier = getattr(item, _ID_FIELDS[kind])
+            for part in (
+                kind.encode("utf-8"),
+                identifier.encode("utf-8"),
+                payloads[(kind, identifier)],
+            ):
+                digest.update(f"{len(part)}\n".encode("ascii"))
+                digest.update(part)
+        digest.update(b"#\n")
+    gaps_json = canonical_json([g.model_dump(mode="json") for g in gaps]).encode("utf-8")
+    digest.update(f"{len(gaps_json)}\n".encode("ascii"))
+    digest.update(gaps_json)
+    return "sha256:" + digest.hexdigest()
+
+
+def _fit_groups(request, groups, candidates, read_bytes, payloads):
     # Accumulate usage incrementally: the delivered set only grows and every
     # limit in ReadUsage.check is monotone, so the first group whose addition
     # breaches a ceiling is exactly where full-result accounting would raise.
-    # Per-record canonical bytes compose exactly (see payload_bytes_from), so
-    # one result is serialized once instead of once per accumulated trial.
+    # Per-record canonical bytes compose exactly (see payload_bytes_from), and
+    # page_records already serialized each record once for the selection
+    # digest, so accounting reuses those bytes instead of re-serializing.
     kept, count = {}, 0
-    fields = {"entity": "entity_id", "relationship": "relationship_id", "evidence": "evidence_id"}
     sections = {"entities": [0, 0], "evidence": [0, 0], "relationships": [0, 0]}
     section_of = {"entity": "entities", "evidence": "evidence", "relationship": "relationships"}
     limits = request.scope.limits
     for group in groups:
         trial = dict(kept)
         for kind, item in group:
-            trial[kind, getattr(item, fields[kind])] = kind, item
-        for dedup_key, (kind, item) in trial.items():
+            trial[kind, getattr(item, _ID_FIELDS[kind])] = kind, item
+        for dedup_key, (kind, _) in trial.items():
             if dedup_key not in kept:
                 section = sections[section_of[kind]]
                 section[0] += 1
-                section[1] += record_payload_bytes(item)
+                section[1] += len(payloads[dedup_key])
         try:
             ReadUsage(
                 results=len(trial),
