@@ -217,12 +217,12 @@ class GraphScope(ScopeGrant):
         return self._admits(visibility) and visibility.timing.valid.overlaps(window)
 
     def require_event_window(self, window: ValidInterval) -> None:
-        authorized = self.snapshot.event_window
+        authorized_end = self.snapshot.event_end
         if (
-            authorized is None
+            authorized_end is None
             or window.end is None
-            or window.start < authorized.start
-            or window.end > authorized.end
+            or window.start < self.snapshot.point.valid_time
+            or window.end > authorized_end
         ):
             raise ValueError("event window exceeds the trusted snapshot pin")
 

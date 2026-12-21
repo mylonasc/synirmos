@@ -33,9 +33,12 @@ from ..core.reasoning import (
     ProofLeaf,
     ProofStep,
     QuoteCitation,
+    RangeAdmissionLimits,
+    RangeReasoningResult,
     ReasoningLimitExceeded,
     RuleVariable,
 )
+from ..core.temporal import ValidInterval
 from ..processing.ontology.context import OntologyContextProvider
 from ..processing.ontology.models import OntologyStatus
 from ..processing.ontology.native import NativeOntologyCompiler
@@ -55,6 +58,8 @@ def _ground(fact: Fact) -> GroundFact:
 def _native_program(ontology_program: Program, pack) -> Program:
     if pack is None:
         return ontology_program
+    if any(rule.needs_typed_reasoning for rule in pack.rules):
+        raise ValueError("signed or typed RulePacks require evaluate_range()")
 
     def term(value):
         return Variable(value.variable) if isinstance(value, RuleVariable) else value
@@ -67,6 +72,20 @@ def _native_program(ontology_program: Program, pack) -> Program:
         for rule in pack.rules
     )
     return Program((*ontology_program.rules, *rules))
+
+
+def _native_limits(limits: PointReasoningLimits) -> ReasoningLimits:
+    return ReasoningLimits(
+        **limits.model_dump(
+            exclude={
+                "schema_version",
+                "max_results",
+                "max_witness_nodes",
+                "max_source_bytes",
+                "max_modal_states",
+            }
+        )
+    )
 
 
 def _project(context, release):
@@ -240,9 +259,7 @@ class GestaltPointReasoningSession:
                 "point reasoning requires approved-only scope with an exact ontology pin"
             )
 
-    def evaluate(self, *, predicate: str | None = None) -> PointReasoningResult:
-        if predicate is not None and (not isinstance(predicate, str) or not predicate.strip()):
-            raise ValueError("predicate must be absent or a nonblank string")
+    def _pinned_program_context(self):
         scope = self._scope
         policy = self._ontology.select_pinned(reader=self._reader)
         if (
@@ -254,6 +271,14 @@ class GestaltPointReasoningSession:
         if compiled.binding != policy.compilation:
             raise ValueError("reasoning compiler does not match the authenticated policy")
         pack, pack_usage = load_pinned_rule_pack(self._reader)
+        usage = policy.context.usage
+        return policy, compiled, pack, usage if pack_usage is None else usage.add(pack_usage)
+
+    def evaluate(self, *, predicate: str | None = None) -> PointReasoningResult:
+        if predicate is not None and (not isinstance(predicate, str) or not predicate.strip()):
+            raise ValueError("predicate must be absent or a nonblank string")
+        scope = self._scope
+        policy, compiled, pack, usage = self._pinned_program_context()
         program = _native_program(compiled.native.program, pack)
         result_fields = dict(
             snapshot=scope.snapshot,
@@ -267,8 +292,7 @@ class GestaltPointReasoningSession:
         context = self._reader.read(request)
         if context.request != request:
             raise ValueError("reasoning reader returned a different scope or selection")
-        usage = policy.context.usage.add(context.usage)
-        (usage if pack_usage is None else usage.add(pack_usage)).check(scope.limits)
+        usage.add(context.usage).check(scope.limits)
         if context.status != ResultStatus.COMPLETE or context.gaps:
             gaps = context.gaps or (
                 _gap(
@@ -294,19 +318,29 @@ class GestaltPointReasoningSession:
             self._reader, self._ontology, self._scope, self._frozen_reads, self._limits, query
         )
 
+    def evaluate_range(
+        self,
+        *,
+        window: ValidInterval | None = None,
+        predicate: str | None = None,
+        world: str = "world",
+        holder_agent_id: str | None = None,
+        admission: RangeAdmissionLimits | None = None,
+    ) -> RangeReasoningResult:
+        from .range_reasoning import evaluate_range
+
+        return evaluate_range(
+            self,
+            window=window,
+            predicate=predicate,
+            world=world,
+            holder_agent_id=holder_agent_id,
+            admission=admission,
+        )
+
     def _evaluate_inputs(self, predicate, result_fields, context, program, inputs, missing_time):
         limits = self._limits
-        native_limits = ReasoningLimits(
-            **limits.model_dump(
-                exclude={
-                    "schema_version",
-                    "max_results",
-                    "max_witness_nodes",
-                    "max_source_bytes",
-                    "max_modal_states",
-                }
-            )
-        )
+        native_limits = _native_limits(limits)
         facts = tuple(value[0] for value in inputs.values())
         try:
             result = DatalogEngine().evaluate(

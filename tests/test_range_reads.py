@@ -6,6 +6,8 @@ import pytest
 
 from synirmos.core.reasoning import ReasoningLimitExceeded
 from synirmos.core.temporal import ReadPoint, ValidInterval
+from synirmos.storage.mappings.ontology import GraphOntologyContextProvider
+from synirmos.storage.point_reasoning import GestaltPointReasoningSession
 from synirmos.storage.range_reads import range_segments
 from synirmos.storage.readers import GestaltReadSessionFactory
 from tests.test_point_reasoning import REVIEW, STORY, _pin
@@ -83,6 +85,33 @@ def test_point_or_changed_range_does_not_authorize_expansion(world):
     )
     with pytest.raises(ValueError, match="snapshot pin does not match"):
         factory.open(forged)
+
+
+def test_positive_range_ontology_and_out_of_grant_boundaries(world):
+    store, _, captured, mappers = world
+    factory = GestaltReadSessionFactory(store)
+    scope = _range_scope(world)
+
+    def run(scope):
+        with factory.open(scope) as session:
+            return GestaltPointReasoningSession(
+                session.reader,
+                GraphOntologyContextProvider(),
+                frozen_reads={captured.revision.revision_id: captured.data},
+            ).evaluate_range(predicate="onto:employs")
+
+    full = run(scope)
+    assert full.complete and len(full.inferred) == 1
+    assert full.inferred[0].valid == ValidInterval(start=STORY, end=STORY + timedelta(days=1))
+    restricted = scope.model_copy(
+        update={
+            "source_instances": tuple(
+                item for item in scope.source_instances if item != mappers[-1].source_instance
+            )
+        }
+    )
+    result = run(restricted)
+    assert result.complete and result.segments == (WINDOW,) and not result.inferred
 
 
 @pytest.mark.parametrize("limit", ["max_versions", "max_segments", "max_membership_checks"])

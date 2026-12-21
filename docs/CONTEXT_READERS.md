@@ -196,8 +196,8 @@ A trusted host publishes an explicit `WorldAccessibility` with
 The default source is `reasoning:world-access`; the link source and collection
 must also be granted. A missing link does not authorize access and evaluates
 to `unknown`. The response identifies audited accessibility versions and
-cites observed claim supports, not RulePack-derived facts. Range and nested
-modal formulas are not exposed by this adapter.
+cites observed claim supports, not RulePack-derived facts. This adapter does
+not expose range modal queries or nested modal formulas.
 
 ### Finite event windows
 
@@ -209,3 +209,27 @@ still use the original point; a point-only pin cannot authorize a range, and
 an explicit range cannot be widened by the consumer. See
 `tests/test_range_reads.py` for the audited segment and citation conformance
 checks.
+
+Call `reasoning.evaluate_range(predicate="inferred:review_needed")` to evaluate
+the authorized window, or supply a narrower half-open `ValidInterval` with
+`window=`. The response separates observed positive and negative supports
+from inferred positive conclusions. Each row identifies its valid segment,
+and each inferred row carries one bounded proof with exact version IDs and
+byte-verified quotes or explicit gaps. The default world is `world`; pass
+`world=` and optionally `holder_agent_id=` to restrict the range to a belief
+context. No cross-world or modal inference is implicit.
+
+Signed packs mark a premise with `RuleAtom(..., denied=True)`. It requires an
+admitted explicit denial; a missing claim cannot satisfy it. Attribute values
+project as typed literals under their declared ontology predicate (with the
+entity or relationship record ID as subject). `RuleLiteral` is distinct from
+a plain entity string, and `RuleComparison` in `HornRule.where` provides
+kind-strict scalar comparisons. Use `evaluate_range()` for typed or signed
+packs; the positive-only point evaluator rejects them explicitly.
+
+`RangeAdmissionLimits` caps scanned neutral history versions, segments and
+winner memberships. The native engine applies `PointReasoningLimits` to each
+segment, and output and quote bytes are bounded across the call. None of these
+counters is a hard wall-time or RSS guarantee. The offline example in
+`tests/test_range_reasoning.py` exercises a typed comparison, an explicit
+denial, a later retraction, and replay of the earlier cited result.

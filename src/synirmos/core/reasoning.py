@@ -1,15 +1,28 @@
 """Neutral values for bounded, cited point entailment; no storage dependencies."""
 
+from __future__ import annotations
+
 from datetime import datetime
+from math import isfinite
 from typing import Annotated, Literal, Protocol, Self
 
-from pydantic import Field, StrictInt, field_validator, model_validator
+from pydantic import (
+    Field,
+    StrictBool,
+    StrictFloat,
+    StrictInt,
+    field_validator,
+    model_serializer,
+    model_validator,
+)
 
+from .attributes import DatatypeKind, DatatypeProperty
 from .contracts import SHA256, ContractModel, NonBlank, json_fingerprint
 from .documents import SourceSpan
 from .extraction import ClaimPolarity
 from .graph import SnapshotPin
 from .models import CoverageGap, ensure_utc
+from .temporal import ValidInterval
 
 _PositiveInt = Annotated[StrictInt, Field(gt=0)]
 
@@ -42,12 +55,35 @@ class RuleVariable(ContractModel):
     variable: NonBlank
 
 
+class RuleLiteral(ContractModel):
+    kind: DatatypeKind
+    value: str | StrictInt | StrictFloat | StrictBool
+
+    @model_validator(mode="after")
+    def exact_scalar(self) -> Self:
+        DatatypeProperty(kind=self.kind).check_value(self.value)
+        if self.kind == "float" and not isfinite(self.value):
+            raise ValueError("rule literals require finite floats")
+        return self
+
+
+RuleTerm = NonBlank | RuleVariable | RuleLiteral
+
+
 class RuleAtom(ContractModel):
     """A binary atom; a string is always a literal entity ID, never a variable."""
 
-    subject: NonBlank | RuleVariable
+    subject: RuleTerm
     predicate: NonBlank
-    object: NonBlank | RuleVariable
+    object: RuleTerm
+    denied: StrictBool = False
+
+    @model_serializer(mode="wrap")
+    def preserve_unsigned_identity(self, handler):
+        fields = handler(self)
+        if not self.denied:
+            fields.pop("denied", None)
+        return fields
 
     @property
     def variables(self) -> frozenset[str]:
@@ -60,12 +96,49 @@ class HornRule(ContractModel):
     rule_id: NonBlank
     body: tuple[RuleAtom, ...] = Field(min_length=1, max_length=32)
     head: RuleAtom
+    where: tuple[RuleComparison, ...] = Field(default=(), max_length=16)
 
     @model_validator(mode="after")
     def safe_head(self) -> Self:
-        if not self.head.variables <= frozenset().union(*(atom.variables for atom in self.body)):
+        if self.head.denied:
+            raise ValueError("only rule premises can require explicit denials")
+        bound = frozenset().union(*(atom.variables for atom in self.body))
+        if not self.head.variables <= bound:
             raise ValueError("head variables must occur in the rule body")
+        if any(not comparison.variables <= bound for comparison in self.where):
+            raise ValueError("comparison variables must occur in the rule body")
         return self
+
+    @model_serializer(mode="wrap")
+    def preserve_unfiltered_identity(self, handler):
+        fields = handler(self)
+        if not self.where:
+            fields.pop("where", None)
+        return fields
+
+    @property
+    def needs_typed_reasoning(self) -> bool:
+        return bool(
+            self.where
+            or any(
+                atom.denied
+                or isinstance(atom.subject, RuleLiteral)
+                or isinstance(atom.object, RuleLiteral)
+                for atom in (*self.body, self.head)
+            )
+        )
+
+
+class RuleComparison(ContractModel):
+    operator: Literal["==", "!=", "<", "<=", ">", ">="]
+    left: RuleVariable | RuleLiteral
+    right: RuleVariable | RuleLiteral
+
+    @property
+    def variables(self) -> frozenset[str]:
+        return frozenset(
+            term.variable for term in (self.left, self.right) if isinstance(term, RuleVariable)
+        )
 
 
 class RulePack(ContractModel):
@@ -194,9 +267,78 @@ class PointReasoningResult(ContractModel):
         return not self.gaps and not any(item.gaps for item in self.inferred)
 
 
+class RangeAdmissionLimits(ContractModel):
+    max_versions: _PositiveInt = 10_000
+    max_segments: _PositiveInt = 64
+    max_membership_checks: _PositiveInt = 100_000
+
+
+class SignedGroundFact(ContractModel):
+    subject: NonBlank | RuleLiteral
+    predicate: NonBlank
+    object: NonBlank | RuleLiteral
+    polarity: ClaimPolarity = ClaimPolarity.POSITIVE
+
+
+class RangeProofLeaf(ContractModel):
+    fact: SignedGroundFact
+    record_id: NonBlank
+    version_id: NonBlank
+    citations: tuple[QuoteCitation, ...] = ()
+
+
+class RangeProofStep(ContractModel):
+    conclusion: SignedGroundFact
+    rule_id: NonBlank
+    premises: tuple[SignedGroundFact, ...]
+
+
+class RangeConclusion(ContractModel):
+    fact: SignedGroundFact
+    valid: ValidInterval
+    steps: tuple[RangeProofStep, ...] = ()
+    leaves: tuple[RangeProofLeaf, ...] = ()
+    gaps: tuple[CoverageGap, ...] = ()
+
+
+class RangeObservation(ContractModel):
+    valid: ValidInterval
+    support: RangeProofLeaf
+    gaps: tuple[CoverageGap, ...] = ()
+
+
+class RangeReasoningResult(ContractModel):
+    snapshot: SnapshotPin
+    scope_fingerprint: SHA256
+    window: ValidInterval
+    world: NonBlank
+    holder_agent_id: NonBlank | None = None
+    ontology_activation: NonBlank
+    rule_pack_fingerprint: SHA256 | None = None
+    program_digest: SHA256
+    segments: tuple[ValidInterval, ...]
+    observed: tuple[RangeObservation, ...] = ()
+    inferred: tuple[RangeConclusion, ...] = ()
+    gaps: tuple[CoverageGap, ...] = ()
+
+    @property
+    def complete(self) -> bool:
+        return not self.gaps and not any(item.gaps for item in (*self.observed, *self.inferred))
+
+
 class ReasoningSession(Protocol):
     """Read-only point entailment bound to an authorized, borrowed graph reader."""
 
     def evaluate(self, *, predicate: str | None = None) -> PointReasoningResult: ...
 
     def evaluate_epistemic(self, query: EpistemicQuery) -> EpistemicResult: ...
+
+    def evaluate_range(
+        self,
+        *,
+        window: ValidInterval | None = None,
+        predicate: str | None = None,
+        world: str = "world",
+        holder_agent_id: str | None = None,
+        admission: RangeAdmissionLimits | None = None,
+    ) -> RangeReasoningResult: ...

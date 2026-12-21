@@ -11,17 +11,18 @@ merge-readiness commit. Do not close issues on partial acceptance.
 | --- | --- | --- |
 | T0 — Upgrade and ontology | In progress | Locked GestaltDB 0.18.1; native LMDB smoke verifies independent valid, knowledge and commit cutoffs. The ontology baseline completed all ten v3/v4 fixture cases and interrupted-publication recovery. Transitive, symmetric and inverse declarations round-trip and execute natively without changing undeclared releases. Next: ordered chains and separate validation and identity declarations. |
 | T1 — Publication clocks and typed/signed inputs | In progress | Earlier-valid flashbacks retain a later source and review cutoff. Ontology datatypes and reviewed entity/relation attributes now round-trip with exact scalar validation; signed claims preserve world and holder, and ordinary traversal excludes non-world claims. Native typed/range input projection and index pushdown remain. |
-| T2 — Cited reasoning | In progress | Cited point-Horn, exact RulePacks, and four-valued/one-step modal queries are in place. Finite event windows now participate in the authenticated pin; range admission reuses point winner rules and the information-clock citation resolver. 38 focused tests passed. Next: run native signed rules on each admitted segment. |
+| T2 — Cited reasoning | Verified for the bounded first release | Cited point-Horn, exact RulePacks, one-step modal queries, and typed/signed finite-range evaluation work on scoped LMDB. Explicit denial and a typed integer guard produce a cited result only on their shared interval. A later retraction changes the next pin, not the old one. |
 | T3 — Reviewed lifecycle and equality | Planned | Land reviewed per-support correction/retraction and pinned merge/unmerge on unchanged mention IDs. |
 | T4 — Read performance and traversal | In progress | Implemented bounded, snapshot-local audit cache, exact-policy lookup for pinned reference retrieval, and denial exclusion on both retrieval paths. 82 focused tests passed with LanceDB. Rebuild the default hybrid sidecar for polarity-aware ranking of edge candidates before fanout. Same-session policy reuse and matching-corpus benchmark remain. |
 | T5 — Inferred retrieval and synthesis | Planned | Add opt-in inferred traversal and reviewed cross-chunk synthesis after T2; keep the raw extractor contract unchanged. |
 
 **Checkpoint verification:** `uv run --locked --extra rag python scripts/check.py`
-passed with 1,117 library tests, 28 example tests, 93% reported coverage, build
+passed with 1,126 library tests, 28 example tests, 93% reported coverage, build
 and installed-wheel smoke. The live GLiNER checkpoint and uninstalled OpenAI
 and Ollama adapters account for the skips; LanceDB retrieval ran. This is not
-merge readiness. The range pin and audited segmentation are now in place;
-next, project typed and signed inputs into native reasoning per segment.
+merge readiness. Next: public reviewed per-support correction/retraction (#81),
+then persisted merge/unmerge and pinned equality (#87). The range regression
+currently exercises a low-level audited retraction, not a neutral review API.
 
 ## What upstream now covers
 
@@ -159,6 +160,16 @@ link. Modal status does not include RulePack-derived conclusions. Input gaps
 prevent evaluation, as distinct from the open-world `unknown` status. Verify
 belief vs. a refuted objective claim, conflicting signs and replay in
 `tests/test_epistemic_reasoning.py`.
+
+`evaluate_range` bounds the requested window to the host-issued pin. It selects
+exact approved winners and evidence on elementary half-open intervals before
+giving typed positive facts and explicit denials to GestaltDB's signed engine.
+`RuleAtom(denied=True)` never matches absence. A comparison tests same-kind
+literal values without changing observations. Proof leaves are mapped back to
+the version that held on that segment. The adapter does not give native range
+sources access to the live graph; their storage membership rules do not encode
+Synirmos grants. See `tests/test_range_reasoning.py` for interval boundaries,
+typed proof leaves, retraction and replay.
 
 ### T3 — Correction, retraction, and identity ([#81][s81], [#87][s87])
 
