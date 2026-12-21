@@ -2,7 +2,13 @@
 
 from __future__ import annotations
 
-from ..core.context import ContextRequest, ContextResult, EvidenceRecord
+from ..core.context import (
+    ContextRequest,
+    ContextResult,
+    EvidenceRecord,
+    payload_bytes_from,
+    record_payload_bytes,
+)
 from ..core.contracts import ArtifactSpec, json_fingerprint
 from ..core.graph import EntityRecord, RelationshipRecord
 from ..core.limits import ReadCapabilities, ReadLimitError, ReadUsage
@@ -254,7 +260,7 @@ def page_records(
     )
     base = _base_fingerprint(request, provider, selection)
     offset = _offset(request, base, len(groups))
-    kept, consumed = _fit_groups(request, provider, groups[offset:], candidates, read_bytes)
+    kept, consumed = _fit_groups(request, groups[offset:], candidates, read_bytes)
     continuation = f"{base}:{offset + consumed}" if offset + consumed < len(groups) else None
     return ContextResult.from_records(
         request=request,
@@ -306,23 +312,33 @@ def _dependency_groups(entities, relationships, evidence):
     return groups
 
 
-def _fit_groups(request, provider, groups, candidates, read_bytes):
+def _fit_groups(request, groups, candidates, read_bytes):
+    # Accumulate usage incrementally: the delivered set only grows and every
+    # limit in ReadUsage.check is monotone, so the first group whose addition
+    # breaches a ceiling is exactly where full-result accounting would raise.
+    # Per-record canonical bytes compose exactly (see payload_bytes_from), so
+    # one result is serialized once instead of once per accumulated trial.
     kept, count = {}, 0
     fields = {"entity": "entity_id", "relationship": "relationship_id", "evidence": "evidence_id"}
+    sections = {"entities": [0, 0], "evidence": [0, 0], "relationships": [0, 0]}
+    section_of = {"entity": "entities", "evidence": "evidence", "relationship": "relationships"}
+    limits = request.scope.limits
     for group in groups:
         trial = dict(kept)
         for kind, item in group:
             trial[kind, getattr(item, fields[kind])] = kind, item
+        for dedup_key, (kind, item) in trial.items():
+            if dedup_key not in kept:
+                section = sections[section_of[kind]]
+                section[0] += 1
+                section[1] += record_payload_bytes(item)
         try:
-            ContextResult.from_records(
-                request=request,
-                provider=provider,
-                entities=tuple(e for k, e in trial.values() if k == "entity"),
-                relationships=tuple(r for k, r in trial.values() if k == "relationship"),
-                evidence=tuple(e for k, e in trial.values() if k == "evidence"),
+            ReadUsage(
+                results=len(trial),
+                output_bytes=payload_bytes_from({k: tuple(v) for k, v in sections.items()}),
                 candidates=candidates,
                 read_bytes=read_bytes,
-            )
+            ).check(limits)
         except ReadLimitError as exc:
             if not kept:
                 raise ReadLimitError(

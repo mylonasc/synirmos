@@ -13,7 +13,7 @@ merge-readiness commit. Do not close issues on partial acceptance.
 | T1 — Publication clocks and typed/signed inputs | In progress | Earlier-valid flashbacks retain a later source and review cutoff. Ontology datatypes and reviewed entity/relation attributes now round-trip with exact scalar validation; signed claims preserve world and holder, and ordinary traversal excludes non-world claims. Native typed/range input projection and index pushdown remain. |
 | T2 — Cited reasoning | Verified for the bounded first release | Cited point-Horn, exact RulePacks, one-step modal queries, and typed/signed finite-range evaluation work on scoped LMDB. Explicit denial and a typed integer guard produce a cited result only on their shared interval. A later retraction changes the next pin, not the old one. |
 | T3 — Reviewed lifecycle and equality | In progress | Public `revise_support` preserves the exact assertion/evidence, writes a reviewed interval-scoped correction or tombstone, and rejects stale/conflicting decisions atomically. Pushed at `17d4111`: `merge_entities`/`unmerge_entities` publish/withdraw an audited `ReviewedSameAs` node at the decision clock (revisions are reviewed CORRECT versions that inherit availability clocks), review requires the current commit head, and opt-in `EqualityPolicy` returns separate cited reports in point reasoning and per-segment `RangeEqualityReport`s in finite-range evaluation; unmerge restores separation with observed supports byte-identical. Identity declarations (`PropertyIdentity` FP/IFP, `ClassKey` HasKey) now round-trip through Turtle typing triples plus manifest key groups, are recorded as extraction-only signals without changing the native program or undeclared release fingerprints, and feed a pinned report-only `resolve_identity` scan whose cited candidates never join anything; a merge still requires review. Demonstrated end to end in `examples/onto_kg/notebooks/10_reviewed_identity.ipynb`. Next: T4 measured reads (#88) and T5 inferred retrieval/cross-chunk synthesis. |
-| T4 — Read performance and traversal | In progress | Implemented bounded, snapshot-local audit cache, exact-policy lookup for pinned reference retrieval, and denial exclusion on both retrieval paths. 82 focused tests passed with LanceDB. Rebuild the default hybrid sidecar for polarity-aware ranking of edge candidates before fanout. Same-session policy reuse and matching-corpus benchmark remain. |
+| T4 — Read performance and traversal | Implemented, measured | Bounded snapshot-local audit cache (raised to 256 commit tables / 32 MiB per session, `audit_cache_stats` exposed), session-local exact pinned-policy reuse (`GestaltScopedReader.ontology_policy_memo` keyed by the pinned activation; consumers with a different expected release still fail closed), per-reasoning-session program memo, and exact incremental payload accounting that removed the quadratic cumulative trial in `_fit_groups`. Measured by `scripts/benchmark_reads.py` on a 150-chunk/1208-record/303-commit LMDB store: whole-graph scan 2.07 s (was ~12 s and quadratic; an 888-record store reads in 0.88 s), exact `select_pinned` 9.9 ms cold and 0.0 s for 20 warm loads with 0 warm exact-release re-reads, retrieve x10 20.2 s dominated by the authorized corpus-ranking scan, audit cache 20,158 hits / 5,146 misses per session. New tests cover reuse per pin/session, wrong `expected_release` on the warm path, concurrent writes, and cache counters. Remaining per-version decode cost is tracked as #89. Rebuild the default hybrid sidecar for polarity-aware ranking of edge candidates before indexed fanout. |
 | T5 — Inferred retrieval and synthesis | Planned | Add opt-in inferred traversal and reviewed cross-chunk synthesis after T2; keep the raw extractor contract unchanged. |
 
 **Checkpoint verification:** `uv run --locked --extra rag python scripts/check.py`
@@ -26,7 +26,14 @@ tests (7 new `tests/test_ontology_identity.py` cases plus 4 new `signals_world`
 resolve cases in `tests/test_reviewed_equality.py`: cited IFP/HasKey candidates,
 no-effect-until-review, `max_matches`/`max_work` caps and undeclared-release
 emptiness) and the executed notebook (declared signals, cited candidates that
-apply nothing, reviewed join) pass.
+apply nothing, reviewed join) pass. Since the #88 read-reuse slice: ruff, the
+library suite (new `tests/test_read_reuse.py`: per-session/per-pin policy reuse
+with zero warm graph reads, wrong `expected_release` fail-closed on the warm
+path, concurrent writes never refreshing a warm pin, one program load per
+reasoning session; audit hit/miss counter assertions; a decomposition-invariant
+test for incremental payload accounting) and `uv run python
+scripts/benchmark_reads.py` (exit 0; numbers above) pass; the remaining
+per-version decode cost is published as #89.
 
 ## What upstream now covers
 
@@ -198,10 +205,19 @@ tests. The bounded reference retriever can still scan its authorized corpus to
 rank hits; do not describe that as an indexed search. Both retrieval paths must
 exclude explicitly negative edges from ordinary positive traversal.
 
-The reader retains at most 64 commit audit tables and 8 MiB of estimated
+The reader retains at most 256 commit audit tables and 32 MiB of estimated
 table/string size per borrowed session; oversized tables are read without
 retaining them. A cache hit still verifies the selected neutral audit row
-against the exact native version. Default hybrid generation recipe v3 adds
+against the exact native version. Measured on the #88 harness
+(`scripts/benchmark_reads.py`, 150 chunks/1208 records/303 commits, LMDB):
+the whole-graph `select` scan takes 2.07 s versus the reported ~12 s (the
+same scan read 12.3 s at 888 records before the accounting fix and is now
+linear), an 888-record store's full read is sub-second (0.88 s), exact
+pinned policy load is 9.9 ms cold, 0.0 s across 20 warm loads with zero
+warm exact-release re-reads, and `retrieve()` x10 takes 20.2 s dominated by
+the authorized corpus-ranking scan rather than activation authentication.
+Repeated-read decode cost is deferred to #89; the formal scale matrix stays
+in #71. Default hybrid generation recipe v3 adds
 edge polarity to candidate metadata; rebuild sidecars explicitly. Hydrated
 edges always get a same-pin polarity check, including older custom recipes
 that do not have polarity in their metadata (where denials can consume the
@@ -237,6 +253,7 @@ extraction single-subject and leave standard retrieval observed-only by default.
 [s86]: https://github.com/mylonasc/synirmos/issues/86
 [s87]: https://github.com/mylonasc/synirmos/issues/87
 [s88]: https://github.com/mylonasc/synirmos/issues/88
+[s89]: https://github.com/mylonasc/synirmos/issues/89
 [release]: https://github.com/mylonasc/gestaltdb/releases/tag/v0.18.1
 [g613]: https://github.com/mylonasc/gestaltdb/issues/613
 [g614]: https://github.com/mylonasc/gestaltdb/issues/614

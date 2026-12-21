@@ -328,3 +328,39 @@ def test_byte_pagination_never_splits_an_entity_from_evidence():
     assert first.evidence == second.evidence == (ev,)
     assert len(first.entities) == len(second.entities) == 1
     assert second.status == "complete"
+
+
+def test_incremental_payload_accounting_matches_canonical_result_bytes():
+    from synirmos.core.context import _payload_bytes, payload_bytes_from, record_payload_bytes
+    from synirmos.core.contracts import canonical_json
+
+    entities = (
+        record("a", visibility()),
+        record("b", visibility(), {"μ": "ünïcode ✓", "n": 3}),
+        record("c", visibility()),
+    )
+    relationships = (edge("a", "b", visibility()), edge("b", "c", visibility()))
+    evidences = (evidence("ev1"), evidence("ev2"))
+    legacy = len(
+        canonical_json(
+            {
+                "entities": [item.model_dump(mode="json") for item in entities],
+                "relationships": [item.model_dump(mode="json") for item in relationships],
+                "evidence": [item.model_dump(mode="json") for item in evidences],
+            }
+        ).encode("utf-8")
+    )
+    assert _payload_bytes(entities, relationships, evidences) == legacy
+    sections = {
+        "entities": (len(entities), sum(map(record_payload_bytes, entities))),
+        "evidence": (len(evidences), sum(map(record_payload_bytes, evidences))),
+        "relationships": (len(relationships), sum(map(record_payload_bytes, relationships))),
+    }
+    assert payload_bytes_from(sections) == legacy
+    empty = {"entities": (0, 0), "evidence": (0, 0), "relationships": (0, 0)}
+    assert _payload_bytes((), (), ()) == 0 == payload_bytes_from(empty)
+    # Accumulation prefixes used by _fit_groups match the same prefix results.
+    for count in range(len(entities) + 1):
+        prefix = entities[:count]
+        accumulated = dict(empty, entities=(count, sum(map(record_payload_bytes, prefix))))
+        assert payload_bytes_from(accumulated) == _payload_bytes(prefix, (), ())
