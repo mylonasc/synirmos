@@ -9,7 +9,7 @@ merge-readiness commit. Do not close issues on partial acceptance.
 
 | Slice | State | Evidence or next action |
 | --- | --- | --- |
-| T0 — Upgrade and ontology | Planned | Lock GestaltDB 0.18.1, run the ontology baseline and existing LMDB regressions, then extend the ontology document and compiler. |
+| T0 — Upgrade and ontology | In progress | Locked GestaltDB 0.18.1; 49 focused capability, v3/v4 ontology and pinned-reader tests passed. Native LMDB smoke proves that valid, knowledge and commit cutoffs are independent. Next: record ontology fixture baseline and extend ontology interchange/compiler. |
 | T1 — Publication clocks and typed/signed inputs | Planned | Settle the read/write clock and version-identity contracts before changing publication. |
 | T2 — Cited reasoning | Planned | Define a neutral session, proof/gap result and immutable RulePack, then wire a scoped native adapter. |
 | T3 — Reviewed lifecycle and equality | Planned | Land reviewed per-support correction/retraction and pinned merge/unmerge on unchanged mention IDs. |

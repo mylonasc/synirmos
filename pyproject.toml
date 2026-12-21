@@ -10,7 +10,7 @@ readme = "README.md"
 requires-python = ">=3.11,<3.14"
 license = { text = "MIT" }
 dependencies = [
-  "gestaltdb[lmdb,arrow]>=0.17,<0.18",
+  "gestaltdb[lmdb,arrow]>=0.18.1,<0.19",
   "httpx>=0.27,<1",
   "langchain>=1.0,<2",
   "langchain-core>=0.3,<2",
@@ -57,7 +57,7 @@ package = true
 source-include = [
   "tests/**", "scripts/**", "docs/**", "configs/repository.toml",
   ".github/workflows/**", "PROJECT_SPEC.md", "CHANGELOG.md", "LICENSE",
-  "uv.lock", ".python-version",
+  "uv.lock", ".python-version", "EPIC_TEMPORAL_REASONING-v2.md",
 ]
 
 [tool.pytest.ini_options]

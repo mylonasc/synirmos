@@ -1,7 +1,7 @@
 # S0-03 — GestaltDB capability baseline
 
-**Status:** complete. **Task:** S0-03. **Backend:** GestaltDB **0.17.0**
-(installed; `gestaltdb` package metadata). **Related:** INV-03 (semantic
+**Status:** complete. **Task:** S0-03. **Backend:** GestaltDB **0.18.1**
+(locked; the original S0-03 measurements used 0.17.0). **Related:** INV-03 (semantic
 mapping), INV-05 (persistence), INV-06 (delegation matrix).
 
 This is a capability inventory, not a design. It records what the installed
@@ -13,15 +13,15 @@ noted so it is not accidentally delegated away.
 
 | Item | Value |
 | --- | --- |
-| Installed version | `0.17.0` |
+| Locked version | `0.18.1` |
 | Native profile | `gestalt-core-v1` (`gestaltdb.ontology.PROFILE`) |
 | RDF support | Optional (`gestaltdb[rdf]`, RDFLib-backed); not required for core storage |
 | Default backend | LMDB (`backend="lmdb"`, `map_size` configurable) |
 | Local checkout caveat | `/home/charilaos/Workspace/gource-gestalt/gestaltdb` is a different revision (0.13.0rc1) — never treat it as pinned source |
 
-The version above is the one the baseline harness and tests run against. A
-version change is a compatibility event; re-run the conformance suite and
-record the new version in this file before relying on a capability.
+The version above is the one the baseline harness and tests run against. The
+[temporal reasoning epic](../../../EPIC_TEMPORAL_REASONING-v2.md) tracks which
+native features are actually wired through Synirmos.
 
 ## Graph storage and transactions
 
@@ -39,7 +39,7 @@ record the new version in this file before relying on a capability.
 
 ## Temporal history
 
-`TemporalHistory` (0.17.0) exposes:
+`TemporalHistory` exposes:
 
 - `iter_temporal_commits`, `get_temporal_commit`
 - `get_node_as_of`, `get_edge_as_of`, `get_claim_as_of`
@@ -55,9 +55,12 @@ Semantics relevant to Synirmos:
   written", not "when was the source observed" (INV-06 gap G1).
 - A pinned view exposes a commit horizon; reads through it are replayable after
   reopen. This is what the `through_commit` / snapshot-pin tests rely on.
-- `entity_as_of(valid_time, system_time, through_commit)` lets a caller combine
-  all three axes. Synirmos still owns which of these a scoped read is allowed
-  to expose.
+- 0.18.1 adds typed ordered version horizons. A `knowledge_horizon` or
+  `HorizonPolicy` can bound a `GraphReadView` independently of valid time and
+  the system/commit prefix. A v5 index can still serve unfiltered history;
+  prepare/rebuild explicitly for horizon-indexed queries. Rebuilding by itself
+  does not assign `knowledge_time` to unstamped versions. Synirmos still owns
+  source availability and grant enforcement.
 
 ## Epistemic claims
 
@@ -87,7 +90,7 @@ could fetch contexts. `strict=True` is the default; incomplete import requires
 - `rdfs:domain`, `rdfs:range` (singleton)
 - `owl:equivalentClass`, `owl:equivalentProperty`
 - `owl:inverseOf`, `owl:SymmetricProperty`, `owl:TransitiveProperty`
-- `owl:propertyChainAxiom` (exactly two properties)
+- `owl:propertyChainAxiom` (ordered two to eight properties)
 - `owl:intersectionOf` (subclass side), `owl:unionOf` (superclass side only)
 - scoped `owl:ReflexiveProperty`
 
@@ -113,6 +116,10 @@ come from the GestaltDB importer, not from RDFLib.
   the application binding still differs.
 - Positive Datalog evaluation runs in `gestaltdb.reasoning`; entailments are
   conclusions with proofs/origins, not approved observations.
+- Native 0.18.x also offers signed finite-range closure, identity replay,
+  scoped equality with modal/temporal composition, and bounded typed temporal
+  projection and facets. These are adapter capabilities, not automatic use
+  of all database records or exhaustive minimal proof enumeration.
 - Native `Domain`/`Range` are singleton axioms. Synirmos keeps multiple
   domain/range alternatives extraction-only; emitting several native axioms
   would wrongly infer every alternative (INV-03).
@@ -135,8 +142,8 @@ application policy.
 
 | Gap | Why it is not native | Where Synirmos handles it |
 | --- | --- | --- |
-| Source observation time / info horizon | Commit clock ≠ source horizon | `RevisionTiming`, `ReadPoint.info_horizon`, scope filtering |
-| Evidence availability as of a horizon | No native "evidence as-of" index | `EvidenceRecord`, scoped evidence reads, incomplete-result reporting |
+| Source observation time / info horizon | Native horizon stamps do not establish source availability | `RevisionTiming`, `ReadPoint.info_horizon`, scope filtering |
+| Evidence availability as of a horizon | Native version visibility does not validate cited source bytes | `EvidenceRecord`, scoped evidence reads, incomplete-result reporting |
 | Application authorization / approval | No principal/collection/approval model | `WritePolicy`, `ScopeGrant`, `Visibility.approval` |
 | Exact citations / byte spans | Claims carry values, not document spans | `SourceSpan`, retrieval citations |
 | Trusted ontology release selection | No scoped approved-release chooser | `ApprovedOntologyContext`, `load_active_release`, explicit pins |
@@ -154,8 +161,8 @@ remain in `scripts/characterize_gestaltdb.py`.
 
 ## Open questions
 
-1. Should GestaltDB gain a native observation-time/info-horizon field, or is the
-   application mapping sufficient? (INV-06 open question 1.)
+1. How should Synirmos adopt native ordered horizons without changing replay
+   semantics or dropping unstamped versions? (Temporal reasoning epic T1.)
 2. Is the RDF importer's accepted fragment stable enough to version the
    `onto:*` ↔ IRI mapping against, or should Synirmos pin a profile revision?
 3. Can native claim status ever replace application approval without losing

@@ -7,6 +7,10 @@ production-capacity certification. Native capabilities are distinguished from
 synirmos integration below; current slice status lives in
 [the decoupling epic](epics/EPIC_DECOUPLING.md).
 
+The 0.17 results below are historical, not a prescription for the current
+dependency. See the [temporal reasoning epic](../EPIC_TEMPORAL_REASONING-v2.md)
+for the 0.18.1 upgrade, new native capabilities, and current read-path work.
+
 ## Decision
 
 Depend on `gestaltdb[lmdb,arrow]>=0.17,<0.18` (lock: 0.17.0). Reuse its scoped
