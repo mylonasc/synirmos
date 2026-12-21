@@ -7,7 +7,7 @@ merge-readiness commit. Do not close issues on partial acceptance.
 
 ## Execution status
 
-**Review hold — [#90](https://github.com/mylonasc/synirmos/issues/90).**
+**Review remediation — [#90](https://github.com/mylonasc/synirmos/issues/90), verified on branch, pending review.**
 T0-A: seven failing regressions now pass. Mapping selection uses the highest
 active capability; only JSON arrays are admitted for manifest chains. Verified
 mixed declarations and old pins after append/reopen (164 focused checks including
@@ -17,7 +17,14 @@ are enforced on snapshots and replay. Bulk eviction measures only the incoming
 record (34 focused checks including notebook 13). Capture binding now requires
 the frozen revision and exact delivered evidence for earlier spans; rebuild
 windowed jobs per `docs/EXTRACTION_BOUNDARY.md`. Notebook 13 uses two spans
-of one revision. Remaining #90 work: isolate shared reasoning helpers and run CI.
+of one revision. Reasoning adapters now consume explicit inputs, shared
+`reasoning_support` and `positive_projection` rather than importing the point
+session. The range verifier replaces visible citations per segment while sharing
+the query byte budget (`tests/test_range_reasoning.py`). No pin migration or
+public session change. `uv run --locked python scripts/check.py`: 1,221 passed,
+2 skipped; coverage 93.11%; examples 7 + 25 passed, 1 skipped; installed wheel
+smoke passed. GLiNER model, OpenAI and Ollama integrations were skipped.
+Next: T0 validation-only constraints, then remaining T1 projection/pushdown.
 
 | Slice | State | Evidence or next action |
 | --- | --- | --- |

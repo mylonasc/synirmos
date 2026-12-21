@@ -24,8 +24,8 @@ from ..core.reasoning import (
 )
 from ..processing.ontology.models import OntologyStatus
 from .mappings.accessibility import read_accessibility
-from .point_reasoning import _gap, _Quotes
 from .readers import GestaltScopedReader
+from .reasoning_support import CitationVerifier, reasoning_gap
 
 
 @dataclass(frozen=True)
@@ -192,14 +192,18 @@ def evaluate_epistemic(reader, ontology, scope, frozen_reads, limits, query: Epi
     fields = dict(snapshot=scope.snapshot, scope_fingerprint=scope.fingerprint, query=query)
     if context.status != ResultStatus.COMPLETE or context.gaps:
         gaps = context.gaps or (
-            _gap("reasoning-input-incomplete", "No modal evaluation over an incomplete context."),
+            reasoning_gap(
+                "reasoning-input-incomplete", "No modal evaluation over an incomplete context."
+            ),
         )
         return EpistemicResult(**fields, gaps=gaps)
     versions, facts, links, missing_time = _project(reader, context, query, limits.max_input_facts)
     if missing_time:
         return EpistemicResult(
             **fields,
-            gaps=(_gap("review-clock-unavailable", "A legacy claim lacks its review clock."),),
+            gaps=(
+                reasoning_gap("review-clock-unavailable", "A legacy claim lacks its review clock."),
+            ),
         )
     try:
         result = evaluate_modal(
@@ -214,7 +218,7 @@ def evaluate_epistemic(reader, ontology, scope, frozen_reads, limits, query: Epi
     observed, traversed = _used_versions(result.explanation)
     if len(observed) + len(traversed) > limits.max_results:
         raise ReasoningLimitExceeded("epistemic evaluation exceeded max_results")
-    quotes = _Quotes(context.evidence, frozen_reads, limits.max_source_bytes)
+    quotes = CitationVerifier(context.evidence, frozen_reads, limits.max_source_bytes)
     supports, gaps = [], []
     for vid in sorted(observed):
         edge, frame, polarity = facts[vid]
@@ -223,7 +227,9 @@ def evaluate_epistemic(reader, ontology, scope, frozen_reads, limits, query: Epi
         )
         if not citations or len(citations) != len(edge.evidence_ids):
             gaps.append(
-                _gap("proof-quote-unverified", "A claim lacks complete byte-verified citations.")
+                reasoning_gap(
+                    "proof-quote-unverified", "A claim lacks complete byte-verified citations."
+                )
             )
         supports.append(
             SignedSupport(

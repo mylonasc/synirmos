@@ -34,9 +34,9 @@ from ..core.reasoning import (
 from ..core.temporal import ValidInterval
 from ..processing.ontology.models import OntologyStatus
 from .mappings.equality import REVIEWED_LABEL, read_decision
-from .point_reasoning import _gap, _native_limits, _Quotes
 from .range_reads import range_segments
 from .readers import GestaltScopedReader
+from .reasoning_support import CitationVerifier, native_limits_for, reasoning_gap
 
 _KINDS = {
     "string": "text",
@@ -179,7 +179,7 @@ def _segment_equality(segment, rows, individuals, policy: EqualityPolicy, scope,
         decision = read_decision(node)
         if not {decision.left_id, decision.right_id} <= individuals:
             gaps.append(
-                _gap(
+                reasoning_gap(
                     "equality-endpoints-unadmitted",
                     "An approved identity decision cites individuals outside the admitted scope.",
                 )
@@ -258,7 +258,7 @@ def _leaf(fact, record_id, record, quotes):
         ()
         if citations and len(citations) == len(record.evidence_ids)
         else (
-            _gap(
+            reasoning_gap(
                 "proof-quote-unverified", "A signed premise lacks complete byte-verified citations."
             ),
         )
@@ -271,7 +271,7 @@ def _leaf(fact, record_id, record, quotes):
 def _explain(fact, result, valid, inputs, quotes, max_nodes):
     trace = result.explain(fact, max_nodes=max_nodes)
     gaps = (
-        [_gap("proof-truncated", "The bounded native signed witness is incomplete.")]
+        [reasoning_gap("proof-truncated", "The bounded native signed witness is incomplete.")]
         if trace.truncated
         else []
     )
@@ -292,7 +292,9 @@ def _explain(fact, result, valid, inputs, quotes, max_nodes):
             gaps.extend(missing)
         else:
             gaps.append(
-                _gap("proof-leaf-unavailable", "A native signed premise has no scoped record.")
+                reasoning_gap(
+                    "proof-leaf-unavailable", "A native signed premise has no scoped record."
+                )
             )
     return RangeConclusion(
         fact=_ground(fact), valid=valid, steps=tuple(steps), leaves=tuple(leaves), gaps=tuple(gaps)
@@ -307,7 +309,11 @@ def _segment_results(
         return (
             (),
             (),
-            (_gap("review-clock-unavailable", "A legacy range input lacks its review clock."),),
+            (
+                reasoning_gap(
+                    "review-clock-unavailable", "A legacy range input lacks its review clock."
+                ),
+            ),
             None,
         )
     justification = None
@@ -341,7 +347,7 @@ def _segment_results(
             support, gaps = _leaf(fact, record_id, record, quotes)
             observed.append(RangeObservation(valid=segment.valid, support=support, gaps=gaps))
     try:
-        result = evaluate_signed(program, by_fact, limits=_native_limits(limits))
+        result = evaluate_signed(program, by_fact, limits=native_limits_for(limits))
     except ReasoningLimitError as exc:
         raise ReasoningLimitExceeded(str(exc)) from exc
     inferred = []
@@ -356,8 +362,19 @@ def _segment_results(
     return observed, inferred, equality_gaps, justification
 
 
-def evaluate_range(session, *, window, predicate, world, holder_agent_id, admission, equality=None):
-    reader = session._reader
+def evaluate_range(
+    *,
+    reader,
+    pinned_program,
+    limits,
+    frozen_reads,
+    window,
+    predicate,
+    world,
+    holder_agent_id,
+    admission,
+    equality=None,
+):
     if not isinstance(reader, GestaltScopedReader):
         raise UnsupportedReadError("range evaluation requires audited version history")
     scope = reader.scope
@@ -384,13 +401,12 @@ def evaluate_range(session, *, window, predicate, world, holder_agent_id, admiss
         if admission is None
         else RangeAdmissionLimits.model_validate(admission.model_dump(mode="json"))
     )
-    policy, compiled, pack, usage = session._pinned_program_context()
+    policy, compiled, pack, usage = pinned_program()
     program = _program(compiled.native.program, pack)
-    limits = session._limits
     projection = _SourceProjection(compiled, policy.release, frame, limits.max_input_facts)
     observed, inferred, segments, gaps = [], [], [], []
     justifications, equality_gaps = [], []
-    quotes = _Quotes((), session._frozen_reads, limits.max_source_bytes)
+    quotes = CitationVerifier((), frozen_reads, limits.max_source_bytes)
     for segment in range_segments(
         reader,
         window,
@@ -403,7 +419,7 @@ def evaluate_range(session, *, window, predicate, world, holder_agent_id, admiss
         if segment.gaps:
             gaps.extend(segment.gaps)
             continue
-        quotes.evidence.update((item.evidence_id, item) for item in segment.evidence)
+        quotes.select_evidence(segment.evidence)
         assertions, conclusions, missing, justification = _segment_results(
             segment,
             projection,

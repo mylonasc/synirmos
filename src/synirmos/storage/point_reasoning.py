@@ -10,20 +10,15 @@ from gestaltdb.reasoning.model import (
     Fact,
     Program,
     ReasoningLimitError,
-    ReasoningLimits,
     Rule,
     Variable,
 )
 from gestaltdb.reasoning.protocols import Evidence
 from gestaltdb.reasoning.typed import TypedFact
 
-from ..core.context import ContextRequest, EvidenceRecord, ResultStatus
-from ..core.contracts import contract_id
-from ..core.documents import ContentMismatchError
-from ..core.extraction import ClaimPolarity
+from ..core.context import ContextRequest, ResultStatus
 from ..core.graph import ApprovalStatus
 from ..core.limits import ReadUsage
-from ..core.models import CoverageGap, CoverageStatus
 from ..core.ports.knowledge import KnowledgeReader
 from ..core.reasoning import (
     EpistemicQuery,
@@ -40,7 +35,6 @@ from ..core.reasoning import (
     PointReasoningResult,
     ProofLeaf,
     ProofStep,
-    QuoteCitation,
     RangeAdmissionLimits,
     RangeReasoningResult,
     ReasoningLimitExceeded,
@@ -48,16 +42,11 @@ from ..core.reasoning import (
 )
 from ..core.temporal import ValidInterval
 from ..processing.ontology.context import OntologyContextProvider
-from ..processing.ontology.models import OntologyStatus
 from ..processing.ontology.native import NativeOntologyCompiler
 from .mappings.equality import REVIEWED_LABEL, read_decision
 from .mappings.rule_pack import load_pinned_rule_pack
-
-
-def _gap(code: str, message: str) -> CoverageGap:
-    return CoverageGap(
-        code=code, source="reasoning:point", status=CoverageStatus.PARTIAL, message=message
-    )
+from .positive_projection import project_positive
+from .reasoning_support import CitationVerifier, native_limits_for, reasoning_gap
 
 
 def _ground(fact: Fact) -> GroundFact:
@@ -81,70 +70,6 @@ def _native_program(ontology_program: Program, pack) -> Program:
         for rule in pack.rules
     )
     return Program((*ontology_program.rules, *rules))
-
-
-def _native_limits(limits: PointReasoningLimits) -> ReasoningLimits:
-    return ReasoningLimits(
-        **limits.model_dump(
-            exclude={
-                "schema_version",
-                "max_results",
-                "max_witness_nodes",
-                "max_source_bytes",
-                "max_modal_states",
-            }
-        )
-    )
-
-
-def _project(context, release):
-    classes = {c.class_id for c in release.classes if c.status == OntologyStatus.ACTIVE}
-    predicates = {
-        p.property_id
-        for p in release.properties
-        if p.status == OntologyStatus.ACTIVE and p.datatype is None
-    }
-    leaves, missing_time = {}, False
-    entity_ids = set()
-    for record in context.entities:
-        fields = record.properties.to_dict()
-        class_id = fields.get("class_id")
-        if (
-            "Entity" not in record.labels
-            or not isinstance(class_id, str)
-            or class_id not in classes
-        ):
-            continue
-        if "review_decision_id" in fields and record.visibility.reviewed_at is None:
-            missing_time = True
-            continue
-        entity_ids.add(record.entity_id)
-        evidence = Evidence(
-            Fact(record.entity_id, TYPE_PREDICATE, class_id),
-            contract_id("proof-leaf", "node", record.entity_id, record.version_id),
-        )
-        leaves[evidence.reference_id] = (evidence, record, record.entity_id)
-    for edge in context.relationships:
-        if edge.predicate_id not in predicates:
-            continue
-        fields = edge.properties.to_dict()
-        if (
-            fields.get("polarity", ClaimPolarity.POSITIVE) != ClaimPolarity.POSITIVE
-            or fields.get("epistemic_world", "world") != "world"
-            or fields.get("holder_agent_id") is not None
-        ):
-            continue
-        if "review_decision_id" in fields and edge.visibility.reviewed_at is None:
-            missing_time = True
-            continue
-        if edge.source_id not in entity_ids or edge.target_id not in entity_ids:
-            continue
-        evidence = Evidence(
-            Fact(edge.source_id, edge.predicate_id, edge.target_id),
-            contract_id("proof-leaf", "edge", edge.relationship_id, edge.version_id),
-        )
-        leaves[evidence.reference_id] = (evidence, edge, edge.relationship_id)
-    return leaves, missing_time
 
 
 def _canonical(mapping, fact: Fact) -> Fact:
@@ -178,7 +103,7 @@ def _equality(context, inputs, policy: EqualityPolicy, scope, limits):
             or decision.left_id == decision.right_id
         ):
             gaps.append(
-                _gap(
+                reasoning_gap(
                     "equality-endpoints-unadmitted",
                     "An approved identity decision cites individuals outside the admitted scope.",
                 )
@@ -231,66 +156,12 @@ def _equality(context, inputs, policy: EqualityPolicy, scope, limits):
     return rewritten, report
 
 
-class _Quotes:
-    def __init__(self, evidence, frozen_reads, max_source_bytes):
-        self.evidence = {item.evidence_id: item for item in evidence}
-        self.frozen_reads = frozen_reads
-        self.remaining = max_source_bytes
-        self.verified = {}
-        self.cache = {}
-
-    def quote(self, evidence_id: str) -> QuoteCitation | None:
-        if evidence_id not in self.cache:
-            item = self.evidence.get(evidence_id)
-            self.cache[evidence_id] = None if item is None else self._quote(item)
-        return self.cache[evidence_id]
-
-    def _quote(self, item: EvidenceRecord) -> QuoteCitation | None:
-        span = item.span
-        fields = item.properties.to_dict()
-        quote, encoding = fields.get("quote"), fields.get("encoding", "utf-8")
-        if (
-            span is None
-            or not isinstance(quote, str)
-            or not quote
-            or not isinstance(encoding, str)
-            or encoding not in {"utf-8", "utf-8-sig", "latin-1", "ascii"}
-        ):
-            return None
-        data = self.frozen_reads.get(span.revision_id)
-        if not isinstance(data, bytes):
-            return None
-        key = (span.revision_id, span.content)
-        if key not in self.verified:
-            self.verified[key] = False
-            if len(data) <= self.remaining:
-                self.remaining -= len(data)
-                try:
-                    span.content.verify(data)
-                except ContentMismatchError:
-                    return None
-                self.verified[key] = True
-        if not self.verified[key]:
-            return None
-        try:
-            matched = data[span.start : span.end].decode(encoding) == quote
-        except UnicodeDecodeError:
-            return None
-        if not matched:
-            return None
-        return QuoteCitation(
-            evidence_id=item.evidence_id,
-            version_id=item.version_id,
-            source_instance=item.visibility.source_instance,
-            span=span,
-            quote=quote,
-        )
-
-
 def _explain(fact, witness, inputs, quotes):
     steps, leaves, gaps = [], [], []
     if witness.truncated:
-        gaps.append(_gap("proof-truncated", "The bounded native witness trace is incomplete."))
+        gaps.append(
+            reasoning_gap("proof-truncated", "The bounded native witness trace is incomplete.")
+        )
     for node in witness.nodes:
         if node.rule is not None:
             steps.append(
@@ -303,7 +174,9 @@ def _explain(fact, witness, inputs, quotes):
             continue
         if len(node.evidence) != 1 or node.evidence[0] not in inputs:
             gaps.append(
-                _gap("proof-leaf-unavailable", "A native leaf has no scoped record reference.")
+                reasoning_gap(
+                    "proof-leaf-unavailable", "A native leaf has no scoped record reference."
+                )
             )
             continue
         _, record, record_id = inputs[node.evidence[0]]
@@ -312,7 +185,7 @@ def _explain(fact, witness, inputs, quotes):
         )
         if not citations or len(citations) != len(record.evidence_ids):
             gaps.append(
-                _gap(
+                reasoning_gap(
                     "proof-quote-unverified", "A proof leaf lacks complete byte-verified citations."
                 )
             )
@@ -402,13 +275,13 @@ class GestaltPointReasoningSession:
         usage.add(context.usage).check(scope.limits)
         if context.status != ResultStatus.COMPLETE or context.gaps:
             gaps = context.gaps or (
-                _gap(
+                reasoning_gap(
                     "reasoning-input-incomplete", "No closure evaluated over an incomplete context."
                 ),
             )
             outcome = PointReasoningResult(**result_fields, gaps=gaps)
         else:
-            inputs, missing_time = _project(context, policy.release)
+            inputs, missing_time = project_positive(context, policy.release)
             if equality is not None:
                 inputs, result_fields["equality"] = _equality(
                     context, inputs, equality, scope, self._limits
@@ -442,7 +315,10 @@ class GestaltPointReasoningSession:
         from .range_reasoning import evaluate_range
 
         return evaluate_range(
-            self,
+            reader=self._reader,
+            pinned_program=self._pinned_program_context,
+            limits=self._limits,
+            frozen_reads=self._frozen_reads,
             window=window,
             predicate=predicate,
             world=world,
@@ -454,11 +330,17 @@ class GestaltPointReasoningSession:
     def resolve_identity(self, policy: IdentityPolicy | None = None) -> IdentityResolutionReport:
         from .identity_resolution import resolve_identity
 
-        return resolve_identity(self, policy=policy or IdentityPolicy())
+        return resolve_identity(
+            reader=self._reader,
+            scope=self._scope,
+            limits=self._limits,
+            program_context=self._pinned_program_context(),
+            policy=policy or IdentityPolicy(),
+        )
 
     def _evaluate_inputs(self, predicate, result_fields, context, program, inputs, missing_time):
         limits = self._limits
-        native_limits = _native_limits(limits)
+        native_limits = native_limits_for(limits)
         facts = tuple(value[0] for value in inputs.values())
         try:
             result = DatalogEngine().evaluate(
@@ -474,10 +356,10 @@ class GestaltPointReasoningSession:
                 "point reasoning exceeded max_results; use a predicate or a narrower scope"
             )
         observed = {item.fact for item in facts}
-        quotes = _Quotes(context.evidence, self._frozen_reads, limits.max_source_bytes)
+        quotes = CitationVerifier(context.evidence, self._frozen_reads, limits.max_source_bytes)
         gaps = (
             (
-                _gap(
+                reasoning_gap(
                     "review-clock-unavailable",
                     "Legacy reviewed inputs without a recorded decision time were not used.",
                 ),

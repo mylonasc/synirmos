@@ -140,6 +140,25 @@ def _evaluate(case, scope, *, predicate=HEAD, limits=None, **query):
         return reasoning.evaluate_range(predicate=predicate, **query)
 
 
+def test_segment_citations_replace_visibility_but_share_source_budget(case):
+    from synirmos.storage.reasoning_support import CitationVerifier
+
+    _, factory, _, source, *_ = case
+    key, _ = _publish_pack(case)
+    scope = _pin(case, key)
+    with factory.open(scope) as inner:
+        context = inner.reader.read(ContextRequest(subject_id="proof", scope=scope))
+    item = context.evidence[0]
+    reads = {source.revision.revision_id: source.data}
+    quotes = CitationVerifier((item,), reads, len(source.data))
+    assert quotes.quote(item.evidence_id).version_id == item.version_id
+    quotes.select_evidence(())
+    assert quotes.quote(item.evidence_id) is None
+    quotes.select_evidence((item.model_copy(update={"version_id": "next"}),))
+    assert quotes.quote(item.evidence_id).version_id == "next"
+    assert quotes.remaining == 0
+
+
 def test_typed_signed_rule_only_fires_on_observed_denial_with_exact_proof(case):
     store, _, seed, source, *_ = case
     key, pack = _publish_pack(case)

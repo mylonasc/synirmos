@@ -230,6 +230,21 @@ def test_enrichment_does_not_reintroduce_the_model_factory():
     assert importlib.import_module("synirmos.processing.agentic").build_chat_model is not None
 
 
+def test_reasoning_helpers_and_adapters_do_not_import_session():
+    storage = Path(__file__).parents[1] / "src/synirmos/storage"
+    for module in (
+        "range_reasoning",
+        "epistemic_reasoning",
+        "identity_resolution",
+        "positive_projection",
+        "reasoning_support",
+    ):
+        tree = ast.parse((storage / f"{module}.py").read_text(encoding="utf-8"))
+        for node in ast.walk(tree):
+            if isinstance(node, (ast.Import, ast.ImportFrom)):
+                assert "point_reasoning" not in ast.unparse(node), module
+
+
 def test_metrics_count_methods_once(tmp_path):
     module = tmp_path / "src/synirmos/core/example.py"
     module.parent.mkdir(parents=True)

@@ -32,7 +32,7 @@ from ..core.reasoning import (
     ReasoningLimitExceeded,
 )
 from ..processing.ontology.models import OntologyStatus
-from .point_reasoning import _project
+from .positive_projection import project_positive
 
 _SOURCE = "identity:resolve"
 
@@ -88,11 +88,12 @@ def _signal_key(declaration) -> tuple[IdentityDeclarationKind, str, tuple[str, .
     return kind, declaration.property, ()
 
 
-def resolve_identity(session, *, policy: IdentityPolicy) -> IdentityResolutionReport:
+def resolve_identity(
+    *, reader, scope, limits, program_context, policy: IdentityPolicy
+) -> IdentityResolutionReport:
     """Scan declared identity signals at the session's exact pin; report only."""
 
-    reader, scope, limits = session._reader, session._scope, session._limits
-    ontology, _, _, usage = session._pinned_program_context()
+    ontology, _, _, usage = program_context
     fields = dict(
         snapshot=scope.snapshot,
         scope_fingerprint=scope.fingerprint,
@@ -110,7 +111,7 @@ def resolve_identity(session, *, policy: IdentityPolicy) -> IdentityResolutionRe
         return IdentityResolutionReport(**fields, gaps=gaps)
 
     signals, native = _declarations(ontology.release)
-    inputs, missing_time = _project(context, ontology.release)
+    inputs, missing_time = project_positive(context, ontology.release)
     gaps = (
         [_gap("review-clock-unavailable", "A projected input lacks its review clock.")]
         if missing_time
