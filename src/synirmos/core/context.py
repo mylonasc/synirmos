@@ -80,7 +80,13 @@ class ContextRequest(ContractModel):
     def admits_entity(self, entity: EntityRecord) -> bool:
         return not self.ontology_policy or (
             entity.entity_id in (self.query.entity_ids or ())
-            and entity.labels in _POLICY_NODE_LABELS
+            and (
+                entity.labels in _POLICY_NODE_LABELS
+                or (
+                    entity.labels == ("RulePack",)
+                    and entity.entity_id == self.scope.snapshot.rule_pack_id
+                )
+            )
         )
 
     def admits_relationship(self, edge: RelationshipRecord) -> bool:

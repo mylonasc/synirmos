@@ -27,7 +27,7 @@ from .core.graph import (
     Visibility,
 )
 from .core.models import ensure_utc
-from .core.reasoning import PointReasoningLimits, ReasoningSession
+from .core.reasoning import PointReasoningLimits, ReasoningSession, RulePack
 from .core.temporal import ReadPoint, RevisionTiming, ValidInterval
 from .parsing.chunking import ChunkingSettings, LangChainChunker
 from .parsing.text import TextParser
@@ -282,6 +282,7 @@ class KnowledgeStore:
         access: TrustedAccess,
         known_at: ReadPoint,
         ontology_profile=None,
+        rule_pack_id: str | None = None,
     ) -> Iterator[Session]:
         """Capture the current native pin; retrieval verifies the full release there."""
 
@@ -290,6 +291,7 @@ class KnowledgeStore:
             access=access,
             known_at=known_at,
             ontology_profile=ontology_profile,
+            rule_pack_id=rule_pack_id,
         ) as inner:
             yield Session(inner, ontology=ontology)
 
@@ -317,7 +319,7 @@ class KnowledgeStore:
             return PublishedRelease(release=selected.release, activation_id=selected.activation_id)
 
     @contextmanager
-    def _scoped_read(self, *, activation_id, access, known_at, ontology_profile):
+    def _scoped_read(self, *, activation_id, access, known_at, ontology_profile, rule_pack_id=None):
         from .storage.mappings.ontology_bundle import OntologyBundleMapper
         from .storage.readers import GestaltReadSessionFactory
 
@@ -327,6 +329,7 @@ class KnowledgeStore:
             point=known_at,
             graph_profile_fingerprint=profile.fingerprint,
             ontology_release=activation_id,
+            rule_pack_id=rule_pack_id,
         )
         grant = ScopeGrant(
             principal_id=access.principal_id,
@@ -344,6 +347,24 @@ class KnowledgeStore:
             ),
         ) as inner:
             yield inner
+
+    def publish_rule_pack(
+        self, pack: RulePack, *, policy: WritePolicy, source_instance: str = "reasoning:rule-packs"
+    ) -> str:
+        """Explicit trusted publication of an immutable, approved rule artifact."""
+        from .core.graph import GraphWriteBatch
+        from .storage.mappings.rule_pack import RulePackMapper
+
+        mapper = RulePackMapper(source_instance=source_instance)
+        record = mapper.project(pack)
+        writer = self._store.writer(profile=mapper.profile, policy=policy)
+        writer.write(
+            GraphWriteBatch(
+                context=mapper.context(run_id=self._run_id, record_id=record.entity_id),
+                entities=(record,),
+            )
+        )
+        return record.entity_id
 
 
 class Synirmos:

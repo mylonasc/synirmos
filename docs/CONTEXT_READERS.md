@@ -138,3 +138,21 @@ was visible by `info_horizon` and is in the pinned commit prefix and grant.
 Only explicitly selected ontology records can use that clock for policy reads.
 Run `uv run --locked pytest -q tests/test_point_reasoning.py` for the offline
 LMDB example.
+
+### Published RulePacks
+
+`RulePack` adds bounded positive Horn rules to the exact ontology activation
+declared by the pack. Create rules with `RuleAtom` and explicit `RuleVariable`
+terms (plain strings are entity constants). A trusted host calls
+`store.publish_rule_pack(pack, policy=write_policy)` and passes the returned ID
+as `rule_pack_id=` to `store.session(...)`. The default RulePack source is
+`reasoning:rule-packs`; include its source and `RulePackMapper.collection_id`
+in the grant. This operation is explicit publication by the trusted host, not
+approval of a model-supplied pack.
+
+The exact ID participates in the snapshot pin. The reader authenticates the
+artifact at the information cutoff and the same commit prefix; a missing,
+ungranted, or mismatched pack fails rather than running newer rules. Results
+include the verified pack fingerprint and the executable program digest.
+Existing packless pins remain valid. See `tests/test_rule_pack.py` for an
+offline replay with a newer pack published after the original snapshot.

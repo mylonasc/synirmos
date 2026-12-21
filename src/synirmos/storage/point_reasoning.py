@@ -4,7 +4,15 @@ from collections.abc import Mapping
 
 from gestaltdb.ontology import TYPE_PREDICATE
 from gestaltdb.reasoning.engine import DatalogEngine
-from gestaltdb.reasoning.model import Fact, ReasoningLimitError, ReasoningLimits
+from gestaltdb.reasoning.model import (
+    Atom,
+    Fact,
+    Program,
+    ReasoningLimitError,
+    ReasoningLimits,
+    Rule,
+    Variable,
+)
 from gestaltdb.reasoning.protocols import Evidence
 
 from ..core.context import ContextRequest, EvidenceRecord, ResultStatus
@@ -24,10 +32,12 @@ from ..core.reasoning import (
     ProofStep,
     QuoteCitation,
     ReasoningLimitExceeded,
+    RuleVariable,
 )
 from ..processing.ontology.context import OntologyContextProvider
 from ..processing.ontology.models import OntologyStatus
 from ..processing.ontology.native import NativeOntologyCompiler
+from .mappings.rule_pack import load_pinned_rule_pack
 
 
 def _gap(code: str, message: str) -> CoverageGap:
@@ -38,6 +48,23 @@ def _gap(code: str, message: str) -> CoverageGap:
 
 def _ground(fact: Fact) -> GroundFact:
     return GroundFact(subject=fact.subject, predicate=fact.predicate, object=fact.object)
+
+
+def _native_program(ontology_program: Program, pack) -> Program:
+    if pack is None:
+        return ontology_program
+
+    def term(value):
+        return Variable(value.variable) if isinstance(value, RuleVariable) else value
+
+    def atom(value):
+        return Atom(term(value.subject), value.predicate, term(value.object))
+
+    rules = tuple(
+        Rule(f"rule-pack:{rule.rule_id}", tuple(map(atom, rule.body)), atom(rule.head))
+        for rule in pack.rules
+    )
+    return Program((*ontology_program.rules, *rules))
 
 
 def _project(context, release):
@@ -220,17 +247,22 @@ class GestaltPointReasoningSession:
         compiled = self._compiler.compile(policy.release)
         if compiled.binding != policy.compilation:
             raise ValueError("reasoning compiler does not match the authenticated policy")
+        pack, pack_usage = load_pinned_rule_pack(self._reader)
+        program = _native_program(compiled.native.program, pack)
         result_fields = dict(
             snapshot=scope.snapshot,
             scope_fingerprint=scope.fingerprint,
             ontology_activation=policy.activation_id,
             native_revision=compiled.binding.native_revision,
+            rule_pack_fingerprint=None if pack is None else pack.fingerprint,
+            program_digest=program.digest,
         )
         request = ContextRequest(subject_id="reasoning:point", scope=scope)
         context = self._reader.read(request)
         if context.request != request:
             raise ValueError("reasoning reader returned a different scope or selection")
-        policy.context.usage.add(context.usage).check(scope.limits)
+        usage = policy.context.usage.add(context.usage)
+        (usage if pack_usage is None else usage.add(pack_usage)).check(scope.limits)
         if context.status != ResultStatus.COMPLETE or context.gaps:
             gaps = context.gaps or (
                 _gap(
@@ -241,7 +273,7 @@ class GestaltPointReasoningSession:
         else:
             inputs, missing_time = _project(context, policy.release)
             outcome = self._evaluate_inputs(
-                predicate, result_fields, context, compiled, inputs, missing_time
+                predicate, result_fields, context, program, inputs, missing_time
             )
         ReadUsage(
             results=len(outcome.observed) + len(outcome.inferred),
@@ -249,7 +281,7 @@ class GestaltPointReasoningSession:
         ).check(scope.limits)
         return outcome
 
-    def _evaluate_inputs(self, predicate, result_fields, context, compiled, inputs, missing_time):
+    def _evaluate_inputs(self, predicate, result_fields, context, program, inputs, missing_time):
         limits = self._limits
         native_limits = ReasoningLimits(
             **limits.model_dump(
@@ -259,7 +291,7 @@ class GestaltPointReasoningSession:
         facts = tuple(value[0] for value in inputs.values())
         try:
             result = DatalogEngine().evaluate(
-                compiled.native.program, facts, limits=native_limits, collect_proofs=True
+                program, facts, limits=native_limits, collect_proofs=True
             )
         except ReasoningLimitError as exc:
             raise ReasoningLimitExceeded(str(exc)) from exc

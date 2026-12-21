@@ -1,13 +1,14 @@
 """Neutral values for bounded, cited point entailment; no storage dependencies."""
 
-from typing import Annotated, Protocol
+from datetime import datetime
+from typing import Annotated, Protocol, Self
 
-from pydantic import Field, StrictInt
+from pydantic import Field, StrictInt, field_validator, model_validator
 
-from .contracts import SHA256, ContractModel, NonBlank
+from .contracts import SHA256, ContractModel, NonBlank, json_fingerprint
 from .documents import SourceSpan
 from .graph import SnapshotPin
-from .models import CoverageGap
+from .models import CoverageGap, ensure_utc
 
 _PositiveInt = Annotated[StrictInt, Field(gt=0)]
 
@@ -33,6 +34,63 @@ class GroundFact(ContractModel):
     subject: NonBlank
     predicate: NonBlank
     object: NonBlank
+
+
+class RuleVariable(ContractModel):
+    variable: NonBlank
+
+
+class RuleAtom(ContractModel):
+    """A binary atom; a string is always a literal entity ID, never a variable."""
+
+    subject: NonBlank | RuleVariable
+    predicate: NonBlank
+    object: NonBlank | RuleVariable
+
+    @property
+    def variables(self) -> frozenset[str]:
+        return frozenset(
+            term.variable for term in (self.subject, self.object) if isinstance(term, RuleVariable)
+        )
+
+
+class HornRule(ContractModel):
+    rule_id: NonBlank
+    body: tuple[RuleAtom, ...] = Field(min_length=1, max_length=32)
+    head: RuleAtom
+
+    @model_validator(mode="after")
+    def safe_head(self) -> Self:
+        if not self.head.variables <= frozenset().union(*(atom.variables for atom in self.body)):
+            raise ValueError("head variables must occur in the rule body")
+        return self
+
+
+class RulePack(ContractModel):
+    """Immutable positive Horn program authored independently of extraction policy."""
+
+    version: NonBlank
+    ontology_activation: NonBlank
+    created_at: datetime
+    rules: tuple[HornRule, ...] = Field(min_length=1, max_length=1_000)
+
+    @field_validator("created_at")
+    @classmethod
+    def utc(cls, value: datetime) -> datetime:
+        return ensure_utc(value)
+
+    @field_validator("rules")
+    @classmethod
+    def canonical_rules(cls, value: tuple[HornRule, ...]) -> tuple[HornRule, ...]:
+        if len({rule.rule_id for rule in value}) != len(value):
+            raise ValueError("duplicate RulePack rule ID")
+        return tuple(sorted(value, key=lambda rule: rule.rule_id))
+
+    @property
+    def fingerprint(self) -> str:
+        return json_fingerprint(
+            {"format": "synirmos-horn-rule-pack-v1", "pack": self.model_dump(mode="json")}
+        )
 
 
 class QuoteCitation(ContractModel):
@@ -68,6 +126,8 @@ class PointReasoningResult(ContractModel):
     scope_fingerprint: SHA256
     ontology_activation: NonBlank
     native_revision: SHA256
+    rule_pack_fingerprint: SHA256 | None = None
+    program_digest: SHA256 | None = None
     observed: tuple[GroundFact, ...] = ()
     inferred: tuple[InferredFact, ...] = ()
     gaps: tuple[CoverageGap, ...] = ()

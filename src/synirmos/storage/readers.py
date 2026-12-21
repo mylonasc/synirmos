@@ -65,7 +65,7 @@ def _native_view(store, point: ReadPoint, through_commit: int | None):
         yield snapshot, view
 
 
-def _pin(view, point, profile_fingerprint, ontology_release) -> SnapshotPin:
+def _pin(view, point, profile_fingerprint, ontology_release, rule_pack_id=None) -> SnapshotPin:
     provenance = view.provenance
     fields = {
         "database_id": provenance.database_id,
@@ -75,6 +75,8 @@ def _pin(view, point, profile_fingerprint, ontology_release) -> SnapshotPin:
         "ontology_release": ontology_release,
         "graph_profile_fingerprint": profile_fingerprint,
     }
+    if rule_pack_id is not None:
+        fields["rule_pack_id"] = rule_pack_id
     return SnapshotPin(
         snapshot_id="synirmos:temporal-v2:" + json_fingerprint(fields).removeprefix("sha256:"),
         **fields,
@@ -283,6 +285,7 @@ class PinnedReadSession:
                 scope.snapshot.point,
                 scope.snapshot.graph_profile_fingerprint,
                 scope.snapshot.ontology_release,
+                scope.snapshot.rule_pack_id,
             )
             if expected != scope.snapshot:
                 raise ValueError("snapshot pin does not match database/history/profile/point")
@@ -328,6 +331,7 @@ class GestaltReadSessionFactory:
         graph_profile_fingerprint: str,
         through_commit: int | None = None,
         ontology_release: str | None = None,
+        rule_pack_id: str | None = None,
     ) -> SnapshotPin:
         """Capture exact native temporal provenance for the trusted grant issuer.
 
@@ -336,7 +340,7 @@ class GestaltReadSessionFactory:
         The pin is reproducible after append/reopen; it grants no authorization.
         """
         with _native_view(self._store, point, through_commit) as (_, view):
-            return _pin(view, point, graph_profile_fingerprint, ontology_release)
+            return _pin(view, point, graph_profile_fingerprint, ontology_release, rule_pack_id)
 
     def open(self, scope: GraphScope) -> PinnedReadSession:
         return PinnedReadSession(self._store, scope)

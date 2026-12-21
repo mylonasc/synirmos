@@ -73,6 +73,20 @@ class SnapshotPin(ContractModel):
     commit_horizon: StrictInt | None = Field(default=None, ge=0)
     ontology_release: NonBlank | None = None
     graph_profile_fingerprint: SHA256
+    rule_pack_id: NonBlank | None = None
+
+    @model_validator(mode="after")
+    def pack_requires_ontology(self) -> Self:
+        if self.rule_pack_id is not None and self.ontology_release is None:
+            raise ValueError("a RulePack pin requires an exact ontology activation")
+        return self
+
+    @model_serializer(mode="wrap")
+    def preserve_packless_identity(self, handler):
+        fields = handler(self)
+        if self.rule_pack_id is None:
+            fields.pop("rule_pack_id", None)
+        return fields
 
 
 class ScopeRequest(ContractModel):
