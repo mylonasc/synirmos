@@ -327,3 +327,14 @@ def test_capitalized_mention_fake_respects_subject_encoding(encoding, text, raw)
         for evidence in candidate.evidence:
             assert evidence.encoding == encoding
             evidence.verify(raw)
+
+
+def test_attribute_rule_requires_onto_prefix():
+    from synirmos.core.attributes import DatatypeProperty
+    from synirmos.extraction.schema import AttributeRule
+
+    dtype = DatatypeProperty(kind="string")
+    valid = AttributeRule(property_id="onto:role", datatype=dtype, entity_classes=(PERSON,))
+    assert valid.property_id == "onto:role"
+    with pytest.raises(ValueError, match="must start with 'onto:'"):
+        AttributeRule(property_id="role", datatype=dtype, entity_classes=(PERSON,))

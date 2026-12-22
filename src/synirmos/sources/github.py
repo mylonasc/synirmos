@@ -464,6 +464,7 @@ class GitHubClient:
                     raise GitHubResponseError(
                         304, request_url, "unexpected 304 without cached evidence"
                     )
+                self._check_scopes(response)
                 metadata = cached.metadata.model_copy(
                     update={
                         "status": 304,

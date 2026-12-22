@@ -195,11 +195,14 @@ class GestaltScopedReader:
         else:
             entities = self._collect_entities(sorted(request.query.entity_ids), request)
         if request.query.relationship_ids is None:
-            relationships = self._admit_relationships(self._edge_winner_map(), request, entities)
+            winners = self._edge_winner_map()
+            raw_relationships = [_materialize(*winners[lid]) for lid in sorted(winners)]
         else:
-            relationships = self._collect_relationships(
-                sorted(request.query.relationship_ids), request, entities
-            )
+            raw_relationships = [
+                self._edge_winner(edge_id, includes=request.includes)[0]
+                for edge_id in sorted(request.query.relationship_ids)
+            ]
+        entities, relationships = self._select_relationships(raw_relationships, request, entities)
         needed = {i for item in (*entities, *relationships) for i in item.evidence_ids}
         evidence = []
         for evidence_id in sorted(needed):
@@ -322,41 +325,60 @@ class GestaltScopedReader:
                 kept.append(record)
         return kept
 
-    def _admit_relationships(self, winners: dict, request: ContextRequest, entities) -> list:
-        kept, entity_ids = [], {e.entity_id for e in entities}
-        for logical_id in sorted(winners):
-            record = _materialize(*winners[logical_id])
+    def _select_relationships(
+        self, raw_relationships, request: ContextRequest, entities
+    ) -> tuple[list, list]:
+        query = request.query
+        entity_map = {e.entity_id: e for e in entities}
+        kept = []
+        if query.direction == "any":
+            for record in raw_relationships:
+                if record is None or not request.admits_relationship(record):
+                    continue
+                if (
+                    query.predicate_ids is not None
+                    and record.predicate_id not in query.predicate_ids
+                ):
+                    continue
+                if record.source_id in entity_map and record.target_id in entity_map:
+                    kept.append(record)
+            return entities, kept
+        anchors = (
+            set(entity_map)
+            if query.entity_ids is not None
+            else ({request.subject_id} if request.subject_id in entity_map else set())
+        )
+        for record in raw_relationships:
             if record is None or not request.admits_relationship(record):
                 continue
-            if (
-                request.query.predicate_ids is not None
-                and record.predicate_id not in request.query.predicate_ids
-            ):
+            if query.predicate_ids is not None and record.predicate_id not in query.predicate_ids:
                 continue
-            if record.source_id in entity_ids and record.target_id in entity_ids:
+            if query.direction == "out":
+                if record.source_id not in anchors:
+                    continue
+                peer_id = record.target_id
+            else:
+                if record.target_id not in anchors:
+                    continue
+                peer_id = record.source_id
+            if peer_id in entity_map:
                 kept.append(record)
-        return kept
+            elif query.entity_ids is not None:
+                peer, _ = self._node_winner(peer_id, includes=request.includes)
+                if (
+                    peer is not None
+                    and "Evidence" not in peer.labels
+                    and request.admits_entity(peer)
+                ):
+                    entity_map[peer_id] = peer
+                    kept.append(record)
+        return sorted(entity_map.values(), key=lambda e: e.entity_id), kept
 
     def _collect_entities(self, node_ids, request) -> list:
         kept = []
         for logical_id in node_ids:
             record, _ = self._node_winner(logical_id, includes=request.includes)
             if record is not None and self._keep_entity(record, request):
-                kept.append(record)
-        return kept
-
-    def _collect_relationships(self, edge_ids, request, entities) -> list:
-        kept, entity_ids = [], {e.entity_id for e in entities}
-        for edge_id in edge_ids:
-            record, _ = self._edge_winner(edge_id, includes=request.includes)
-            if record is None or not request.admits_relationship(record):
-                continue
-            if (
-                request.query.predicate_ids is not None
-                and record.predicate_id not in request.query.predicate_ids
-            ):
-                continue
-            if record.source_id in entity_ids and record.target_id in entity_ids:
                 kept.append(record)
         return kept
 

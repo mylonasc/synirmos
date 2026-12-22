@@ -99,7 +99,9 @@ class InMemoryContextProvider:
         # records, not repeated serialization, Python heap, CPU time or RSS.
         _admit_corpus(request, candidates)
         entities = _matching_entities(self._entities, request)
-        relationships = _matching_relationships(self._relationships, request, entities)
+        entities, relationships = _matching_relationships(
+            self._relationships, request, entities, all_entities=self._entities
+        )
         entities, relationships, evidence, gaps = with_visible_evidence(
             entities, relationships, self._evidence, scope
         )
@@ -126,24 +128,62 @@ def _matching_entities(entities, request) -> list:
     return sorted(kept, key=lambda e: e.entity_id)
 
 
-def _matching_relationships(relationships, request, entities) -> list:
+def _matching_relationships(
+    relationships, request, entities, *, all_entities=()
+) -> tuple[list, list]:
     query = request.query
-    entity_ids = {e.entity_id for e in entities}
-    kept = [
-        r
-        for r in visible_winners(relationships, request.includes, "relationship_id")
-        if (query.predicate_ids is None or r.predicate_id in query.predicate_ids)
-        and request.admits_relationship(r)
-        and (query.relationship_ids is None or r.relationship_id in query.relationship_ids)
-        and (
-            query.entity_ids is None
-            or r.source_id in query.entity_ids
-            or r.target_id in query.entity_ids
+    matched_entities = {e.entity_id: e for e in entities}
+    visible_rels = visible_winners(relationships, request.includes, "relationship_id")
+    kept_rels = []
+    if query.direction == "any":
+        for r in visible_rels:
+            if (
+                (query.predicate_ids is None or r.predicate_id in query.predicate_ids)
+                and request.admits_relationship(r)
+                and (query.relationship_ids is None or r.relationship_id in query.relationship_ids)
+                and (
+                    query.entity_ids is None
+                    or r.source_id in query.entity_ids
+                    or r.target_id in query.entity_ids
+                )
+                and r.source_id in matched_entities
+                and r.target_id in matched_entities
+            ):
+                kept_rels.append(r)
+    else:
+        by_id = {
+            e.entity_id: e for e in visible_winners(all_entities, request.includes, "entity_id")
+        }
+        anchors = (
+            set(matched_entities)
+            if query.entity_ids is not None
+            else ({request.subject_id} if request.subject_id in matched_entities else set())
         )
-        and r.source_id in entity_ids
-        and r.target_id in entity_ids
-    ]
-    return sorted(kept, key=lambda r: r.relationship_id)
+        for r in visible_rels:
+            if (
+                (query.predicate_ids is None or r.predicate_id in query.predicate_ids)
+                and request.admits_relationship(r)
+                and (query.relationship_ids is None or r.relationship_id in query.relationship_ids)
+            ):
+                if query.direction == "out":
+                    if r.source_id not in anchors:
+                        continue
+                    peer_id = r.target_id
+                else:
+                    if r.target_id not in anchors:
+                        continue
+                    peer_id = r.source_id
+                if peer_id in matched_entities:
+                    kept_rels.append(r)
+                elif query.entity_ids is not None:
+                    peer = by_id.get(peer_id)
+                    if peer is not None and request.admits_entity(peer):
+                        matched_entities[peer_id] = peer
+                        kept_rels.append(r)
+    return (
+        sorted(matched_entities.values(), key=lambda e: e.entity_id),
+        sorted(kept_rels, key=lambda r: r.relationship_id),
+    )
 
 
 class GraphContextProvider:

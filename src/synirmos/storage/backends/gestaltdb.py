@@ -185,7 +185,7 @@ class GestaltGraphStore:
         return tuple(self._db.temporal.iter_edge_versions(edge_id))
 
     def current_node(self, logical_id: str) -> dict[str, Any] | None:
-        self._ensure_open("read the current projection")
+        self.check_ready()
         found = self._db.get_node(logical_id)
         return dict(found.properties) if found is not None else None
 
