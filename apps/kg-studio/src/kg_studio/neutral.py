@@ -69,7 +69,11 @@ def limits_for(*, max_entities: int = 256, max_relations: int = 512) -> Extracti
         max_entities=max(1, max_entities),
         max_relations=max(1, max_relations),
         max_evidence_spans=max(64, max_entities * 4),
-        max_model_calls=0,
+        # Model-backed strategies (GLiNER, Ollama) check this per operation and
+        # abstain when it is zero; the lexical baseline never calls a model.
+        # The library default of 4 covers one call per propose, including the
+        # long-document windowing route.
+        max_model_calls=4,
         max_input_tokens=16_000,
         max_output_tokens=4_000,
     )

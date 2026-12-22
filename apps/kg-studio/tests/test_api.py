@@ -37,7 +37,7 @@ def test_bootstrap_exposes_catalog_limits_and_samples(client: TestClient) -> Non
     assert payload["app"]["name"] == "kg-studio"
     assert payload["limits"]["max_upload_bytes"] > 0
     strategies = {item["id"] for item in payload["catalog"]["strategies"]}
-    assert {"heuristic", "ollama", "gliner"} <= strategies
+    assert {"heuristic", "ollama", "gliner", "gliner-relex"} <= strategies
     assert {item["id"] for item in payload["catalog"]["resolutions"]} >= {
         "none",
         "exact",

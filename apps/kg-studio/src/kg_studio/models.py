@@ -154,6 +154,18 @@ class CreateRunRequest(ApiModel):
     config: RunConfig
 
 
+class ExtractorConfigCreate(ApiModel):
+    name: str = Field(min_length=1, max_length=120)
+    strategy: str = Field(min_length=1, max_length=80)
+    config: dict = Field(default_factory=dict)
+
+
+class ExtractorConfigUpdate(ApiModel):
+    name: str | None = Field(default=None, min_length=1, max_length=120)
+    strategy: str | None = Field(default=None, min_length=1, max_length=80)
+    config: dict | None = None
+
+
 def local_name(identifier: str) -> str:
     """Last path/namespace/URI segment, preserved for display only."""
 

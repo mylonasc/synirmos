@@ -179,9 +179,14 @@ class StudioGlinerExtractor:
     def propose(self, operation: ExtractionOperation, *, run_id: str) -> ExtractionCandidates:
         candidates = self._extractor.propose(operation, run_id=run_id)
         report = dataclasses.asdict(self._extractor.report)
+        confidences = report.pop("confidences", None) or {}
         self.outcome = ProposalOutcome(
             diagnostics={"backend": "gliner2", "device": self._config["device"], **report},
             warnings=[report["reason"]] if report.get("reason") else [],
+            confidence={
+                f"{'relation' if key.startswith('r') else 'entity'}:{key}": float(value)
+                for key, value in confidences.items()
+            },
         )
         return candidates
 
