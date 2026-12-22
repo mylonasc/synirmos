@@ -4,6 +4,8 @@ import type {
   Annotation,
   Bootstrap,
   DocumentSummary,
+  ExtractorConfig,
+  ExtractorTestResult,
   RunResult,
   RunSummary,
   SampleInfo,
@@ -226,6 +228,46 @@ export const api = {
   models(baseUrl?: string): Promise<SourceValues & { source: string }> {
     const query = baseUrl ? `?base_url=${encodeURIComponent(baseUrl)}` : "";
     return request(`/api/models${query}`);
+  },
+
+  listExtractorConfigs(): Promise<{ configs: ExtractorConfig[] }> {
+    return request("/api/extractor-configs");
+  },
+
+  createExtractorConfig(payload: {
+    name: string;
+    strategy: string;
+    config: Record<string, unknown>;
+  }): Promise<ExtractorConfig> {
+    return request("/api/extractor-configs", { method: "POST", body: payload });
+  },
+
+  updateExtractorConfig(
+    id: string,
+    payload: { name?: string; strategy?: string; config?: Record<string, unknown> },
+  ): Promise<ExtractorConfig> {
+    return request(`/api/extractor-configs/${encodeURIComponent(id)}`, {
+      method: "PATCH",
+      body: payload,
+    });
+  },
+
+  deleteExtractorConfig(id: string): Promise<unknown> {
+    return request(`/api/extractor-configs/${encodeURIComponent(id)}`, { method: "DELETE" });
+  },
+
+  resetExtractorConfig(id: string): Promise<ExtractorConfig> {
+    return request(`/api/extractor-configs/${encodeURIComponent(id)}/reset`, {
+      method: "POST",
+      body: {},
+    });
+  },
+
+  testExtractorConfig(id: string): Promise<ExtractorTestResult> {
+    return request(`/api/extractor-configs/${encodeURIComponent(id)}/test`, {
+      method: "POST",
+      body: {},
+    });
   },
 
   exportUrl(runId: string, format: "json" | "markdown" | "csv"): string {

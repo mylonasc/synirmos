@@ -50,6 +50,41 @@ export interface SourceValues {
   error?: string | null;
 }
 
+export interface ExtractorConfig {
+  id: string;
+  name: string;
+  strategy: string;
+  config: Record<string, unknown>;
+  builtin: boolean;
+  edited: boolean;
+  created_at: string;
+  updated_at: string;
+}
+
+export interface ExtractorProbe {
+  chunks: number;
+  entities: number;
+  relations: number;
+  backend_calls: number;
+  duration_ms: number;
+  warnings: string[];
+}
+
+export interface ExtractorTestCheck {
+  name: string;
+  ok: boolean;
+  detail?: string;
+  probe?: ExtractorProbe;
+}
+
+export interface ExtractorTestResult {
+  ok: boolean;
+  strategy: string;
+  checks: ExtractorTestCheck[];
+  models?: string[];
+  error?: string | null;
+}
+
 export interface Catalog {
   strategies: StrategyDescriptor[];
   resolutions: StrategyDescriptor[];

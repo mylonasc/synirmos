@@ -113,6 +113,31 @@ endpoint-class mismatches (`locatedIn` location→location/person→location) as
 `extraction-schema-violation` gaps — closed-world domain/range enforcement
 working as designed, no wrapper change required.
 
+KG Studio extractor work (branch `kg-studio-extractor-configs`, 2026-12-22,
+all runs CPU-pinned): the studio's GLiNER selection was broken by
+`neutral.limits_for(max_model_calls=0)` — present since the app's first commit,
+untested for model strategies — so every GLiNER chunk abstained with "no model
+calls allowed"; model-backed operations now get the library default call
+budget, pinned by a new app regression test that drives `run_pipeline` with an
+injected gliner2 stub backend (20 entities with real confidences where the old
+behavior produced 0). Library `GlinerProposalReport` gained per-candidate
+`confidences` keyed to final local keys (entity max across mentions, relation
+scores remapped after truncation), surfaced through both GLiNER adapters into
+the studio's previously-always-0.0 confidence display. The studio registers a
+new `gliner-relex` strategy behind an app-level `gliner-relex` extra. A new
+Extractors tab persists named extractor configurations (JSON under
+`KG_STUDIO_DATA`): seeded built-in presets per strategy (CPU-pinned), editable
+and resettable built-ins, freely copyable/deletable user copies, validated
+through the same field descriptors the forms render, applicable from the Studio
+tab's strategy panel. `POST /api/extractor-configs/{id}/test` probes each
+backend without a document: Ollama reachability + installed-model presence
+(metadata only, never loads a model) and one real probe extraction through the
+neutral boundary for GLiNER/GLiNER-Relex (first use may download weights).
+Verified live: heuristic 8 entities; GLiNER2.5-small 6 entities/2 relations in
+3.8s; GLiNER-Relex-base 6 entities/4 relations in 4.3s (relation-first margin
+reproduced in-app); Ollama 5 models listed. App suite 24 tests; repo suite
+1292 tests green.
+
 The table below covers the original shared infrastructure.
 
 | Track | Current capability | Remaining acceptance |
