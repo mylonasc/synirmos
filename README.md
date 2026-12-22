@@ -13,6 +13,7 @@ Suppose a staff note says *Ada works for Harbor*. A parser locates the passage. 
 | Documents to search without extracting relationships | [Ingest and retrieve passages](examples/onto_kg/simplified_lifecycle.py) with `Synirmos.open()`. |
 | Structured records with known fields | [Map records to graph writes](docs/STORAGE_PROFILES.md) directly. No model required. |
 | An existing graph | [Maintain claims, identities and vocabulary](docs/README.md#maintain-a-graph) or [choose a search path](docs/SEARCH_PATHS.md). |
+| A full book with temporal, epistemic, and rule reasoning | [Drammar + *The Hound of the Baskervilles*](examples/drammar_sherlock/README.md) (offline single-store showcase). |
 
 From a checkout, run `uv run --with jupyter jupyter lab examples/onto_kg/notebooks/` and open `00_quickstart.ipynb`. See the [notebook paths](examples/onto_kg/README.md) and [technical guides](docs/README.md) for other workflows.
 

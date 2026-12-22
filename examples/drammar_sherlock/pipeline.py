@@ -1,0 +1,851 @@
+"""Drammar narrative KG and reasoning over *The Hound of the Baskervilles* (Synirmos 0.6.1).
+
+Demonstrates Synirmos 0.6.1 + GestaltDB 0.18.1 end-to-end with **zero direct
+``gestaltdb`` imports**, using a single LMDB store over Arthur Conan Doyle's
+complete 15-chapter public-domain novel (360,867 bytes):
+
+1. Full-novel capture, parsing, and deterministic chunking via
+   ``Synirmos.open()`` and ``KnowledgeStore.ingest_document()``.
+2. Drammar narrative ontology (22 classes, 30 object properties with native
+   ``Transitive``, ``Symmetric``, ``InverseOf``, and ``PropertyChain`` axioms,
+   plus typed ``DatatypeProperty`` attributes) exported as canonical
+   ``drammar.ttl`` + ``drammar.policy.json`` and published via
+   ``kg.ontologies.publish()``.
+3. Two versioned, pinned ``RulePack`` artifacts published via
+   ``kg.publish_rule_pack()`` (narrative BDI/OCC/detective rules and
+   spatio-temporal alibi rules).
+4. Closed-world extraction validation, explicit invalid-triple rejection, and
+   durable staging/review via ``KnowledgePublisher`` (``kg.publisher()``).
+5. Single-store bitemporal detective deduction (Ch. 12 vs. Ch. 13 portrait
+   revelation) via persisted reviewed ``SameAs`` (``kg.merge_entities()``) and
+   read-time ``EqualityPolicy`` — zero second store needed.
+6. Graph-backed spatio-temporal alibi reasoning via
+   ``Session.reasoning().evaluate_range()`` directly over October 1889
+   story-world ``ValidInterval`` edges (Ch. 5 vs. Ch. 15 flashback).
+7. Native epistemic dramatic irony via ``epistemic_world`` /
+   ``holder_agent_id`` + ``kg.publish_world_accessibility()`` +
+   ``Session.reasoning().evaluate_epistemic()``.
+8. Reviewed cross-chapter synthesis via ``kg.record_synthesis()`` and scoped
+   cited retrieval with opt-in ``include_inferred=True``.
+
+Run from the repository root::
+
+    uv run python examples/drammar_sherlock/pipeline.py
+"""
+
+from __future__ import annotations
+
+import hashlib
+import re
+from dataclasses import dataclass
+from datetime import UTC, datetime, timedelta
+from pathlib import Path
+from tempfile import TemporaryDirectory
+
+try:
+    from .annotations import (
+        OCT_1,
+        OCT_6,
+        OCT_15,
+        STORY_START,
+        WATSON_BELIEF_WORLD,
+        SceneAnnotation,
+        scene_annotations,
+    )
+    from .drammar_ontology import (
+        build_alibi_rule_pack,
+        build_drammar_document,
+        build_narrative_rule_pack,
+        compile_drammar_native,
+    )
+except ImportError:  # pragma: no cover - direct script execution
+    from annotations import (  # type: ignore[no-redef]
+        OCT_1,
+        OCT_6,
+        OCT_15,
+        STORY_START,
+        WATSON_BELIEF_WORLD,
+        SceneAnnotation,
+        scene_annotations,
+    )
+    from drammar_ontology import (  # type: ignore[no-redef]
+        build_alibi_rule_pack,
+        build_drammar_document,
+        build_narrative_rule_pack,
+        compile_drammar_native,
+    )
+
+from synirmos import Synirmos, TrustedAccess
+from synirmos.core.contracts import ArtifactSpec, json_fingerprint
+from synirmos.core.documents import SourceSpan
+from synirmos.core.extraction import (
+    EntityCandidate,
+    EvidenceSpan,
+    ExtractionCandidates,
+    ExtractionOperation,
+    RelationCandidate,
+    ReviewDecision,
+)
+from synirmos.core.graph import ApprovalStatus, ApprovedVersionReview, Properties
+from synirmos.core.limits import ReadLimits
+from synirmos.core.reasoning import (
+    EpistemicQuery,
+    EqualityPolicy,
+    GroundFact,
+    PointReasoningLimits,
+    WorldAccessibility,
+)
+from synirmos.core.supports import ReviewedEqualityMerge
+from synirmos.core.synthesis import SynthesisClaim, SynthesisDecision, SynthesisSpan
+from synirmos.core.temporal import ReadPoint, RevisionTiming, ValidInterval
+from synirmos.facade import IngestedDocument, KnowledgePublisher, KnowledgeStore
+from synirmos.parsing.chunking import ChunkingSettings, LangChainChunker
+from synirmos.parsing.text import TextParser
+from synirmos.resolution import ResolutionMap
+from synirmos.storage.mappings.accessibility import WorldAccessMapper
+from synirmos.storage.mappings.equality import EqualityMapper
+from synirmos.storage.mappings.rule_pack import RulePackMapper
+from synirmos.storage.mappings.synthesis import SynthesisMapper
+from synirmos.storage.write_policy import WritePolicy
+
+ASSET_PATH = Path(__file__).resolve().parent / "assets" / "hound_of_the_baskervilles.txt"
+NOVEL_SHA256 = "3c3e43511782f4be9a74587b2ffdc4d69fd6b982b572659375b6d41a4acb7f2b"
+
+RUN_ID = "run:drammar_sherlock_061"
+DOC_SOURCE = "documents:hound_of_the_baskervilles"
+RESOLVED_SOURCE = "resolution:drammar"
+REVIEWER_ID = "reviewer:narrative_analyst"
+
+# Ontology & rule packs exist prior to both 1889 story valid time and 2026 reading clocks.
+ONTOLOGY_AT = datetime(1889, 5, 1, tzinfo=UTC)
+READING_BASE = datetime(2026, 10, 1, tzinfo=UTC)
+CHAPTER_HEADING_RE = re.compile(r"^Chapter (\d+)\.\n(.+)$", re.MULTILINE)
+
+
+@dataclass(frozen=True)
+class ChapterSlice:
+    """One chapter sliced verbatim from the pinned novel text."""
+
+    number: int
+    title: str
+    text: str
+
+
+def load_novel_chapters(novel_path: Path = ASSET_PATH) -> tuple[bytes, tuple[ChapterSlice, ...]]:
+    """Load the public-domain novel, verify its SHA-256 digest, and split its 15 chapters."""
+
+    raw = novel_path.read_bytes()
+    digest = hashlib.sha256(raw).hexdigest()
+    if digest != NOVEL_SHA256:
+        raise ValueError(f"Unexpected novel SHA-256: {digest} != {NOVEL_SHA256}")
+    text = raw.decode("utf-8")
+    matches = list(CHAPTER_HEADING_RE.finditer(text))
+    chapters = []
+    for index, match in enumerate(matches):
+        start = match.start()
+        end = matches[index + 1].start() if index + 1 < len(matches) else len(text)
+        chapters.append(
+            ChapterSlice(
+                number=int(match.group(1)),
+                title=match.group(2).strip(),
+                text=text[start:end].strip() + "\n",
+            )
+        )
+    return raw, tuple(chapters)
+
+
+def _evidence_for_quote(operation: ExtractionOperation, quote: str) -> EvidenceSpan:
+    """Ground a quote to exact byte offsets inside the ExtractionSubject span."""
+
+    subject = operation.subject
+    char_index = subject.text.find(quote)
+    if char_index < 0:
+        raise ValueError(f"Quote {quote!r} not found in subject {subject.subject_id}")
+    byte_start = subject.span.start + len(subject.text[:char_index].encode("utf-8"))
+    byte_end = byte_start + len(quote.encode("utf-8"))
+    return EvidenceSpan(
+        span=SourceSpan(
+            revision_id=subject.span.revision_id,
+            content=subject.span.content,
+            start=byte_start,
+            end=byte_end,
+        ),
+        quote=quote,
+        encoding=subject.revision.encoding,
+    )
+
+
+class DrammarNarrativeExtractor:
+    """Offline deterministic Extractor port implementer for one curated Drammar scene.
+
+    Replaces a live LLM/GLiNER call so the example stays 100% offline and
+    reproducible while exercising Synirmos's exact ``Extractor`` ->
+    ``propose_and_validate`` -> ``StagingStore`` -> ``publish_approved`` seam.
+    """
+
+    version = "2"
+
+    def __init__(self, scene: SceneAnnotation) -> None:
+        self._scene = scene
+
+    @property
+    def task_spec(self) -> ArtifactSpec:
+        return ArtifactSpec(
+            implementation="examples.drammar_sherlock.pipeline:DrammarNarrativeExtractor",
+            implementation_version=self.version,
+            config_fingerprint=json_fingerprint({"scene_id": self._scene.scene_id}),
+        )
+
+    def propose(self, operation: ExtractionOperation, *, run_id: str) -> ExtractionCandidates:
+        entities = tuple(
+            EntityCandidate(
+                operation_id=operation.operation_id,
+                local_key=spec.local_key,
+                name=spec.name,
+                class_id=spec.class_id,
+                evidence=(_evidence_for_quote(operation, spec.quote),),
+                attributes=Properties(spec.attributes),
+            )
+            for spec in self._scene.entities
+        )
+        relations = tuple(
+            RelationCandidate(
+                operation_id=operation.operation_id,
+                local_key=spec.local_key,
+                subject_key=spec.subject_key,
+                predicate_id=spec.predicate_id,
+                object_key=spec.object_key,
+                polarity=spec.polarity,
+                epistemic_world=spec.epistemic_world,
+                holder_agent_id=spec.holder_agent_id,
+                valid_interval=spec.valid_interval,
+                evidence=(_evidence_for_quote(operation, spec.quote),),
+            )
+            for spec in self._scene.relations
+        )
+        return ExtractionCandidates(
+            operation=operation,
+            run_id=run_id,
+            entities=entities,
+            relations=relations,
+        )
+
+
+def _chapter_timing(chapter_number: int) -> RevisionTiming:
+    """Discourse clock: chapter N becomes knowable at reading day N; story valid from May 1889."""
+
+    observed = READING_BASE + timedelta(days=chapter_number)
+    return RevisionTiming(
+        valid=ValidInterval(start=STORY_START),
+        observed_at=observed,
+        info_horizon=observed,
+    )
+
+
+def _find_chunk_for_scene(ingested: IngestedDocument, scene: SceneAnnotation):
+    """Select the exact deterministic chunk containing the scene's verbatim anchor quote."""
+
+    for chunk in ingested.chunks:
+        text = chunk.span.extract(ingested.data).decode("utf-8")
+        if scene.anchor_quote in text:
+            return chunk
+    raise LookupError(
+        f"Anchor quote {scene.anchor_quote!r} not found in any chunk of Chapter {scene.chapter}"
+    )
+
+
+def _store_sources_and_collections() -> tuple[tuple[str, ...], tuple[str, ...]]:
+    """All finite source instances and collection IDs owned by this single LMDB store."""
+
+    rule_mapper = RulePackMapper()
+    eq_mapper = EqualityMapper()
+    access_mapper = WorldAccessMapper()
+    synth_mapper = SynthesisMapper()
+    sources = (
+        "ontology:releases",
+        DOC_SOURCE,
+        RESOLVED_SOURCE,
+        rule_mapper.source_instance,
+        eq_mapper.source_instance,
+        access_mapper.source_instance,
+        synth_mapper.source_instance,
+    )
+    collections = (
+        *KnowledgeStore.collections_for(
+            DOC_SOURCE,
+            include_ontology=True,
+            include_resolved=True,
+            resolved_source=RESOLVED_SOURCE,
+        ),
+        rule_mapper.collection_id,
+        eq_mapper.collection_id,
+        access_mapper.collection_id,
+        synth_mapper.collection_id,
+    )
+    return sources, collections
+
+
+def _demo_schema_rejection(
+    publisher: KnowledgePublisher,
+    ingested_ch2: IngestedDocument,
+    scene: SceneAnnotation,
+    session,
+) -> tuple[str, ...]:
+    """Prove Synirmos rejects an invalid Drammar triple (PhysicalClue --[has_goal]--> Goal)."""
+
+    chunk = _find_chunk_for_scene(ingested_ch2, scene)
+
+    class InvalidTripleExtractor:
+        version = "1"
+
+        def propose(self, operation: ExtractionOperation, *, run_id: str) -> ExtractionCandidates:
+            ev = _evidence_for_quote(operation, "footprints of a gigantic hound")
+            return ExtractionCandidates(
+                operation=operation,
+                run_id=run_id,
+                entities=(
+                    EntityCandidate(
+                        operation_id=operation.operation_id,
+                        local_key="clue",
+                        name="The Gigantic Hound",
+                        class_id="onto:physical_clue",
+                        evidence=(ev,),
+                    ),
+                    EntityCandidate(
+                        operation_id=operation.operation_id,
+                        local_key="goal",
+                        name="Spurious Clue Goal",
+                        class_id="onto:goal",
+                        evidence=(ev,),
+                    ),
+                ),
+                relations=(
+                    RelationCandidate(
+                        operation_id=operation.operation_id,
+                        local_key="r_bad",
+                        subject_key="clue",
+                        predicate_id="onto:has_goal",
+                        object_key="goal",
+                        evidence=(ev,),
+                    ),
+                ),
+            )
+
+    proposal = publisher.propose(
+        ingested_ch2, InvalidTripleExtractor(), session=session, span=chunk
+    )
+    assert proposal.candidates.relations == (), "Invalid domain triple must be rejected"
+    assert proposal.gaps, "Rejected triple must emit an explicit CoverageGap"
+    return tuple(f"{gap.code}: {gap.message}" for gap in proposal.gaps)
+
+
+def _link_same_character_mentions(
+    resolution: ResolutionMap,
+    proposals: list[tuple[SceneAnnotation, object]],
+) -> tuple[ResolutionMap, dict[str, str], dict[str, str]]:
+    """Unify repeated mentions of each already-known role while keeping Stapleton != Rodger."""
+
+    by_role: dict[str, list[tuple[str, str, str]]] = {}
+    role_names: dict[str, str] = {}
+    for scene, proposal in proposals:
+        source_instance = proposal.candidates.operation.subject.visibility.source_instance
+        for spec, candidate in zip(scene.entities, proposal.candidates.entities, strict=True):
+            mid = f"{source_instance}:{candidate.candidate_id}"
+            by_role.setdefault(spec.role_id, []).append((mid, candidate.class_id, candidate.name))
+            role_names[spec.role_id] = spec.name
+
+    canonical_by_role: dict[str, str] = {}
+    names_by_id: dict[str, str] = {}
+    for role_id, entries in sorted(by_role.items()):
+        resolved_ids = [resolution.resolve(mid, cls, name)[0] for mid, cls, name in entries]
+        primary = resolved_ids[0]
+        for index, other in enumerate(resolved_ids[1:], start=1):
+            if other != primary:
+                decision = ReviewDecision(
+                    decision_id=f"decision:coref:{role_id}:{index}",
+                    status=ApprovalStatus.APPROVED,
+                    actor_id=REVIEWER_ID,
+                    decided_at=READING_BASE + timedelta(days=15),
+                    rationale=f"Same narrative role {role_id!r} across chapters.",
+                )
+                resolution.merge(primary, other, review=decision)
+        canonical_by_role[role_id] = primary
+        names_by_id[primary] = role_names[role_id]
+    return resolution, canonical_by_role, names_by_id
+
+
+def _format_fact(fact: GroundFact, names: dict[str, str]) -> str:
+    return (
+        f"({names.get(fact.subject, fact.subject)}) "
+        f"--[{fact.predicate}]--> "
+        f"({names.get(fact.object, fact.object)})"
+    )
+
+
+def _summarize_inferred(item, names: dict[str, str]) -> dict:
+    quotes = sorted({c.quote for leaf in item.leaves for c in leaf.citations})
+    root_rule = next(
+        (step.rule_id for step in item.steps if step.conclusion == item.fact),
+        item.steps[0].rule_id if item.steps else None,
+    )
+    return {
+        "inferred": _format_fact(item.fact, names),
+        "rule_id": root_rule,
+        "supporting_quotes": quotes,
+        "gaps": [gap.code for gap in item.gaps],
+    }
+
+
+def run_example(workspace_dir: Path | None = None) -> dict:
+    """Execute the complete Sherlock Holmes Drammar KG + reasoning walkthrough in one store."""
+
+    raw_novel, chapters = load_novel_chapters()
+    _, onto_doc = build_drammar_document(at=ONTOLOGY_AT)
+    sources, collections = _store_sources_and_collections()
+    policy = WritePolicy(
+        principal_id=REVIEWER_ID,
+        authorization_fingerprint=json_fingerprint(REVIEWER_ID),
+        source_instances=sources,
+        collection_ids=collections,
+        approvals=(ApprovalStatus.APPROVED,),
+    )
+    access = TrustedAccess(
+        principal_id="analyst:holmes",
+        authorization_fingerprint=json_fingerprint("analyst:holmes"),
+        source_instances=sources,
+        collection_ids=collections,
+        approvals=(ApprovalStatus.APPROVED,),
+        limits=ReadLimits(max_results=10_000, max_output_bytes=32_000_000),
+    )
+
+    def _run_in(root: Path) -> dict:
+        export_dir = root / "ontology_export"
+        store_dir = root / "drammar_sherlock_lmdb"
+        staging_path = root / "staging" / "drammar_staging.jsonl"
+        reasoning_limits = PointReasoningLimits(
+            max_results=2_000,
+            max_source_bytes=16 * 1024 * 1024,
+        )
+
+        with Synirmos.open(store_dir, run_id=RUN_ID) as kg:
+            # 1. Publish Drammar ontology bundle + export canonical Turtle/JSON pair.
+            published = kg.ontologies.publish(onto_doc, at=ONTOLOGY_AT, policy=policy)
+            compiled = compile_drammar_native(published.release)
+            ttl_path, manifest_path = kg.ontologies.export(onto_doc, export_dir, "drammar")
+
+            # 2. Publish both versioned RulePacks (narrative BDI/OCC + spatio-temporal alibi).
+            narrative_pack = build_narrative_rule_pack(
+                ontology_activation=published.activation_id, created_at=ONTOLOGY_AT
+            )
+            alibi_pack = build_alibi_rule_pack(
+                ontology_activation=published.activation_id, created_at=ONTOLOGY_AT
+            )
+            narrative_pack_id = kg.publish_rule_pack(narrative_pack, policy=policy)
+            alibi_pack_id = kg.publish_rule_pack(alibi_pack, policy=policy)
+
+            # 3. Ingest all 15 chapters of *The Hound of the Baskervilles* via ingest_document().
+            parser = TextParser()
+            chunker = LangChainChunker(
+                ChunkingSettings(chunk_characters=2_600, overlap_characters=240)
+            )
+            ingested_by_chapter: dict[int, IngestedDocument] = {}
+            frozen_reads: dict[str, bytes] = {}
+            for chapter in chapters:
+                ingested = kg.ingest_document(
+                    f"chapter-{chapter.number:02d}",
+                    f"Chapter {chapter.number}: {chapter.title}",
+                    chapter.text,
+                    source_instance=DOC_SOURCE,
+                    policy=policy,
+                    timing=_chapter_timing(chapter.number),
+                    parser=parser,
+                    chunker=chunker,
+                    approval=ApprovalStatus.APPROVED,
+                    media_type="text/plain",
+                    prepare_reads=chapter.number == chapters[-1].number,
+                )
+                ingested_by_chapter[chapter.number] = ingested
+                frozen_reads[ingested.revision.revision_id] = ingested.data
+
+            # 4. Propose & validate all 14 Drammar scenes + demonstrate closed-world rejection.
+            scenes = scene_annotations()
+            publisher = kg.publisher(
+                ontology=published,
+                policy=policy,
+                staging_path=staging_path,
+                source_instance=RESOLVED_SOURCE,
+            )
+            proposals: list[tuple[SceneAnnotation, object]] = []
+            scene_chunks: dict[str, tuple[IngestedDocument, object]] = {}
+            with kg.session(
+                ontology=published,
+                access=access,
+                known_at=ReadPoint(
+                    valid_time=OCT_15, info_horizon=READING_BASE + timedelta(days=15)
+                ),
+            ) as ingest_session:
+                schema_rejection_gaps = _demo_schema_rejection(
+                    publisher, ingested_by_chapter[2], scenes[1], ingest_session
+                )
+                for scene in scenes:
+                    ingested = ingested_by_chapter[scene.chapter]
+                    chunk = _find_chunk_for_scene(ingested, scene)
+                    proposal = publisher.propose(
+                        ingested,
+                        DrammarNarrativeExtractor(scene),
+                        session=ingest_session,
+                        span=chunk,
+                    )
+                    if proposal.gaps:
+                        raise AssertionError(
+                            f"Unexpected validation gaps for {scene.scene_id}: {proposal.gaps}"
+                        )
+                    proposals.append((scene, proposal))
+                    scene_chunks[scene.scene_id] = (ingested, chunk)
+
+            # 5. Register conservative mention resolution (Stapleton != Rodger Baskerville!)
+            #    and publish approved proposals at each chapter's reading horizon.
+            resolution, canonical_by_role, names_by_id = _link_same_character_mentions(
+                publisher.resolution, proposals
+            )
+            publisher = kg.publisher(
+                ontology=published,
+                policy=policy,
+                staging_path=staging_path,
+                resolution=resolution,
+                source_instance=RESOLVED_SOURCE,
+            )
+            for scene, proposal in proposals:
+                decision = ReviewDecision(
+                    decision_id=f"decision:approve:{scene.scene_id}",
+                    status=ApprovalStatus.APPROVED,
+                    actor_id=REVIEWER_ID,
+                    decided_at=READING_BASE + timedelta(days=scene.chapter),
+                    rationale=f"Verified Drammar extraction for {scene.scene_id}.",
+                )
+                publisher.publish(proposal, decision=decision, prepare_reads=False)
+
+            # 6. Publish Watson's belief accessibility link at Ch. 7's reading clock.
+            kg.publish_world_accessibility(
+                WorldAccessibility(
+                    from_world="world",
+                    to_world=WATSON_BELIEF_WORLD,
+                    agent="agent:watson",
+                    kind="belief",
+                ),
+                timing=_chapter_timing(7),
+                policy=policy,
+            )
+            publisher.prepare_reads()
+
+            # 7. Chapter 13 Portrait Revelation: persist a reviewed in-store SameAs link
+            #    between Jack Stapleton and Rodger Baskerville Line (NO second store!).
+            stapleton_id = canonical_by_role["agent:stapleton"]
+            rodger_id = canonical_by_role["agent:rodger_baskerville_heir"]
+            charles_id = canonical_by_role["agent:sir_charles"]
+            henry_id = canonical_by_role["agent:sir_henry"]
+            beryl_id = canonical_by_role["agent:beryl_stapleton"]
+            barrymore_id = canonical_by_role["agent:barrymore"]
+            shadow_id = canonical_by_role["action:regent_street_shadowing"]
+
+            review_policy = policy.model_copy(update={"ontology_release": published.activation_id})
+            ch13_review_at = READING_BASE + timedelta(days=13, hours=12)
+            merge_decision = ReviewedEqualityMerge(
+                left_id=stapleton_id,
+                right_id=rodger_id,
+                valid=ValidInterval(start=STORY_START),
+                review=ApprovedVersionReview(
+                    decision_id="decision:ch13_portrait_revelation",
+                    actor_id=REVIEWER_ID,
+                    decided_at=ch13_review_at,
+                    rationale=(
+                        "Ch. 13 Hugo Baskerville portrait proves Jack Stapleton "
+                        "is the hidden son of Rodger Baskerville."
+                    ),
+                ),
+            )
+            with kg.session(
+                ontology=published,
+                access=access,
+                known_at=ReadPoint(valid_time=OCT_15, info_horizon=ch13_review_at),
+            ) as merge_session:
+                kg.merge_entities(merge_session, merge_decision, policy=review_policy)
+            publisher.prepare_reads()
+
+            # 8. Record cross-chapter reviewed synthesis (Ch. 2 footprints + Ch. 13 portrait)
+            #    from a fresh head-pinned review session.
+            ch2_doc, ch2_chunk = scene_chunks["unit_1b_hound_footprints"]
+            ch13_doc, ch13_chunk = scene_chunks["unit_5b_portrait_revelation"]
+            synthesis_decision = SynthesisDecision(
+                claim=SynthesisClaim(
+                    subject_id=stapleton_id,
+                    predicate_id="onto:opposes_agent",
+                    object_id=charles_id,
+                    valid=ValidInterval(start=STORY_START),
+                    rationale=(
+                        "Ch. 2 hound footprints and Ch. 13 succession revelation jointly "
+                        "establish Stapleton's hostility against Sir Charles."
+                    ),
+                    spans=(
+                        SynthesisSpan(
+                            evidence_id=ch2_doc.chunk_evidence_ids[ch2_chunk.occurrence_id][0],
+                            chunk_occurrence_id=ch2_chunk.occurrence_id,
+                            span=ch2_chunk.span,
+                            quote=ch2_chunk.span.extract(ch2_doc.data).decode("utf-8"),
+                        ),
+                        SynthesisSpan(
+                            evidence_id=ch13_doc.chunk_evidence_ids[ch13_chunk.occurrence_id][0],
+                            chunk_occurrence_id=ch13_chunk.occurrence_id,
+                            span=ch13_chunk.span,
+                            quote=ch13_chunk.span.extract(ch13_doc.data).decode("utf-8"),
+                        ),
+                    ),
+                ),
+                review=ApprovedVersionReview(
+                    decision_id="decision:ch13_cross_chapter_synthesis",
+                    actor_id=REVIEWER_ID,
+                    decided_at=ch13_review_at,
+                    rationale="Approved cross-chapter synthesis of Ch. 2 and Ch. 13 spans.",
+                ),
+            )
+            with kg.session(
+                ontology=published,
+                access=access,
+                known_at=ReadPoint(valid_time=OCT_15, info_horizon=ch13_review_at),
+            ) as synth_session:
+                kg.record_synthesis(
+                    synth_session,
+                    synthesis_decision,
+                    revisions=frozen_reads,
+                    policy=review_policy,
+                )
+            publisher.prepare_reads()
+
+            # 9. Single-store bitemporal reasoning: Ch. 12 (pre-revelation) vs. Ch. 15 (post).
+            def _eval_narrative(*, chapter_horizon: int, use_equality: bool):
+                point = ReadPoint(
+                    valid_time=OCT_15,
+                    info_horizon=READING_BASE + timedelta(days=chapter_horizon),
+                )
+                with kg.session(
+                    ontology=published,
+                    access=access,
+                    known_at=point,
+                    rule_pack_id=narrative_pack_id,
+                ) as session:
+                    res = session.reasoning(
+                        frozen_reads=frozen_reads, limits=reasoning_limits
+                    ).evaluate(equality=EqualityPolicy() if use_equality else None)
+                rep_map = {
+                    member: eq_cls.representative
+                    for eq_cls in (res.equality.classes if res.equality else ())
+                    for member in eq_cls.members
+                }
+                stap_rep = rep_map.get(stapleton_id, stapleton_id)
+                display_names = {
+                    **names_by_id,
+                    stap_rep: "Jack Stapleton (= Rodger Baskerville Line)"
+                    if use_equality and res.equality and res.equality.classes
+                    else names_by_id[stapleton_id],
+                }
+                motives = [
+                    _summarize_inferred(item, display_names)
+                    for item in res.inferred
+                    if item.fact.predicate == "inferred:has_inheritance_motive"
+                    and item.fact.subject == stap_rep
+                ]
+                suspects = [
+                    _summarize_inferred(item, display_names)
+                    for item in res.inferred
+                    if item.fact.predicate == "inferred:prime_suspect_against"
+                    and item.fact.subject == stap_rep
+                ]
+                return {
+                    "observed_count": len(res.observed),
+                    "inferred_count": len(res.inferred),
+                    "inferred_predicates": sorted({item.fact.predicate for item in res.inferred}),
+                    "equality_classes": len(res.equality.classes) if res.equality else 0,
+                    "stapleton_motive_facts": [m["inferred"] for m in motives],
+                    "stapleton_prime_suspect_facts": [s["inferred"] for s in suspects],
+                    "stapleton_prime_suspect_proofs": suspects,
+                    "gaps": [gap.code for gap in res.gaps],
+                }
+
+            pre_revelation = _eval_narrative(chapter_horizon=12, use_equality=True)
+            post_without_equality = _eval_narrative(chapter_horizon=15, use_equality=False)
+            post_revelation = _eval_narrative(chapter_horizon=15, use_equality=True)
+
+            # 10. Graph-backed spatio-temporal alibi reasoning (Ch. 5 vs. Ch. 15 flashback).
+            def _eval_alibi(*, chapter_horizon: int) -> list[dict]:
+                point = ReadPoint(
+                    valid_time=OCT_1,
+                    info_horizon=READING_BASE + timedelta(days=chapter_horizon),
+                )
+                out = []
+                with kg.session(
+                    ontology=published,
+                    access=access,
+                    known_at=point,
+                    rule_pack_id=alibi_pack_id,
+                    event_end=OCT_6,
+                ) as session:
+                    rng = session.reasoning(
+                        frozen_reads=frozen_reads, limits=reasoning_limits
+                    ).evaluate_range(window=ValidInterval(start=OCT_1, end=OCT_6))
+                    for item in rng.inferred:
+                        if item.fact.predicate not in (
+                            "inferred:alibi_clears",
+                            "inferred:present_for_event",
+                        ):
+                            continue
+                        out.append(
+                            {
+                                "predicate": item.fact.predicate,
+                                "subject": names_by_id.get(item.fact.subject, item.fact.subject),
+                                "object": names_by_id.get(item.fact.object, item.fact.object),
+                                "valid_start": item.valid.start.date().isoformat(),
+                                "valid_end": item.valid.end.date().isoformat()
+                                if item.valid.end
+                                else None,
+                                "quotes": sorted(
+                                    {c.quote for leaf in item.leaves for c in leaf.citations}
+                                ),
+                            }
+                        )
+                return sorted(out, key=lambda row: (row["predicate"], row["subject"]))
+
+            alibi_at_ch5 = _eval_alibi(chapter_horizon=5)
+            alibi_at_ch15 = _eval_alibi(chapter_horizon=15)
+
+            # 11. Native epistemic dramatic irony (Watson's belief vs. world refutation)
+            #     + scoped cited retrieval with opt-in include_inferred=True.
+            sibling_fact = GroundFact(
+                subject=beryl_id, predicate="onto:sibling_of", object=stapleton_id
+            )
+            with kg.session(
+                ontology=published,
+                access=access,
+                known_at=ReadPoint(
+                    valid_time=OCT_15, info_horizon=READING_BASE + timedelta(days=15)
+                ),
+            ) as final_session:
+                reasoner = final_session.reasoning(
+                    frozen_reads=frozen_reads, limits=reasoning_limits
+                )
+                watson_believes = reasoner.evaluate_epistemic(
+                    EpistemicQuery(
+                        fact=sibling_fact,
+                        world="world",
+                        operator="BELIEVES",
+                        agent="agent:watson",
+                    )
+                )
+                world_truth = reasoner.evaluate_epistemic(
+                    EpistemicQuery(fact=sibling_fact, world="world")
+                )
+                retrieval_hound = final_session.retrieve(
+                    "footprints of a gigantic hound",
+                    top_k=3,
+                    max_hops=2,
+                    include_inferred=True,
+                )
+                retrieval_portrait = final_session.retrieve(
+                    "With designs upon the succession.",
+                    top_k=3,
+                    max_hops=2,
+                    include_inferred=True,
+                )
+
+            return {
+                "novel_sha256": hashlib.sha256(raw_novel).hexdigest(),
+                "chapter_count": len(chapters),
+                "total_chunks": sum(len(doc.chunks) for doc in ingested_by_chapter.values()),
+                "ontology_classes": len(published.release.classes),
+                "ontology_properties": len(published.release.properties),
+                "native_compiled_rules": len(compiled.native.program.rules),
+                "extraction_only_constraints": compiled.binding.extraction_only_constraints,
+                "exported_files": (ttl_path.name, manifest_path.name),
+                "schema_rejection_gaps": schema_rejection_gaps,
+                "merge_decision_id": merge_decision.review.decision_id,
+                "synthesis_claim_id": synthesis_decision.claim_id,
+                "key_ids": {
+                    "stapleton": stapleton_id,
+                    "rodger": rodger_id,
+                    "sir_charles": charles_id,
+                    "sir_henry": henry_id,
+                    "barrymore": barrymore_id,
+                    "shadowing": shadow_id,
+                },
+                "pre_revelation_ch12": pre_revelation,
+                "post_revelation_no_equality": post_without_equality,
+                "post_revelation_ch15": post_revelation,
+                "alibi_at_ch5": alibi_at_ch5,
+                "alibi_at_ch15": alibi_at_ch15,
+                "epistemic": {
+                    "watson_believes_sibling": watson_believes.status,
+                    "watson_quotes": sorted(
+                        {c.quote for s in watson_believes.supports for c in s.leaf.citations}
+                    ),
+                    "world_sibling_status": world_truth.status,
+                    "world_quotes": sorted(
+                        {c.quote for s in world_truth.supports for c in s.leaf.citations}
+                    ),
+                },
+                "retrieval_hound": retrieval_hound,
+                "retrieval_portrait": retrieval_portrait,
+            }
+
+    if workspace_dir is not None:
+        return _run_in(workspace_dir)
+    with TemporaryDirectory(prefix="synirmos-drammar-sherlock-") as tmp:
+        return _run_in(Path(tmp))
+
+
+def main() -> None:
+    """Run the example and print a concise human-readable deduction summary."""
+
+    result = run_example()
+    print("=" * 78)
+    print("Drammar Narrative KG & Reasoning — *The Hound of the Baskervilles* (0.6.1)")
+    print("=" * 78)
+    print(
+        f"Novel: 15 chapters, {result['total_chunks']} chunks (SHA-256 {result['novel_sha256'][:12]}...)"
+    )
+    print(
+        f"Ontology: {result['ontology_classes']} classes, {result['ontology_properties']} properties, "
+        f"{result['native_compiled_rules']} native compiled rules"
+    )
+    print(f"Closed-world rejection: {result['schema_rejection_gaps'][0]}")
+    print()
+    print("1. Single-store bitemporal detective deduction (Ch. 12 vs. Ch. 13 SameAs):")
+    print(
+        f"   - Ch. 12 (pre-revelation):  motives={result['pre_revelation_ch12']['stapleton_motive_facts']}"
+    )
+    print(
+        f"   - Ch. 15 (no EqualityPolicy): motives="
+        f"{result['post_revelation_no_equality']['stapleton_motive_facts']}"
+    )
+    print(
+        f"   - Ch. 15 (+ EqualityPolicy):  prime_suspects="
+        f"{result['post_revelation_ch15']['stapleton_prime_suspect_facts']}"
+    )
+    print()
+    print("2. Graph-backed spatio-temporal alibi reasoning (Oct 1-6, 1889):")
+    print(f"   - At Ch. 5 horizon:  {result['alibi_at_ch5']}")
+    print(f"   - At Ch. 15 horizon: {result['alibi_at_ch15']}")
+    print()
+    print("3. Native epistemic dramatic irony (Beryl sibling_of Stapleton):")
+    print(f"   - Watson BELIEVES: {result['epistemic']['watson_believes_sibling']}")
+    print(f"   - World truth:     {result['epistemic']['world_sibling_status']}")
+    print()
+    print(
+        f"4. Cross-chapter synthesis recorded: {result['synthesis_claim_id']}\n"
+        f"5. Cited retrieval (include_inferred=True): "
+        f"hound={len(result['retrieval_hound']['citations'])} citations, "
+        f"portrait={len(result['retrieval_portrait']['citations'])} citations, "
+        f"uncited={result['retrieval_hound']['uncited_record_ids'] + result['retrieval_portrait']['uncited_record_ids']}"
+    )
+
+
+if __name__ == "__main__":
+    main()
