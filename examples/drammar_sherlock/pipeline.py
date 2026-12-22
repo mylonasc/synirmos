@@ -27,10 +27,21 @@ complete 15-chapter public-domain novel (360,867 bytes):
    ``Session.reasoning().evaluate_epistemic()``.
 8. Reviewed cross-chapter synthesis via ``kg.record_synthesis()`` and scoped
    cited retrieval with opt-in ``include_inferred=True``.
+9. Optional real-model extraction with local GLiNER 2.5 **pinned to CPU**
+   (``--gliner``): the library ``GlinerExtractor`` proposes over the same scene
+   chunks through the identical ``propose`` -> validate -> review -> publish
+   seam, under its own ``resolution:gliner-cpu`` source instance. The curated
+   fixture extractor remains the default so the flagship reasoning numbers stay
+   deterministic; see the example README and ``docs/EXTRACTION_GLINER.md``.
 
 Run from the repository root::
 
     uv run python examples/drammar_sherlock/pipeline.py
+
+With the optional CPU-only real-model extraction pass::
+
+    uv sync --extra gliner
+    uv run python examples/drammar_sherlock/pipeline.py --gliner
 """
 
 from __future__ import annotations
@@ -42,6 +53,7 @@ from dataclasses import dataclass
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
 from tempfile import TemporaryDirectory
+from typing import Any
 
 try:
     from .annotations import (
@@ -111,12 +123,14 @@ from synirmos.core.reasoning import (
 from synirmos.core.supports import ReviewedEqualityMerge
 from synirmos.core.synthesis import SynthesisClaim, SynthesisDecision, SynthesisSpan
 from synirmos.core.temporal import ReadPoint, RevisionTiming, ValidInterval
+from synirmos.extraction.gliner import CPU_TEST_MODEL_ID, GlinerExtractor
 from synirmos.facade import IngestedDocument, KnowledgePublisher, KnowledgeStore
 from synirmos.parsing.chunking import ChunkingSettings, LangChainChunker
 from synirmos.parsing.text import TextParser
 from synirmos.resolution import ResolutionMap
 from synirmos.storage.mappings.accessibility import WorldAccessMapper
 from synirmos.storage.mappings.equality import EqualityMapper
+from synirmos.storage.mappings.resolved import ResolvedMapper
 from synirmos.storage.mappings.rule_pack import RulePackMapper
 from synirmos.storage.mappings.synthesis import SynthesisMapper
 from synirmos.storage.write_policy import WritePolicy
@@ -127,6 +141,7 @@ NOVEL_SHA256 = "3c3e43511782f4be9a74587b2ffdc4d69fd6b982b572659375b6d41a4acb7f2b
 RUN_ID = "run:drammar_sherlock_061"
 DOC_SOURCE = "documents:hound_of_the_baskervilles"
 RESOLVED_SOURCE = "resolution:drammar"
+GLINER_SOURCE = "resolution:gliner-cpu"
 REVIEWER_ID = "reviewer:narrative_analyst"
 
 # Ontology & rule packs exist prior to both 1889 story valid time and 2026 reading clocks.
@@ -142,6 +157,22 @@ class ChapterSlice:
     number: int
     title: str
     text: str
+
+
+@dataclass(frozen=True)
+class GlinerOptions:
+    """Configures the optional local GLiNER 2.5 extraction pass (always CPU-pinned).
+
+    ``backend`` injects a GLiNER-shaped stand-in for offline conformance tests;
+    real runs leave it ``None`` and the checkpoint loads lazily on first use
+    (requires ``uv sync --extra gliner``). The pass never replaces the curated
+    fixture proposals; it publishes its own reviewed claims under
+    ``GLINER_SOURCE`` after every deterministic reasoning demo has run.
+    """
+
+    model_id: str = CPU_TEST_MODEL_ID
+    threshold: float = 0.3
+    backend: Any | None = None
 
 
 def load_novel_chapters(novel_path: Path = ASSET_PATH) -> tuple[bytes, tuple[ChapterSlice, ...]]:
@@ -267,7 +298,9 @@ def _find_chunk_for_scene(ingested: IngestedDocument, scene: SceneAnnotation):
     )
 
 
-def _store_sources_and_collections() -> tuple[tuple[str, ...], tuple[str, ...]]:
+def _store_sources_and_collections(
+    *, include_gliner: bool = False
+) -> tuple[tuple[str, ...], tuple[str, ...]]:
     """All finite source instances and collection IDs owned by this single LMDB store."""
 
     rule_mapper = RulePackMapper()
@@ -295,6 +328,10 @@ def _store_sources_and_collections() -> tuple[tuple[str, ...], tuple[str, ...]]:
         access_mapper.collection_id,
         synth_mapper.collection_id,
     )
+    if include_gliner:
+        # Extra grant only for the opt-in real-model pass; the fixture default stays minimal.
+        sources += (GLINER_SOURCE,)
+        collections += (ResolvedMapper(source_instance=GLINER_SOURCE).collection_id,)
     return sources, collections
 
 
@@ -387,6 +424,119 @@ def _link_same_character_mentions(
     return resolution, canonical_by_role, names_by_id
 
 
+def _run_gliner_pass(
+    kg,
+    *,
+    published,
+    policy: WritePolicy,
+    access: TrustedAccess,
+    scene_chunks: dict[str, tuple[IngestedDocument, object]],
+    scenes: tuple[SceneAnnotation, ...],
+    options: GlinerOptions,
+    root: Path,
+) -> dict:
+    """Real-model extraction pass with local GLiNER 2.5 pinned to CPU.
+
+    Proposals from the library ``GlinerExtractor`` go through the identical
+    ``propose`` -> validate -> review -> publish -> retrieve seam as the fixture
+    extractor, but carry their own ``GLINER_SOURCE`` provenance so reviewed
+    fixture claims and model proposals never mix. Model output is not asserted
+    to reproduce the curated Drammar graph; counts, drops and gaps are simply
+    reported as observed.
+    """
+
+    publisher = kg.publisher(
+        ontology=published,
+        policy=policy,
+        staging_path=root / "staging" / "gliner_staging.jsonl",
+        resolution=ResolutionMap(),
+        source_instance=GLINER_SOURCE,
+    )
+    extractor = GlinerExtractor(
+        publisher.schema,
+        model_id=options.model_id,
+        device="cpu",  # Pinned: this example never touches an accelerator.
+        threshold=options.threshold,
+        backend=options.backend,
+    )
+    report_totals = {
+        "backend_calls": 0,
+        "entities_seen": 0,
+        "relations_seen": 0,
+        "dropped_off_schema": 0,
+        "dropped_ungrounded": 0,
+        "dropped_low_confidence": 0,
+        "dropped_dangling": 0,
+        "truncated": 0,
+    }
+    by_class: dict[str, int] = {}
+    by_predicate: dict[str, int] = {}
+    gap_codes: list[str] = []
+    scenes_with_candidates = 0
+    entities_published = 0
+    relations_published = 0
+    with kg.session(
+        ontology=published,
+        access=access,
+        known_at=ReadPoint(valid_time=OCT_15, info_horizon=READING_BASE + timedelta(days=15)),
+    ) as gliner_session:
+        for scene in scenes:
+            ingested, chunk = scene_chunks[scene.scene_id]
+            proposal = publisher.propose(ingested, extractor, session=gliner_session, span=chunk)
+            report = extractor.report
+            for key in report_totals:
+                report_totals[key] += getattr(report, key)
+            gap_codes.extend(gap.code for gap in proposal.gaps)
+            candidates = proposal.candidates
+            if candidates.entities or candidates.relations:
+                scenes_with_candidates += 1
+                entities_published += len(candidates.entities)
+                relations_published += len(candidates.relations)
+                for entity in candidates.entities:
+                    by_class[entity.class_id] = by_class.get(entity.class_id, 0) + 1
+                for relation in candidates.relations:
+                    by_predicate[relation.predicate_id] = (
+                        by_predicate.get(relation.predicate_id, 0) + 1
+                    )
+                decision = ReviewDecision(
+                    decision_id=f"decision:approve-gliner:{scene.scene_id}",
+                    status=ApprovalStatus.APPROVED,
+                    actor_id=REVIEWER_ID,
+                    decided_at=READING_BASE + timedelta(days=15),
+                    rationale=(
+                        "Batch-reviewed local GLiNER CPU proposals; every published "
+                        "candidate is byte-grounded and schema-admissible."
+                    ),
+                )
+                publisher.publish(proposal, decision=decision, prepare_reads=False)
+        publisher.prepare_reads()
+
+    with kg.session(
+        ontology=published,
+        access=access,
+        known_at=ReadPoint(valid_time=OCT_15, info_horizon=READING_BASE + timedelta(days=15)),
+    ) as retrieval_session:
+        retrieval = retrieval_session.retrieve(
+            "Sherlock Holmes", top_k=3, max_hops=2, include_inferred=False
+        )
+    return {
+        "model_id": extractor.model_id,
+        "device": extractor.device,
+        "threshold": extractor.threshold,
+        "scenes_proposed": len(scenes),
+        "scenes_with_candidates": scenes_with_candidates,
+        "entities_published": entities_published,
+        "relations_published": relations_published,
+        "by_class": dict(sorted(by_class.items())),
+        "by_predicate": dict(sorted(by_predicate.items())),
+        "report_totals": report_totals,
+        "gap_codes": sorted(set(gap_codes)),
+        "retrieval_status": retrieval["status"],
+        "retrieval_citations": len(retrieval["citations"]),
+        "uncited_record_ids": retrieval["uncited_record_ids"],
+    }
+
+
 def _format_fact(fact: GroundFact, names: dict[str, str]) -> str:
     return (
         f"({names.get(fact.subject, fact.subject)}) "
@@ -414,12 +564,19 @@ def run_example(
     *,
     html_output: str | Path | None = None,
     include_ui_payload: bool = False,
+    gliner: GlinerOptions | None = None,
 ) -> dict:
-    """Execute the complete Sherlock Holmes Drammar KG + reasoning walkthrough in one store."""
+    """Execute the complete Sherlock Holmes Drammar KG + reasoning walkthrough in one store.
+
+    Pass ``gliner=GlinerOptions()`` to append an opt-in real-model extraction pass
+    with local GLiNER 2.5 pinned to CPU (requires the ``gliner`` extra, or an
+    injected ``backend``); it runs only after every deterministic reasoning demo
+    and adds a ``"gliner"`` section to the summary.
+    """
 
     raw_novel, chapters = load_novel_chapters()
     _, onto_doc = build_drammar_document(at=ONTOLOGY_AT)
-    sources, collections = _store_sources_and_collections()
+    sources, collections = _store_sources_and_collections(include_gliner=gliner is not None)
     policy = WritePolicy(
         principal_id=REVIEWER_ID,
         authorization_fingerprint=json_fingerprint(REVIEWER_ID),
@@ -868,6 +1025,20 @@ def run_example(
                 if include_ui_payload:
                     summary["ui_payload"] = ui_payload
 
+            if gliner is not None:
+                # Runs last so the model pass can never perturb the deterministic
+                # flagship reasoning, viewer payload or retrieval assertions.
+                summary["gliner"] = _run_gliner_pass(
+                    kg,
+                    published=published,
+                    policy=policy,
+                    access=access,
+                    scene_chunks=scene_chunks,
+                    scenes=scenes,
+                    options=gliner,
+                    root=root,
+                )
+
             return summary
 
     if workspace_dir is not None:
@@ -888,8 +1059,34 @@ def main(argv: list[str] | None = None) -> None:
         default=None,
         help="Write a standalone offline interactive HTML explorer to this path.",
     )
+    parser.add_argument(
+        "--gliner",
+        action="store_true",
+        help=(
+            "Append a real-model extraction pass with local GLiNER 2.5 pinned to CPU "
+            "(requires: uv sync --extra gliner). Needs no API key or network beyond the "
+            "first checkpoint download; the deterministic fixture demo is unchanged."
+        ),
+    )
+    parser.add_argument(
+        "--gliner-model",
+        default=CPU_TEST_MODEL_ID,
+        help=(
+            "GLiNER 2.5 checkpoint id (default: the 74M CPU pin %(default)s; "
+            "e.g. fastino/gliner2.5-base-v1 for higher English quality)."
+        ),
+    )
+    parser.add_argument(
+        "--gliner-threshold",
+        type=float,
+        default=0.3,
+        help="Backend confidence threshold in [0, 1] (default: %(default)s).",
+    )
     args = parser.parse_args(argv)
-    result = run_example(html_output=args.html)
+    gliner_options: GlinerOptions | None = None
+    if args.gliner:
+        gliner_options = GlinerOptions(model_id=args.gliner_model, threshold=args.gliner_threshold)
+    result = run_example(html_output=args.html, gliner=gliner_options)
     print("=" * 78)
     print("Drammar Narrative KG & Reasoning — *The Hound of the Baskervilles* (0.6.1)")
     print("=" * 78)
@@ -930,8 +1127,42 @@ def main(argv: list[str] | None = None) -> None:
         f"portrait={len(result['retrieval_portrait']['citations'])} citations, "
         f"uncited={result['retrieval_hound']['uncited_record_ids'] + result['retrieval_portrait']['uncited_record_ids']}"
     )
+    if "gliner" in result:
+        gliner = result["gliner"]
+        totals = gliner["report_totals"]
+        print()
+        print(
+            f"6. Optional CPU GLiNER pass ({gliner['model_id']}, "
+            f"device={gliner['device']}, threshold={gliner['threshold']}):"
+        )
+        print(
+            f"   - {gliner['scenes_proposed']} scene chunks proposed "
+            f"({gliner['scenes_with_candidates']} produced candidates): "
+            f"backend_calls={totals['backend_calls']}, "
+            f"entities_seen={totals['entities_seen']}, "
+            f"relations_seen={totals['relations_seen']}"
+        )
+        print(
+            f"   - published only schema-admissible, byte-grounded candidates after "
+            f"review under {GLINER_SOURCE}: {gliner['entities_published']} entities, "
+            f"{gliner['relations_published']} relations"
+        )
+        print(f"   - by class: {gliner['by_class']}")
+        print(f"   - by predicate: {gliner['by_predicate']}")
+        print(
+            f"   - backend drops: off_schema={totals['dropped_off_schema']} "
+            f"ungrounded={totals['dropped_ungrounded']} "
+            f"low_confidence={totals['dropped_low_confidence']} "
+            f"dangling={totals['dropped_dangling']} truncated={totals['truncated']}; "
+            f"validation gaps={gliner['gap_codes']}"
+        )
+        print(
+            f"   - cited retrieval 'Sherlock Holmes': status={gliner['retrieval_status']}, "
+            f"citations={gliner['retrieval_citations']}, "
+            f"uncited={gliner['uncited_record_ids']}"
+        )
     if "html_output" in result:
-        print(f"6. Interactive explorer written to: {result['html_output']}")
+        print(f"7. Interactive explorer written to: {result['html_output']}")
 
 
 if __name__ == "__main__":

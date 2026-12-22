@@ -3,8 +3,11 @@
 from __future__ import annotations
 
 import ast
+import os
 import sys
 from pathlib import Path
+
+import pytest
 
 EXAMPLE_DIR = Path(__file__).resolve().parents[1]
 if str(EXAMPLE_DIR) not in sys.path:
@@ -12,9 +15,12 @@ if str(EXAMPLE_DIR) not in sys.path:
 
 from pipeline import (  # noqa: E402
     NOVEL_SHA256,
+    GlinerOptions,
     load_novel_chapters,
     run_example,
 )
+
+from synirmos.extraction.gliner import CPU_TEST_MODEL_ID  # noqa: E402
 
 
 def test_example_uses_public_synirmos_api_with_zero_gestaltdb_imports():
@@ -168,3 +174,124 @@ def test_end_to_end_drammar_sherlock_061(tmp_path):
         for cite in qa["citations"]:
             ch_text = payload["chapters"][str(cite["chapter"])]["text"]
             assert ch_text[cite["char_start"] : cite["char_end"]] == cite["quote"]
+
+
+class _StubSchemaBuilder:
+    def __init__(self) -> None:
+        self.entity_labels: set[str] = set()
+        self.relation_labels: set[str] = set()
+
+    def entities(self, described):
+        self.entity_labels = set(described)
+        return self
+
+    def relations(self, labels):
+        self.relation_labels = set(labels)
+        return self
+
+
+class _NarrativeStubBackend:
+    """GLiNER2-shaped offline stand-in with deterministic grounded mentions.
+
+    Emits only schema-requested labels: agent surface forms actually present in
+    the chunk, plus one ``protects`` relation over the closest grounded pair.
+    This drives the real adapter translation -> validation -> publication path
+    without torch or a checkpoint download; it asserts plumbing, not model
+    extraction quality.
+    """
+
+    AGENT_SURFACES = ("Holmes", "Sir Henry", "Watson")
+    MAX_RELATION_COVER = 380
+
+    def __init__(self) -> None:
+        self.extract_calls = 0
+
+    def create_schema(self) -> _StubSchemaBuilder:
+        return _StubSchemaBuilder()
+
+    def extract(self, text, schema, **kwargs):
+        self.extract_calls += 1
+        items = []
+        if "agent" in schema.entity_labels:
+            for surface in self.AGENT_SURFACES:
+                position = text.find(surface)
+                if position >= 0:
+                    items.append(
+                        {
+                            "text": surface,
+                            "start": position,
+                            "end": position + len(surface),
+                            "confidence": 0.92,
+                        }
+                    )
+        relations = []
+        if "protects" in schema.relation_labels and len(items) >= 2:
+            best = None
+            for left_index, left in enumerate(items):
+                for right in items[left_index + 1 :]:
+                    lo = min(left["start"], right["start"])
+                    hi = max(left["end"], right["end"])
+                    if hi - lo <= self.MAX_RELATION_COVER and (best is None or hi - lo < best[0]):
+                        best = (hi - lo, left, right)
+            if best is not None:
+                relations.append({"head": best[1], "tail": best[2], "confidence": 0.9})
+        return {
+            "entities": {"agent": items} if items else {},
+            "relation_extraction": {"protects": relations} if relations else {},
+        }
+
+
+def test_gliner_cpu_pass_over_same_seam_offline_stub(tmp_path):
+    """The optional real-model extraction path runs end-to-end with a stub backend.
+
+    Counts below are deterministic over the pinned novel asset, chunker settings
+    and the 14 curated scene chunks, so they pin the full propose -> validate ->
+    review -> publish -> retrieve route for ``GlinerExtractor(device="cpu")``.
+    """
+
+    backend = _NarrativeStubBackend()
+    result = run_example(workspace_dir=tmp_path, gliner=GlinerOptions(backend=backend))
+
+    # The deterministic fixture demo is untouched by the model pass.
+    assert len(result["schema_rejection_gaps"]) == 1
+    assert len(result["post_revelation_ch15"]["stapleton_motive_facts"]) == 2
+    assert result["epistemic"]["watson_believes_sibling"] == "supported"
+
+    gliner = result["gliner"]
+    assert gliner["model_id"] == CPU_TEST_MODEL_ID
+    assert gliner["device"] == "cpu"
+    assert gliner["scenes_proposed"] == 14
+    assert gliner["scenes_with_candidates"] == 11
+    assert gliner["entities_published"] == 21
+    assert gliner["relations_published"] == 4
+    assert gliner["by_class"] == {"onto:agent": 21}
+    assert gliner["by_predicate"] == {"onto:protects": 4}
+    assert gliner["gap_codes"] == []
+    totals = gliner["report_totals"]
+    assert totals["backend_calls"] == 14 == backend.extract_calls
+    assert totals["entities_seen"] == 21
+    assert totals["relations_seen"] >= 4
+    assert totals["dropped_low_confidence"] == 0
+
+    # Published model claims are citable under the same scoped retrieval contract.
+    assert gliner["retrieval_status"] == "complete"
+    assert gliner["retrieval_citations"] >= 1
+    assert gliner["uncited_record_ids"] == []
+
+
+@pytest.mark.model
+@pytest.mark.skipif(
+    os.environ.get("SYNIRMOS_MODEL_TESTS") != "1",
+    reason="opt-in: SYNIRMOS_MODEL_TESTS=1 downloads the 74M small checkpoint (CPU)",
+)
+def test_gliner_cpu_real_checkpoint(tmp_path, monkeypatch):
+    """Opt-in real GLiNER 2.5 checkpoint run over the 14 scene chunks, CPU-pinned."""
+
+    monkeypatch.setenv("CUDA_VISIBLE_DEVICES", "")
+    result = run_example(workspace_dir=tmp_path, gliner=GlinerOptions())
+    gliner = result["gliner"]
+    assert gliner["model_id"] == CPU_TEST_MODEL_ID
+    assert gliner["device"] == "cpu"
+    assert gliner["report_totals"]["backend_calls"] == 14
+    assert gliner["entities_published"] >= 1
+    assert gliner["retrieval_status"] == "complete"
