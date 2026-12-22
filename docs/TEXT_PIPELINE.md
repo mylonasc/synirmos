@@ -18,8 +18,11 @@ Markdown parser; Python/code extraction remains repository-specialized. Run
   `DocumentChunker` port. No Git, database, ontology, agent, model credentials
   or network is needed for capture/parse/chunk.
 - `storage/document.py` + `storage/mappings/document.py`: minimal lexical
-  Document→Section→Chunk profile/projection into the same neutral writer as
-  repositories. No repository configuration or second identity scheme.
+  Document→Section→Chunk profile/projection streaming lazily into the same
+  neutral writer as repositories, recording exact `parser_fingerprint` and
+  section byte spans. `KnowledgeStore.ingest_document` and `ingest_text`
+  accept injected `DocumentParser` and `DocumentChunker` ports directly. No
+  repository configuration or second identity scheme.
 - Existing `core.documents`/`core.parsing` identities/spans/limits remain
   authoritative; there is no LangChain `Document` metadata contract.
 
