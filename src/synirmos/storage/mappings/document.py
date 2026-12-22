@@ -58,23 +58,29 @@ class DocumentMapper:
         *,
         chunk_evidence_ids: dict[str, tuple[str, ...]] | None = None,
     ) -> Iterator[MappingItem]:
-        """Project one revision; caller-supplied chunk evidence is linked verbatim.
+        """Project one revision lazily; caller-supplied chunk evidence is linked verbatim.
 
-        Evidence records themselves are published separately (EvidenceMapper);
-        this only references already-verified IDs. Without them, chunks keep the
-        revision's evidence IDs (possibly empty); cited retrieval then reports
-        them as uncited rather than inventing support.
+        Preconditions are validated up front before returning the streaming
+        iterator so invalid inputs fail before any write batch is emitted, while
+        entities and edges stream without buffering the entire projection list.
         """
-        items = list(
-            self._project(
-                revision,
-                parsed,
-                tuple(chunks),
-                data,
-                chunk_evidence_ids or {},
-            )
+        if revision.revision_id != parsed.revision_id or revision.content != parsed.content:
+            raise ValueError("Parsed document must bind this exact revision")
+        if revision.document.key.source_instance != self.source_instance:
+            raise ValueError("Revision belongs to another source instance")
+        revision.content.verify(data)
+        chunk_tuple = tuple(chunks)
+        for chunk in chunk_tuple:
+            if chunk.span.revision_id != revision.revision_id:
+                raise ValueError("Chunk occurrence must bind this exact revision")
+            chunk.span.extract(data)
+        return self._project(
+            revision,
+            parsed,
+            chunk_tuple,
+            data,
+            chunk_evidence_ids or {},
         )
-        return iter(items)
 
     def _project(
         self,
@@ -84,15 +90,6 @@ class DocumentMapper:
         data: bytes,
         chunk_evidence_ids: dict[str, tuple[str, ...]],
     ) -> Iterator[MappingItem]:
-        if revision.revision_id != parsed.revision_id or revision.content != parsed.content:
-            raise ValueError("Parsed document must bind this exact revision")
-        if revision.document.key.source_instance != self.source_instance:
-            raise ValueError("Revision belongs to another source instance")
-        revision.content.verify(data)
-        for chunk in chunks:
-            if chunk.span.revision_id != revision.revision_id:
-                raise ValueError("Chunk occurrence must bind this exact revision")
-            chunk.span.extract(data)
         timing = revision.timing
         visibility = Visibility(
             source_instance=self.source_instance,
@@ -101,51 +98,53 @@ class DocumentMapper:
             timing=timing,
         )
         doc_id = revision.document.document_id
-        entities: list[EntityWrite] = [
-            self._write(
+        yield self._write(
+            EntityValue(
+                entity_id=doc_id,
+                labels=("Document",),
+                properties=Properties(
+                    {
+                        "title": revision.document.title,
+                        "kind": revision.document.kind,
+                        "media_type": revision.media_type,
+                        "revision_id": revision.revision_id,
+                        "content_digest": revision.content.digest,
+                        "byte_length": revision.content.byte_length,
+                        "parser_implementation": parsed.parser.implementation,
+                        "parser_version": parsed.parser.implementation_version,
+                        "parser_fingerprint": parsed.parser.fingerprint,
+                    }
+                ),
+                visibility=visibility,
+                evidence_ids=revision.evidence_ids,
+            )
+        )
+        section_ids = [
+            contract_id("section", revision.revision_id, str(section.ordinal))
+            for section in parsed.sections
+        ]
+        for section_id, section in zip(section_ids, parsed.sections, strict=True):
+            yield self._write(
                 EntityValue(
-                    entity_id=doc_id,
-                    labels=("Document",),
+                    entity_id=section_id,
+                    labels=("Section",),
                     properties=Properties(
                         {
-                            "title": revision.document.title,
-                            "kind": revision.document.kind,
-                            "media_type": revision.media_type,
-                            "revision_id": revision.revision_id,
-                            "content_digest": revision.content.digest,
-                            "byte_length": revision.content.byte_length,
+                            "ordinal": section.ordinal,
+                            "heading": section.heading,
+                            "slug": section.slug,
+                            "level": section.level,
+                            "span_start": section.span.start,
+                            "span_end": section.span.end,
+                            "parser_fingerprint": parsed.parser.fingerprint,
                         }
                     ),
                     visibility=visibility,
                     evidence_ids=revision.evidence_ids,
                 )
             )
-        ]
-        section_ids = [
-            contract_id("section", revision.revision_id, str(section.ordinal))
-            for section in parsed.sections
-        ]
-        for section_id, section in zip(section_ids, parsed.sections, strict=True):
-            entities.append(
-                self._write(
-                    EntityValue(
-                        entity_id=section_id,
-                        labels=("Section",),
-                        properties=Properties(
-                            {
-                                "ordinal": section.ordinal,
-                                "heading": section.heading,
-                                "slug": section.slug,
-                                "level": section.level,
-                            }
-                        ),
-                        visibility=visibility,
-                        evidence_ids=revision.evidence_ids,
-                    )
-                )
-            )
         for chunk in chunks:
-            text = chunk.span.extract(data).decode("utf-8")
+            text = chunk.span.extract(data).decode(revision.encoding)
             properties = {
                 "chunk_id": chunk.chunk.chunk_id,
                 "revision_id": revision.revision_id,
@@ -153,28 +152,24 @@ class DocumentMapper:
                 "span_end": chunk.span.end,
                 "text": text,
             }
-            entities.append(
-                self._write(
-                    EntityValue(
-                        entity_id=chunk.occurrence_id,
-                        labels=("Chunk",),
-                        properties=Properties(properties),
-                        visibility=visibility,
-                        evidence_ids=tuple(
-                            chunk_evidence_ids.get(chunk.occurrence_id, revision.evidence_ids)
-                        ),
-                    )
+            yield self._write(
+                EntityValue(
+                    entity_id=chunk.occurrence_id,
+                    labels=("Chunk",),
+                    properties=Properties(properties),
+                    visibility=visibility,
+                    evidence_ids=tuple(
+                        chunk_evidence_ids.get(chunk.occurrence_id, revision.evidence_ids)
+                    ),
                 )
             )
-        yield from entities
         for section_id in section_ids:
             yield self._edge(section_id, PART_OF, doc_id, visibility)
         for chunk in chunks:
             parent = self._section_for(chunk.span.start, parsed, section_ids) or doc_id
             yield self._edge(chunk.occurrence_id, PART_OF, parent, visibility)
-        ordered = [chunk.occurrence_id for chunk in chunks]
-        for first, second in zip(ordered, ordered[1:], strict=False):
-            yield self._edge(first, NEXT_CHUNK, second, visibility)
+        for first, second in zip(chunks, chunks[1:], strict=False):
+            yield self._edge(first.occurrence_id, NEXT_CHUNK, second.occurrence_id, visibility)
 
     def _section_for(self, offset: int, parsed: ParsedDocument, ids: list[str]) -> str | None:
         for section_id, section in zip(ids, parsed.sections, strict=True):

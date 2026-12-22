@@ -9,6 +9,7 @@ from __future__ import annotations
 import re
 from typing import Any
 
+from ..core.contracts import ArtifactSpec, json_fingerprint
 from ..core.documents import SourceSpan
 from ..core.extraction import (
     EntityCandidate,
@@ -44,6 +45,38 @@ class CapitalizedMentionFake:
     @property
     def schema(self) -> ExtractionSchema:
         return self._schema
+
+    @property
+    def task_spec(self) -> ArtifactSpec:
+        return ArtifactSpec(
+            implementation="synirmos.extraction.fakes:CapitalizedMentionFake",
+            implementation_version="1",
+            config_fingerprint=json_fingerprint({"schema": self._schema.fingerprint}),
+        )
+
+    @property
+    def model_spec(self) -> ArtifactSpec:
+        return ArtifactSpec(
+            implementation="synirmos.extraction.fakes:CapitalizedMentionFake/no-model",
+            implementation_version="0",
+            config_fingerprint=json_fingerprint({}),
+        )
+
+    @property
+    def prompt_spec(self) -> ArtifactSpec:
+        return ArtifactSpec(
+            implementation="synirmos.extraction.fakes:CapitalizedMentionFake/no-prompt",
+            implementation_version="0",
+            config_fingerprint=json_fingerprint({}),
+        )
+
+    @property
+    def tools_spec(self) -> ArtifactSpec:
+        return ArtifactSpec(
+            implementation="synirmos.extraction.fakes:CapitalizedMentionFake/no-tools",
+            implementation_version="0",
+            config_fingerprint=json_fingerprint({}),
+        )
 
     def propose(self, operation: ExtractionOperation, *, run_id: str) -> ExtractionCandidates:
         if operation.profile.schema_fingerprint != self._schema.fingerprint:

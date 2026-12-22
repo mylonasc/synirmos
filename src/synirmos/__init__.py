@@ -29,22 +29,30 @@ from .core.models import (
 
 if TYPE_CHECKING:
     from .facade import (
+        IngestedDocument,
+        KnowledgePublisher,
         KnowledgeStore,
         OntologyGateway,
+        PublicationTrace,
         PublishedRelease,
         Session,
         Synirmos,
         TrustedAccess,
+        ValidatedProposal,
     )
 
 _FACADE_EXPORTS = frozenset(
     {
+        "IngestedDocument",
+        "KnowledgePublisher",
         "KnowledgeStore",
         "OntologyGateway",
+        "PublicationTrace",
         "PublishedRelease",
         "Session",
         "Synirmos",
         "TrustedAccess",
+        "ValidatedProposal",
     }
 )
 
@@ -58,11 +66,14 @@ __all__ = [
     "GitSettings",
     "GraphSettings",
     "IngestEvent",
+    "IngestedDocument",
+    "KnowledgePublisher",
     "KnowledgeStore",
     "LabelingSettings",
     "LinkingSettings",
     "OntologyGateway",
     "OrchestrationSettings",
+    "PublicationTrace",
     "PublishedRelease",
     "RepositorySpec",
     "RuntimeConfig",
@@ -70,6 +81,7 @@ __all__ = [
     "Synirmos",
     "TimeWindow",
     "TrustedAccess",
+    "ValidatedProposal",
     "load_config",
 ]
 

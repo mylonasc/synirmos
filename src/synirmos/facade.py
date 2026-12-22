@@ -9,24 +9,37 @@ advanced use.
 
 from __future__ import annotations
 
-from collections.abc import Iterator, Mapping
+from collections.abc import Callable, Iterable, Iterator, Mapping
 from contextlib import contextmanager
 from dataclasses import dataclass
 from datetime import datetime
 from pathlib import Path
 from tempfile import TemporaryDirectory
+from types import MappingProxyType
 
-from .core.context import EvidenceRecord
+from .core.context import EvidenceRecord, ExposureSet
 from .core.contracts import SourceKey, contract_id, json_fingerprint
-from .core.documents import TextDocument
+from .core.documents import ChunkOccurrence, DocumentRevision, SourceSpan, TextDocument
+from .core.extraction import (
+    ExtractionCandidates,
+    ExtractionLimits,
+    ExtractionOperation,
+    ExtractionSubject,
+    ReviewDecision,
+)
 from .core.graph import (
     ApprovalStatus,
     Properties,
     ScopeGrant,
     ScopeRequest,
     Visibility,
+    WriteLimits,
 )
-from .core.models import ensure_utc
+from .core.limits import ReadLimits
+from .core.models import CoverageGap, ensure_utc
+from .core.parsing import ParsedDocument, TextSection
+from .core.ports.documents import DocumentChunker, DocumentParser
+from .core.ports.extraction import Extractor
 from .core.reasoning import PointReasoningLimits, ReasoningSession, RulePack, WorldAccessibility
 from .core.supports import (
     ReviewedEqualityMerge,
@@ -35,27 +48,36 @@ from .core.supports import (
 )
 from .core.synthesis import SynthesisDecision, SynthesisRetraction
 from .core.temporal import ReadPoint, RevisionTiming, ValidInterval
+from .extraction.profiles import profile_for_extractor, propose_and_validate
 from .parsing.chunking import ChunkingSettings, LangChainChunker
 from .parsing.text import TextParser
+from .processing.ontology.compiler import compile_schema
 from .processing.ontology.document import OntologyDocument
-from .processing.ontology.models import OntologyClass, OntologyRelease
+from .processing.ontology.models import OntologyClass, OntologyRelease, OntologyStatus
 from .processing.ontology.rdf import import_ontology_document
 from .processing.ontology.registry import OntologyRegistry
+from .resolution import ResolutionMap
 from .retrieval.retriever import retrieve
-from .sources.text_document import capture_text
-from .storage.batches import iter_write_batches
+from .runtime.publication import PublicationReceipt, publish_approved
+from .sources.text_document import capture_bytes, capture_text
+from .staging.store import StagingStore
+from .storage.batches import MappingItem, iter_write_batches
 from .storage.composition import open_graph_store, publish_items, scoped_session
 from .storage.mappings.document import DocumentMapper
 from .storage.mappings.evidence import EvidenceMapper
 from .storage.write_policy import WritePolicy
 
 __all__ = [
+    "IngestedDocument",
+    "KnowledgePublisher",
     "KnowledgeStore",
     "OntologyGateway",
+    "PublicationTrace",
     "PublishedRelease",
     "Session",
     "Synirmos",
     "TrustedAccess",
+    "ValidatedProposal",
 ]
 
 
@@ -68,6 +90,7 @@ class TrustedAccess:
     source_instances: tuple[str, ...]
     collection_ids: tuple[str, ...]
     approvals: tuple[ApprovalStatus, ...] = (ApprovalStatus.APPROVED,)
+    limits: ReadLimits = ReadLimits()
 
 
 @dataclass(frozen=True)
@@ -76,6 +99,271 @@ class PublishedRelease:
 
     release: OntologyRelease
     activation_id: str
+
+
+@dataclass(frozen=True)
+class IngestedDocument:
+    """Reusable captured, parsed, and chunked result from ``KnowledgeStore.ingest_document``."""
+
+    document_id: str
+    revision: DocumentRevision
+    data: bytes
+    parsed: ParsedDocument
+    chunks: tuple[ChunkOccurrence, ...]
+    collection_id: str
+    visibility: Visibility
+    chunk_evidence_ids: Mapping[str, tuple[str, ...]]
+    batches_written: int
+
+    def subject(
+        self,
+        target: ChunkOccurrence | TextSection | SourceSpan | None = None,
+        *,
+        chunk_occurrence_id: str | None = None,
+    ) -> ExtractionSubject:
+        """Build a byte-grounded ``ExtractionSubject`` for a chunk, section, or span."""
+
+        if isinstance(target, ChunkOccurrence):
+            span = target.span
+            occurrence_id = (
+                target.occurrence_id if chunk_occurrence_id is None else chunk_occurrence_id
+            )
+        else:
+            if target is None:
+                span = self.parsed.text_span
+            elif isinstance(target, TextSection):
+                span = target.span
+            elif isinstance(target, SourceSpan):
+                span = target
+            else:
+                raise TypeError(
+                    "target must be a ChunkOccurrence, TextSection, SourceSpan, or None"
+                )
+            occurrence_id = chunk_occurrence_id
+            if occurrence_id is None:
+                covering = [
+                    chunk.occurrence_id
+                    for chunk in self.chunks
+                    if chunk.span.start <= span.start and span.end <= chunk.span.end
+                ]
+                if len(covering) == 1:
+                    occurrence_id = covering[0]
+        text = span.extract(self.data).decode(self.revision.encoding)
+        return ExtractionSubject(
+            revision=self.revision,
+            span=span,
+            text=text,
+            visibility=self.visibility,
+            chunk_occurrence_id=occurrence_id,
+        )
+
+
+@dataclass(frozen=True)
+class ValidatedProposal:
+    """Validated unapproved proposals plus their captured source bytes; nothing published."""
+
+    candidates: ExtractionCandidates
+    gaps: tuple[CoverageGap, ...]
+    original: bytes
+
+
+@dataclass(frozen=True)
+class PublicationTrace:
+    """Audit trail of one explicitly reviewed publication; inspectable on demand."""
+
+    staged_id: str
+    receipt: PublicationReceipt
+    decision_id: str
+    status: ApprovalStatus
+
+
+class KnowledgePublisher:
+    """Reusable per-run write composer over existing mappers, staging, and resolution.
+
+    Holds write policy and writers only; never invents read authority, approvals,
+    or identity merges. Proposing requires an explicit host-opened read ``Session``;
+    publishing requires an explicit host ``ReviewDecision``.
+    """
+
+    def __init__(
+        self,
+        store,
+        *,
+        ontology: PublishedRelease,
+        policy: WritePolicy,
+        staging_path: str | Path,
+        resolution: ResolutionMap | None = None,
+        source_instance: str = "resolution:canonical",
+        run_id: str = "synirmos",
+        limits: WriteLimits | None = None,
+    ) -> None:
+        from .storage.mappings.resolved import ResolvedMapper
+
+        self._store = store
+        self._ontology = ontology
+        self._policy = policy
+        self._run_id = run_id
+        self._source_instance = source_instance
+        self._schema = compile_schema(ontology.release)
+        predicates = tuple(
+            prop.property_id
+            for prop in ontology.release.properties
+            if prop.datatype is None and prop.status == OntologyStatus.ACTIVE
+        )
+        self._claims = ResolvedMapper(
+            source_instance=source_instance,
+            domain_predicates=predicates,
+        )
+        self._evidence = EvidenceMapper()
+        self._resolved_writer = store.writer(
+            profile=self._claims.profile, policy=policy, limits=limits
+        )
+        self._evidence_writer = store.writer(
+            profile=self._evidence.profile, policy=policy, limits=limits
+        )
+        self._staging = StagingStore(staging_path)
+        self._resolution = resolution if resolution is not None else ResolutionMap()
+
+    @property
+    def schema(self):
+        return self._schema
+
+    @property
+    def staging(self) -> StagingStore:
+        return self._staging
+
+    @property
+    def resolution(self) -> ResolutionMap:
+        return self._resolution
+
+    @property
+    def source_instance(self) -> str:
+        return self._source_instance
+
+    @property
+    def claims_collection_id(self) -> str:
+        return self._claims.collection_id
+
+    def propose(
+        self,
+        target: IngestedDocument | ExtractionSubject,
+        extractor: Extractor,
+        *,
+        session: Session,
+        span: ChunkOccurrence | TextSection | SourceSpan | None = None,
+        exposure: ExposureSet | None = None,
+        original: bytes | None = None,
+        limits: ExtractionLimits | None = None,
+        run_id: str | None = None,
+    ) -> ValidatedProposal:
+        """Run any ``Extractor`` through validation under an explicit host read session."""
+
+        belongs_to = getattr(session.reader, "belongs_to", None)
+        if not callable(belongs_to) or not belongs_to(self._store):
+            raise ValueError("proposal session belongs to a different knowledge store")
+        if session.scope.snapshot.ontology_release != self._ontology.activation_id:
+            raise ValueError("proposal session ontology pin differs from this publisher release")
+        if isinstance(target, IngestedDocument):
+            subject = target.subject(span)
+            raw = target.data
+        elif isinstance(target, ExtractionSubject):
+            if span is not None:
+                raise ValueError("span cannot be combined with an explicit ExtractionSubject")
+            if original is None:
+                raise ValueError(
+                    "original bytes are required when proposing from ExtractionSubject"
+                )
+            subject = target
+            raw = original
+        else:
+            raise TypeError("target must be an IngestedDocument or ExtractionSubject")
+        effective_exposure = exposure if exposure is not None else ExposureSet(scope=session.scope)
+        if effective_exposure.scope != session.scope:
+            raise ValueError("exposure scope differs from the proposal session scope")
+        profile = profile_for_extractor(
+            extractor,
+            self._schema,
+            ontology_release=self._ontology.activation_id,
+            limits=limits,
+        )
+        operation = ExtractionOperation(
+            subject=subject,
+            profile=profile,
+            exposure=effective_exposure,
+        )
+        candidates, gaps = propose_and_validate(
+            operation,
+            extractor,
+            self._schema,
+            raw,
+            run_id=run_id or self._run_id,
+        )
+        return ValidatedProposal(candidates=candidates, gaps=gaps, original=raw)
+
+    def stage(self, proposal: ValidatedProposal) -> str:
+        """Persist validated proposals to staging without approving or publishing."""
+
+        return self._staging.stage(proposal.candidates, proposal.gaps)
+
+    def review(self, staged_id: str, decision: ReviewDecision) -> dict:
+        """Record an explicit review decision; exact duplicate decisions replay idempotently."""
+
+        current = self._staging.get(staged_id)
+        for existing in current["reviews"]:
+            if existing.decision_id == decision.decision_id:
+                if existing == decision:
+                    return current
+                break
+        return self._staging.review(staged_id, decision)
+
+    def publish(
+        self,
+        target: ValidatedProposal | str,
+        *,
+        decision: ReviewDecision,
+        original: bytes | None = None,
+        run_id: str | None = None,
+        prepare_reads: bool = True,
+    ) -> PublicationTrace:
+        """Apply one explicit review decision and publish approved claims via reused writers."""
+
+        if isinstance(target, ValidatedProposal):
+            staged_id = self.stage(target)
+            raw = target.original
+        elif isinstance(target, str):
+            staged_id = target
+            if original is None:
+                raise ValueError("original bytes are required when publishing by staged_id")
+            raw = original
+        else:
+            raise TypeError("target must be a ValidatedProposal or staged_id")
+        staged = self.review(staged_id, decision)
+        revision_id = staged["candidates"].operation.subject.revision.revision_id
+        receipt = publish_approved(
+            staging=self._staging,
+            staged_id=staged_id,
+            resolution=self._resolution,
+            mapper=self._claims,
+            evidence_mapper=self._evidence,
+            schema=self._schema,
+            reads={revision_id: raw},
+            resolved_writer=self._resolved_writer,
+            evidence_writer=self._evidence_writer,
+            run_id=run_id or self._run_id,
+        )
+        if prepare_reads:
+            self._store.prepare_reads()
+        return PublicationTrace(
+            staged_id=staged_id,
+            receipt=receipt,
+            decision_id=decision.decision_id,
+            status=decision.status,
+        )
+
+    def prepare_reads(self) -> None:
+        """Explicit index-readiness barrier after batched ``publish(..., prepare_reads=False)``."""
+
+        self._store.prepare_reads()
 
 
 class OntologyGateway:
@@ -357,6 +645,197 @@ class KnowledgeStore:
     def __exit__(self, *_: object) -> None:
         self.close()
 
+    @staticmethod
+    def collections_for(
+        *source_instances: str,
+        include_ontology: bool = True,
+        include_resolved: bool = False,
+        resolved_source: str = "resolution:canonical",
+    ) -> tuple[str, ...]:
+        """Compute deterministic collection IDs for host grants; grants no authority itself."""
+
+        from .storage.mappings.ontology_bundle import OntologyBundleMapper
+        from .storage.mappings.resolved import ResolvedMapper
+
+        ids: list[str] = []
+        if include_ontology:
+            ids.append(OntologyBundleMapper().collection_id)
+        for source in source_instances:
+            ids.append(DocumentMapper(source).collection_id)
+        if include_resolved:
+            ids.append(ResolvedMapper(source_instance=resolved_source).collection_id)
+        return tuple(dict.fromkeys(ids))
+
+    def publisher(
+        self,
+        *,
+        ontology: PublishedRelease,
+        policy: WritePolicy,
+        staging_path: str | Path,
+        resolution: ResolutionMap | None = None,
+        source_instance: str = "resolution:canonical",
+        run_id: str | None = None,
+        limits: WriteLimits | None = None,
+    ) -> KnowledgePublisher:
+        """Create one reusable per-run extraction-review-publication composer."""
+
+        return KnowledgePublisher(
+            self._store,
+            ontology=ontology,
+            policy=policy,
+            staging_path=staging_path,
+            resolution=resolution,
+            source_instance=source_instance,
+            run_id=run_id or self._run_id,
+            limits=limits,
+        )
+
+    def publish_records(
+        self,
+        items: Iterable[MappingItem],
+        *,
+        mapper,
+        policy: WritePolicy,
+        capture_id: str,
+        run_id: str | None = None,
+        limits: WriteLimits | None = None,
+        on_gap: Callable[[CoverageGap], None] | None = None,
+    ) -> None:
+        """Direct structured-record write route; no extraction, model, or dummy profile."""
+
+        publish_items(
+            self._store,
+            items,
+            mapper=mapper,
+            policy=policy,
+            run_id=run_id or self._run_id,
+            capture_id=capture_id,
+            limits=limits,
+            on_gap=on_gap,
+        )
+
+    def ingest_document(
+        self,
+        key: str,
+        title: str,
+        body: str | bytes,
+        *,
+        source_instance: str,
+        policy: WritePolicy,
+        timing: RevisionTiming,
+        parser: DocumentParser | None = None,
+        chunker: DocumentChunker | None = None,
+        run_id: str | None = None,
+        approval: ApprovalStatus = ApprovalStatus.PROPOSED,
+        media_type: str = "text/markdown",
+        limits: WriteLimits | None = None,
+        prepare_reads: bool = True,
+    ) -> IngestedDocument:
+        """Capture, parse, chunk and stream one document with byte-backed evidence.
+
+        Accepts injected ``DocumentParser`` and ``DocumentChunker`` ports (defaulting
+        to ``TextParser`` and ``LangChainChunker``), defaults to ``PROPOSED``
+        visibility, streams bounded write batches without materializing all writes
+        at once, and returns an ``IngestedDocument`` ready for extraction or replay.
+        """
+
+        active_parser = TextParser() if parser is None else parser
+        active_chunker = LangChainChunker(ChunkingSettings()) if chunker is None else chunker
+        if not isinstance(active_parser, DocumentParser):
+            raise TypeError("parser must implement DocumentParser")
+        if not isinstance(active_chunker, DocumentChunker):
+            raise TypeError("chunker must implement DocumentChunker")
+        mapper = DocumentMapper(source_instance, approval=approval)
+        visibility = Visibility(
+            source_instance=source_instance,
+            collection_ids=(mapper.collection_id,),
+            approval=approval,
+            timing=timing,
+        )
+        policy.check(visibility)
+        document = TextDocument(
+            key=SourceKey(source_instance=source_instance, native_key=key),
+            title=title,
+        )
+        if isinstance(body, bytes):
+            captured = capture_bytes(
+                body,
+                document=document,
+                timing=timing,
+                media_type=media_type,
+            )
+        else:
+            captured = capture_text(
+                body,
+                document=document,
+                timing=timing,
+                media_type=media_type,
+            )
+        parsed = active_parser.parse(captured.revision, captured.data)
+        chunks = tuple(active_chunker.chunk(captured.revision, captured.data))
+        evidence_mapper = EvidenceMapper()
+        evidence_ids = {
+            chunk.occurrence_id: (contract_id("evidence", chunk.occurrence_id),) for chunk in chunks
+        }
+        revision_id = captured.revision.revision_id
+        effective_run_id = run_id or self._run_id
+        doc_stream = mapper.project(
+            captured.revision, parsed, chunks, captured.data, chunk_evidence_ids=evidence_ids
+        )
+
+        def evidence_stream():
+            for chunk in chunks:
+                evidence_id = evidence_ids[chunk.occurrence_id][0]
+                record = EvidenceRecord(
+                    evidence_id=evidence_id,
+                    version_id=contract_id("capture", chunk.occurrence_id, approval.value),
+                    visibility=visibility,
+                    span=chunk.span,
+                    properties=Properties(
+                        {
+                            "quote": chunk.span.extract(captured.data).decode(
+                                captured.revision.encoding
+                            )
+                        }
+                    ),
+                )
+                yield evidence_mapper.project(record)
+
+        evidence_writer = self._store.writer(
+            profile=evidence_mapper.profile, policy=policy, limits=limits
+        )
+        doc_writer = self._store.writer(profile=mapper.profile, policy=policy, limits=limits)
+        batches_written = 0
+        for batch in iter_write_batches(
+            evidence_stream(),
+            context=evidence_mapper.context(run_id=effective_run_id, operation_id=revision_id),
+            payload_size=evidence_writer.encoded_payload_bytes,
+            limits=limits,
+        ):
+            evidence_writer.write(batch)
+            batches_written += 1
+        for batch in iter_write_batches(
+            doc_stream,
+            context=mapper.context(run_id=effective_run_id, capture_id=revision_id),
+            payload_size=doc_writer.encoded_payload_bytes,
+            limits=limits,
+        ):
+            doc_writer.write(batch)
+            batches_written += 1
+        if prepare_reads:
+            self._store.prepare_reads()
+        return IngestedDocument(
+            document_id=captured.revision.document.document_id,
+            revision=captured.revision,
+            data=captured.data,
+            parsed=parsed,
+            chunks=chunks,
+            collection_id=mapper.collection_id,
+            visibility=visibility,
+            chunk_evidence_ids=MappingProxyType(evidence_ids),
+            batches_written=batches_written,
+        )
+
     def ingest_text(
         self,
         key: str,
@@ -369,78 +848,33 @@ class KnowledgeStore:
         timing: RevisionTiming,
         approval: ApprovalStatus = ApprovalStatus.PROPOSED,
         media_type: str = "text/markdown",
+        parser: DocumentParser | None = None,
+        chunker: DocumentChunker | None = None,
+        limits: WriteLimits | None = None,
+        prepare_reads: bool = True,
     ) -> str:
         """Capture, parse, chunk and publish one text document with evidence.
 
         Ingested content defaults to PROPOSED: the host opts into APPROVED
-        explicitly. Returns the logical document ID. Replay with the same
-        timing and inputs. A storage error may leave a committed prefix;
-        repeat the exact ingest to complete it.
+        explicitly. Returns the logical document ID; use ``ingest_document`` to
+        retain the parsed sections, chunks and captured bytes for extraction.
         """
 
-        mapper = DocumentMapper(source_instance, approval=approval)
-        visibility = Visibility(
-            source_instance=source_instance,
-            collection_ids=(mapper.collection_id,),
-            approval=approval,
-            timing=timing,
-        )
-        policy.check(visibility)
-        captured = capture_text(
+        return self.ingest_document(
+            key,
+            title,
             body,
-            document=TextDocument(
-                key=SourceKey(source_instance=source_instance, native_key=key),
-                title=title,
-            ),
+            source_instance=source_instance,
+            policy=policy,
+            run_id=run_id,
             timing=timing,
+            approval=approval,
             media_type=media_type,
-        )
-        parsed = TextParser().parse(captured.revision, captured.data)
-        chunks = list(LangChainChunker(ChunkingSettings()).chunk(captured.revision, captured.data))
-        evidence_mapper = EvidenceMapper()
-        evidence_ids: dict[str, tuple[str, ...]] = {}
-        evidence_writes = []
-        for chunk in chunks:
-            record = EvidenceRecord(
-                evidence_id=contract_id("evidence", chunk.occurrence_id),
-                version_id=contract_id("capture", chunk.occurrence_id, approval.value),
-                visibility=visibility,
-                span=chunk.span,
-                properties=Properties({"quote": chunk.span.extract(captured.data).decode()}),
-            )
-            evidence_writes.append(evidence_mapper.project(record))
-            evidence_ids[chunk.occurrence_id] = (record.evidence_id,)
-        revision_id = captured.revision.revision_id
-        run_id = run_id or self._run_id
-        document_writes = mapper.project(
-            captured.revision, parsed, chunks, captured.data, chunk_evidence_ids=evidence_ids
-        )
-        plans = []
-        for profile, context, items in (
-            (
-                evidence_mapper.profile,
-                evidence_mapper.context(run_id=run_id, operation_id=revision_id),
-                evidence_writes,
-            ),
-            (
-                mapper.profile,
-                mapper.context(run_id=run_id, capture_id=revision_id),
-                document_writes,
-            ),
-        ):
-            writer = self._store.writer(profile=profile, policy=policy)
-            # Admit both bounded projections before the first native write.
-            batches = tuple(
-                iter_write_batches(
-                    items, context=context, payload_size=writer.encoded_payload_bytes
-                )
-            )
-            plans.append((writer, batches))
-        for writer, batches in plans:
-            for batch in batches:
-                writer.write(batch)
-        self._store.prepare_reads()
-        return captured.revision.document.document_id
+            parser=parser,
+            chunker=chunker,
+            limits=limits,
+            prepare_reads=prepare_reads,
+        ).document_id
 
     @contextmanager
     def session(
@@ -518,6 +952,7 @@ class KnowledgeStore:
             collection_ids=tuple(access.collection_ids),
             source_instances=tuple(access.source_instances),
             approvals=tuple(access.approvals),
+            limits=access.limits,
         )
         with scoped_session(
             self._store,
