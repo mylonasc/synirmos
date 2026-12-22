@@ -40,7 +40,8 @@ Post-0.5.0 audit trackers (created from `main` at `df624e7`):
   fingerprint & `method_version` alignment + `JereExtractor`/`RollingDiscourse`
   fixes, `KnowledgeQuery.direction` conformance & multimodal induction/schema/
   readiness/304-scope/GLiNER guards, read-only Git root-commit diffing, worktree
-  handle cleanup, and atomic `fsync` temp writes with `job_id` validation).
+  handle cleanup, and atomic `fsync` temp writes with `job_id` validation),
+  prepared for `0.6.1` release in [PR #112](https://github.com/mylonasc/synirmos/pull/112).
 - [#99](https://github.com/mylonasc/synirmos/issues/99) & [#92](https://github.com/mylonasc/synirmos/issues/92) —
   Architectural/structural debt ([#100](https://github.com/mylonasc/synirmos/issues/100)–[#105](https://github.com/mylonasc/synirmos/issues/105))
   and user-facing API simplification (#92): squash-merged to `main` in

@@ -5,6 +5,8 @@ available on PyPI.
 
 ## [Unreleased]
 
+## [0.6.1] - 2026-12-22
+
 ### Fixed
 
 - Multi-byte UTF-8 and encoding provenance (#95): split oversized ontology
