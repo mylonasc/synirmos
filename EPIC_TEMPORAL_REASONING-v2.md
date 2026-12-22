@@ -1,16 +1,17 @@
 # Epic: Temporal and epistemic reasoning in Synirmos (v2)
 
-**Integration:** `feature/temporal-improvements` → `main` after review. Owns
-Synirmos [#81][s81] and [#83][s83]–[#88][s88]. Ship small verified commits to
-the integration branch. Remove the temporary `AGENTS.md` block only in the
-merge-readiness commit. Do not close issues on partial acceptance.
+**Integration:** [PR #91](https://github.com/mylonasc/synirmos/pull/91) squash-merged
+to `main` at `a08b122`. Scope: Synirmos [#81][s81], [#83][s83]–[#88][s88]
+and [#90](https://github.com/mylonasc/synirmos/issues/90).
 
 ## Execution status
 
-**Implemented on [draft PR #91](https://github.com/mylonasc/synirmos/pull/91); awaiting independent review.**
-The [documentation review](docs/epics/EPIC_DECOUPLING.md#documentation-and-api-review--pr-91) covers the learning path and API friction (#92). All 23 notebooks executed, including a custom parser writing sections to LMDB. Issue acceptance is separate from branch verification.
+The squash commit matches the tested PR tree. CI passed on Python 3.11–3.13.
+The [documentation review](docs/epics/EPIC_DECOUPLING.md#documentation-and-api-review--pr-91)
+covers the learning path and API follow-up (#92). All 23 notebooks executed,
+including a custom parser writing sections to LMDB.
 
-| Work | Branch evidence | Review focus |
+| Work | Evidence | Acceptance focus |
 | --- | --- | --- |
 | T0 / #83 | Ordered chains, validation plans, identity signals and named Horn mapping 5; ten v3/v4 baseline cases, interrupted recovery and reopen | Exact exchange and replay; diagnostics never authorize publication |
 | T1 / #85, #86 | Typed and signed point/range parity, exclusive end and late flashback; opt-in horizon filtering | Legacy fallback, mismatched index rejection and independent clocks |
@@ -35,12 +36,19 @@ These numbers cover the default reader, not the optional horizon filter or #71
 capacity matrix. Named Horn scope (#83) verified: mapping 5, directional execution,
 scoped named individuals and exact v3/v4 replay. Full locked gate: 1,238 library
 tests passed (2 skipped), 93.05% coverage, 33 examples passed (1 skipped),
-build and installed-wheel smoke passed. Pending independent review on PR #91.
+build and installed-wheel smoke passed.
+
+**Remaining acceptance:** [#87][s87] stays open for the `resolve_history` scope
+decision. The merged implementation uses native `resolve(infer=False)` over
+approved facts at each pin, rather than calling native `resolve_history`
+directly. Reversible equality, synthesis, and bounded discourse are shipped.
+[#89][s89] tracks upstream read optimizations; [#71](https://github.com/mylonasc/synirmos/issues/71)
+tracks the broader workload matrix. Neither is covered by the #88 fixture.
 
 ## What upstream now covers
 
-Synirmos 0.4.0 uses GestaltDB 0.17.0. The dependency target is
-[GestaltDB 0.18.1][release], not a Synirmos release:
+The Synirmos 0.4.0 release used GestaltDB 0.17.0. PR #91 pins
+[GestaltDB 0.18.1][release] without bumping the Synirmos release:
 
 - [GestaltDB #613][g613] ships indexed version horizons (`knowledge_time`,
   `HorizonPolicy`, `GraphReadView`) including older-prefix intersection.
@@ -291,7 +299,7 @@ authorized scope. Verify each against its own frozen bytes and bound the
 rolling discourse context by capture and information horizon. Keep chunk-level
 extraction single-subject and leave standard retrieval observed-only by default.
 
-## Merge gates
+## Integration checks
 
 - Offline executable LMDB demo: query one story date at early and late
   information horizons, with a belief, a later objective denial, and a
@@ -301,9 +309,8 @@ extraction single-subject and leave standard retrieval observed-only by default.
 - Run focused conformance, ontology baseline, install/wheel, migration and
   integrity checks and the full `uv run --locked python scripts/check.py` gate;
   record the matching #88 benchmark and optional-dependency coverage explicitly.
-- Record implemented vs. remaining issue acceptance in this epic, document
-  migration/index behavior, then remove the temporary branch block and present
-  the integration branch for review. Upstream #616 is not a merge blocker.
+- Record implemented vs. remaining issue acceptance and document migration/index
+  behavior. Upstream #616 was not a merge blocker.
 
 [s81]: https://github.com/mylonasc/synirmos/issues/81
 [s83]: https://github.com/mylonasc/synirmos/issues/83

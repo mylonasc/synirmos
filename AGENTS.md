@@ -53,7 +53,7 @@
 - Separate extraction constraints from native entailment. Multiple allowed
   registry domain/range classes are alternatives, not multiple conjunctive native
   domain/range axioms. Native scoped equality never approves physical merges.
-- Reuse GestaltDB 0.17 transactions, temporal/history readers, indexes and selected
+- Reuse GestaltDB transactions, temporal/history readers, indexes and selected
   ontology/reasoning capabilities behind neutral ports. Do not build a parallel
   generic engine. Preserve source horizons and repository capabilities; API/ID
   changes need explicit version/breaking-change notes, not legacy emulation.
@@ -66,22 +66,8 @@
 
 ## Branches
 
-<!-- BEGIN TEMPORAL REASONING INTEGRATION (temporary) -->
-> **Temporal reasoning — integration branch.** Target `feature/temporal-improvements`
-> for Synirmos #81 and #83–#88, including GestaltDB #613–#616 integration.
-> This overrides the older `onto-kg-feature` target for this work only. Follow
-> [EPIC_TEMPORAL_REASONING-v2.md](EPIC_TEMPORAL_REASONING-v2.md) and update its
-> execution status at each checkpoint; use the older decoupling epic for shared
-> invariants. Commit and push tested slices to the integration branch. Remove
-> this entire block in the final merge-readiness commit, after the epic gates
-> pass; do not merge automatically.
-<!-- END TEMPORAL REASONING INTEGRATION (temporary) -->
-
-- Land all commits related to the ontology-driven KG feature (ONTO-KG,
-  parent #1, slices #2–#8 and decoupling #10–#17) on `onto-kg-feature`, not
-  `main`. Open PRs against `main` from that branch when a slice is done.
-- Agent-specific JERE work remains on `jere-feature` under #9. Integrate agreed
-  shared contracts before consumers; do not merge that branch implicitly.
+- Start follow-ups on a topic branch from current `main` and open a PR against
+  `main`. Record ownership and acceptance in the [relevant epic](docs/epics/README.md).
 - Synchronize the working branch with merged upstream work before continuing;
   inspect divergence and preserve user changes. Never reset/clean/force-push to
   hide a conflict. Leave untracked `ref_ontokg_files/` untouched and uncommitted.
