@@ -64,6 +64,7 @@ MODULES = {
     "ontology.context": "processing",
     "artifacts": "processing.ontology",
     "store": "staging",
+    "map": "resolution",
     "resolved": "storage.mappings",
     "retriever": "retrieval",
     "hash": "embeddings",
@@ -273,3 +274,33 @@ def test_project_name_matches_the_default_uv_module_layout():
     assert "module-name" not in project.get("tool", {}).get("uv", {}).get("build-backend", {})
     assert (ROOT / "src/synirmos/__init__.py").is_file()
     assert not (ROOT / "src/repo_history").exists()
+
+
+def test_top_level_package_lazily_exports_facade_and_resolution_is_measured(tmp_path):
+    code = """
+import sys
+import synirmos
+for name in sys.modules:
+    assert not name.startswith((
+        'gestaltdb', 'pygit2', 'langchain', 'synirmos.storage', 'synirmos.facade',
+    )), name
+assert 'Synirmos' in dir(synirmos)
+assert 'TrustedAccess' in synirmos.__all__
+from synirmos import KnowledgeStore, OntologyGateway, PublishedRelease, Session, Synirmos, TrustedAccess
+from synirmos.facade import Synirmos as FacadeSynirmos
+assert Synirmos is FacadeSynirmos
+assert all(
+    cls is not None
+    for cls in (KnowledgeStore, OntologyGateway, PublishedRelease, Session, TrustedAccess)
+)
+"""
+    subprocess.run(
+        [sys.executable, "-c", code],
+        cwd=tmp_path,
+        env={**os.environ, "PYTHONPATH": str(ROOT / "src")},
+        check=True,
+    )
+    with pytest.raises(AttributeError):
+        _ = importlib.import_module("synirmos").NoSuchExport
+    report = measure(ROOT)
+    assert "src/synirmos/resolution/map.py" in report["modules"]
