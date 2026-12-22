@@ -14,7 +14,10 @@ from pydantic import Field
 
 from ...core.models import FrozenModel
 
-__all__ = ["JereLimits"]
+__all__ = ["JERE_METHOD", "JERE_METHOD_VERSION", "JereLimits"]
+
+JERE_METHOD = "jere-basic"
+JERE_METHOD_VERSION = "3"
 
 
 class JereLimits(FrozenModel):

@@ -54,6 +54,10 @@ class OntologyBundleMapper:
         default_factory=NativeOntologyCompiler, repr=False, compare=False
     )
 
+    def __post_init__(self) -> None:
+        if self.max_chunk_bytes < 4:
+            raise ValueError("max_chunk_bytes must be at least 4 to hold any UTF-8 codepoint")
+
     @property
     def collection_id(self) -> str:
         return contract_id("collection", self.source_instance, "ontology")
@@ -118,10 +122,7 @@ class OntologyBundleMapper:
             chunks: list[dict] = []
             payload: dict = {"document": raw.decode("utf-8")}
         else:
-            parts = [
-                raw[index : index + self.max_chunk_bytes]
-                for index in range(0, len(raw), self.max_chunk_bytes)
-            ]
+            parts = _split_utf8_chunks(raw, self.max_chunk_bytes)
             chunks = [
                 {
                     "index": index,
@@ -199,6 +200,25 @@ class OntologyBundleMapper:
             version_key=contract_id("intent", FORMAT_V4, self.profile.fingerprint, value.entity_id)
         )
         return EntityWrite.model_validate(value.model_dump(mode="json") | {"intent": intent})
+
+
+def _split_utf8_chunks(raw: bytes, max_chunk_bytes: int) -> list[bytes]:
+    """Split UTF-8 bytes into chunks of at most ``max_chunk_bytes`` on codepoint boundaries."""
+    if max_chunk_bytes < 4:
+        raise ValueError("max_chunk_bytes must be at least 4 to hold any UTF-8 codepoint")
+    parts: list[bytes] = []
+    start = 0
+    total = len(raw)
+    while start < total:
+        end = min(start + max_chunk_bytes, total)
+        if end < total:
+            while end > start and 0x80 <= raw[end] <= 0xBF:
+                end -= 1
+            if end == start:
+                raise ValueError("invalid UTF-8 sequence in ontology document")
+        parts.append(raw[start:end])
+        start = end
+    return parts
 
 
 def _registry_for(release: OntologyRelease) -> OntologyRegistry:

@@ -3,6 +3,22 @@
 from langchain_core.language_models.chat_models import BaseChatModel
 
 
+def _content_text(content: object) -> str:
+    if isinstance(content, str):
+        return content
+    if isinstance(content, list):
+        parts: list[str] = []
+        for block in content:
+            if isinstance(block, str):
+                parts.append(block)
+            elif isinstance(block, dict) and block.get("type") == "text":
+                text = block.get("text")
+                if isinstance(text, str):
+                    parts.append(text)
+        return "".join(parts)
+    return ""
+
+
 def induction_chat_backend(model: BaseChatModel):
     """Adapt a caller-configured chat model to the one-call JSON reply port.
 
@@ -21,6 +37,6 @@ def induction_chat_backend(model: BaseChatModel):
                 ("human", request),
             ]
         )
-        return reply.content.encode("utf-8") if isinstance(reply.content, str) else b""
+        return _content_text(reply.content).encode("utf-8")
 
     return propose

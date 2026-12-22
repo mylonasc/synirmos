@@ -11,6 +11,8 @@ from __future__ import annotations
 
 import hashlib
 import json
+import os
+import uuid
 from pathlib import Path
 from typing import Any
 
@@ -131,9 +133,14 @@ class AgentCache:
     def store(self, key: str, record: dict[str, Any]) -> None:
         self._records[key] = record
         self._path.parent.mkdir(parents=True, exist_ok=True)
-        temporary = self._path.with_suffix(".tmp")
-        temporary.write_text(
-            json.dumps(self._records, sort_keys=True, separators=(",", ":")),
-            encoding="utf-8",
-        )
-        temporary.replace(self._path)
+        temporary = self._path.parent / f".{self._path.name}.{os.getpid()}.{uuid.uuid4().hex}.tmp"
+        text = json.dumps(self._records, sort_keys=True, separators=(",", ":"))
+        try:
+            with temporary.open("w", encoding="utf-8") as handle:
+                handle.write(text)
+                handle.flush()
+                os.fsync(handle.fileno())
+            os.replace(temporary, self._path)
+        except BaseException:
+            temporary.unlink(missing_ok=True)
+            raise

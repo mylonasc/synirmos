@@ -69,6 +69,7 @@ def test_explicit_barrier_never_repairs_on_reads_and_indexes_are_not_repository_
             guard.setattr(store, "rebuild_deferred", lambda: pytest.fail("hidden read repair"))
             for read in (
                 store.check_ready,
+                lambda: store.current_node("document:one"),
                 lambda: store.node_as_of("document:one", NOW),
                 lambda: store.edge_as_of("relation:one", NOW),
                 lambda: store.node_history("document:one"),

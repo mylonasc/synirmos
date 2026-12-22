@@ -26,13 +26,22 @@ _CAPITAL = re.compile(r"\b[A-Z][\w\-]*\b")
 
 
 def _byte_span(subject: ExtractionSubject, start_char: int, end_char: int) -> SourceSpan:
-    prefix = len(subject.text[:start_char].encode("utf-8"))
-    length = len(subject.text[start_char:end_char].encode("utf-8"))
+    encoding = subject.revision.encoding.lower()
+    byte_encoding = "utf-8" if encoding == "utf-8-sig" else encoding
+    bom = (
+        3
+        if encoding == "utf-8-sig"
+        and (subject.span.end - subject.span.start) == len(subject.text.encode("utf-8")) + 3
+        else 0
+    )
+    prefix = len(subject.text[:start_char].encode(byte_encoding))
+    length = len(subject.text[start_char:end_char].encode(byte_encoding))
+    start = subject.span.start + bom + prefix
     return SourceSpan(
         revision_id=subject.span.revision_id,
         content=subject.span.content,
-        start=subject.span.start + prefix,
-        end=subject.span.start + prefix + length,
+        start=start,
+        end=start + length,
     )
 
 
@@ -104,7 +113,9 @@ class CapitalizedMentionFake:
                     local_key=f"e{index}",
                     name=name,
                     class_id=class_id,
-                    evidence=(EvidenceSpan(span=span, quote=name),),
+                    evidence=(
+                        EvidenceSpan(span=span, quote=name, encoding=subject.revision.encoding),
+                    ),
                 )
             )
         relations: list[RelationCandidate] = []
@@ -122,7 +133,13 @@ class CapitalizedMentionFake:
                         subject_key=first.local_key,
                         predicate_id=predicate,
                         object_key=second.local_key,
-                        evidence=(EvidenceSpan(span=span, quote=subject.text[start:end]),),
+                        evidence=(
+                            EvidenceSpan(
+                                span=span,
+                                quote=subject.text[start:end],
+                                encoding=subject.revision.encoding,
+                            ),
+                        ),
                     )
                 )
         # Truncate evidence deterministically without inventing new spans.

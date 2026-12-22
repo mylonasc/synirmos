@@ -316,3 +316,71 @@ def test_charge_usage_skips_jobs_without_optional_results(tmp_path):
     ledger = BudgetLedger(Budgets())
     charge_usage(ledger, _result("job:x"))
     assert ledger.llm_requests == 0
+
+
+@pytest.mark.parametrize(
+    "bad_id",
+    ["../escape", "sub/job", "sub\\job", "..", ".", "", "   ", "job\x00bad"],
+)
+def test_job_queue_rejects_path_traversal_job_ids(tmp_path, bad_id):
+    queue = JobQueue(tmp_path / "queue")
+    with pytest.raises(ValueError, match="invalid job_id"):
+        queue.submit(job(10).model_copy(update={"job_id": bad_id}))
+    with pytest.raises(ValueError, match="invalid job_id"):
+        queue.load(bad_id)
+
+
+def test_atomic_writes_use_unique_temp_files_and_fsync(tmp_path, monkeypatch):
+    import os
+
+    from synirmos.processing.agentic.common import AgentCache
+    from synirmos.runtime.orchestration import Checkpoint, CheckpointStore
+    from synirmos.sources.github import CachedResponse, EvidenceCache, FetchMetadata
+
+    fsync_calls: list[int] = []
+    replace_sources: list[str] = []
+    real_fsync = os.fsync
+    real_replace = os.replace
+
+    def spy_fsync(fd: int) -> None:
+        fsync_calls.append(fd)
+        real_fsync(fd)
+
+    def spy_replace(src, dst) -> None:
+        replace_sources.append(str(src))
+        real_replace(src, dst)
+
+    monkeypatch.setattr(os, "fsync", spy_fsync)
+    monkeypatch.setattr(os, "replace", spy_replace)
+
+    queue = JobQueue(tmp_path / "queue")
+    queue.submit(job(10))
+
+    store = CheckpointStore(tmp_path / "checkpoint.json")
+    store.save(Checkpoint(run_id="run:1", completed_stages=("git",), updated_at=EARLY))
+
+    cache = AgentCache(tmp_path / "agent-cache.json")
+    cache.store("k1", {"ok": True})
+
+    ev_cache = EvidenceCache(tmp_path / "ev")
+    ev_cache.store(
+        "https://api.github.com/repos/example/repo",
+        CachedResponse(
+            metadata=FetchMetadata(
+                url="https://api.github.com/repos/example/repo",
+                status=200,
+                body_sha256="a" * 64,
+                body_bytes=2,
+                fetched_at=EARLY,
+            ),
+            body="{}",
+        ),
+    )
+
+    assert len(fsync_calls) == 4
+    assert len(replace_sources) == 4
+    assert len(set(replace_sources)) == 4
+    for src in replace_sources:
+        assert not src.endswith("/checkpoint.tmp")
+        assert ".tmp" in src
+    assert list(tmp_path.rglob("*.tmp")) == []

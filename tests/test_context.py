@@ -647,3 +647,140 @@ def test_graph_reader_rejects_invalid_payloads_retractions_and_closed_use(tmp_pa
             assert (
                 session.reader.read(ContextRequest(subject_id="victim", scope=scope)).entities == ()
             )
+
+
+def test_knowledge_query_direction_conformance(tmp_path):
+    from synirmos.core.graph import (
+        GraphWriteBatch,
+        RelationshipRecord,
+        RelationshipWrite,
+        WriteContext,
+    )
+
+    vis = visibility()
+    hidden_vis = visibility(collections=("other:col",))
+    ent_a = record("entity:a", vis)
+    ent_b = record("entity:b", vis)
+    ent_c = record("entity:c", vis)
+    ent_h = record("entity:hidden", hidden_vis)
+    rel_ab = RelationshipRecord(
+        relationship_id="rel:ab",
+        version_id="v1",
+        predicate_id="PART_OF",
+        source_id="entity:a",
+        target_id="entity:b",
+        properties=Properties({}),
+        visibility=vis,
+    )
+    rel_ca = RelationshipRecord(
+        relationship_id="rel:ca",
+        version_id="v1",
+        predicate_id="PART_OF",
+        source_id="entity:c",
+        target_id="entity:a",
+        properties=Properties({}),
+        visibility=vis,
+    )
+    rel_bc = RelationshipRecord(
+        relationship_id="rel:bc",
+        version_id="v1",
+        predicate_id="PART_OF",
+        source_id="entity:b",
+        target_id="entity:c",
+        properties=Properties({}),
+        visibility=vis,
+    )
+    rel_ah = RelationshipRecord(
+        relationship_id="rel:ah",
+        version_id="v1",
+        predicate_id="PART_OF",
+        source_id="entity:a",
+        target_id="entity:hidden",
+        properties=Properties({}),
+        visibility=vis,
+    )
+    in_memory = InMemoryContextProvider(
+        entities=(ent_a, ent_b, ent_c, ent_h),
+        relationships=(rel_ab, rel_ca, rel_bc, rel_ah),
+    )
+    with GestaltGraphStore.create(
+        GraphSettings(path=str(tmp_path / "dir")), run_id="t", node_indexes=("prov_run_id",)
+    ) as store:
+        profile = document_profile()
+        writer = store.writer(
+            profile=profile,
+            policy=WritePolicy(
+                principal_id="t",
+                authorization_fingerprint=json_fingerprint("p"),
+                source_instances=(vis.source_instance,),
+                collection_ids=(*vis.collection_ids, "other:col"),
+                approvals=(ApprovalStatus.APPROVED,),
+            ),
+        )
+        ctx = WriteContext(
+            run_id="t",
+            operation_id="op:dir",
+            profile_fingerprint=profile.fingerprint,
+            mapping=profile.mapping,
+        )
+        writer.write(
+            GraphWriteBatch(
+                context=ctx,
+                entities=tuple(write_for(e) for e in (ent_a, ent_b, ent_c, ent_h)),
+                relationships=tuple(
+                    RelationshipWrite(
+                        relationship_id=r.relationship_id,
+                        predicate_id=r.predicate_id,
+                        source_id=r.source_id,
+                        target_id=r.target_id,
+                        properties=r.properties,
+                        visibility=r.visibility,
+                        intent=VersionIntent(version_key=f"intent:{r.relationship_id}"),
+                    )
+                    for r in (rel_ab, rel_ca, rel_bc, rel_ah)
+                ),
+            )
+        )
+        store.prepare_reads()
+        scope = grant(store=store)
+        with GestaltReadSessionFactory(store).open(scope) as session:
+            cases = [
+                (
+                    KnowledgeQuery(entity_ids=("entity:a",), direction="out"),
+                    {"entity:a", "entity:b"},
+                    {"rel:ab"},
+                ),
+                (
+                    KnowledgeQuery(entity_ids=("entity:a",), direction="in"),
+                    {"entity:a", "entity:c"},
+                    {"rel:ca"},
+                ),
+                (
+                    KnowledgeQuery(entity_ids=("entity:a",), direction="any"),
+                    {"entity:a"},
+                    set(),
+                ),
+                (
+                    KnowledgeQuery(entity_ids=None, direction="out"),
+                    {"entity:a", "entity:b", "entity:c"},
+                    {"rel:ab"},
+                ),
+                (
+                    KnowledgeQuery(entity_ids=None, direction="in"),
+                    {"entity:a", "entity:b", "entity:c"},
+                    {"rel:ca"},
+                ),
+                (
+                    KnowledgeQuery(entity_ids=("missing",), direction="out"),
+                    set(),
+                    set(),
+                ),
+            ]
+            for query, expected_entities, expected_rels in cases:
+                req = ContextRequest(subject_id="entity:a", scope=scope, query=query)
+                mem_res = in_memory.select(req)
+                db_res = session.reader.read(req)
+                assert {e.entity_id for e in mem_res.entities} == expected_entities
+                assert {r.relationship_id for r in mem_res.relationships} == expected_rels
+                assert {e.entity_id for e in db_res.entities} == expected_entities
+                assert {r.relationship_id for r in db_res.relationships} == expected_rels

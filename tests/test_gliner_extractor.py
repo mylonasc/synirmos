@@ -680,6 +680,40 @@ def test_relation_and_evidence_budgets_truncate_deterministically():
     assert span_starved.report.truncated == 1  # the second relation cannot get a span
 
 
+def test_zero_max_entities_abstains_without_backend_call_and_relation_keys_are_contiguous():
+    schema = compile_schema(release_v1())
+    text = "Ada works for Acme. Bob works for Zeta."
+    payload = _payload(
+        text,
+        {
+            "person": [_item("Ada", text), _item("Bob", text)],
+            "organization": [_item("Acme", text), _item("Zeta", text)],
+        },
+        {
+            "works_for": [
+                # First relation has an ungrounded endpoint and gets dropped;
+                # remaining two are reversed relative to sorted order.
+                {
+                    "head": {"text": "Ghost", "start": 0, "end": 5, "confidence": 0.9},
+                    "tail": _item("Acme", text),
+                },
+                {"head": _item("Bob", text), "tail": _item("Zeta", text)},
+                {"head": _item("Ada", text), "tail": _item("Acme", text)},
+            ]
+        },
+    )
+    zero_ent, zero_backend = _extractor(schema, payload)
+    zero_op, _ = _operation(text, schema, limits=ExtractionLimits(max_entities=0, max_relations=5))
+    empty = zero_ent.propose(zero_op, run_id="run:zero-ent")
+    assert not empty.entities and not empty.relations
+    assert zero_ent.report.abstained and zero_backend.calls == []
+
+    extractor, _ = _extractor(schema, payload)
+    op, _ = _operation(text, schema)
+    candidates = extractor.propose(op, run_id="run:contiguous")
+    assert [rel.local_key for rel in candidates.relations] == ["r0", "r1"]
+
+
 @pytest.mark.model
 @pytest.mark.skipif(
     os.environ.get("SYNIRMOS_MODEL_TESTS") != "1",

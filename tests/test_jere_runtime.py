@@ -429,3 +429,85 @@ def test_jere_job_without_spec_fails_closed(tmp_path):
 
     assert run_job_file(str(tmp_path / "queue"), job_id)["failed"] is True
     assert "JereJobSpec" in run_job_file(str(tmp_path / "queue"), job_id)["error"]
+
+
+def test_attempt_record_method_version_matches_jere_version(tmp_path):
+    from synirmos.processing.agentic.limits import JERE_METHOD_VERSION
+
+    _, _, agent, _, _, _, record = recorded_run(tmp_path)
+    assert record is not None
+    assert record.method_version == JERE_METHOD_VERSION == agent.version == "3"
+
+
+def test_changed_discourse_or_known_context_never_reuses_stale_abstention(tmp_path):
+    from tests.test_discourse_context import captured_topic, topic_provider
+
+    operation, data, snapshot = captured_topic()
+    vocab = vocabulary(classes=("Topic",), predicates=("relatedTo",))
+    schema = ExtractionSchema(allowed_classes=("Topic",), allowed_predicates=("relatedTo",))
+    profile = profile_for_schema(
+        schema,
+        ontology_release="release:one",
+        task=_spec("task"),
+        model=_spec("model"),
+        prompt=_spec("prompt"),
+        tools=_spec("tools"),
+    )
+    operation = operation.model_copy(update={"profile": profile})
+    journal = AttemptJournal(tmp_path / "attempts.jsonl")
+
+    abstaining = provider(
+        fake_tool_model(
+            AIMessage(
+                content=json.dumps(
+                    {"entities": [], "relations": [], "abstained": True, "rationale": "none"}
+                )
+            )
+        ),
+        tmp_path,
+        vocab=vocab,
+    )
+    empty, _, first = run_recorded_attempt(
+        abstaining,
+        operation,
+        run_id="run:shared",
+        journal=journal,
+        schema=schema,
+        original=data,
+    )
+    assert empty.entities == () and first is not None and first.outcome == "abstained"
+
+    # Adding a discourse window changes attempt_fingerprint: must NOT replay the stale abstention.
+    windowed, _, _ = topic_provider(tmp_path, discourse=snapshot)
+    got, _, second = run_recorded_attempt(
+        windowed,
+        operation,
+        run_id="run:shared",
+        journal=journal,
+        schema=schema,
+        original=data,
+    )
+    assert windowed.invocations == 1
+    assert got.entities and got.entities[0].reuse_entity_id == "topic:sparse"
+    assert second is not None and second.outcome == "completed"
+    assert second.operation_fingerprint != first.operation_fingerprint
+
+    # Changing known_entities without discourse also changes attempt_fingerprint.
+    fp_plain = attempt_fingerprint(
+        operation,
+        model_id=abstaining.model_id,
+        prompt_version=abstaining.prompt_version,
+        vocabulary_fingerprint=vocab.fingerprint,
+        limits=abstaining.limits,
+        max_attempts=abstaining.max_attempts,
+    )
+    fp_known = attempt_fingerprint(
+        operation,
+        model_id=abstaining.model_id,
+        prompt_version=abstaining.prompt_version,
+        vocabulary_fingerprint=vocab.fingerprint,
+        limits=abstaining.limits,
+        max_attempts=abstaining.max_attempts,
+        known_entities=("topic:sparse",),
+    )
+    assert fp_plain != fp_known

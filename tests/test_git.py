@@ -549,3 +549,28 @@ def test_missing_parent_exception_names_the_parent(fixture: GitFixture):
         raise MissingParentObject("a" * 40)
     assert error.value.parent_sha == "a" * 40
     assert "a" * 40 in str(error.value)
+
+
+def test_root_commit_changes_on_readonly_odb_and_context_manager(fixture: GitFixture):
+    from pathlib import Path
+
+    root = fixture.commit("root", {"readme.md": ("hello\n", 0o100644)}, at=DAY_ONE)
+    git_dir = Path(fixture.repo.path)
+
+    # Remove write permission recursively from .git so any ODB write fails loudly.
+    changed_paths: list[tuple[Path, int]] = []
+    for entry in [git_dir, *sorted(git_dir.rglob("*"), reverse=True)]:
+        mode = entry.stat().st_mode
+        changed_paths.append((entry, mode))
+        os.chmod(entry, 0o555 if entry.is_dir() else 0o444)
+    try:
+        with GitHistory.open(str(git_dir), repository_url=REPOSITORY_URL) as history:
+            changes = history.changes(root)
+            assert len(changes) == 1
+            assert changes[0].path == "readme.md"
+            assert changes[0].status == "added"
+            assert changes[0].comparison == "root-empty-tree"
+        assert history.repository is None
+    finally:
+        for entry, mode in reversed(changed_paths):
+            os.chmod(entry, mode)

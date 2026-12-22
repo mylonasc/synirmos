@@ -17,6 +17,7 @@ import hashlib
 import json
 import os
 import time
+import uuid
 from collections.abc import Callable, Iterable, Mapping
 from dataclasses import dataclass, field
 from datetime import UTC, datetime
@@ -229,12 +230,17 @@ class EvidenceCache:
             "metadata": response.metadata.model_dump(mode="json"),
             "body": response.body,
         }
-        temporary = path.with_suffix(".tmp")
-        temporary.write_text(
-            json.dumps(envelope, sort_keys=True, separators=(",", ":")),
-            encoding="utf-8",
-        )
-        temporary.replace(path)
+        temporary = path.parent / f".{path.name}.{os.getpid()}.{uuid.uuid4().hex}.tmp"
+        text = json.dumps(envelope, sort_keys=True, separators=(",", ":"))
+        try:
+            with temporary.open("w", encoding="utf-8") as handle:
+                handle.write(text)
+                handle.flush()
+                os.fsync(handle.fileno())
+            os.replace(temporary, path)
+        except BaseException:
+            temporary.unlink(missing_ok=True)
+            raise
 
 
 # ---------------------------------------------------------------------------
@@ -464,6 +470,7 @@ class GitHubClient:
                     raise GitHubResponseError(
                         304, request_url, "unexpected 304 without cached evidence"
                     )
+                self._check_scopes(response)
                 metadata = cached.metadata.model_copy(
                     update={
                         "status": 304,

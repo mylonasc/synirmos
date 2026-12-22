@@ -879,3 +879,31 @@ def test_failed_retries_still_count_against_the_request_budget(tmp_path):
         client.get_json("/repos/mylonasc/tf_gnns/issues/10")
     assert ledger.api_requests == 1
     assert ledger.exhausted.get("api_requests")
+
+
+def test_conditional_304_response_enforces_required_scopes(tmp_path):
+    calls = 0
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        nonlocal calls
+        calls += 1
+        if calls == 1:
+            return httpx.Response(
+                200,
+                json={"ok": True},
+                headers={"ETag": '"v1"', "X-OAuth-Scopes": "repo"},
+            )
+        if calls == 2:
+            return httpx.Response(304, headers={"ETag": '"v1"'})
+        return httpx.Response(304, headers={"ETag": '"v1"', "X-OAuth-Scopes": "public_repo"})
+
+    client = make_client(
+        handler,
+        tmp_path,
+        settings=GitHubSettings(required_scopes=("repo",)),
+    )
+    assert client.get_json("/repos/mylonasc/tf_gnns/issues/10")[0] == {"ok": True}
+    with pytest.raises(GitHubPermissionError, match="did not report token scopes"):
+        client.get_json("/repos/mylonasc/tf_gnns/issues/10")
+    with pytest.raises(GitHubPermissionError, match="missing required scopes"):
+        client.get_json("/repos/mylonasc/tf_gnns/issues/10")

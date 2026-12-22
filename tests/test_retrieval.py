@@ -213,3 +213,76 @@ def test_tag_toggle_uses_verified_same_pin_policy_and_reports_uncited_fixture(tm
             assert got2["predicates"] == ()
             assert got2["traversed"] == []
             assert got2["chunk_ids"] == ["chunk:ada"]
+
+
+def test_citations_handles_missing_evidence_and_non_utf8_encodings():
+    from synirmos.core.context import EvidenceRecord
+    from synirmos.core.documents import ContentReference, SourceSpan
+    from synirmos.core.graph import EntityRecord, Visibility
+    from synirmos.retrieval.common import citations
+
+    timing = RevisionTiming(valid=ValidInterval(start=NOW), observed_at=NOW, info_horizon=NOW)
+    vis = Visibility(
+        source_instance="doc:enc",
+        collection_ids=("doc:enc:col",),
+        approval=ApprovalStatus.APPROVED,
+        timing=timing,
+    )
+    latin_bytes = "café".encode("latin-1")
+    latin_ref = ContentReference.from_bytes(latin_bytes)
+    latin_ev = EvidenceRecord(
+        evidence_id="ev:latin",
+        version_id="v1",
+        visibility=vis,
+        span=SourceSpan(revision_id="rev:1", content=latin_ref, start=0, end=len(latin_bytes)),
+        properties=Properties({"quote": "café", "encoding": "latin-1"}),
+    )
+    bom_bytes = b"\xef\xbb\xbfAda"
+    bom_ref = ContentReference.from_bytes(bom_bytes)
+    bom_ev = EvidenceRecord(
+        evidence_id="ev:bom",
+        version_id="v1",
+        visibility=vis,
+        span=SourceSpan(revision_id="rev:2", content=bom_ref, start=0, end=len(bom_bytes)),
+        properties=Properties({"quote": "Ada", "encoding": "utf-8-sig"}),
+    )
+    bad_enc_ev = EvidenceRecord(
+        evidence_id="ev:bad-enc",
+        version_id="v1",
+        visibility=vis,
+        span=SourceSpan(revision_id="rev:1", content=latin_ref, start=0, end=len(latin_bytes)),
+        properties=Properties({"quote": "café", "encoding": "utf-16"}),
+    )
+    selected = (
+        EntityRecord(
+            entity_id="ent:latin",
+            version_id="v1",
+            labels=("Person",),
+            visibility=vis,
+            evidence_ids=("ev:latin",),
+        ),
+        EntityRecord(
+            entity_id="ent:bom",
+            version_id="v1",
+            labels=("Person",),
+            visibility=vis,
+            evidence_ids=("ev:bom",),
+        ),
+        EntityRecord(
+            entity_id="ent:missing",
+            version_id="v1",
+            labels=("Person",),
+            visibility=vis,
+            evidence_ids=("ev:does-not-exist",),
+        ),
+        EntityRecord(
+            entity_id="ent:bad-enc",
+            version_id="v1",
+            labels=("Person",),
+            visibility=vis,
+            evidence_ids=("ev:bad-enc",),
+        ),
+    )
+    resolved, missing = citations(selected, (latin_ev, bom_ev, bad_enc_ev))
+    assert [item["evidence_id"] for item in resolved] == ["ev:bom", "ev:latin"]
+    assert missing == {"ent:missing", "ent:bad-enc"}

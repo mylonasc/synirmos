@@ -100,6 +100,9 @@ def run_recorded_attempt(
         vocabulary_fingerprint=provider.vocabulary.fingerprint,
         limits=provider.limits,
         max_attempts=provider.max_attempts,
+        known_entities=tuple(item.entity_id for item in provider.known_entities),
+        known_relationships=tuple(item.relationship_id for item in provider.known_relationships),
+        discourse_context_id=None if provider.discourse is None else provider.discourse.context_id,
     )
     prior = journal.completed_attempt(fingerprint, run_id) if journal is not None else None
     if prior is not None and prior.outcome == "abstained":
@@ -124,6 +127,7 @@ def run_recorded_attempt(
                     operation=operation,
                     operation_fingerprint=fingerprint,
                     run_id=run_id,
+                    method_version=provider.version,
                     prompt_version=provider.prompt_version,
                     model_id=provider.model_id,
                     vocabulary_fingerprint=provider.vocabulary.fingerprint,
@@ -151,6 +155,7 @@ def run_recorded_attempt(
                 operation=operation,
                 operation_fingerprint=fingerprint,
                 run_id=run_id,
+                method_version=provider.version,
                 prompt_version=provider.prompt_version,
                 model_id=provider.model_id,
                 vocabulary_fingerprint=provider.vocabulary.fingerprint,

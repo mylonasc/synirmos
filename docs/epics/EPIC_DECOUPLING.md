@@ -35,18 +35,21 @@ Post-0.5.0 audit trackers (created from `main` at `df624e7`):
 
 - [#94](https://github.com/mylonasc/synirmos/issues/94) — Core bugs & invariant
   gaps ([#95](https://github.com/mylonasc/synirmos/issues/95)–[#98](https://github.com/mylonasc/synirmos/issues/98)):
-  planned, pending implementation.
+  implemented and verified on branch `bugfix-audit-94` (UTF-8 boundary bundle
+  chunking & subject encoding/citation guards, `AttemptJournal` discourse/known-context
+  fingerprint & `method_version` alignment + `JereExtractor`/`RollingDiscourse`
+  fixes, `KnowledgeQuery.direction` conformance & multimodal induction/schema/
+  readiness/304-scope/GLiNER guards, read-only Git root-commit diffing, worktree
+  handle cleanup, and atomic `fsync` temp writes with `job_id` validation),
+  prepared for `0.6.1` release in [PR #112](https://github.com/mylonasc/synirmos/pull/112).
 - [#99](https://github.com/mylonasc/synirmos/issues/99) & [#92](https://github.com/mylonasc/synirmos/issues/92) —
   Architectural/structural debt ([#100](https://github.com/mylonasc/synirmos/issues/100)–[#105](https://github.com/mylonasc/synirmos/issues/105))
   and user-facing API simplification (#92): squash-merged to `main` in
   [PR #110](https://github.com/mylonasc/synirmos/pull/110) (`218b6f8`).
 - [#106](https://github.com/mylonasc/synirmos/issues/106) — Documentation,
-  packaging & repo-hygiene debt ([#107](https://github.com/mylonasc/synirmos/issues/107)–[#109](https://github.com/mylonasc/synirmos/issues/109)):
-  implemented and verified on branch `docs-hygiene-106` (`CHANGELOG.md`,
-  `README.md`, `PROJECT_SPEC.md`, `docs/epics/EPIC_REFACTOR_ONTO.md` sdist
-  inclusion, `uv_build` ceiling `<0.14`, stale guide/docstring/`user_agent`
-  fixes, `apps/kg-studio` 0.5.0/0.18.1 lockfile & Ollama/README cleanup,
-  23-notebook guard, and `scripts/check.py` `dist/` cleanup).
+  packaging & repo-hygiene debt ([#107](https://github.com/mylonasc/synirmos/issues/107)–[#109](https://github.com/mylonasc/synirmos/issues/109))
+  plus CI deduplication and `0.6.0` release bump: squash-merged to `main` in
+  [PR #111](https://github.com/mylonasc/synirmos/pull/111) (`cc30284`).
 
 The table below covers the original shared infrastructure.
 

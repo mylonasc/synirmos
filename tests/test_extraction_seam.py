@@ -283,3 +283,58 @@ def test_seam_module_has_no_agent_storage_or_model_imports():
         env=dict(os.environ, PYTHONPATH=str(root / "src")),
         check=True,
     )
+
+
+@pytest.mark.parametrize(
+    ("encoding", "text", "raw"),
+    [
+        ("latin-1", "Café Ada works at Acme", "Café Ada works at Acme".encode("latin-1")),
+        ("utf-8-sig", "Ada works at Acme", b"\xef\xbb\xbfAda works at Acme"),
+    ],
+)
+def test_capitalized_mention_fake_respects_subject_encoding(encoding, text, raw):
+    from synirmos.core.documents import ContentReference, DocumentRevision, SourceSpan
+
+    schema = compile_schema(release_v1())
+    base_op, _ = operation_for("Ada works at Acme", schema, source="seam:enc")
+    revision = DocumentRevision(
+        document=TextDocument(key=SourceKey(source_instance="seam:enc", native_key=encoding)),
+        content=ContentReference.from_bytes(raw),
+        timing=TIMING,
+        media_type="text/plain",
+        encoding=encoding,
+    )
+    span = SourceSpan(
+        revision_id=revision.revision_id, content=revision.content, start=0, end=len(raw)
+    )
+    vis = Visibility(
+        source_instance="seam:enc",
+        collection_ids=("seam:enc:col",),
+        approval=ApprovalStatus.APPROVED,
+        timing=TIMING,
+    )
+    subject = subject_for_span(revision, span, text, vis)
+    subject.verify(raw)
+    operation = ExtractionOperation(
+        subject=subject, profile=base_op.profile, exposure=base_op.exposure
+    )
+    valid, gaps = propose_and_validate(
+        operation, CapitalizedMentionFake(schema), schema, raw, run_id="run:enc"
+    )
+    assert gaps == ()
+    assert valid.entities and valid.relations
+    for candidate in (*valid.entities, *valid.relations):
+        for evidence in candidate.evidence:
+            assert evidence.encoding == encoding
+            evidence.verify(raw)
+
+
+def test_attribute_rule_requires_onto_prefix():
+    from synirmos.core.attributes import DatatypeProperty
+    from synirmos.extraction.schema import AttributeRule
+
+    dtype = DatatypeProperty(kind="string")
+    valid = AttributeRule(property_id="onto:role", datatype=dtype, entity_classes=(PERSON,))
+    assert valid.property_id == "onto:role"
+    with pytest.raises(ValueError, match="must start with 'onto:'"):
+        AttributeRule(property_id="role", datatype=dtype, entity_classes=(PERSON,))

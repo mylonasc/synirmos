@@ -61,6 +61,13 @@ class AttributeRule(ContractModel):
     datatype: DatatypeProperty
     entity_classes: tuple[NonBlank, ...] = ()
 
+    @field_validator("property_id")
+    @classmethod
+    def require_onto_prefix(cls, value: str) -> str:
+        if not value.startswith("onto:"):
+            raise ValueError(f"attribute property_id must start with 'onto:': {value!r}")
+        return value
+
 
 class ExtractionSchema(ContractModel):
     """Allowed classes/predicates with optional domain/range alternatives.

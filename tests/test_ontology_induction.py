@@ -428,3 +428,23 @@ def test_native_publication_preserves_old_pin(inputs, tmp_path):
                 current_scope=bundle_scope_at(store, mapper, at, at),
                 **options,
             )
+
+
+def test_induction_chat_backend_extracts_multimodal_content_blocks():
+    from langchain_core.messages import AIMessage
+
+    from synirmos.integrations.llm_providers.ontology_induction import induction_chat_backend
+
+    class BlockModel:
+        def invoke(self, _messages):
+            return AIMessage(
+                content=[
+                    {"type": "thinking", "thinking": "ignored reasoning"},
+                    {"type": "text", "text": '{"classes": ['},
+                    '{"name": "Date"}]}',
+                    {"type": "image_url", "image_url": {"url": "data:image/png;base64,AA=="}},
+                ]
+            )
+
+    backend = induction_chat_backend(BlockModel())  # type: ignore[arg-type]
+    assert backend("{}", 4096) == b'{"classes": [{"name": "Date"}]}'

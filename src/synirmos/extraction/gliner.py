@@ -324,7 +324,7 @@ class GlinerExtractor:
         if limits.max_model_calls < 1:
             report.abstained, report.reason = True, "no model calls allowed"
             return ExtractionCandidates(operation=operation, run_id=run_id)
-        if limits.max_entities == 0 and limits.max_relations == 0:
+        if limits.max_entities == 0:
             report.abstained, report.reason = True, "candidate limits are zero"
             return ExtractionCandidates(operation=operation, run_id=run_id)
         encoding = subject.revision.encoding
@@ -495,7 +495,7 @@ class GlinerExtractor:
                 report.truncated += 1
                 continue
             evidence_budget -= 1
-            kept.append(relation)
+            kept.append(relation.model_copy(update={"local_key": f"r{len(kept)}"}))
         return tuple(entities), tuple(kept)
 
     def _grounded_span(

@@ -26,7 +26,7 @@ __all__ = [
     "tool_specs",
 ]
 
-JERE_PROMPT_VERSION = "v1"
+JERE_PROMPT_VERSION = "v2"
 
 
 def tool_specs(tools: Sequence[StructuredTool]) -> str:
@@ -58,11 +58,15 @@ def system_message(
         '{"entities": [...], "relations": [...], "abstained": false, "rationale": "..."}. '
         "New entities use caller-local keys "
         '{"key": "e0", "name": ..., "class_id": ..., "evidence_quotes": [...]} '
-        f"with class_id in: {classes}. "
+        f"with class_id in: {classes}, and optional "
+        '"attributes": {...} and "valid_interval": {"start": ..., "end": ...}. '
         "Relations use "
         '{"key": "r0", "source": ..., "target": ..., "predicate_id": ..., '
         '"polarity": "positive"|"negative", "evidence_quotes": [...]} '
-        f"with predicate_id in: {predicates}; endpoints must be declared keys, "
+        f"with predicate_id in: {predicates}, and optional "
+        '"attributes": {...}, "valid_interval": {"start": ..., "end": ...}, '
+        '"epistemic_world": "world"|..., and "holder_agent_id": ...; '
+        "endpoints must be declared keys, "
         'or declare a reuse entry {"key": ..., "reuse": "<exposed-ID>", ...} '
         "to link an already observed entity. "
         f"Return at most {max_entities} entities and {max_relations} relations. "

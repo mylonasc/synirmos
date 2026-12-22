@@ -28,20 +28,32 @@ def locate_quote(text: str, quote: str) -> tuple[int, int]:
     return first, first + len(quote)
 
 
+_SUPPORTED_ENCODINGS = frozenset({"utf-8", "utf-8-sig", "ascii", "latin-1"})
+
+
 def evidence_span_for(subject: ExtractionSubject, quote: str) -> SourceSpan:
     """Map a verified model quote to original bytes inside the subject span."""
     encoding = subject.revision.encoding.lower()
-    if encoding not in ("utf-8", "utf-8-sig", "ascii"):
+    if encoding not in _SUPPORTED_ENCODINGS:
         raise ContentMismatchError(
-            f"quote mapping requires a UTF-8 subject encoding, not {subject.revision.encoding!r}"
+            f"quote mapping requires a supported text encoding, not {subject.revision.encoding!r}"
         )
     start_char, end_char = locate_quote(subject.text, quote)
+    byte_encoding = "utf-8" if encoding == "utf-8-sig" else encoding
     try:
-        prefix = len(subject.text[:start_char].encode("utf-8"))
-        length = len(subject.text[start_char:end_char].encode("utf-8"))
+        full_len = len(subject.text.encode(byte_encoding))
+        prefix = len(subject.text[:start_char].encode(byte_encoding))
+        length = len(subject.text[start_char:end_char].encode(byte_encoding))
     except UnicodeError as exc:
-        raise ContentMismatchError("subject text is not valid UTF-8") from exc
-    start = subject.span.start + prefix
+        raise ContentMismatchError(
+            f"subject text cannot be encoded as {subject.revision.encoding!r}"
+        ) from exc
+    bom = (
+        3
+        if encoding == "utf-8-sig" and (subject.span.end - subject.span.start) == full_len + 3
+        else 0
+    )
+    start = subject.span.start + bom + prefix
     end = start + length
     if not subject.span.start <= start < end <= subject.span.end:
         raise ContentMismatchError("located quote escapes the extraction subject")
