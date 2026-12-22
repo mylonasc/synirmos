@@ -41,6 +41,7 @@ class PredicateSpec(ApiModel):
     id: str = Field(min_length=1, max_length=200)
     name: str = Field(default="", max_length=200)
     color: str = Field(default="#a78bfa", pattern=r"^#[0-9a-fA-F]{6}$")
+    description: str = Field(default="", max_length=500)
     subject_classes: list[str] = Field(default_factory=list)
     object_classes: list[str] = Field(default_factory=list)
 

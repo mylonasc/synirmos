@@ -124,6 +124,7 @@ export interface PredicateSpec {
   id: string;
   name: string;
   color: string;
+  description?: string;
   subject_classes: string[];
   object_classes: string[];
 }

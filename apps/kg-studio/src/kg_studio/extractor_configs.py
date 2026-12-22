@@ -88,6 +88,8 @@ def seed_configs() -> list[dict[str, Any]]:
             "config": {
                 "model_id": DEFAULT_RELEX_MODEL_ID,
                 "threshold": 0.3,
+                "relation_threshold": 0.5,
+                "entity_min_confidence": 0.4,
                 "device": "cpu",
             },
         },
@@ -261,22 +263,28 @@ PROBE_TEXT = (
 )
 
 _PROBE_CLASSES = [
-    ClassSpec(id="onto:person", name="Person"),
-    ClassSpec(id="onto:organization", name="Organisation"),
-    ClassSpec(id="onto:location", name="Location"),
-    ClassSpec(id="onto:product", name="Product"),
+    ClassSpec(id="onto:person", name="Person", description="A named natural person."),
+    ClassSpec(id="onto:organization", name="Organisation", description="A company or institution."),
+    ClassSpec(
+        id="onto:location", name="Location", description="A city, country or geographic place."
+    ),
+    ClassSpec(
+        id="onto:product", name="Product", description="A product, project or named artefact."
+    ),
 ]
 
 _PROBE_PREDICATES = [
     PredicateSpec(
         id="onto:works_for",
         name="works for",
+        description="The person is employed by the organisation.",
         subject_classes=["onto:person"],
         object_classes=["onto:organization"],
     ),
     PredicateSpec(
         id="onto:located_in",
         name="located in",
+        description="The organisation has an office or base in the place.",
         subject_classes=["onto:organization"],
         object_classes=["onto:location"],
     ),

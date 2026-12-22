@@ -134,6 +134,8 @@ def descriptor_for() -> dict[str, Any]:
         details=[
             "Knowledgator gliner-relex checkpoints score entity pairs natively, "
             "so schema predicates condition the model.",
+            "Class descriptions condition entity labels; predicate descriptions are recorded "
+            "in the task fingerprint only (v1 has no relation-description conditioning).",
             "Runs through the same neutral validation boundary as GLiNER2.5.",
             "Requires the original gliner (v1) package; word splitter is fixed by the checkpoint.",
         ],
@@ -176,6 +178,12 @@ class StudioGlinerRelexExtractor:
             long_chunk_overlap=int(config["long_chunk_overlap"]),
             class_labels={item.id: item.name or item.id for item in classes},
             predicate_labels={item.id: item.name or item.id for item in predicates},
+            label_descriptions={
+                item.id: item.description.strip() for item in classes if item.description.strip()
+            },
+            predicate_descriptions={
+                item.id: item.description.strip() for item in predicates if item.description.strip()
+            },
         )
 
     @property

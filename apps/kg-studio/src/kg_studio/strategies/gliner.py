@@ -118,6 +118,7 @@ def descriptor_for() -> dict[str, Any]:
         details=[
             "Runs the library's GlinerExtractor through the neutral validation boundary.",
             "Candidate confidence and drop counts are reported per chunk.",
+            "Class and predicate descriptions condition the gliner2 schema as soft hints.",
             "The checkpoint downloads on first use and stays on this machine.",
         ],
         fields=_FIELDS,
@@ -158,6 +159,12 @@ class StudioGlinerExtractor:
             long_chunk_overlap=int(config["long_chunk_overlap"]),
             class_labels={item.id: item.name or item.id for item in classes},
             predicate_labels={item.id: item.name or item.id for item in predicates},
+            label_descriptions={
+                item.id: item.description.strip() for item in classes if item.description.strip()
+            },
+            predicate_descriptions={
+                item.id: item.description.strip() for item in predicates if item.description.strip()
+            },
         )
 
     @property

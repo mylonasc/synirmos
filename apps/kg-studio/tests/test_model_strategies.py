@@ -47,10 +47,17 @@ def _payload() -> dict:
 
 
 class _SchemaBuilder:
-    def entities(self, _arg):
+    """Records the label/description maps the library conditions the backend with."""
+
+    def __init__(self, log: dict) -> None:
+        self._log = log
+
+    def entities(self, arg):
+        self._log["entities"] = dict(arg)
         return self
 
-    def relations(self, _arg):
+    def relations(self, arg):
+        self._log["relations"] = dict(arg)
         return self
 
 
@@ -60,9 +67,10 @@ class StubBackend:
     def __init__(self, payload: dict) -> None:
         self.payload = payload
         self.calls: list[tuple] = []
+        self.schema_log: dict = {}
 
     def create_schema(self) -> _SchemaBuilder:
-        return _SchemaBuilder()
+        return _SchemaBuilder(self.schema_log)
 
     def extract(self, text, schema, **kwargs):
         self.calls.append(("extract", text, kwargs))
@@ -144,3 +152,85 @@ def test_gliner_run_extracts_with_confidences(monkeypatch: pytest.MonkeyPatch) -
     assert len(result["relations"]) == 1
     assert result["relations"][0]["confidence"] == pytest.approx(0.8)
     assert result["relations"][0]["predicate_id"] == "onto:works_for"
+
+
+def test_gliner_conditions_schema_with_label_descriptions(monkeypatch: pytest.MonkeyPatch) -> None:
+    """Non-blank class/predicate descriptions must reach the gliner2 schema."""
+
+    backend = StubBackend(_payload())
+
+    class Injected(GlinerExtractor):
+        def __init__(self, schema, **kwargs):
+            kwargs["backend"] = backend
+            super().__init__(schema, **kwargs)
+
+    monkeypatch.setattr(gliner_strategy, "GlinerExtractor", Injected)
+    monkeypatch.setattr(gliner_strategy, "available", lambda: True)
+
+    config = RunConfig(
+        ner_strategy="gliner",
+        resolution_strategy="normalized",
+        ner_config={"model_id": "stub/checkpoint", "device": "cpu", "threshold": 0.3},
+        classes=[
+            ClassSpec(id="onto:person", name="Person", description="A named natural person."),
+            ClassSpec(id="onto:organization", name="Organisation"),
+            ClassSpec(id="onto:location", name="Location", description="A city or place."),
+        ],
+        predicates=[
+            PredicateSpec(
+                id="onto:works_for",
+                name="works for",
+                description="The person is employed by the organisation.",
+                subject_classes=["onto:person"],
+                object_classes=["onto:organization"],
+            )
+        ],
+    )
+    document = create_document(TEXT, title="Hints", media_type="text/plain")
+    result = run_pipeline(document, config, run_id="run-hints")
+
+    assert not [w for w in result["warnings"] if "no model calls" in w]
+    assert backend.schema_log["entities"] == {
+        "Person": "A named natural person.",
+        "Organisation": "Organisation",
+        "Location": "A city or place.",
+    }
+    assert backend.schema_log["relations"] == {
+        "works for": "The person is employed by the organisation."
+    }
+
+
+def test_gliner_relex_receives_label_descriptions(monkeypatch: pytest.MonkeyPatch) -> None:
+    """The relex adapter forwards descriptions; v1 conditions entities only."""
+
+    from kg_studio import strategies
+    from kg_studio.neutral import build_schema
+    from kg_studio.strategies import gliner_relex
+
+    captured: dict = {}
+
+    class FakeRelex:
+        def __init__(self, schema, **kwargs):
+            captured["schema"] = schema
+            captured.update(kwargs)
+
+    monkeypatch.setattr(gliner_relex, "available", lambda: True)
+    monkeypatch.setattr(gliner_relex, "GlinerRelexExtractor", FakeRelex)
+
+    classes = [
+        ClassSpec(id="onto:person", name="Person", description="A named natural person."),
+        ClassSpec(id="onto:location", name="Location"),
+    ]
+    predicates = [
+        PredicateSpec(id="onto:works_for", name="works for", description="employment"),
+        PredicateSpec(id="onto:born_in", name="born in"),
+    ]
+    config, _warnings = strategies.normalize_ner_config(
+        "gliner-relex", {"model_id": "stub/checkpoint"}
+    )
+    strategies.create_extractor(
+        "gliner-relex", build_schema(classes, predicates), classes, predicates, config
+    )
+
+    assert captured["label_descriptions"] == {"onto:person": "A named natural person."}
+    assert captured["predicate_descriptions"] == {"onto:works_for": "employment"}

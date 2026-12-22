@@ -138,6 +138,23 @@ Verified live: heuristic 8 entities; GLiNER2.5-small 6 entities/2 relations in
 reproduced in-app); Ollama 5 models listed. App suite 24 tests; repo suite
 1292 tests green.
 
+KG Studio label descriptions (same branch, 2026-12-23): the GLiNER backends do
+support short label descriptions — gliner2 conditions both entity and
+relation schema entries (`entities({label: description})` /
+`relations({label: description})`), while gliner-relex v1 conditions only
+entity labels (relation descriptions are recorded in the task fingerprint as
+soft guidance, never round-tripped). The studio now exposes this where it
+exists: `PredicateSpec` gained a `description` field (classes already had one),
+the Schema editor shows a "Short description (GLiNER hint)" input for classes
+and predicates, and both GLiNER adapters forward non-blank descriptions as
+`label_descriptions`/`predicate_descriptions` to the library extractors, which
+fold them into the task fingerprint and backend conditioning. Strategy
+descriptor details state the per-backend support level, and the extractor-config
+probe schema carries example hints. App suite 26 tests (new: stub-gliner schema
+assertions pin the exact description maps reaching the gliner2 backend, plus a
+relex adapter forwarding test); live CPU probe with hints extracted 6
+entities/2 relations in 4.2s; repo suite and gates green.
+
 The table below covers the original shared infrastructure.
 
 | Track | Current capability | Remaining acceptance |
