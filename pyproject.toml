@@ -4,7 +4,7 @@ build-backend = "uv_build"
 
 [project]
 name = "synirmos"
-version = "0.5.0"
+version = "0.6.0"
 description = "Ontology-enabled knowledge graph construction, hybrid indexing and retrieval for agents and applications"
 readme = "README.md"
 requires-python = ">=3.11,<3.14"

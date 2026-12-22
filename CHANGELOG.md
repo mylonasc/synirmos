@@ -5,6 +5,8 @@ available on PyPI.
 
 ## [Unreleased]
 
+## [0.6.0] - 2026-12-22
+
 ### Added
 
 - Simplified custom-parsing and approved KG publication API (#92):
@@ -17,6 +19,9 @@ available on PyPI.
   structured writes are exposed via `kg.publish_records(...)`; `TrustedAccess`
   accepts explicit `ReadLimits`; and `Synirmos` facade entry points are lazily
   re-exported at package root (`from synirmos import Synirmos, TrustedAccess`).
+- Updated `00_quickstart.ipynb`, `custom_parser.ipynb`, and
+  `simplified_lifecycle.py` to use the simplified API without manual mapper,
+  writer, or 4-role profile boilerplate.
 
 ### Changed
 
@@ -29,6 +34,13 @@ available on PyPI.
   and opt-in mixed built-in `compose_profiles`; updated `storage.capabilities`
   for GestaltDB 0.18.1; and eliminated O(G²) paging, triple-read staging
   reviews, and full-table LanceDB `lookup` scans.
+- Documentation, packaging, and CI hygiene (#106, #107–#109): moved
+  `EPIC_REFACTOR_ONTO.md` under `docs/epics/` so sdist links stay intact,
+  completed `README.md`/`PROJECT_SPEC.md` package inventories, refreshed stale
+  guides and default `user_agent` (`synirmos/0.6`), resynced `apps/kg-studio`
+  lockfile/README/Ollama adapter, bumped `uv_build` ceiling to `<0.14`, pruned
+  stale `dist/` builds in `scripts/check.py`, and scoped `quality.yml` `push`
+  runs to `main` with PR concurrency cancellation.
 
 ## [0.5.0] - 2026-12-22
 
