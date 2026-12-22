@@ -1,0 +1,269 @@
+"""Loopback-only application and its small JSON API."""
+
+import argparse
+import os
+from collections.abc import Iterator
+from pathlib import Path
+from typing import Annotated, Literal
+
+from fastapi import Depends, FastAPI, Request
+from fastapi.responses import FileResponse, JSONResponse
+from fastapi.staticfiles import StaticFiles
+from pydantic import BaseModel, ConfigDict, Field, StringConstraints
+from starlette.middleware.trustedhost import TrustedHostMiddleware
+
+from synirmos.core.limits import ReadLimitError
+from synirmos.processing.ontology.compiler import compile_schema
+from synirmos.processing.ontology.induction_review import TermDecision
+from synirmos.processing.ontology.models import OntologyClass, OntologyProperty
+from synirmos.storage.errors import GraphError
+
+from . import demo, maintenance, workflow
+from .workspace import Missing, Workbench, Workspace, point
+
+STATIC = Path(__file__).with_name("static")
+Short = Annotated[str, StringConstraints(strip_whitespace=True, min_length=1, max_length=240)]
+Rationale = Annotated[str, StringConstraints(strip_whitespace=True, min_length=1, max_length=1000)]
+Version = Annotated[str, StringConstraints(pattern=r"^[A-Za-z0-9][A-Za-z0-9._-]{0,39}$")]
+
+
+class Command(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+
+class Author(Command):
+    version: Version
+    classes: list[OntologyClass] = Field(min_length=1, max_length=20)
+    properties: list[OntologyProperty] = Field(max_length=30)
+    supersedes: Short | None = None
+
+
+class Capture(Command):
+    title: Short
+    text: str = Field(min_length=1, max_length=24_000)
+    media_type: Literal["text/plain", "text/markdown"] = "text/plain"
+
+
+class Propose(Command):
+    source_id: Short
+    chunk: int = Field(default=0, ge=0, le=64)
+    activation: Short | None = None
+    engine: Literal["jere", "lexical"] = "jere"
+
+
+class Review(Command):
+    status: Literal["approved", "rejected"]
+    rationale: Rationale
+
+
+class SavePin(Command):
+    label: Short
+    activation: Short | None = None
+
+
+class Search(Command):
+    query: Rationale
+    activation: Short | None = None
+    pin: Short | None = None
+    include_inferred: bool = False
+
+
+class Evolve(Command):
+    version: Version
+    decisions: list[TermDecision] = Field(min_length=1, max_length=20)
+
+
+class Merge(Command):
+    left: Short
+    right: Short
+    rationale: Rationale
+
+
+class Revise(Command):
+    version_id: Short
+    rationale: Rationale
+
+
+def create_app(root: Path) -> FastAPI:
+    app = FastAPI(title="KG Onto Studio Full")
+    app.add_middleware(TrustedHostMiddleware, allowed_hosts=["localhost", "127.0.0.1"])
+    workspace = Workspace(root)
+
+    @app.middleware("http")
+    async def local_json(request: Request, call_next):
+        if request.method == "POST":
+            content_type = request.headers.get("content-type", "").split(";", 1)[0]
+            if content_type != "application/json":
+                return JSONResponse({"detail": "Use application/json"}, status_code=415)
+            origin = request.headers.get("origin")
+            if origin is not None and origin != f"{request.url.scheme}://{request.url.netloc}":
+                return JSONResponse({"detail": "Cross-origin writes are disabled"}, status_code=403)
+        response = await call_next(request)
+        response.headers["X-Content-Type-Options"] = "nosniff"
+        response.headers["Content-Security-Policy"] = "default-src 'self'; frame-ancestors 'none'"
+        return response
+
+    def workbench() -> Iterator[Workbench]:
+        with workspace.transaction() as work:
+            yield work
+
+    def problem(_request, exc):
+        code = 404 if isinstance(exc, Missing) else 409 if isinstance(exc, GraphError) else 400
+        return JSONResponse({"detail": str(exc)}, status_code=code)
+
+    for error in (ValueError, Missing, GraphError, ReadLimitError):
+        app.add_exception_handler(error, problem)
+
+    register_build_routes(app, workbench)
+    register_read_and_maintenance_routes(app, workbench)
+
+    @app.get("/", include_in_schema=False)
+    def index():
+        return FileResponse(STATIC / "index.html")
+
+    app.mount("/static", StaticFiles(directory=STATIC), name="static")
+    return app
+
+
+def register_build_routes(app, workbench):
+    W = Annotated[Workbench, Depends(workbench)]
+
+    @app.get("/api/state")
+    def state(w: W):
+        return {
+            "template": demo.ONTOLOGY,
+            "samples": {key: title for key, (title, _) in demo.SAMPLES.items()},
+            "releases": w.rows("release"),
+            "sources": [
+                {
+                    "id": row["id"],
+                    "title": row["title"],
+                    "sample": row["sample"],
+                    "chunks": len(row["chunks"]),
+                }
+                for row in w.rows("source")
+            ],
+            "pins": w.rows("pin"),
+            "induction": w.rows("induction"),
+            "proposals": [
+                workflow.proposal_view(w, row) for row in workflow.staging(w).list(limit=64)[0]
+            ],
+        }
+
+    @app.post("/api/ontology", status_code=201)
+    def author(data: Author, w: W):
+        return w.author(**data.model_dump())
+
+    @app.get("/api/ontology/{activation}")
+    def ontology(activation: str, w: W):
+        release = w.release(activation, at=point())
+        return {
+            "activation": release.activation_id,
+            "release": release.release,
+            "schema": compile_schema(release.release),
+        }
+
+    @app.get("/api/ontology/{activation}/artifact/{kind}")
+    def artifact(activation: str, kind: Literal["ttl", "policy", "review"], w: W):
+        folder = w.root / "artifacts" / w.get("release", activation)["artifact"]
+        file = (
+            folder
+            / {"ttl": "ontology.ttl", "policy": "ontology.policy.json", "review": "review.json"}[
+                kind
+            ]
+        )
+        if not file.is_file():
+            raise Missing("This release has no such artifact")
+        return FileResponse(file, filename=file.name)
+
+    @app.post("/api/sources", status_code=201)
+    def capture(data: Capture, w: W):
+        return w.capture(**data.model_dump())
+
+    @app.post("/api/samples/{sample}", status_code=201)
+    def sample_source(sample: str, w: W):
+        if sample not in demo.SAMPLES:
+            raise Missing("Unknown sample")
+        for row in w.rows("source"):
+            if row["sample"] == sample:
+                return row
+        title, text = demo.SAMPLES[sample]
+        return w.capture(title=title, text=text, media_type="text/plain", sample=sample)
+
+    @app.get("/api/sources/{source_id}")
+    def source(source_id: str, w: W):
+        return w.get("source", source_id)
+
+    @app.post("/api/proposals", status_code=201)
+    def propose(data: Propose, w: W):
+        return workflow.propose(w, **data.model_dump())
+
+    @app.post("/api/proposals/{handle}/review")
+    def review(handle: str, data: Review, w: W):
+        return workflow.review(w, handle, **data.model_dump())
+
+    @app.post("/api/proposals/{handle}/publish")
+    def publish(handle: str, w: W):
+        return workflow.publish(w, handle)
+
+
+def register_read_and_maintenance_routes(app, workbench):
+    W = Annotated[Workbench, Depends(workbench)]
+
+    @app.post("/api/pins", status_code=201)
+    def save_pin(data: SavePin, w: W):
+        return w.save_pin(**data.model_dump())
+
+    @app.get("/api/graph")
+    def graph(w: W, pin: str | None = None, activation: str | None = None):
+        with w.replay(pin) if pin else w.session(activation) as (session, release):
+            return workflow.graph_view(session, release)
+
+    @app.post("/api/retrieve")
+    def search(data: Search, w: W):
+        with w.replay(data.pin) if data.pin else w.session(data.activation) as (session, release):
+            result = session.retrieve(data.query, include_inferred=data.include_inferred)
+            return {
+                "snapshot": session.scope.snapshot,
+                "release": release.release.version,
+                **result,
+            }
+
+    @app.get("/api/reason")
+    def reason(
+        w: W, pin: str | None = None, activation: str | None = None, predicate: str | None = None
+    ):
+        with w.replay(pin) if pin else w.session(activation) as (session, _):
+            return maintenance.reason(w, session, predicate)
+
+    @app.post("/api/induction/{source_id}", status_code=201)
+    def induce(source_id: str, w: W):
+        return maintenance.induce(w, source_id)
+
+    @app.post("/api/induction/{handle}/release", status_code=201)
+    def evolve(handle: str, data: Evolve, w: W):
+        return maintenance.evolve(w, handle, version=data.version, decisions=data.decisions)
+
+    @app.post("/api/identity/merge")
+    def merge(data: Merge, w: W):
+        return maintenance.decide_identity(w, **data.model_dump())
+
+    @app.post("/api/identity/{record_id}/unmerge")
+    def unmerge(record_id: str, data: Revise, w: W):
+        return maintenance.undo_identity(w, record_id=record_id, **data.model_dump())
+
+    @app.post("/api/supports/{relationship_id}/retract")
+    def retract(relationship_id: str, data: Revise, w: W):
+        return maintenance.retract_support(w, relationship_id, **data.model_dump())
+
+
+def main() -> None:
+    import uvicorn
+
+    parser = argparse.ArgumentParser(description="Run the offline, loopback-only KG Onto Studio")
+    parser.add_argument(
+        "--data", type=Path, default=Path(os.getenv("KG_ONTO_STUDIO_DATA", ".workspace"))
+    )
+    parser.add_argument("--port", type=int, default=8776)
+    args = parser.parse_args()
+    uvicorn.run(create_app(args.data.resolve()), host="127.0.0.1", port=args.port)

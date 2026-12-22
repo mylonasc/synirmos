@@ -5,6 +5,19 @@ The baseline used GestaltDB 0.17.0 on LMDB.
 
 ## Execution status — update during delivery
 
+**Full ontology/KG studio ([#116](https://github.com/mylonasc/synirmos/issues/116)).**
+The existing extraction workbench changes are separately under review in
+[PR #115](https://github.com/mylonasc/synirmos/pull/115). The new app owns
+`apps/kg-onto-studio-full/` and its local data, and does not depend on that PR.
+The app uses Synirmos for ontology bundles, source capture, proposal staging,
+approved supports, same-pin cited reads, reviewed induction, and temporal
+identity/support maintenance. Initial API checks cover pending/rejected
+publication, independent supports, restart and old-pin replay, and release
+growth. Browser walkthrough, packaging and repository gates are the remaining
+verification steps. Live models, indexed/hybrid search, synthesis, and durable
+batch jobs are not part of this initial browser slice (shared-budget recovery
+remains under #73).
+
 [PR #91](https://github.com/mylonasc/synirmos/pull/91) squash-merged at `a08b122`,
 raising the backend floor to GestaltDB 0.18.1 and adding cited temporal reasoning,
 support revision, opt-in equality and inferred retrieval, and reviewed synthesis.

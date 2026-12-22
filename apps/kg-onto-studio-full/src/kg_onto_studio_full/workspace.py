@@ -1,0 +1,237 @@
+"""Host authority, immutable source bytes, and a small catalog for UI handles.
+
+Synirmos owns the graph, history and review ledger. The catalog only indexes
+source inputs, artifact exports, and saved read handles; it is not a graph store.
+"""
+
+from __future__ import annotations
+
+import json
+import sqlite3
+from collections.abc import Iterator
+from contextlib import closing, contextmanager
+from datetime import UTC, datetime
+from fcntl import LOCK_EX, LOCK_NB, flock
+from pathlib import Path
+from uuid import uuid4
+
+from synirmos.core.contracts import json_fingerprint
+from synirmos.core.extraction import ExtractionSubject
+from synirmos.core.graph import ApprovalStatus, GraphScope
+from synirmos.core.limits import ReadLimits
+from synirmos.core.temporal import ReadPoint, RevisionTiming, ValidInterval
+from synirmos.facade import KnowledgeStore, PublishedRelease, Session, TrustedAccess
+from synirmos.processing.ontology.document import OntologyDocument
+from synirmos.processing.ontology.models import OntologyClass, OntologyProperty
+from synirmos.storage.composition import open_graph_store
+from synirmos.storage.errors import GraphError
+from synirmos.storage.mappings.equality import EqualityMapper
+from synirmos.storage.mappings.ontology import GraphOntologyContextProvider
+from synirmos.storage.ontology import ontology_bundle_profile
+from synirmos.storage.readers import GestaltReadSessionFactory
+from synirmos.storage.write_policy import WritePolicy
+
+SOURCE = "documents:onto-studio"
+RESOLVED = "resolution:canonical"
+ONTOLOGY = "ontology:releases"
+ACTOR = "local-reviewer"
+RUN = "kg-onto-studio-full"
+APPROVED = ApprovalStatus.APPROVED
+TEXT_LIMIT = 24_000
+CATALOG_LIMIT = 64
+_identity = EqualityMapper()
+AUTHORITY = {
+    "principal_id": ACTOR,
+    "authorization_fingerprint": json_fingerprint(RUN),
+    "source_instances": (ONTOLOGY, SOURCE, RESOLVED, _identity.source_instance),
+    "collection_ids": (
+        *KnowledgeStore.collections_for(SOURCE, include_resolved=True),
+        _identity.collection_id,
+    ),
+}
+ACCESS = TrustedAccess(**AUTHORITY, limits=ReadLimits(max_results=256, max_output_bytes=512_000))
+POLICY = WritePolicy(**AUTHORITY, approvals=(APPROVED,))
+
+
+def now() -> datetime:
+    return datetime.now(UTC)
+
+
+def point(at: datetime | None = None) -> ReadPoint:
+    at = at or now()
+    return ReadPoint(valid_time=at, info_horizon=at)
+
+
+class Missing(ValueError):
+    """Unknown workspace handle."""
+
+
+class Workspace:
+    def __init__(self, root: Path) -> None:
+        self.root = root
+
+    @contextmanager
+    def transaction(self) -> Iterator[Workbench]:
+        """Serialize graph/ledger access across local requests and processes."""
+        self.root.mkdir(parents=True, exist_ok=True)
+        with (self.root / "workspace.lock").open("a") as lock:
+            try:
+                flock(lock, LOCK_EX | LOCK_NB)
+            except BlockingIOError as exc:
+                raise GraphError(
+                    "Workspace is busy; retry after the other request finishes"
+                ) from exc
+            with closing(
+                sqlite3.connect(self.root / "catalog.sqlite3", check_same_thread=False)
+            ) as db:
+                db.execute(
+                    "CREATE TABLE IF NOT EXISTS catalog ("
+                    "kind TEXT, id TEXT, data TEXT, PRIMARY KEY (kind, id))"
+                )
+                with open_graph_store(
+                    self.root / "graph", profile=ontology_bundle_profile(), run_id=RUN, reopen=True
+                ) as store:
+                    yield Workbench(self.root, db, KnowledgeStore(store, run_id=RUN), store)
+
+
+class Workbench:
+    def __init__(self, root, db, kg, store) -> None:
+        self.root: Path = root
+        self.db: sqlite3.Connection = db
+        self.kg: KnowledgeStore = kg
+        self.store = store
+
+    def rows(self, kind: str) -> list[dict]:
+        return [
+            json.loads(data)
+            for (data,) in self.db.execute(
+                "SELECT data FROM catalog WHERE kind = ? ORDER BY rowid DESC", (kind,)
+            )
+        ]
+
+    def get(self, kind: str, handle: str) -> dict:
+        row = self.db.execute(
+            "SELECT data FROM catalog WHERE kind = ? AND id = ?", (kind, handle)
+        ).fetchone()
+        if row is None:
+            raise Missing(f"Unknown {kind}: {handle}")
+        return json.loads(row[0])
+
+    def put(self, kind: str, handle: str, data: dict) -> dict:
+        with self.db:
+            self.db.execute(
+                "INSERT INTO catalog VALUES (?, ?, ?) ON CONFLICT(kind, id) DO UPDATE "
+                "SET data = excluded.data",
+                (kind, handle, json.dumps(data)),
+            )
+        return data
+
+    def require_room(self, kind: str) -> None:
+        (count,) = self.db.execute(
+            "SELECT count(*) FROM catalog WHERE kind = ?", (kind,)
+        ).fetchone()
+        if count >= CATALOG_LIMIT:
+            raise ValueError(f"Local demo limit reached for {kind} ({CATALOG_LIMIT})")
+
+    def publish_artifact(self, artifact: OntologyDocument, at: datetime) -> dict:
+        self.require_room("release")
+        if any(row["version"] == artifact.version for row in self.rows("release")):
+            raise ValueError("Choose a new immutable ontology version")
+        handle = uuid4().hex
+        target = self.root / "artifacts" / handle
+        self.kg.ontologies.export(artifact, target, "ontology")
+        checked = self.kg.ontologies.load(target, "ontology")
+        release = self.kg.ontologies.publish(checked, at=at, policy=POLICY)
+        self.store.prepare_reads()
+        return self.put(
+            "release",
+            release.activation_id,
+            {
+                "id": release.activation_id,
+                "version": release.release.version,
+                "fingerprint": release.release.fingerprint,
+                "artifact": handle,
+                "published_at": at.isoformat(),
+                "supersedes": release.release.supersedes,
+            },
+        )
+
+    def author(self, version, classes, properties, supersedes=None) -> dict:
+        at = now()
+        previous = self.get("release", supersedes)["version"] if supersedes else None
+        registry = self.kg.ontologies.blank(at=at)
+        for item in classes:
+            registry, _ = registry.register_class(OntologyClass.model_validate(item), at=at)
+        for item in properties:
+            registry, _ = registry.register_property(OntologyProperty.model_validate(item), at=at)
+        return self.publish_artifact(
+            OntologyDocument.from_registry(registry, version=version, supersedes=previous), at
+        )
+
+    def capture(self, *, title: str, text: str, media_type: str, sample: str | None = None) -> dict:
+        data = text.encode("utf-8")
+        if not text.strip() or len(data) > TEXT_LIMIT:
+            raise ValueError(f"Capture requires nonblank text of at most {TEXT_LIMIT} UTF-8 bytes")
+        self.require_room("source")
+        at = now()
+        added = self.kg.ingest_document(
+            uuid4().hex,
+            title,
+            data,
+            source_instance=SOURCE,
+            policy=POLICY,
+            timing=RevisionTiming(valid=ValidInterval(start=at), observed_at=at, info_horizon=at),
+            approval=APPROVED,
+            media_type=media_type,
+        )
+        revision_id = added.revision.revision_id
+        return self.put(
+            "source",
+            revision_id,
+            {
+                "id": revision_id,
+                "title": title,
+                "text": text,
+                "sample": sample,
+                "media_type": media_type,
+                "document_id": added.document_id,
+                "chunks": [added.subject(chunk).model_dump(mode="json") for chunk in added.chunks],
+            },
+        )
+
+    def subject(self, source: dict, chunk: int) -> tuple[ExtractionSubject, bytes]:
+        if not 0 <= chunk < len(source["chunks"]):
+            raise ValueError("Choose an existing source chunk")
+        subject = ExtractionSubject.model_validate(source["chunks"][chunk])
+        raw = source["text"].encode("utf-8")
+        subject.verify(raw)
+        return subject, raw
+
+    def release(self, activation: str | None, *, at: ReadPoint) -> PublishedRelease:
+        return self.kg.select_release(activation_id=activation, access=ACCESS, known_at=at)
+
+    @contextmanager
+    def session(self, activation: str | None, *, at: ReadPoint | None = None):
+        at = at or point()
+        release = self.release(activation, at=at)
+        with self.kg.session(ontology=release, access=ACCESS, known_at=at) as session:
+            yield session, release
+
+    def save_pin(self, label: str, activation: str | None) -> dict:
+        self.require_room("pin")
+        handle = uuid4().hex
+        with self.session(activation) as (session, _):
+            return self.put(
+                "pin",
+                handle,
+                {"id": handle, "label": label, "scope": session.scope.model_dump(mode="json")},
+            )
+
+    @contextmanager
+    def replay(self, handle: str):
+        saved = self.get("pin", handle)
+        scope = GraphScope.model_validate(saved["scope"])
+        with GestaltReadSessionFactory(self.store).open(scope) as inner:
+            pinned = GraphOntologyContextProvider().select_pinned(reader=inner.reader)
+            release = PublishedRelease(pinned.release, pinned.activation_id)
+            yield Session(inner, ontology=release), release

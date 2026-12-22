@@ -1,0 +1,414 @@
+const $ = (id) => document.getElementById(id);
+const enc = encodeURIComponent;
+let state;
+let active = "ontology";
+let busy = false;
+
+function el(tag, text, cls) {
+  const node = document.createElement(tag);
+  if (text != null) node.textContent = text;
+  if (cls) node.className = cls;
+  return node;
+}
+
+function card(title, ...children) {
+  const node = el("article", null, "card");
+  node.append(el("h3", title), ...children);
+  return node;
+}
+
+function details(title, data) {
+  const node = el("details");
+  node.append(el("summary", title), el("pre", JSON.stringify(data, null, 2)));
+  return node;
+}
+
+function options(id, items, first, preferred) {
+  const control = $(id);
+  const wanted = preferred ?? control.value;
+  control.replaceChildren();
+  if (first != null) control.add(new Option(first, ""));
+  for (const [value, label] of items) control.add(new Option(label, value));
+  if ([...control.options].some((item) => item.value === wanted)) control.value = wanted;
+}
+
+async function api(path, body) {
+  const response = await fetch(`/api${path}`, body === undefined ? {} : {
+    method: "POST",
+    headers: {"Content-Type": "application/json"},
+    body: JSON.stringify(body),
+  });
+  const data = await response.json();
+  if (!response.ok) {
+    const message = Array.isArray(data.detail)
+      ? data.detail.map((entry) => `${entry.loc.join(" · ")}: ${entry.msg}`).join("; ")
+      : data.detail;
+    throw new Error(message || `Request failed (${response.status})`);
+  }
+  return data;
+}
+
+function notice(text, error = false) {
+  $("notice").textContent = text;
+  $("notice").classList.toggle("error", error);
+}
+
+async function run(fn) {
+  if (busy) return;
+  busy = true;
+  $("notice").setAttribute("aria-busy", "true");
+  notice("Working…");
+  try {
+    notice(await fn() || "Ready.");
+  } catch (error) {
+    notice(error.message, true);
+  } finally {
+    busy = false;
+    $("notice").removeAttribute("aria-busy");
+  }
+}
+
+function action(id, event, fn) {
+  $(id).addEventListener(event, (e) => {
+    e.preventDefault();
+    run(() => fn(e));
+  });
+}
+
+function formData(form) {
+  return Object.fromEntries(new FormData(form));
+}
+
+const activation = () => $("release").value || null;
+const pin = () => $("pin").value || null;
+function readParams(currentOnly = false) {
+  const query = new URLSearchParams();
+  if (!currentOnly && pin()) query.set("pin", pin());
+  if (!currentOnly && activation()) query.set("activation", activation());
+  return query.toString();
+}
+
+function sourceLabel(id) {
+  return state.sources.find((source) => source.id === id)?.title || id;
+}
+
+function evidence(record) {
+  const span = record.span;
+  const quote = record.quote ?? record.properties?.quote;
+  const box = el("div");
+  box.append(el("blockquote", quote ?? "No quote"));
+  if (span) box.append(el("small", `${sourceLabel(span.revision_id)} · UTF-8 bytes ${span.start}–${span.end} (end exclusive)`));
+  return box;
+}
+
+function stamp(snapshot) {
+  return el("p", `Commit ${snapshot.commit_horizon ?? "—"} · valid ${snapshot.point.valid_time} · known ${snapshot.point.info_horizon}`);
+}
+
+async function refresh(prefer = {}) {
+  state = await api("/state");
+  options("release", state.releases.map((r) => [r.id, r.version]), "Latest release", prefer.release);
+  const sources = state.sources.map((s) => [s.id, s.title]);
+  options("source-view-select", sources, sources.length ? null : "No captured sources", prefer.source);
+  options("extract-source", sources, sources.length ? null : "No captured sources", prefer.source);
+  options("pin", state.pins.map((p) => [p.id, p.label]), "Current graph", prefer.pin);
+  options("induction", state.induction.map((row) => [row.id, `${row.release_id ? "Released" : "Pending"} · ${row.id.slice(-8)}`]), null, prefer.induction);
+  options("staged", [...state.proposals].reverse().map((p) => [p.id, `${sourceLabel(p.source_id)} · ${p.published ? "published" : (p.reviews.at(-1)?.status ?? "staged")} · ${p.id.slice(-8)}`]), null, prefer.proposal);
+  $("samples").replaceChildren();
+  for (const [sample, title] of Object.entries(state.samples)) {
+    const button = el("button", title);
+    button.addEventListener("click", () => run(async () => {
+      const source = await api(`/samples/${enc(sample)}`, {});
+      await refresh({source: source.id});
+      return `Source ready: ${source.title}.`;
+    }));
+    $("samples").append(button);
+  }
+  updateChunks();
+  await render();
+}
+
+function updateChunks(reset = false) {
+  const source = state.sources.find((s) => s.id === $("extract-source").value);
+  options("chunk", Array.from({length: source?.chunks ?? 0}, (_, i) => [String(i), `Chunk ${i + 1}`]), null, reset ? "0" : undefined);
+  if (source && !source.sample) $("engine").value = "lexical";
+}
+
+async function showOntology() {
+  const output = $("ontology-view");
+  output.replaceChildren();
+  if (!state.releases.length) return;
+  const id = activation() || state.releases[0].id;
+  const {release, schema} = await api(`/ontology/${enc(id)}`);
+  const links = el("div", null, "toolbar");
+  for (const [kind, text] of [["ttl", "Download Turtle"], ["policy", "Download policy"], ...(state.induction.some((r) => r.release_id === id) ? [["review", "Download review audit"]] : [])]) {
+    const link = el("a", text);
+    link.href = `/api/ontology/${enc(id)}/artifact/${kind}`;
+    links.append(link);
+  }
+  const grid = el("div", null, "grid");
+  for (const c of release.classes) grid.append(card(c.name, el("code", c.class_id), el("p", c.definition)));
+  for (const p of release.properties) grid.append(card(p.name, el("code", p.property_id), el("p", p.definition), el("small", `${p.domains.join(" | ") || "Any class"} → ${p.ranges.join(" | ") || "Any class"}${p.contextualizing ? " · traversal enabled" : ""}`)));
+  const edit = el("button", "Copy release into draft");
+  edit.addEventListener("click", () => {
+    $("draft").value = JSON.stringify({version: `${release.version}-next`.slice(0, 40), classes: release.classes, properties: release.properties}, null, 2);
+    $("supersedes").checked = true;
+    $("draft").focus();
+  });
+  output.append(card(`Release ${release.version}`, el("code", release.fingerprint), links, edit, details("Compiled extraction schema", schema)), grid);
+}
+
+async function showSource() {
+  const output = $("source-view");
+  output.replaceChildren();
+  if (!$("source-view-select").value) return;
+  const source = await api(`/sources/${enc($("source-view-select").value)}`);
+  output.append(card(source.title, el("code", source.id), el("blockquote", source.text),
+    ...source.chunks.map((chunk, i) => details(`Chunk ${i + 1} · bytes ${chunk.span.start}–${chunk.span.end}`, chunk.text))));
+}
+
+function showProposal() {
+  const output = $("proposal-view");
+  output.replaceChildren();
+  const p = state.proposals.find((item) => item.id === $("staged").value);
+  if (!p) return;
+  const status = p.reviews.at(-1)?.status ?? "proposed";
+  output.append(card(`${sourceLabel(p.source_id)} · ${p.published ? "published" : status}`,
+    el("blockquote", p.subject_text), stamp(p.snapshot),
+    el("p", `${p.entities.length} admitted entities · ${p.relations.length} admitted relations · ${p.gaps.length} validation gaps`),
+    details("Proposer report and scoped context", p.report), details("Review history", p.reviews)));
+  const candidates = new Map(p.entities.map((item) => [item.local_key, item.name]));
+  for (const item of p.entities) output.append(card(`${item.name} · ${item.class_id}${item.reuse_entity_id ? " · reuses an exposed individual" : ""}`, ...item.evidence.map(evidence)));
+  for (const item of p.relations) output.append(card(`${candidates.get(item.subject_key)} → ${item.predicate_id} → ${candidates.get(item.object_key)}`, ...item.evidence.map(evidence)));
+  if (p.gaps.length) output.append(details("Why proposals were not admitted", p.gaps));
+  if (status !== "approved") {
+    const form = el("form", null, "toolbar");
+    const label = el("label", "Review rationale");
+    const reason = el("input");
+    reason.required = true;
+    reason.maxLength = 1000;
+    label.append(reason);
+    const approve = el("button", "Approve candidates");
+    const reject = el("button", "Reject proposal");
+    reject.value = "rejected";
+    approve.value = "approved";
+    if (status === "rejected") reject.disabled = true;
+    form.append(label, approve, reject);
+    form.addEventListener("submit", (event) => {
+      event.preventDefault();
+      run(async () => {
+        await api(`/proposals/${enc(p.id)}/review`, {status: event.submitter?.value || "approved", rationale: reason.value});
+        await refresh();
+        return "Review recorded. No graph write has occurred.";
+      });
+    });
+    output.append(form);
+  } else {
+    const button = el("button", p.published ? "Retry publication (idempotent)" : "Publish approved candidates", "primary");
+    button.disabled = !p.entities.length && !p.relations.length;
+    button.addEventListener("click", () => run(async () => {
+      await api(`/proposals/${enc(p.id)}/publish`, {});
+      await refresh();
+      return "Publication receipt recorded. Open Graph & search to inspect supports.";
+    }));
+    output.append(button);
+  }
+}
+
+const nameOf = (entity) => entity.properties?.name || entity.entity_id;
+function supportTitle(item, names) {
+  return `${names.get(item.source_id) || item.source_id} → ${item.predicate_id} → ${names.get(item.target_id) || item.target_id}`;
+}
+
+function editVersion(title, path, item) {
+  const form = el("form", null, "toolbar");
+  const label = el("label", "Rationale");
+  const reason = el("input");
+  reason.required = true;
+  reason.maxLength = 1000;
+  label.append(reason);
+  form.append(label, el("button", title));
+  form.addEventListener("submit", (event) => {
+    event.preventDefault();
+    run(async () => {
+      await api(path, {version_id: item.version_id, rationale: reason.value});
+      $("reason-view").replaceChildren();
+      await refresh();
+      return "Reviewed change appended. Saved snapshots are unchanged.";
+    });
+  });
+  return form;
+}
+
+async function showGraph(maintain = false) {
+  const output = $(maintain ? "maintenance-view" : "graph-view");
+  output.replaceChildren();
+  if (!state.releases.length) {
+    output.append(el("p", "Publish an ontology release first."));
+    return;
+  }
+  const graph = await api(`/graph?${readParams(maintain)}`);
+  const names = new Map(graph.entities.map((e) => [e.entity_id, nameOf(e)]));
+  const quotes = new Map(graph.evidence.map((e) => [e.evidence_id, e]));
+  const statements = new Set(graph.supports.map((r) => r.properties.statement_id));
+  output.append(card(`Release ${graph.release} · ${graph.status}`, stamp(graph.snapshot),
+    el("p", `${graph.entities.length} individuals · ${statements.size} statements · ${graph.supports.length} independent supports`)));
+  if (graph.gaps.length) output.append(details("Read gaps", graph.gaps));
+  if (maintain) {
+    const people = graph.entities.map((e) => [e.entity_id, `${nameOf(e)} · ${e.properties.class_id} · ${e.entity_id.slice(-6)}`]);
+    options("left", people, "Choose an individual");
+    options("right", people, "Choose an individual");
+    for (const item of graph.identity_decisions) {
+      output.append(card("Active identity decision", details("Decision audit", item.properties),
+        editVersion("Undo identity decision", `/identity/${enc(item.entity_id)}/unmerge`, item)));
+    }
+  } else {
+    const grid = el("div", null, "grid");
+    for (const item of graph.entities) grid.append(card(nameOf(item), el("small", item.properties.class_id),
+      ...item.evidence_ids.filter((id) => quotes.has(id)).map((id) => evidence(quotes.get(id)))));
+    output.append(grid);
+  }
+  for (const item of graph.supports) {
+    const support = card(supportTitle(item, names), el("small", `Statement …${item.properties.statement_id.slice(-10)} · Support …${item.relationship_id.slice(-10)} · ${item.properties.polarity}`),
+      ...item.evidence_ids.filter((id) => quotes.has(id)).map((id) => evidence(quotes.get(id))), details("Support provenance", item));
+    if (maintain) support.append(editVersion("Retract this support", `/supports/${enc(item.relationship_id)}/retract`, item));
+    output.append(support);
+  }
+}
+
+function showEvolution() {
+  const output = $("evolution-view");
+  output.replaceChildren();
+  const item = state.induction.find((row) => row.id === $("induction").value);
+  if (!item) return;
+  const staged = item.stage.run;
+  const form = el("form");
+  const decisions = [];
+  for (const [i, term] of staged.proposals.entries()) {
+    const section = card(`${term.kind} · ${term.name}`, el("p", term.definition), ...term.evidence.map(evidence));
+    if (term.kind === "property") section.append(el("small", `${term.domains.join(" | ")} → ${term.ranges.join(" | ")}`));
+    if (!item.release_id) {
+      const label = el("label", "Term decision");
+      const select = el("select");
+      select.required = true;
+      for (const [value, text] of [["", "Choose"], ["approve", "Approve"], ["reject", "Reject"]]) select.add(new Option(text, value));
+      label.append(select);
+      const why = el("label", "Rationale");
+      const reason = el("input");
+      reason.required = true;
+      reason.maxLength = 1000;
+      why.append(reason);
+      decisions.push(() => ({proposal: i, outcome: select.value, rationale: reason.value}));
+      section.append(label, why);
+    }
+    form.append(section);
+  }
+  if (item.release_id) {
+    output.append(form, details("Recorded term decisions", item.review));
+    return;
+  }
+  const label = el("label", "New immutable version");
+  const version = el("input");
+  version.required = true;
+  version.value = "v2";
+  label.append(version);
+  form.append(label, el("button", "Publish reviewed release", "primary"));
+  form.addEventListener("submit", (event) => {
+    event.preventDefault();
+    run(async () => {
+      const release = await api(`/induction/${enc(item.id)}/release`, {version: version.value, decisions: decisions.map((decision) => decision())});
+      await refresh({release: release.id});
+      return `Published ${release.version}. Rerun extraction on the Research note to compare vocabulary.`;
+    });
+  });
+  output.append(form);
+}
+
+async function render() {
+  if (active === "ontology") await showOntology();
+  if (active === "sources") await showSource();
+  if (active === "review") showProposal();
+  if (active === "graph") await showGraph();
+  if (active === "evolve") showEvolution();
+  if (active === "maintain") await showGraph(true);
+}
+
+for (const button of document.querySelectorAll("[data-pane]")) {
+  button.addEventListener("click", () => run(async () => {
+    active = button.dataset.pane;
+    for (const tab of document.querySelectorAll("[data-pane]")) tab === button ? tab.setAttribute("aria-current", "step") : tab.removeAttribute("aria-current");
+    for (const pane of document.querySelectorAll(".pane")) pane.hidden = pane.id !== active;
+    await render();
+  }));
+}
+
+action("release", "change", async () => {
+  $("search-view").replaceChildren();
+  await render();
+});
+action("author", "submit", async () => {
+  const draft = JSON.parse($("draft").value);
+  if ($("supersedes").checked) draft.supersedes = activation() || state.releases[0]?.id;
+  const r = await api("/ontology", draft);
+  await refresh({release: r.id});
+  return `Published immutable release ${r.version}.`;
+});
+action("capture", "submit", async (e) => {
+  const source = await api("/sources", formData(e.target));
+  e.target.reset();
+  await refresh({source: source.id});
+  return `Captured ${source.title}.`;
+});
+action("source-view-select", "change", showSource);
+action("extract-source", "change", () => updateChunks(true));
+action("staged", "change", showProposal);
+action("induction", "change", showEvolution);
+action("propose", "submit", async () => {
+  const p = await api("/proposals", {source_id: $("extract-source").value, activation: activation(), chunk: Number($("chunk").value), engine: $("engine").value});
+  await refresh({proposal: p.id});
+  return p.id ? "Staged for human review. No candidates have been published." : `Nothing staged: ${p.report.reason || "no candidates"}.`;
+});
+action("save-pin", "submit", async (e) => {
+  const saved = await api("/pins", {...formData(e.target), activation: activation()});
+  e.target.reset();
+  $("search-view").replaceChildren();
+  await refresh({pin: saved.id});
+  return `Saved snapshot: ${saved.label}.`;
+});
+action("pin", "change", async () => {
+  $("search-view").replaceChildren();
+  await showGraph();
+});
+action("search", "submit", async (e) => {
+  const data = formData(e.target);
+  const result = await api("/retrieve", {query: data.query, include_inferred: !!data.include_inferred, activation: activation(), pin: pin()});
+  const output = $("search-view");
+  output.replaceChildren(card(`Search · ${result.status} · ${result.release}`, stamp(result.snapshot),
+    el("p", `${result.chunk_ids.length} matched passages · ${result.traversed.length} observed edges · ${result.derived.length} derived edges`),
+    ...result.citations.map(evidence), details("Observed edges", result.traversed), details("Derived edges and supporting record IDs", result.derived), details("Read status and gaps", result.gaps)));
+});
+action("induce", "click", async () => {
+  const source = await api("/samples/method", {});
+  const record = await api(`/induction/${enc(source.id)}`, {});
+  await refresh({induction: record.id});
+  return "Grounded terms staged. The active release is unchanged.";
+});
+action("merge", "submit", async (e) => {
+  await api("/identity/merge", {...formData(e.target), left: $("left").value, right: $("right").value});
+  e.target.reset();
+  $("reason-view").replaceChildren();
+  await refresh();
+  return "Reviewed identity decision added. Observed records are unchanged.";
+});
+action("reason", "click", async () => {
+  const result = await api("/reason");
+  $("reason-view").replaceChildren(card(`Reasoning · ${result.complete ? "complete" : "partial"}`,
+    el("p", `${result.equality?.classes.length ?? 0} reviewed equivalence classes · ${result.inferred.length} inferred facts`),
+    details("Identity classes and decisions", result.equality), details("Inferred facts and source proofs", result.inferred), details("Gaps", result.gaps)));
+});
+
+run(async () => {
+  await refresh();
+  $("draft").value = JSON.stringify(state.template, null, 2);
+  return state.releases.length ? "Workspace restored." : "Start by publishing the observatory ontology.";
+});

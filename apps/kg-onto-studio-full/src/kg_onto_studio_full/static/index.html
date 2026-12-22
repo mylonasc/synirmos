@@ -1,0 +1,89 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>KG Onto Studio Full</title>
+  <link rel="stylesheet" href="/static/studio.css">
+  <script type="module" src="/static/studio.js"></script>
+</head>
+<body>
+  <header>
+    <div class="eyebrow">SYNIRMOS / WORKFLOW DEMO</div>
+    <h1>KG Onto Studio Full</h1>
+    <p>From ontology and source evidence to a reviewed, queryable graph.</p>
+    <div class="toolbar"><span class="tag">Local · offline fixtures</span><label>Working release <select id="release"></select></label></div>
+  </header>
+  <nav aria-label="Workflow stages">
+    <button data-pane="ontology" aria-current="step">1 · Ontology</button>
+    <button data-pane="sources">2 · Sources</button>
+    <button data-pane="review">3 · Extract &amp; review</button>
+    <button data-pane="graph">4 · Graph &amp; search</button>
+    <button data-pane="evolve">5 · Evolve ontology</button>
+    <button data-pane="maintain">6 · Maintain</button>
+  </nav>
+  <main>
+    <p id="notice" role="status" aria-live="polite">Loading workspace…</p>
+    <section id="ontology" class="pane">
+      <h2>Publish a vocabulary</h2>
+      <p>Start with the observatory template or edit it. Classes and predicate endpoints constrain extraction; traversal and inverse declarations guide reads.</p>
+      <form id="author"><label>Ontology draft (JSON)<textarea id="draft" rows="12" spellcheck="false" required></textarea></label>
+        <label class="check"><input type="checkbox" id="supersedes"> Mark working release as superseded</label>
+        <button class="primary">Publish immutable release</button>
+      </form>
+      <div id="ontology-view"></div>
+    </section>
+    <section id="sources" class="pane" hidden>
+      <h2>Capture source evidence</h2>
+      <p>Load a fictional source or paste your own text. Capturing makes passages readable, not their extracted claims approved.</p>
+      <div class="toolbar" id="samples"></div>
+      <form id="capture">
+        <label>Title<input name="title" required maxlength="240"></label>
+        <label>Format<select name="media_type"><option value="text/plain">Plain text</option><option value="text/markdown">Markdown</option></select></label>
+        <label>Original text<textarea name="text" rows="5" required maxlength="24000"></textarea></label>
+        <button class="primary">Capture text</button>
+      </form>
+      <label>Captured source<select id="source-view-select"></select></label>
+      <div id="source-view"></div>
+    </section>
+    <section id="review" class="pane" hidden>
+      <h2>Propose, validate, then review</h2>
+      <p>Use the scripted model to exercise the real JERE runner and bounded tools, or the lexical fixture for pasted text. The agent cannot approve or publish.</p>
+      <form id="propose" class="toolbar">
+        <label>Source<select id="extract-source" required></select></label><label>Chunk<select id="chunk" required></select></label>
+        <label>Proposer<select id="engine"><option value="jere">JERE · scripted model</option><option value="lexical">Lexical fixture</option></select></label>
+        <button class="primary">Stage proposal</button>
+      </form>
+      <label>Staged proposal<select id="staged"></select></label>
+      <div id="proposal-view"></div>
+    </section>
+    <section id="graph" class="pane" hidden>
+      <h2>Read the approved graph</h2>
+      <p>Inspect published supports, then search the same scope for cited passages. Saving a pin freezes both the native commit and information horizon.</p>
+      <form id="save-pin" class="toolbar"><label>Snapshot label<input name="label" placeholder="Before retraction" required maxlength="240"></label><button>Save current snapshot</button></form>
+      <label>Read point<select id="pin"></select></label>
+      <div id="graph-view"></div>
+      <form id="search" class="toolbar"><label>Search exact phrase<input name="query" value="Ada Vale works for" required maxlength="1000"></label>
+        <label class="check"><input type="checkbox" name="include_inferred"> Include declared inference</label><button class="primary">Search</button>
+      </form>
+      <div id="search-view"></div>
+    </section>
+    <section id="evolve" class="pane" hidden>
+      <h2>Grow the ontology</h2>
+      <p>Run the offline induction fixture against the Research note and the latest release. Check the exact quotes, then decide each suggested term before publishing a new release.</p>
+      <button id="induce" class="primary">Capture Research note and suggest terms</button>
+      <label>Staged changes<select id="induction"></select></label>
+      <div id="evolution-view"></div>
+    </section>
+    <section id="maintain" class="pane" hidden>
+      <h2>Maintain approved knowledge</h2>
+      <p>These decisions target the current graph and require a rationale. Save a pin first to compare. Reversible identity decisions do not rewrite observed supports.</p>
+      <form id="merge" class="toolbar"><label>First individual<select id="left" required></select></label><label>Second individual<select id="right" required></select></label>
+        <label>Rationale<input name="rationale" required maxlength="1000"></label><button class="primary">Approve same identity</button></form>
+      <div id="maintenance-view"></div>
+      <button id="reason">Evaluate current identity and inferred facts</button>
+      <div id="reason-view"></div>
+    </section>
+  </main>
+</body>
+</html>
