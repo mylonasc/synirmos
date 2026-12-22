@@ -39,18 +39,20 @@ importer. See the [documentation](docs/README.md) for supported workflows.
 
 | Package | Responsibility |
 | --- | --- |
-| `synirmos.core` | Validated contracts, identity, provenance, configuration, budgets, events, protocols |
+| `synirmos.facade` | High-level composition entry point (`Synirmos.open`, `KnowledgeStore`, `KnowledgePublisher`, `Session`, `TrustedAccess`) |
+| `synirmos.core` | Validated contracts, primitives, paging, identity, provenance, configuration, budgets, events, ports |
 | `synirmos.sources` | Explicit document capture/projections, Git history and bounded GitHub evidence discovery |
 | `synirmos.parsing` | Pure shared document parsing, source maps and deterministic chunking |
 | `synirmos.context` | Scoped empty/in-memory/graph-backed context selection |
-| `synirmos.extraction` | Neutral schema/profile/proposer validation seam |
+| `synirmos.extraction` | Neutral schema/profile/proposer validation seam, GLiNER adapter and explicit test fakes |
 | `synirmos.staging` / `synirmos.resolution` | Durable reviews, qualified identities, reviewed reversible merges |
-| `synirmos.processing` | Repository content, ontology, topic labeling, enrichment, linking |
-| `synirmos.storage` | Temporal graph mapping, persistence, backend capabilities |
+| `synirmos.processing` | Ontology lifecycle/induction, JERE agent, repository content, topic labeling, enrichment, linking |
+| `synirmos.storage` | Temporal graph mapping, persistence, scoped MVCC readers, bounded reasoning, backend capabilities |
 | `synirmos.embeddings` | Embedding and search-index contracts, bounded reference search and embedding budgets |
-| `synirmos.retrieval` | Graph projections, ranked references, ontology-guided traversal and source citations |
+| `synirmos.retrieval` | Graph projections, ranked references, ontology-guided traversal, source citations and snapshots |
 | `synirmos.integrations` | Optional adapters for model providers and hybrid search backends |
-| `synirmos.runtime` | Durable journals, checkpoints, temporal replay, process workers |
+| `synirmos.platform_integrations` | Provider-neutral hosting contracts and explicit GitLab/Jira placeholders |
+| `synirmos.runtime` | Durable journals, checkpoints, temporal replay, reviewed publication/amendments, process workers |
 | `synirmos.reporting` | Read-only inspection, SVG visualization, evaluation metrics |
 
 The core depends on neither providers nor outer layers. Implementation modules
