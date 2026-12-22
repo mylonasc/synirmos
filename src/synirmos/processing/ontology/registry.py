@@ -201,6 +201,13 @@ class OntologyRegistry(FrozenModel):
             raise ValueError(f"Ontology class ID {survivor_id!r} already exists")
         absorbed = {m.class_id for m in members}
         if any(
+            c.horn and (c.class_id in absorbed or absorbed.intersection(c.horn.class_refs()))
+            for c in self.active_classes()
+        ) or any(
+            p.horn and absorbed.intersection(p.horn.reflexive_on) for p in self.active_properties()
+        ):
+            raise ValueError("review affected named Horn declarations before merging classes")
+        if any(
             c.validation
             and (c.class_id in absorbed or absorbed.intersection(c.validation.disjoint_with))
             for c in self.active_classes()

@@ -17,10 +17,15 @@ from .models import (
     class_id_for,
     property_id_for,
 )
+from .named import ClassGroup, ClassHorn, PropertyHorn, Restriction
 from .registry import OntologyRegistry
 from .seed import seed_document_ontology
 
 __all__ = [
+    "ClassGroup",
+    "ClassHorn",
+    "PropertyHorn",
+    "Restriction",
     "ClassKey",
     "ClassValidation",
     "CountBound",

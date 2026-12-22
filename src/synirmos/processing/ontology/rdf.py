@@ -34,6 +34,7 @@ from .models import (
     PropertyIdentity,
     PropertyValidation,
 )
+from .named import ClassHorn, PropertyHorn
 from .registry import OntologyRegistry
 
 __all__ = [
@@ -157,6 +158,9 @@ def export_ontology_document(
     for cls in sorted(registry.active_classes(), key=lambda c: c.class_id):
         subject = _iri(cls.class_id, base_iri)
         triples.append((subject, _RDF + "type", _OWL + "Class", False))
+        if cls.horn:
+            for target in cls.horn.equivalent_to:
+                triples.append((subject, _OWL + "equivalentClass", _iri(target, base_iri), False))
         if cls.validation:
             for target in cls.validation.disjoint_with:
                 triples.append((subject, _OWL + "disjointWith", _iri(target, base_iri), False))
@@ -182,6 +186,11 @@ def export_ontology_document(
             triples.append((subject, _RDFS + "range", _iri(prop.ranges[0], base_iri), False))
         if prop.entailment is not None:
             triples.extend(_entailment_triples(subject, prop.entailment, base_iri))
+        if prop.horn:
+            for target in prop.horn.equivalent_to:
+                triples.append(
+                    (subject, _OWL + "equivalentProperty", _iri(target, base_iri), False)
+                )
         if prop.identity is not None:
             triples.extend(_identity_triples(subject, prop.identity))
         if prop.validation:
@@ -248,6 +257,7 @@ def export_policy_manifest(
                 "aliases": list(cls.aliases),
                 "status": cls.status.value,
                 "introduced_in": cls.introduced_in,
+                **({"horn": cls.horn.model_dump(mode="json")} if cls.horn else {}),
                 "definition": cls.definition,
                 "parent_ids": list(cls.parent_ids),
                 **({"keys": [list(key.properties) for key in cls.keys]} if cls.keys else {}),
@@ -262,6 +272,7 @@ def export_policy_manifest(
                 "aliases": list(prop.aliases),
                 "status": prop.status.value,
                 "introduced_in": prop.introduced_in,
+                **({"horn": prop.horn.model_dump(mode="json")} if prop.horn else {}),
                 "definition": prop.definition,
                 "domains": list(prop.domains),
                 "ranges": list(prop.ranges),
@@ -490,13 +501,23 @@ def _add_statement(model: _DocumentModel, item_id: str, pred: str, obj, triple, 
             _add_domain_range(model, item_id, pred, local(obj), triple)
     elif pred == _OWL + "inverseOf":
         _add_inverse(model, item_id, local(obj), triple)
-    elif pred in (_OWL + "disjointWith", _OWL + "propertyDisjointWith"):
+    elif pred in (
+        _OWL + "disjointWith",
+        _OWL + "propertyDisjointWith",
+        _OWL + "equivalentClass",
+        _OWL + "equivalentProperty",
+    ):
         target = local(obj)
         if target is None:
-            model.note("disjoint target outside the ontology namespace", triple)
+            model.note("axiom target outside the ontology namespace", triple)
         else:
-            members = model.classes if pred == _OWL + "disjointWith" else model.properties
-            members.setdefault(item_id, _new_item())["disjoint"].append(target)
+            members = (
+                model.classes
+                if pred in (_OWL + "disjointWith", _OWL + "equivalentClass")
+                else model.properties
+            )
+            slot = "equivalent" if pred.startswith(_OWL + "equivalent") else "disjoint"
+            members.setdefault(item_id, _new_item())[slot].append(target)
     elif pred == _OWL + "hasKey":
         model.note(
             "owl:hasKey lists are not an exchange form; declare key groups in the policy manifest",
@@ -676,6 +697,16 @@ def _property_datatype(
     return value
 
 
+def _horn(entry, policy, kind):
+    targets = sorted(entry["equivalent"])
+    if policy is None:
+        return kind(equivalent_to=tuple(targets)) if targets else None
+    rule = kind.model_validate(policy["horn"]) if "horn" in policy else None
+    if sorted(rule.equivalent_to if rule else ()) != targets:
+        raise ValueError("manifest equivalence differs from document")
+    return rule
+
+
 def _validation(entry, policy, kind):
     """Preserve manifest ordering, checking every RDF-expressible constraint."""
     targets = sorted(entry["disjoint"])
@@ -703,6 +734,11 @@ def _build_registry(
     built_classes = {
         item_id: OntologyClass(
             class_id=item_id,
+            horn=_horn(
+                model.classes[item_id],
+                None if manifest is None else _app(manifest, "classes", item_id),
+                ClassHorn,
+            ),
             validation=_validation(
                 model.classes[item_id],
                 None if manifest is None else _app(manifest, "classes", item_id),
@@ -724,6 +760,11 @@ def _build_registry(
     built_properties = {
         item_id: OntologyProperty(
             property_id=item_id,
+            horn=_horn(
+                model.properties[item_id],
+                None if manifest is None else _app(manifest, "properties", item_id),
+                PropertyHorn,
+            ),
             validation=_validation(
                 model.properties[item_id],
                 None if manifest is None else _app(manifest, "properties", item_id),
@@ -777,6 +818,7 @@ def _new_item() -> dict:
         "ranges": [],
         "entailment": {},
         "disjoint": [],
+        "equivalent": [],
         "irreflexive": False,
         "identity": {},
         "literal_range": None,

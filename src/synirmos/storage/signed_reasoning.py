@@ -86,6 +86,7 @@ def signed_program(native, pack):
 class SignedProjection:
     def __init__(self, compiled, release, frame, max_inputs):
         self.schema = compiled.schema
+        self.compiled = compiled
         self.classes = set(self.schema.allowed_classes)
         self.predicates = {
             p.property_id
@@ -159,6 +160,7 @@ class SignedProjection:
                     edge, edge.predicate_id, edge.relationship_id, relation=True
                 ):
                     add(attribute, edge.relationship_id, edge)
+        self.compiled.require_individuals(entities)
         return rows, entities, incomplete
 
 

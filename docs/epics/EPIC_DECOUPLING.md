@@ -17,7 +17,8 @@ parity, legacy fallback and index disagreement handling. Full locked gate:
 1,233 library and 32 example tests passed, three optional skips, 93.08% coverage.
 Integrated demo (`tests/test_temporal_story.py`) and #88 matching fixture passed:
 150 chunks, median retrieval 0.7968 s; full gate now 1,234 library tests passed.
-Review remains open; next: #83 named Horn declarations. #71 owns broader SLOs.
+Named Horn scope (#83) passed the full gate (1,238 library tests, 93.05% coverage)
+and v3/v4 reopen. Next: independent review on PR #91. #71 owns broader SLOs.
 
 This section records the current capabilities and acceptance gaps. Use Git,
 linked issues and PRs for delivery history, and the technical guides for operating

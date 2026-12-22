@@ -285,6 +285,8 @@ class GestaltPointReasoningSession:
             outcome = PointReasoningResult(**result_fields, gaps=gaps)
         else:
             inputs, missing_time = project_positive(context, policy.release)
+            if compiled.required_individuals:
+                compiled.require_individuals(_individuals(inputs))
             if equality is not None:
                 inputs, result_fields["equality"] = _equality(
                     context, inputs, equality, scope, self._limits

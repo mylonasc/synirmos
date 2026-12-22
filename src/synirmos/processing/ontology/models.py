@@ -28,6 +28,7 @@ from pydantic import (
 from ...core.attributes import DatatypeProperty
 from ...core.contracts import SHA256, ArtifactSpec, ContractModel, NonBlank
 from ...core.models import FrozenModel
+from .named import ClassHorn, PropertyHorn
 
 __all__ = [
     "ClassKey",
@@ -153,6 +154,7 @@ class OntologyClass(FrozenModel):
     introduced_in: str = "v1"
     keys: tuple[ClassKey, ...] = ()
     validation: ClassValidation | None = None
+    horn: ClassHorn | None = None
 
     def __init__(self, **data) -> None:
         super().__init__(**data)
@@ -168,6 +170,8 @@ class OntologyClass(FrozenModel):
         data = handler(self)
         if not self.keys:
             data.pop("keys", None)
+        if self.horn is None:
+            data.pop("horn", None)
         if self.validation is None:
             data.pop("validation", None)
         return data
@@ -255,6 +259,7 @@ class OntologyProperty(FrozenModel):
     chains: tuple[PropertyChainDeclaration, ...] = ()
     identity: PropertyIdentity | None = None
     validation: PropertyValidation | None = None
+    horn: PropertyHorn | None = None
     datatype: DatatypeProperty | None = None
 
     def __init__(self, **data) -> None:
@@ -267,6 +272,7 @@ class OntologyProperty(FrozenModel):
             self.ranges
             or self.parent_ids
             or self.entailment
+            or self.horn
             or self.identity
             or self.validation
             or self.contextualizing
@@ -294,6 +300,8 @@ class OntologyProperty(FrozenModel):
             data.pop("entailment", None)
         if not self.chains:
             data.pop("chains", None)
+        if self.horn is None:
+            data.pop("horn", None)
         if self.identity is None:
             data.pop("identity", None)
         if self.validation is None:

@@ -73,9 +73,43 @@ def validate_release(release: OntologyRelease) -> None:
     _check_unique(release)
     _check_references(release)
     _check_validation(release)
+    _check_named(release)
     _check_aliases(release)
     if release.fingerprint != _expected_fingerprint(release):
         raise ValueError("release fingerprint does not match content")
+
+
+def _check_named(release: OntologyRelease) -> None:
+    classes = {c.class_id for c in release.classes if c.status == OntologyStatus.ACTIVE}
+    objects = {
+        p.property_id
+        for p in release.properties
+        if p.status == OntologyStatus.ACTIVE and p.datatype is None
+    }
+    for cls in release.classes:
+        rule = cls.horn
+        if rule is None:
+            continue
+        _check_equivalents(cls.class_id, rule.equivalent_to, classes)
+        if not rule.class_refs() <= classes:
+            raise ValueError("named implications require active classes")
+        if any(r.property_id not in objects for r in rule.restrictions):
+            raise ValueError("restrictions require active object properties")
+    for prop in release.properties:
+        if prop.horn:
+            _check_equivalents(prop.property_id, prop.horn.equivalent_to, objects)
+            if not classes.issuperset(prop.horn.reflexive_on):
+                raise ValueError("reflexivity requires an active class scope")
+
+
+def _check_equivalents(owner, targets, active):
+    if (
+        owner not in active
+        or owner in targets
+        or len(set(targets)) != len(targets)
+        or not active.issuperset(targets)
+    ):
+        raise ValueError("equivalence requires distinct active members of the same kind")
 
 
 def _check_validation(release: OntologyRelease) -> None:

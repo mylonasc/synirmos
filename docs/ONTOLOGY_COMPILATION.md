@@ -91,6 +91,23 @@ See `ONTOLOGY_PERSISTENCE.md` for explicit v1/v2 reconstruction, never silent da
 conversion, and `RETRIEVAL.md` for trust/budget/citation boundaries. Tests:
 `tests/test_ontology_artifact.py` and `tests/test_ontology_compilation.py`.
 
+## Named Horn implications (#83)
+
+Named Horn declarations use `OntologyClass.horn` and `OntologyProperty.horn`.
+`equivalent_to` is represented in both Turtle and the manifest. `implied_by`
+class groups (intersection or union on the left), `reflexive_on` scopes and
+directional restrictions are manifest declarations. In `Restriction`, `only`
+classifies existing fillers; `has_value` and `has_self` derive edges; `from_value`
+and `from_self` classify subjects. Converse rules require explicit declarations.
+Point and range evaluators require each individual introduced by `has_value` to
+be an admitted entity at that point or segment. Raw native program evaluation is
+for caller-selected facts and does not apply a grant.
+
+**Migration:** publish named declarations in a new release; mapping 5 binds
+the named Horn adapter and base mapping. Releases without these declarations
+retain their previous binding. `uv run --locked pytest tests/test_named_horn.py`
+exercises directional rules, exchange and v3/v4 replay after reopen.
+
 ## Validation-only plans (#83)
 
 Use `OntologyClass(validation=ClassValidation(...), ...)` and

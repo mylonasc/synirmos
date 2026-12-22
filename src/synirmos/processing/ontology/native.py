@@ -2,6 +2,7 @@
 
 from dataclasses import dataclass
 
+from gestaltdb import ontology as owl
 from gestaltdb.ontology import (
     CompiledOntology,
     CompiledSchemaCache,
@@ -55,6 +56,48 @@ class CompiledRelease:
     schema: ExtractionSchema
     native: CompiledOntology
     validation: ValidationPlan | None = None
+    required_individuals: frozenset[str] = frozenset()
+
+    def require_individuals(self, admitted: set[str]) -> None:
+        if not self.required_individuals.issubset(admitted):
+            raise ValueError("named value restriction requires a scoped individual")
+
+
+def _restriction(cls, rule):
+    prop = rule.property_id
+    if rule.kind == "only":
+        return owl.OnlyRestriction(cls, prop, rule.filler_class)
+    if rule.kind == "has_value":
+        return owl.ValueRestriction(cls, prop, rule.value)
+    if rule.kind == "from_value":
+        return owl.ClassifyFromValue(cls, prop, rule.value)
+    if rule.kind == "has_self":
+        return owl.SelfRestriction(cls, prop)
+    if rule.kind == "from_self":
+        return owl.ClassifyFromSelf(cls, prop)
+    raise ValueError("unsupported named restriction")
+
+
+def _named_axioms(release):
+    for cls in release.classes:
+        if cls.horn is None or cls.status != OntologyStatus.ACTIVE:
+            continue
+        for other in cls.horn.equivalent_to:
+            yield owl.EquivalentClasses(cls.class_id, other)
+        for group in cls.horn.implied_by:
+            factory = {"union": owl.UnionSubClassOf, "intersection": owl.IntersectionSubClassOf}[
+                group.operator
+            ]
+            yield factory(group.members, cls.class_id)
+        for rule in cls.horn.restrictions:
+            yield _restriction(cls.class_id, rule)
+    for prop in release.properties:
+        if prop.horn is None or prop.status != OntologyStatus.ACTIVE:
+            continue
+        for other in prop.horn.equivalent_to:
+            yield owl.EquivalentProperties(prop.property_id, other)
+        for scope in prop.horn.reflexive_on:
+            yield owl.Reflexive(prop.property_id, scope)
 
 
 class NativeOntologyCompiler:
@@ -110,6 +153,8 @@ class NativeOntologyCompiler:
                     # Multiple allowed types are alternatives. Emitting several
                     # native axioms would incorrectly entail every class.
                     extraction_only.append(f"{side}:{prop.property_id}")
+        base_count = len(axioms)
+        axioms.extend(_named_axioms(release))
         native = self._cache.compile(Ontology("synirmos:ontology-logical-v1", axioms))
         validation = compile_validation(release)
         mapping = CHAIN_MAPPING if has_chains else HORN_MAPPING if has_horn else NATIVE_MAPPING
@@ -125,6 +170,14 @@ class NativeOntologyCompiler:
                     }
                 ),
             )
+        if len(axioms) > base_count:
+            mapping = ArtifactSpec(
+                implementation=mapping.implementation,
+                implementation_version="5",
+                config_fingerprint=json_fingerprint(
+                    {"base": mapping.config_fingerprint, "named_horn": "directional-v1"}
+                ),
+            )
         binding = CompilationBinding(
             release_fingerprint=release.fingerprint,
             release_artifact_fingerprint=json_fingerprint(release.model_dump(mode="json")),
@@ -134,4 +187,11 @@ class NativeOntologyCompiler:
             mapping=mapping,
             extraction_only_constraints=tuple(sorted(extraction_only)),
         )
-        return CompiledRelease(binding=binding, schema=schema, native=native, validation=validation)
+        required = frozenset(a.value for a in axioms if isinstance(a, owl.ValueRestriction))
+        return CompiledRelease(
+            binding=binding,
+            schema=schema,
+            native=native,
+            validation=validation,
+            required_individuals=required,
+        )
