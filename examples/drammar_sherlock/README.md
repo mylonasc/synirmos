@@ -108,10 +108,13 @@ The model proposes over the same 14 curated scene chunks through the
 identical `propose` → validate → review → publish → retrieve seam, publishing
 only schema-admissible, byte-grounded candidates under its own source instance
 `resolution:gliner-cpu` (separate staging file `staging/gliner_staging.jsonl`)
-after an explicit `ReviewDecision`. The run reports observed counts,
-per-class/per-predicate distributions, backend drops, validation gaps and a
-cited retrieval check; model output is reported as observed and is **not**
-asserted to reproduce the curated Drammar graph.
+after an explicit `ReviewDecision`. Inference is conditioned on the Drammar
+release itself via the library `gliner_for_release` helper: class and property
+**names** plus their **definitions** become the model's open-vocabulary schema
+(soft guidance — domain/range stays enforced by closed-world validation). The
+run reports observed counts, per-class/per-predicate distributions, backend
+drops, validation gaps and a cited retrieval check; model output is reported as
+observed and is **not** asserted to reproduce the curated Drammar graph.
 
 - `--gliner-model` selects the checkpoint; the default is the 74M CPU pin
   `fastino/gliner2.5-small-v1` (use `fastino/gliner2.5-base-v1` for better

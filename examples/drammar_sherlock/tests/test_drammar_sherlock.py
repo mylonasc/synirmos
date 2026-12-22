@@ -200,9 +200,10 @@ class _NarrativeStubBackend:
 
     Emits only schema-requested labels: agent surface forms actually present in
     the chunk, plus one ``protects`` relation over the closest grounded pair.
-    This drives the real adapter translation -> validation -> publication path
-    without torch or a checkpoint download; it asserts plumbing, not model
-    extraction quality.
+    Labels arrive as the Drammar release's class/predicate NAMES because the
+    flow conditions the model through ``gliner_for_release``. This drives the
+    real adapter translation -> validation -> publication path without torch or
+    a checkpoint download; it asserts plumbing, not model extraction quality.
     """
 
     AGENT_SURFACES = ("Holmes", "Sir Henry", "Watson")
@@ -217,7 +218,7 @@ class _NarrativeStubBackend:
     def extract(self, text, schema, **kwargs):
         self.extract_calls += 1
         items = []
-        if "agent" in schema.entity_labels:
+        if "Agent" in schema.entity_labels:
             for surface in self.AGENT_SURFACES:
                 position = text.find(surface)
                 if position >= 0:
@@ -241,7 +242,7 @@ class _NarrativeStubBackend:
             if best is not None:
                 relations.append({"head": best[1], "tail": best[2], "confidence": 0.9})
         return {
-            "entities": {"agent": items} if items else {},
+            "entities": {"Agent": items} if items else {},
             "relation_extraction": {"protects": relations} if relations else {},
         }
 

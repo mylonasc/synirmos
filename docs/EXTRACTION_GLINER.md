@@ -80,7 +80,14 @@ device before deployment; fp16 and batching can shift scores.
    vocabulary. Ontology IDs become natural GLiNER labels
    (`onto:works_for` → `works_for`) through `derive_label`, with explicit
    `class_labels`/`predicate_labels` overrides. If two IDs project to the same
-   label the constructor raises instead of guessing.
+   label the constructor raises instead of guessing. Optional
+   `label_descriptions` (classes) and `predicate_descriptions` (predicates)
+   condition the checkpoint's open-vocabulary schema through gliner2's
+   entity/relation descriptions; `gliner_for_release` supplies both
+   automatically from the release's class and property definitions. This is
+   soft inference guidance only — domain/range adjudication stays in
+   closed-world validation, and gliner2 has no head/tail type constraints at
+   inference.
 2. **Closed output.** Any backend label outside the schema is dropped
    (`dropped_off_schema`), never mapped into the graph.
 3. **Byte grounding.** GLiNER returns character offsets into the subject text.

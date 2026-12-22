@@ -63,7 +63,15 @@ the deterministic flagship numbers) and the real-checkpoint test stays
 `SYNIRMOS_MODEL_TESTS=1`-gated CPU-only, consistent with the #8/#9 live-model
 policy. No core API changes; breaking example-CLI change: `--gliner` removed,
 model flow is the default, `--fixture` overrides it and `--html` now requires
-`--fixture`.
+`--fixture`. The default flow now builds its extractor via
+`gliner_for_release(published.release, ...)`, so release class/property names
+and definitions condition the checkpoint's open-vocabulary schema; the adapter
+gained `predicate_descriptions` (predicate-definition conditioning, included in
+the task fingerprint) and `gliner_for_release` now projects predicate
+definitions next to class definitions. Observed 74M-checkpoint effect on the
+14 scene chunks (CPU, threshold 0.3): more specific typing (e.g.
+`onto:physical_clue` 2→16, `onto:action` 5→15, `onto:drama_object` 34→3) with
+zero validation gaps; relations at 0.1 threshold publish through the same seam.
 
 The table below covers the original shared infrastructure.
 

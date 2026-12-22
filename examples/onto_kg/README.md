@@ -77,8 +77,8 @@ Extraction defaults to the local GLiNER2.5 small checkpoint
 (`fastino/gliner2.5-small-v1` on CPU; needs the `gliner` extra, and the first
 run downloads weights from Hugging Face). The vocabulary is a versioned
 registry release (`demo:rag-schema-v3`): registry names double as the natural
-GLiNER labels and registry definitions guide the model, so a richer schema
-means releasing an updated ontology. The separate [induction
+GLiNER labels and registry class and property definitions guide the model, so
+a richer schema means releasing an updated ontology. The separate [induction
 notebook](notebooks/09_ontology_induction.ipynb) demonstrates reviewed vocabulary
 additions. Tune extraction with `--gliner-model`,
 `--gliner-threshold`, and `--gliner-device`, or pass `--extractor rule` for

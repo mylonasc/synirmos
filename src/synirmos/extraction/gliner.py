@@ -169,7 +169,10 @@ class GlinerExtractor:
 
     Exactly one backend call happens per non-abstained ``propose``; token and
     call limits cause deterministic abstention, never partial guesses. There is
-    no prompt, no tool loop and no graph-write authority.
+    no prompt, no tool loop and no graph-write authority. ``class_labels`` /
+    ``predicate_labels`` and the ``label_descriptions`` /
+    ``predicate_descriptions`` conditioning are soft inference guidance only;
+    domain/range adjudication stays in closed-world validation.
     """
 
     name = "gliner2"
@@ -192,6 +195,7 @@ class GlinerExtractor:
         class_labels: Mapping[str, str] | None = None,
         predicate_labels: Mapping[str, str] | None = None,
         label_descriptions: Mapping[str, str] | None = None,
+        predicate_descriptions: Mapping[str, str] | None = None,
         backend: Any | None = None,
         loader: Callable[..., Any] | None = None,
     ) -> None:
@@ -235,6 +239,11 @@ class GlinerExtractor:
         if unknown:
             raise ValueError(f"label_descriptions for classes outside the schema: {unknown}")
         self._descriptions = descriptions
+        predicate_descriptions = dict(predicate_descriptions or {})
+        unknown = sorted(set(predicate_descriptions) - set(self._pred_to_label))
+        if unknown:
+            raise ValueError(f"predicate_descriptions for predicates outside the schema: {unknown}")
+        self._predicate_descriptions = predicate_descriptions
         self._backend = backend
         self._loader = loader or _default_loader
         self._report = GlinerProposalReport()
@@ -264,6 +273,9 @@ class GlinerExtractor:
                     "class_labels": [[k, v] for k, v in sorted(self._class_to_label.items())],
                     "predicate_labels": [[k, v] for k, v in sorted(self._pred_to_label.items())],
                     "label_descriptions": [[k, v] for k, v in sorted(self._descriptions.items())],
+                    "predicate_descriptions": [
+                        [k, v] for k, v in sorted(self._predicate_descriptions.items())
+                    ],
                     "long_above_chars": self._long_above_chars,
                     "long_chunk_words": self._long_chunk_words,
                     "long_chunk_overlap": self._long_chunk_overlap,
@@ -368,7 +380,12 @@ class GlinerExtractor:
             }
             gliner_schema = gliner_schema.entities(described)
         if self._pred_to_label:
-            gliner_schema = gliner_schema.relations(sorted(set(self._pred_to_label.values())))
+            labels = sorted(set(self._pred_to_label.values()))
+            described = {
+                label: self._predicate_descriptions.get(self._label_to_pred[label.casefold()], "")
+                for label in labels
+            }
+            gliner_schema = gliner_schema.relations(described)
         return gliner_schema
 
     def _run_backend(

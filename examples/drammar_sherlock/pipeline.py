@@ -130,10 +130,11 @@ from synirmos.core.reasoning import (
 from synirmos.core.supports import ReviewedEqualityMerge
 from synirmos.core.synthesis import SynthesisClaim, SynthesisDecision, SynthesisSpan
 from synirmos.core.temporal import ReadPoint, RevisionTiming, ValidInterval
-from synirmos.extraction.gliner import CPU_TEST_MODEL_ID, GlinerExtractor
+from synirmos.extraction.gliner import CPU_TEST_MODEL_ID
 from synirmos.facade import IngestedDocument, KnowledgePublisher, KnowledgeStore
 from synirmos.parsing.chunking import ChunkingSettings, LangChainChunker
 from synirmos.parsing.text import TextParser
+from synirmos.processing.ontology.gliner import gliner_for_release
 from synirmos.resolution import ResolutionMap
 from synirmos.storage.mappings.accessibility import WorldAccessMapper
 from synirmos.storage.mappings.equality import EqualityMapper
@@ -478,8 +479,11 @@ def _run_gliner_pass(
         resolution=ResolutionMap(),
         source_instance=GLINER_SOURCE,
     )
-    extractor = GlinerExtractor(
-        publisher.schema,
+    extractor = gliner_for_release(
+        # The release's class/predicate names and definitions condition the
+        # model's open-vocabulary schema; domain/range stays enforced by
+        # closed-world validation, not inference.
+        published.release,
         model_id=options.model_id,
         device="cpu",  # Pinned: this example never touches an accelerator.
         threshold=options.threshold,
