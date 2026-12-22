@@ -1,11 +1,11 @@
-"""Stage 1 RDF interchange: registry to (Turtle document + policy manifest) and back.
+"""Canonical RDF interchange: registry to (Turtle document + policy manifest) and back.
 
 Follows INV-02 option 3: the Turtle document carries the native-admissible
 semantic subset (classes, properties, hierarchy, singleton domain/range,
 identity-property typing, annotations); the sibling JSON manifest carries
 aliases, lifecycle metadata, HasKey groups and extraction-only alternatives,
-bound to the document by SHA-256. The current v3 release/storage
-implementation is untouched (S1-05).
+bound to the document by SHA-256. Published releases persist this verified pair
+through the v4 bundle mapper (``storage/mappings/ontology_bundle.py``).
 
 The native GestaltDB importer accepts the emitted documents in strict mode;
 it counts annotations but does not preserve them, which is exactly why the
@@ -52,10 +52,9 @@ __all__ = [
     "manifest_fingerprint",
 ]
 
-#: Provisional `onto:*` <-> IRI mapping, pending INV-02 agreement. URNs are
-#: absolute IRIs (the native importer accepts them), claim no DNS namespace
-#: and are never dereferenced. `onto:*` IDs stay verbatim; nothing is derived
-#: from IRIs.
+#: Canonical default `onto:*` <-> IRI base URN (INV-02). URNs are absolute IRIs
+#: (accepted by GestaltDB's native importer), claim no DNS namespace, and are
+#: never dereferenced. `onto:*` IDs stay verbatim; nothing is derived from IRIs.
 DEFAULT_BASE_IRI = "urn:synirmos:ontology:"
 
 MANIFEST_FORMAT = "synirmos-ontology-policy/1"

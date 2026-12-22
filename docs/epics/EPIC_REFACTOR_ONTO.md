@@ -5,9 +5,9 @@
 **Status:** Complete — all stages merged to `main` through PR #63 (2026-11-30); Stages 0–6 tracked in #49–#55 (closed), hardening in #61/#64 (closed).
 
 This document preserves the implementation plan and acceptance history. For current
-behavior, use [ontology persistence](docs/ONTOLOGY_PERSISTENCE.md),
-[compilation](docs/ONTOLOGY_COMPILATION.md), and the
-[migration guide](docs/epics/refactor_onto/MIGRATION.md).
+behavior, use [ontology persistence](../ONTOLOGY_PERSISTENCE.md),
+[compilation](../ONTOLOGY_COMPILATION.md), and the
+[migration guide](refactor_onto/MIGRATION.md).
 
 **Priority:** High
 
@@ -256,12 +256,12 @@ Stage 0 is delivered (commit `1c37f9f` on `onto-kg-feature`; docs-only, no
 runtime behavior changed). Execution record:
 `docs/epics/refactor_onto/STAGE0.md` (issue #49).
 
-- [x] **S0-01 — Synirmos:** Document current public ontology and knowledge lifecycle workflows. → [`docs/epics/refactor_onto/S0-01_LIFECYCLE.md`](docs/epics/refactor_onto/S0-01_LIFECYCLE.md).
-- [x] **S0-02 — Synirmos:** Inventory classes, methods, representations, and callers. → folded into [`docs/epics/refactor_onto/INV-01_RESPONSIBILITY_MATRIX.md`](docs/epics/refactor_onto/INV-01_RESPONSIBILITY_MATRIX.md).
-- [x] **S0-03 — GestaltDB:** Document existing RDF, ontology, temporal, and epistemic capabilities and limitations relevant to Synirmos. → [`docs/epics/refactor_onto/S0-03_GESTALTDB_CAPABILITIES.md`](docs/epics/refactor_onto/S0-03_GESTALTDB_CAPABILITIES.md) (installed GestaltDB 0.17.0).
+- [x] **S0-01 — Synirmos:** Document current public ontology and knowledge lifecycle workflows. → [`docs/epics/refactor_onto/S0-01_LIFECYCLE.md`](refactor_onto/S0-01_LIFECYCLE.md).
+- [x] **S0-02 — Synirmos:** Inventory classes, methods, representations, and callers. → folded into [`docs/epics/refactor_onto/INV-01_RESPONSIBILITY_MATRIX.md`](refactor_onto/INV-01_RESPONSIBILITY_MATRIX.md).
+- [x] **S0-03 — GestaltDB:** Document existing RDF, ontology, temporal, and epistemic capabilities and limitations relevant to Synirmos. → [`docs/epics/refactor_onto/S0-03_GESTALTDB_CAPABILITIES.md`](refactor_onto/S0-03_GESTALTDB_CAPABILITIES.md) (installed GestaltDB 0.17.0).
 - [x] **S0-04 — Both:** Complete INV-01 through INV-06 and record architecture decisions. → `INV-01`…`INV-06` docs under `docs/epics/refactor_onto/`; ADRs are **proposed**, agreement pending (see Definition of Done). *(Agreement recorded by merges through PR #63.)*
-- [x] **S0-05 — Synirmos:** Build a baseline conformance suite from existing ontology, persistence, and retrieval tests. → [`tests/test_ontology_conformance.py`](tests/test_ontology_conformance.py), 17 tests.
-- [x] **S0-06 — Both:** Establish performance and complexity baselines. → [`docs/epics/refactor_onto/S0-06_BASELINE.md`](docs/epics/refactor_onto/S0-06_BASELINE.md) + [`scripts/ontology_baseline.py`](scripts/ontology_baseline.py).
+- [x] **S0-05 — Synirmos:** Build a baseline conformance suite from existing ontology, persistence, and retrieval tests. → [`tests/test_ontology_conformance.py`](../../tests/test_ontology_conformance.py), 17 tests.
+- [x] **S0-06 — Both:** Establish performance and complexity baselines. → [`docs/epics/refactor_onto/S0-06_BASELINE.md`](refactor_onto/S0-06_BASELINE.md) + [`scripts/ontology_baseline.py`](../../scripts/ontology_baseline.py).
 
 The conformance suite must cover:
 

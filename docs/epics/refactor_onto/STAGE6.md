@@ -1,6 +1,6 @@
 # Stage 6 — Simplified public API, migration, and cleanup
 
-**Parent epic:** [`EPIC_REFACTOR_ONTO.md`](../../../EPIC_REFACTOR_ONTO.md) (#48, complete).
+**Parent epic:** [`EPIC_REFACTOR_ONTO.md`](../EPIC_REFACTOR_ONTO.md) (#48, complete).
 **Stage issue:** **#55** (closed). GestaltDB mirror: **mylonasc/gestaltdb#549** (G6, docs-only no-op recorded).
 **Status:** merged in PR #63 (merge `4cd0986`, 2026-11-30), including the #61/#64 review fixes.
 

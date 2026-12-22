@@ -1,8 +1,8 @@
 # Stage 5 — Portable knowledge interchange
 
-**Parent epic:** [`EPIC_REFACTOR_ONTO.md`](../../../EPIC_REFACTOR_ONTO.md) (#48).
+**Parent epic:** [`EPIC_REFACTOR_ONTO.md`](../EPIC_REFACTOR_ONTO.md) (#48).
 **Stage issue:** **#54**. GestaltDB mirror: **mylonasc/gestaltdb#548** (G5).
-**Status:** Complete under [#48](../../../EPIC_REFACTOR_ONTO.md).
+**Status:** Complete under [#48](../EPIC_REFACTOR_ONTO.md).
 
 Scoped snapshot exchange. Native claim-model consolidation is outside this stage.
 

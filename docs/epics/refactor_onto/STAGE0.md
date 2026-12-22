@@ -1,10 +1,10 @@
 # Stage 0 — Architecture baseline and conformance suite
 
-Parent epic: [`EPIC_REFACTOR_ONTO.md`](../../../EPIC_REFACTOR_ONTO.md) (#48).
+Parent epic: [`EPIC_REFACTOR_ONTO.md`](../EPIC_REFACTOR_ONTO.md) (#48).
 Stage issue: **#49**. This directory is the execution record for Stage 0; the
 epic remains the source of scope and acceptance.
 
-**Status:** Complete under [#48](../../../EPIC_REFACTOR_ONTO.md).
+**Status:** Complete under [#48](../EPIC_REFACTOR_ONTO.md).
 
 Architecture inventory, baseline measurements, and conformance fixtures. No runtime change belongs to this stage.
 

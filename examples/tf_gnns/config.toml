@@ -44,7 +44,7 @@ max_retries = 2
 max_rate_limit_wait_seconds = 60.0
 max_response_bytes = 2097152
 required_scopes = []
-user_agent = "synirmos/0.1"
+user_agent = "synirmos/0.6"
 
 [orchestration]
 journal_file = "data/journal/events.jsonl"

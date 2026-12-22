@@ -1,8 +1,8 @@
 # Stage 2 — Consolidate the Synirmos ontology model
 
-**Parent epic:** [`EPIC_REFACTOR_ONTO.md`](../../../EPIC_REFACTOR_ONTO.md) (#48).
+**Parent epic:** [`EPIC_REFACTOR_ONTO.md`](../EPIC_REFACTOR_ONTO.md) (#48).
 **Stage issue:** **#51**.
-**Status:** Complete under [#48](../../../EPIC_REFACTOR_ONTO.md).
+**Status:** Complete under [#48](../EPIC_REFACTOR_ONTO.md).
 
 Canonical ontology document and policy manifest, with a registry for authoring. Stage 3 owns storage migration.
 

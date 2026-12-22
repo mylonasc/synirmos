@@ -59,7 +59,7 @@ as successful empty extraction.
 - Cache identity binds model/prompt/vocabulary, ordered tool inputs, dispatch
   settings and full operation identity. On a hit, the provider revalidates the
   payload and returns the caller's current run ID without spending calls. The
-  v4 cache namespace ignores earlier entries without rewriting them.
+  `jere-neutral-v5` cache namespace ignores earlier entries without rewriting them.
 
 ### Prompts and limits
 

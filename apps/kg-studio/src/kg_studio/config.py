@@ -3,10 +3,14 @@
 from __future__ import annotations
 
 import os
+from importlib.metadata import PackageNotFoundError, version
 from pathlib import Path
 
 APP_NAME = "kg-studio"
-APP_VERSION = "0.1.0"
+try:
+    APP_VERSION = version(APP_NAME)
+except PackageNotFoundError:
+    APP_VERSION = "0.1.0"
 
 #: Uploads stay well below the library's 2 MiB default so the browser can render
 #: the annotated source without virtualisation.

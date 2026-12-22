@@ -17,9 +17,10 @@ apps/kg-studio/
 ```
 
 Backend seams reused from the library: `capture_text`, `TextParser`,
-`LangChainChunker`, `ExtractionSchema`, `propose_and_validate`,
-`ResolutionMap`. The HTTP layer lives in `src/kg_studio/routes.py`;
-`main.py` is composition only.
+`LangChainChunker`, `ExtractionSchema`, and `propose_and_validate`. Visual
+clustering in `strategies/resolution.py` is standalone display-only grouping
+(it does not use `ResolutionMap` or assert canonical identity). The HTTP layer
+lives in `src/kg_studio/routes.py`; `main.py` is composition only.
 
 ### Run it
 

@@ -1,8 +1,8 @@
 # Stage 3 — Simplify ontology persistence and publication
 
-**Parent epic:** [`EPIC_REFACTOR_ONTO.md`](../../../EPIC_REFACTOR_ONTO.md) (#48).
+**Parent epic:** [`EPIC_REFACTOR_ONTO.md`](../EPIC_REFACTOR_ONTO.md) (#48).
 **Stage issue:** **#52**. GestaltDB mirror: **mylonasc/gestaltdb#547** (G3-01).
-**Status:** Complete under [#48](../../../EPIC_REFACTOR_ONTO.md).
+**Status:** Complete under [#48](../EPIC_REFACTOR_ONTO.md).
 
 Canonical bundle publication with exact activation; the frozen v3 reader retains historical compatibility.
 

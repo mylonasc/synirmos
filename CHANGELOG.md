@@ -5,7 +5,44 @@ available on PyPI.
 
 ## [Unreleased]
 
-## [0.5.0]
+## [0.6.0] - 2026-12-22
+
+### Added
+
+- Simplified custom-parsing and approved KG publication API (#92):
+  `KnowledgeStore.ingest_document` (and `ingest_text`) accept injected
+  `DocumentParser`/`DocumentChunker` ports, stream bounded batches lazily, and
+  record parser config fingerprints; `profile_for_extractor` derives truthful
+  lineage without dummy model/prompt specs; `KnowledgePublisher`
+  (`kg.publisher(...)`) reuses compiled schemas, staging, resolution, and
+  writers while keeping write policies and read grants independent; direct
+  structured writes are exposed via `kg.publish_records(...)`; `TrustedAccess`
+  accepts explicit `ReadLimits`; and `Synirmos` facade entry points are lazily
+  re-exported at package root (`from synirmos import Synirmos, TrustedAccess`).
+- Updated `00_quickstart.ipynb`, `custom_parser.ipynb`, and
+  `simplified_lifecycle.py` to use the simplified API without manual mapper,
+  writer, or 4-role profile boilerplate.
+
+### Changed
+
+- Internal architectural & structural debt cleanup (#99, #100–#105): moved
+  `ResolutionMap` into `synirmos.resolution.map` so coverage and Radon metrics
+  include it; extracted `synirmos.core.paging` (breaking `storage ↔ context`
+  cycles), `synirmos.core.primitives`, `synirmos.retrieval.common`, and
+  `synirmos.runtime.amendments`; consolidated positive-world edge filtering and
+  reasoning citation/equality helpers; standardized mapper `capture_id` support
+  and opt-in mixed built-in `compose_profiles`; updated `storage.capabilities`
+  for GestaltDB 0.18.1; and eliminated O(G²) paging, triple-read staging
+  reviews, and full-table LanceDB `lookup` scans.
+- Documentation, packaging, and CI hygiene (#106, #107–#109): moved
+  `EPIC_REFACTOR_ONTO.md` under `docs/epics/` so sdist links stay intact,
+  completed `README.md`/`PROJECT_SPEC.md` package inventories, refreshed stale
+  guides and default `user_agent` (`synirmos/0.6`), resynced `apps/kg-studio`
+  lockfile/README/Ollama adapter, bumped `uv_build` ceiling to `<0.14`, pruned
+  stale `dist/` builds in `scripts/check.py`, and scoped `quality.yml` `push`
+  runs to `main` with PR concurrency cancellation.
+
+## [0.5.0] - 2026-12-22
 
 ### Added
 
@@ -42,7 +79,7 @@ available on PyPI.
 - JERE caches miss once after the namespace bump. Regenerate any draft windowed
   jobs using [captured revision and evidence bindings](docs/EXTRACTION_BOUNDARY.md#rolling-discourse-context).
 
-## [0.4.0]
+## [0.4.0] - 2026-12-20
 
 ### Added
 
@@ -94,7 +131,7 @@ available on PyPI.
   re-exports it. Provider-specific factories remain under
   `synirmos.integrations.llm_providers`.
 
-## [0.3.0]
+## [0.3.0] - 2026-12-02
 
 ### Added
 
@@ -218,20 +255,16 @@ available on PyPI.
   replay idempotently, reverse without alias leaks and persist across restart.
   Name overlap is a review candidate, not an automatic merge.
 
-### Added
+### Earlier 0.2.0 additions
 
 - **Breaking embedding honesty fixes (#4):** `cosine_similarity` computes true
   cosine and rejects zero vectors; brute-force `search` returns explicit
   hits/admitted/complete instead of silently scanning an insertion-order prefix;
   stored chunk vectors require a caller-supplied `embedding_model` identity.
-### Added
-
 - Pure repository document-view projections (`sources/projections.py`): captured
   commit messages, work-item bodies and repository paths map to stable
   `TextDocument` identities with `OriginReference` bindings; no I/O, network or
   clock reads. Docstring projection remains deferred to #36.
-### Added
-
 - Initial D2 explicit bytes/text/root-confined file captures, frozen bounded
   source pages/read handles, shared Markdown/plain-text parsing with original-
   byte spans and a narrowly scoped LangChain recursive-split adapter. A minimal
@@ -346,9 +379,3 @@ available on PyPI.
   The old namespace and flat compatibility aliases are no longer installed.
 - `load_config(path)` requires an explicit TOML configuration; the library no
   longer implicitly selects the `tf_gnns` example.
-
-### Release status
-
-- The configured project version remains `0.1.0`. This changelog does not claim
-  that a PyPI release has been uploaded. Move these notes into a versioned
-  section when preparing the first release.

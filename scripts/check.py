@@ -7,7 +7,17 @@ from pathlib import Path
 ROOT = Path(__file__).resolve().parents[1]
 
 
+def _clean_dist() -> None:
+    dist = ROOT / "dist"
+    if not dist.is_dir():
+        return
+    for artifact in dist.iterdir():
+        if artifact.is_file() and artifact.name != ".gitignore":
+            artifact.unlink()
+
+
 def main() -> None:
+    _clean_dist()
     commands = [
         ["ruff", "check", "."],
         ["ruff", "format", "--check", "."],

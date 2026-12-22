@@ -108,7 +108,7 @@ def test_github_settings_are_loaded_from_toml():
     assert config.github.max_retries == 2
     assert config.github.max_response_bytes == 2097152
     assert config.github.required_scopes == ()
-    assert config.github.user_agent == "synirmos/0.1"
+    assert config.github.user_agent == "synirmos/0.6"
     assert config.github.user_agent == GitHubSettings().user_agent
 
 

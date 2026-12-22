@@ -38,17 +38,15 @@ Post-0.5.0 audit trackers (created from `main` at `df624e7`):
   planned, pending implementation.
 - [#99](https://github.com/mylonasc/synirmos/issues/99) & [#92](https://github.com/mylonasc/synirmos/issues/92) —
   Architectural/structural debt ([#100](https://github.com/mylonasc/synirmos/issues/100)–[#105](https://github.com/mylonasc/synirmos/issues/105))
-  and user-facing API simplification (#92): implemented and verified together on
-  branch `architecture-remediation-99` (PR [#110](https://github.com/mylonasc/synirmos/pull/110)).
-  Adds injected `DocumentParser`/`DocumentChunker` streaming ingestion
-  (`KnowledgeStore.ingest_document`/`ingest_text` returning `IngestedDocument`),
-  truthful `profile_for_extractor`, reusable `KnowledgePublisher` (independent
-  write/read grants, explicit `ReviewDecision`, `PublicationTrace`), direct
-  `publish_records`, `TrustedAccess.limits`, and updated `00_quickstart.ipynb`,
-  `custom_parser.ipynb`, and `simplified_lifecycle.py`.
+  and user-facing API simplification (#92): squash-merged to `main` in
+  [PR #110](https://github.com/mylonasc/synirmos/pull/110) (`218b6f8`).
 - [#106](https://github.com/mylonasc/synirmos/issues/106) — Documentation,
   packaging & repo-hygiene debt ([#107](https://github.com/mylonasc/synirmos/issues/107)–[#109](https://github.com/mylonasc/synirmos/issues/109)):
-  planned, pending implementation.
+  implemented and verified on branch `docs-hygiene-106` (`CHANGELOG.md`,
+  `README.md`, `PROJECT_SPEC.md`, `docs/epics/EPIC_REFACTOR_ONTO.md` sdist
+  inclusion, `uv_build` ceiling `<0.14`, stale guide/docstring/`user_agent`
+  fixes, `apps/kg-studio` 0.5.0/0.18.1 lockfile & Ollama/README cleanup,
+  23-notebook guard, and `scripts/check.py` `dist/` cleanup).
 
 The table below covers the original shared infrastructure.
 
@@ -58,7 +56,7 @@ The table below covers the original shared infrastructure.
 | D3 / #14, closed | Pinned, scoped reads and source evidence; empty, in-memory and graph contexts | #7 owns selective reads; #17 verifies integration. A result limit is not a physical-work limit |
 | D4 / #15 and #5, closed | Neutral extraction, verified evidence, and durable staging/review | Opt-in agent delivered under #9 |
 | #2/#3, closed | Versioned ontology artifacts, v4 bundle publication, exact scoped reads, native compilation; frozen v3 reads | Full OWL/SHACL is out of scope |
-| #48, closed | Completed ontology simplification track ([REFACTOR-ONTO](../../EPIC_REFACTOR_ONTO.md)): Stages 0–6 in #49–#55, hardening in #61/#64, superseding the earlier A–E simplification plan | Old Phase B2 (hierarchical retrieval expansion) was rejected in Stage 4; merged-class logical equivalence (old Phase C) remains optional and unimplemented |
+| #48, closed | Completed ontology simplification track ([REFACTOR-ONTO](EPIC_REFACTOR_ONTO.md)): Stages 0–6 in #49–#55, hardening in #61/#64, superseding the earlier A–E simplification plan | Old Phase B2 (hierarchical retrieval expansion) was rejected in Stage 4; merged-class logical equivalence (old Phase C) remains optional and unimplemented |
 | #4, closed | Scoped lexical/vector/hybrid candidates carry pinned record and generation IDs without reprojecting the graph | Performance testing is deferred separately to #71 |
 | #6, closed | Reviewed reversible resolution and idempotent publication of independent supports | Published-fact retraction implemented on PR #91 (#81); #43 replay fix is merged |
 | #7, closed | Opt-in candidate-first retrieval, exact ontology verification, selective graph reads and citations; lexical reference remains available | Cross-feature verification passed under #17 |
