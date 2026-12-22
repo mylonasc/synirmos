@@ -80,7 +80,8 @@ proofs.
 | [`drammar_ontology.py`](drammar_ontology.py) | Native 22-class / 33-property Drammar ontology + 2 versioned `RulePack`s |
 | [`annotations.py`](annotations.py) | Curated verbatim Conan Doyle scene quotes, typed attributes, and 1889 story intervals |
 | [`pipeline.py`](pipeline.py) | End-to-end single-store `0.6.1` walkthrough (`Synirmos.open()` → reasoning → retrieval) |
-| [`tests/test_drammar_sherlock.py`](tests/test_drammar_sherlock.py) | Offline regression suite (including AST guard asserting zero `gestaltdb` imports) |
+| [`viewer.py`](viewer.py) | Offline interactive HTML workbench (temporal scrubber, KG-Studio citation reader, 7 reasoning Q&As, tooltips) |
+| [`tests/test_drammar_sherlock.py`](tests/test_drammar_sherlock.py) | Offline regression suite (including AST guard asserting zero `gestaltdb` imports and HTML payload checks) |
 | [`DESIGN.md`](DESIGN.md) | Drammar modeling design and how `0.5.0`–`0.6.1` closed all 9 pre-0.5.0 gaps |
 
 ## Running
@@ -90,6 +91,17 @@ From the repository root:
 ```bash
 uv run python examples/drammar_sherlock/pipeline.py
 ```
+
+Generate and open the **interactive temporal KG & citation explorer** (standalone offline HTML — no Node server or CDN needed):
+
+```bash
+uv run python examples/drammar_sherlock/pipeline.py --html reports/drammar-sherlock-explorer.html
+```
+
+The interactive workbench lets you:
+- **Scrub the Information Horizon** across 10 reading milestones (Ch. 2 → Ch. 15) and toggle **Reviewed `SameAs` (`EqualityPolicy`)**, **Inferred Edges**, and **Epistemic / Refuted Claims** live on the graph canvas (pan, zoom, drag nodes, click any node or edge).
+- **Inspect KG-Studio-style byte citations**: clicking any entity, observed edge, inferred proof leaf, or Q&A citation jumps directly to the exact UTF-8 byte span in the **Novel Citation Reader** with inline highlights and a clickable chapter minimap.
+- **Walk through 7 pre-computed Reasoning Q&A showcases** (bitemporal `SameAs` motive, graph-backed Oct 1889 `evaluate_range` alibis, `evaluate_epistemic` dramatic irony, OCC moral dilemma, causal plan frustration, transitive timeline, and cross-chapter synthesis + closed-world guard), each with a 1-click **"Inspect at Ch. N →"** button and `?` concept tooltips throughout.
 
 Run the offline regression tests:
 

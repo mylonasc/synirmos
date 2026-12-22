@@ -45,7 +45,8 @@ def test_novel_asset_pinned_and_15_chapters():
 
 
 def test_end_to_end_drammar_sherlock_061(tmp_path):
-    result = run_example(workspace_dir=tmp_path)
+    html_path = tmp_path / "drammar-explorer.html"
+    result = run_example(workspace_dir=tmp_path, html_output=html_path, include_ui_payload=True)
 
     # 1. Corpus and native Drammar ontology checks.
     assert result["novel_sha256"] == NOVEL_SHA256
@@ -145,3 +146,25 @@ def test_end_to_end_drammar_sherlock_061(tmp_path):
         assert len(ret["citations"]) >= 1
         assert len(ret["traversed"]) >= 1
         assert all(pred != "onto:sibling_of" for _, pred, _ in ret["traversed"])
+
+    # 7. Interactive offline HTML workbench: temporal snapshots, exact citations, QA pairs, tooltips.
+    assert html_path.is_file()
+    html = html_path.read_text(encoding="utf-8")
+    assert "Drammar Narrative KG Explorer" in html
+    assert "data-tip=" in html
+    assert "http://" not in html and "https://" not in html
+
+    payload = result["ui_payload"]
+    assert [s["chapter"] for s in payload["snapshots"]] == [2, 3, 4, 5, 7, 9, 12, 13, 14, 15]
+    by_ch = {s["chapter"]: s for s in payload["snapshots"]}
+    assert by_ch[12]["reasoning_eq"]["equality_classes"] == []
+    assert len(by_ch[13]["reasoning_eq"]["equality_classes"]) == 1
+    assert len(by_ch[15]["nodes"]) > len(by_ch[2]["nodes"])
+
+    assert len(payload["qa_pairs"]) == 7
+    for qa in payload["qa_pairs"]:
+        assert qa["question"] and qa["answer"] and qa["capability_tip"]
+        assert qa["citations"], f"QA {qa['id']} must carry verified novel citations"
+        for cite in qa["citations"]:
+            ch_text = payload["chapters"][str(cite["chapter"])]["text"]
+            assert ch_text[cite["char_start"] : cite["char_end"]] == cite["quote"]

@@ -35,6 +35,7 @@ Run from the repository root::
 
 from __future__ import annotations
 
+import argparse
 import hashlib
 import re
 from dataclasses import dataclass
@@ -58,6 +59,12 @@ try:
         build_narrative_rule_pack,
         compile_drammar_native,
     )
+    from .viewer import (
+        _citation_dict,
+        _proof_citations,
+        collect_explorer_payload,
+        write_explorer_html,
+    )
 except ImportError:  # pragma: no cover - direct script execution
     from annotations import (  # type: ignore[no-redef]
         OCT_1,
@@ -73,6 +80,12 @@ except ImportError:  # pragma: no cover - direct script execution
         build_drammar_document,
         build_narrative_rule_pack,
         compile_drammar_native,
+    )
+    from viewer import (  # type: ignore[no-redef]
+        _citation_dict,
+        _proof_citations,
+        collect_explorer_payload,
+        write_explorer_html,
     )
 
 from synirmos import Synirmos, TrustedAccess
@@ -396,7 +409,12 @@ def _summarize_inferred(item, names: dict[str, str]) -> dict:
     }
 
 
-def run_example(workspace_dir: Path | None = None) -> dict:
+def run_example(
+    workspace_dir: Path | None = None,
+    *,
+    html_output: str | Path | None = None,
+    include_ui_payload: bool = False,
+) -> dict:
     """Execute the complete Sherlock Holmes Drammar KG + reasoning walkthrough in one store."""
 
     raw_novel, chapters = load_novel_chapters()
@@ -676,6 +694,10 @@ def run_example(workspace_dir: Path | None = None) -> dict:
             post_revelation = _eval_narrative(chapter_horizon=15, use_equality=True)
 
             # 10. Graph-backed spatio-temporal alibi reasoning (Ch. 5 vs. Ch. 15 flashback).
+            chapter_by_revision = {
+                doc.revision.revision_id: ch_num for ch_num, doc in ingested_by_chapter.items()
+            }
+
             def _eval_alibi(*, chapter_horizon: int) -> list[dict]:
                 point = ReadPoint(
                     valid_time=OCT_1,
@@ -709,6 +731,9 @@ def run_example(workspace_dir: Path | None = None) -> dict:
                                 else None,
                                 "quotes": sorted(
                                     {c.quote for leaf in item.leaves for c in leaf.citations}
+                                ),
+                                "citation_items": _proof_citations(
+                                    item.leaves, chapter_by_revision, frozen_reads
                                 ),
                             }
                         )
@@ -756,7 +781,7 @@ def run_example(workspace_dir: Path | None = None) -> dict:
                     include_inferred=True,
                 )
 
-            return {
+            summary = {
                 "novel_sha256": hashlib.sha256(raw_novel).hexdigest(),
                 "chapter_count": len(chapters),
                 "total_chunks": sum(len(doc.chunks) for doc in ingested_by_chapter.values()),
@@ -795,16 +820,76 @@ def run_example(workspace_dir: Path | None = None) -> dict:
                 "retrieval_portrait": retrieval_portrait,
             }
 
+            if html_output is not None or include_ui_payload:
+                epistemic_citations = {
+                    "watson": _proof_citations(
+                        tuple(s.leaf for s in watson_believes.supports),
+                        chapter_by_revision,
+                        frozen_reads,
+                    ),
+                    "world": _proof_citations(
+                        tuple(s.leaf for s in world_truth.supports),
+                        chapter_by_revision,
+                        frozen_reads,
+                    ),
+                }
+                synthesis_citations = [
+                    _citation_dict(
+                        evidence_id=span.evidence_id,
+                        quote=span.quote,
+                        revision_id=span.span.revision_id,
+                        byte_start=span.span.start,
+                        byte_end=span.span.end,
+                        chapter_by_revision=chapter_by_revision,
+                        frozen_reads=frozen_reads,
+                    )
+                    for span in synthesis_decision.claim.spans
+                ]
+                ui_payload = collect_explorer_payload(
+                    kg=kg,
+                    published=published,
+                    access=access,
+                    narrative_pack_id=narrative_pack_id,
+                    reading_base=READING_BASE,
+                    oct_15=OCT_15,
+                    chapters=chapters,
+                    ingested_by_chapter=ingested_by_chapter,
+                    frozen_reads=frozen_reads,
+                    canonical_by_role=canonical_by_role,
+                    names_by_id=names_by_id,
+                    reasoning_limits=reasoning_limits,
+                    summary=summary,
+                    alibi_evidence_by_horizon={5: alibi_at_ch5, 15: alibi_at_ch15},
+                    epistemic_citations=epistemic_citations,
+                    synthesis_details={"citations": synthesis_citations},
+                )
+                if html_output is not None:
+                    summary["html_output"] = str(write_explorer_html(ui_payload, html_output))
+                if include_ui_payload:
+                    summary["ui_payload"] = ui_payload
+
+            return summary
+
     if workspace_dir is not None:
         return _run_in(workspace_dir)
     with TemporaryDirectory(prefix="synirmos-drammar-sherlock-") as tmp:
         return _run_in(Path(tmp))
 
 
-def main() -> None:
-    """Run the example and print a concise human-readable deduction summary."""
+def main(argv: list[str] | None = None) -> None:
+    """Run the example, print the deduction summary, and optionally write the interactive UI."""
 
-    result = run_example()
+    parser = argparse.ArgumentParser(
+        description="Drammar Narrative KG & Reasoning over The Hound of the Baskervilles (0.6.1)"
+    )
+    parser.add_argument(
+        "--html",
+        type=Path,
+        default=None,
+        help="Write a standalone offline interactive HTML explorer to this path.",
+    )
+    args = parser.parse_args(argv)
+    result = run_example(html_output=args.html)
     print("=" * 78)
     print("Drammar Narrative KG & Reasoning — *The Hound of the Baskervilles* (0.6.1)")
     print("=" * 78)
@@ -845,6 +930,8 @@ def main() -> None:
         f"portrait={len(result['retrieval_portrait']['citations'])} citations, "
         f"uncited={result['retrieval_hound']['uncited_record_ids'] + result['retrieval_portrait']['uncited_record_ids']}"
     )
+    if "html_output" in result:
+        print(f"6. Interactive explorer written to: {result['html_output']}")
 
 
 if __name__ == "__main__":
