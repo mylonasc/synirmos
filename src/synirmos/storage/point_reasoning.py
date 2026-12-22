@@ -4,7 +4,6 @@ from collections.abc import Mapping
 
 from gestaltdb.ontology import TYPE_PREDICATE
 from gestaltdb.reasoning.engine import DatalogEngine
-from gestaltdb.reasoning.equality import EqualityScope, SameAs, canonicalize
 from gestaltdb.reasoning.model import (
     Atom,
     Fact,
@@ -23,10 +22,8 @@ from ..core.ports.knowledge import KnowledgeReader
 from ..core.reasoning import (
     EpistemicQuery,
     EpistemicResult,
-    EqualityClass,
     EqualityPolicy,
     EqualityReport,
-    EqualitySupport,
     GroundFact,
     IdentityPolicy,
     IdentityResolutionReport,
@@ -44,10 +41,15 @@ from ..core.reasoning import (
 from ..core.temporal import ValidInterval
 from ..processing.ontology.context import OntologyContextProvider
 from ..processing.ontology.native import NativeOntologyCompiler
-from .mappings.equality import REVIEWED_LABEL, read_decision
 from .mappings.rule_pack import load_pinned_rule_pack
 from .positive_projection import project_positive
-from .reasoning_support import CitationVerifier, native_limits_for, reasoning_gap
+from .reasoning_support import (
+    CitationVerifier,
+    canonicalize_equality_links,
+    native_limits_for,
+    reasoning_gap,
+    verified_citations,
+)
 
 
 def _ground(fact: Fact) -> GroundFact:
@@ -96,50 +98,20 @@ def _individuals(inputs) -> set[str]:
 
 def _equality(context, inputs, policy: EqualityPolicy, scope, limits):
     """Apply approved reviewed links over admitted individuals at this exact pin."""
-    admitted, supports, gaps = _individuals(inputs), [], []
-    for record in context.entities:
-        if record.labels != (REVIEWED_LABEL,):
-            continue
-        decision = read_decision(record)
-        if (
-            not {decision.left_id, decision.right_id} <= admitted
-            or decision.left_id == decision.right_id
-        ):
-            gaps.append(
-                reasoning_gap(
-                    "equality-endpoints-unadmitted",
-                    "An approved identity decision cites individuals outside the admitted scope.",
-                )
-            )
-            continue
-        supports.append(
-            EqualitySupport(
-                decision=decision, record_id=record.entity_id, version_id=record.version_id
-            )
-        )
-    if len(supports) > policy.max_links:
-        raise ReasoningLimitExceeded("equality evaluation exceeded max_links")
     views = tuple(
         TypedFact(evidence.fact.predicate, (evidence.fact.subject, evidence.fact.object))
         for evidence, _, _ in inputs.values()
         if evidence.fact.predicate != TYPE_PREDICATE
     )
-    try:
-        mapping = canonicalize(
-            views,
-            tuple(SameAs(item.decision.left_id, item.decision.right_id) for item in supports),
-            scope=EqualityScope(scope_id=scope.fingerprint),
-            max_entities=limits.max_input_facts,
-        )
-    except ReasoningLimitError as exc:
-        raise ReasoningLimitExceeded(str(exc)) from exc
-    classes = tuple(
-        EqualityClass(representative=representative, members=members)
-        for representative, members in mapping.classes
-        if len(members) > 1
+    supports, classes, mapping, gaps = canonicalize_equality_links(
+        context.entities,
+        _individuals(inputs),
+        views,
+        policy,
+        scope,
+        limits,
+        label="equality evaluation",
     )
-    if len(classes) > policy.max_classes:
-        raise ReasoningLimitExceeded("equality evaluation exceeded max_classes")
     rewritten = {
         reference: (
             Evidence(_canonical(mapping, evidence.fact), evidence.reference_id),
@@ -183,15 +155,12 @@ def _explain(fact, witness, inputs, quotes):
             )
             continue
         _, record, record_id = inputs[node.evidence[0]]
-        citations = tuple(
-            quote for key in record.evidence_ids if (quote := quotes.quote(key)) is not None
+        citations, missing_gaps = verified_citations(
+            record.evidence_ids,
+            quotes,
+            missing_message="A proof leaf lacks complete byte-verified citations.",
         )
-        if not citations or len(citations) != len(record.evidence_ids):
-            gaps.append(
-                reasoning_gap(
-                    "proof-quote-unverified", "A proof leaf lacks complete byte-verified citations."
-                )
-            )
+        gaps.extend(missing_gaps)
         leaves.append(
             ProofLeaf(
                 fact=_ground(node.fact),

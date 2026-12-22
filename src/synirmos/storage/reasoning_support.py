@@ -1,11 +1,20 @@
 """Query-local citation verification, coverage gaps and native limit translation."""
 
-from gestaltdb.reasoning.model import ReasoningLimits
+from gestaltdb.reasoning.equality import EqualityScope, SameAs, canonicalize
+from gestaltdb.reasoning.model import ReasoningLimitError, ReasoningLimits
 
 from ..core.context import EvidenceRecord
 from ..core.documents import ContentMismatchError
 from ..core.models import CoverageGap, CoverageStatus
-from ..core.reasoning import PointReasoningLimits, QuoteCitation
+from ..core.reasoning import (
+    EqualityClass,
+    EqualityPolicy,
+    EqualitySupport,
+    PointReasoningLimits,
+    QuoteCitation,
+    ReasoningLimitExceeded,
+)
+from .mappings.equality import REVIEWED_LABEL, read_decision
 
 
 def reasoning_gap(code: str, message: str) -> CoverageGap:
@@ -86,3 +95,71 @@ class CitationVerifier:
             span=span,
             quote=quote,
         )
+
+
+def verified_citations(
+    evidence_ids: tuple[str, ...],
+    quotes: CitationVerifier,
+    *,
+    missing_message: str,
+) -> tuple[tuple[QuoteCitation, ...], tuple[CoverageGap, ...]]:
+    """Verify every cited evidence ID against frozen source bytes, reporting a gap if incomplete."""
+
+    citations = tuple(quote for key in evidence_ids if (quote := quotes.quote(key)) is not None)
+    if not citations or len(citations) != len(evidence_ids):
+        return citations, (reasoning_gap("proof-quote-unverified", missing_message),)
+    return citations, ()
+
+
+def canonicalize_equality_links(
+    entities,
+    individuals: set[str],
+    fact_views: tuple,
+    policy: EqualityPolicy,
+    scope,
+    limits: PointReasoningLimits,
+    *,
+    label: str,
+):
+    """Apply admitted reviewed equality links and compute bounded canonical equivalence classes."""
+
+    supports, gaps = [], []
+    for record in entities:
+        if record.labels != (REVIEWED_LABEL,):
+            continue
+        decision = read_decision(record)
+        if (
+            not {decision.left_id, decision.right_id} <= individuals
+            or decision.left_id == decision.right_id
+        ):
+            gaps.append(
+                reasoning_gap(
+                    "equality-endpoints-unadmitted",
+                    "An approved identity decision cites individuals outside the admitted scope.",
+                )
+            )
+            continue
+        supports.append(
+            EqualitySupport(
+                decision=decision, record_id=record.entity_id, version_id=record.version_id
+            )
+        )
+    if len(supports) > policy.max_links:
+        raise ReasoningLimitExceeded(f"{label} exceeded max_links")
+    try:
+        mapping = canonicalize(
+            fact_views,
+            tuple(SameAs(item.decision.left_id, item.decision.right_id) for item in supports),
+            scope=EqualityScope(scope_id=scope.fingerprint),
+            max_entities=limits.max_input_facts,
+        )
+    except ReasoningLimitError as exc:
+        raise ReasoningLimitExceeded(str(exc)) from exc
+    classes = tuple(
+        EqualityClass(representative=representative, members=members)
+        for representative, members in mapping.classes
+        if len(members) > 1
+    )
+    if len(classes) > policy.max_classes:
+        raise ReasoningLimitExceeded(f"{label} exceeded max_classes")
+    return supports, classes, mapping, gaps

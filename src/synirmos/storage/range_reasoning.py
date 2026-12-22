@@ -1,72 +1,40 @@
 """Read-only finite-range reasoning using native signed Datalog on scoped slices."""
 
 from gestaltdb.ontology import TYPE_PREDICATE
-from gestaltdb.reasoning.equality import EqualityScope, SameAs, canonicalize
-from gestaltdb.reasoning.model import ReasoningLimitError
 from gestaltdb.reasoning.typed import TypedFact
 
 from ..core.extraction import ClaimFrame
 from ..core.limits import ReadUsage, UnsupportedReadError
 from ..core.reasoning import (
-    EqualityClass,
     EqualityPolicy,
-    EqualitySupport,
     RangeAdmissionLimits,
     RangeEqualityReport,
     RangeReasoningResult,
-    ReasoningLimitExceeded,
     SegmentEquality,
 )
 from ..core.temporal import ValidInterval
-from .mappings.equality import REVIEWED_LABEL, read_decision
 from .range_reads import range_segments
 from .readers import GestaltScopedReader
-from .reasoning_support import CitationVerifier, reasoning_gap
+from .reasoning_support import CitationVerifier, canonicalize_equality_links, reasoning_gap
 from .signed_reasoning import SignedProjection, derive_signed, representatives, signed_program
 
 
 def _segment_equality(segment, rows, individuals, policy: EqualityPolicy, scope, limits):
     """Apply reviewed links admitted over this exact segment; facts stay separate."""
-    supports, gaps = [], []
-    for node in segment.entities:
-        if node.labels != (REVIEWED_LABEL,):
-            continue
-        decision = read_decision(node)
-        if not {decision.left_id, decision.right_id} <= individuals:
-            gaps.append(
-                reasoning_gap(
-                    "equality-endpoints-unadmitted",
-                    "An approved identity decision cites individuals outside the admitted scope.",
-                )
-            )
-            continue
-        supports.append(
-            EqualitySupport(decision=decision, record_id=node.entity_id, version_id=node.version_id)
-        )
-    if len(supports) > policy.max_links:
-        raise ReasoningLimitExceeded("range equality exceeded max_links")
     views = tuple(
         TypedFact(fact.predicate, (fact.values[0], fact.values[1]))
         for fact in {key[0] for key in rows}
         if fact.predicate != TYPE_PREDICATE and all(isinstance(term, str) for term in fact.values)
     )
-    try:
-        mapping = canonicalize(
-            views,
-            tuple(SameAs(item.decision.left_id, item.decision.right_id) for item in supports),
-            scope=EqualityScope(scope_id=scope.fingerprint),
-            max_entities=limits.max_input_facts,
-        )
-    except ReasoningLimitError as exc:
-        raise ReasoningLimitExceeded(str(exc)) from exc
-    classes = tuple(
-        EqualityClass(representative=representative, members=members)
-        for representative, members in mapping.classes
-        if len(members) > 1
+    return canonicalize_equality_links(
+        segment.entities,
+        individuals,
+        views,
+        policy,
+        scope,
+        limits,
+        label="range equality",
     )
-    if len(classes) > policy.max_classes:
-        raise ReasoningLimitExceeded("range equality exceeded max_classes")
-    return supports, classes, mapping, gaps
 
 
 def _canonical_facts(rows, mapping):

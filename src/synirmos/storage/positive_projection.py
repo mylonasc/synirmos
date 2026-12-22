@@ -6,7 +6,7 @@ from gestaltdb.reasoning.protocols import Evidence
 
 from ..core.context import ContextResult
 from ..core.contracts import contract_id
-from ..core.extraction import ClaimPolarity
+from ..core.extraction import is_positive_world_claim
 from ..processing.ontology.models import OntologyRelease, OntologyStatus
 
 
@@ -41,11 +41,7 @@ def project_positive(context: ContextResult, release: OntologyRelease):
         if edge.predicate_id not in predicates:
             continue
         fields = edge.properties.to_dict()
-        if (
-            fields.get("polarity", ClaimPolarity.POSITIVE) != ClaimPolarity.POSITIVE
-            or fields.get("epistemic_world", "world") != "world"
-            or fields.get("holder_agent_id") is not None
-        ):
+        if not is_positive_world_claim(fields):
             continue
         if "review_decision_id" in fields and edge.visibility.reviewed_at is None:
             missing_time = True

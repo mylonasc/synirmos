@@ -28,7 +28,12 @@ from ..core.reasoning import (
     SignedPointResult,
 )
 from ..processing.ontology.models import OntologyStatus
-from .reasoning_support import CitationVerifier, native_limits_for, reasoning_gap
+from .reasoning_support import (
+    CitationVerifier,
+    native_limits_for,
+    reasoning_gap,
+    verified_citations,
+)
 
 _KINDS = {
     "string": "text",
@@ -185,17 +190,10 @@ def _ground(fact) -> SignedGroundFact:
 
 
 def _leaf(fact, record_id, record, quotes):
-    citations = tuple(
-        quote for key in record.evidence_ids if (quote := quotes.quote(key)) is not None
-    )
-    gaps = (
-        ()
-        if citations and len(citations) == len(record.evidence_ids)
-        else (
-            reasoning_gap(
-                "proof-quote-unverified", "A signed premise lacks complete byte-verified citations."
-            ),
-        )
+    citations, gaps = verified_citations(
+        record.evidence_ids,
+        quotes,
+        missing_message="A signed premise lacks complete byte-verified citations.",
     )
     return RangeProofLeaf(
         fact=_ground(fact), record_id=record_id, version_id=record.version_id, citations=citations

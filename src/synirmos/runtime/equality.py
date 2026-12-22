@@ -6,9 +6,7 @@ GestaltDB's writer rechecks the exact target, timing narrowing and replay
 conflicts transactionally, so this plan is advisory only.
 """
 
-from ..core.context import ContextRequest, KnowledgeQuery, ResultStatus
 from ..core.graph import (
-    ApprovalStatus,
     EntityWrite,
     GraphWriteBatch,
     Properties,
@@ -19,38 +17,27 @@ from ..core.supports import ReviewedEqualityMerge, ReviewedEqualityUnmerge
 from ..core.temporal import RevisionTiming
 from ..processing.ontology.models import OntologyStatus
 from ..storage.mappings.equality import REVIEWED_LABEL, EqualityMapper, read_decision
+from .amendments import (
+    amended_entity_fields,
+    entity_unchanged,
+    read_review_entities,
+    require_review_head_scope,
+)
 from .publication import PublicationError
 
 
 def _scope(reader, ontology):
     """Identity review compares against the current head, so a stale pin cannot hide a decision."""
-    scope = reader.scope
-    is_at_head = getattr(reader, "is_at_head", None)
-    if (
-        not callable(is_at_head)
-        or scope.approvals != (ApprovalStatus.APPROVED,)
-        or ontology.activation_id != scope.snapshot.ontology_release
-        or ontology.context.request.scope != scope
-        or not is_at_head()
-    ):
-        raise PublicationError(
-            "identity review requires the current commit prefix and same-pin approved ontology"
-        )
-    return scope
+    return require_review_head_scope(reader, ontology, label="identity review")
 
 
 def _read(reader, entity_ids: tuple[str, ...]):
-    request = ContextRequest(
+    return read_review_entities(
+        reader,
+        entity_ids,
         subject_id="publication:reviewed-equality",
-        scope=reader.scope,
-        query=KnowledgeQuery(entity_ids=entity_ids),
+        label="decision",
     )
-    result = reader.read(request)
-    if result.request != request or result.status != ResultStatus.COMPLETE or result.gaps:
-        raise PublicationError(
-            "the review pin does not expose a complete selection for this decision"
-        )
-    return result
 
 
 def _individual(reader, entity_id: str, classes: frozenset[str]):
@@ -81,7 +68,7 @@ def _decision(reader, mapper: EqualityMapper, entity_id: str):
 
 def _unchanged(proposed: EntityWrite, current) -> bool:
     """Same decision, membership, evidence and timing: a replay, not a new revision."""
-    return proposed.model_dump(exclude={"intent"}) == current.model_dump(exclude={"version_id"})
+    return entity_unchanged(proposed, current)
 
 
 def merge_reviewed_equality(
@@ -229,11 +216,4 @@ def _retracted(current, review, valid, version_key: str) -> EntityWrite:
 
 def _amended(current, review, valid):
     """Decision identity, membership and evidence stay fixed; timing may only narrow."""
-    return current.model_dump(exclude={"version_id"}) | {
-        "visibility": current.visibility.model_copy(
-            update={
-                "reviewed_at": review.decided_at,
-                "timing": current.visibility.timing.model_copy(update={"valid": valid}),
-            }
-        )
-    }
+    return amended_entity_fields(current, review, valid)

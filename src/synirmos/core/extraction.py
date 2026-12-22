@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+from collections.abc import Mapping
 from datetime import datetime
 from enum import StrEnum
 from typing import Literal, Self
@@ -162,6 +163,16 @@ class EntityCandidate(_TemporalCandidate):
 class ClaimPolarity(StrEnum):
     POSITIVE = "positive"
     NEGATIVE = "negative"
+
+
+def is_positive_world_claim(fields: Mapping[str, object]) -> bool:
+    """Whether property/metadata fields denote an unqualified positive world-state claim."""
+
+    return (
+        fields.get("polarity", ClaimPolarity.POSITIVE) == ClaimPolarity.POSITIVE
+        and fields.get("epistemic_world", "world") == "world"
+        and fields.get("holder_agent_id") is None
+    )
 
 
 class ClaimFrame(ContractModel):

@@ -25,7 +25,7 @@ from ..core.reasoning import (
 from ..processing.ontology.models import OntologyStatus
 from .mappings.accessibility import read_accessibility
 from .readers import GestaltScopedReader
-from .reasoning_support import CitationVerifier, reasoning_gap
+from .reasoning_support import CitationVerifier, reasoning_gap, verified_citations
 
 
 @dataclass(frozen=True)
@@ -222,15 +222,12 @@ def evaluate_epistemic(reader, ontology, scope, frozen_reads, limits, query: Epi
     supports, gaps = [], []
     for vid in sorted(observed):
         edge, frame, polarity = facts[vid]
-        citations = tuple(
-            quote for key in edge.evidence_ids if (quote := quotes.quote(key)) is not None
+        citations, missing_gaps = verified_citations(
+            edge.evidence_ids,
+            quotes,
+            missing_message="A claim lacks complete byte-verified citations.",
         )
-        if not citations or len(citations) != len(edge.evidence_ids):
-            gaps.append(
-                reasoning_gap(
-                    "proof-quote-unverified", "A claim lacks complete byte-verified citations."
-                )
-            )
+        gaps.extend(missing_gaps)
         supports.append(
             SignedSupport(
                 world=frame.epistemic_world,

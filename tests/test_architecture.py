@@ -71,6 +71,7 @@ MODULES = {
     "retriever": "retrieval",
     "hash": "embeddings",
     "index": "embeddings",
+    "amendments": "runtime",
     "orchestration": "runtime",
     "document_jobs": "runtime",
     "worker": "runtime",

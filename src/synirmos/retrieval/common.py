@@ -2,7 +2,7 @@
 
 from __future__ import annotations
 
-from ..core.extraction import ClaimPolarity
+from ..core.extraction import is_positive_world_claim
 from ..core.graph import ApprovalStatus, GraphScope, RelationshipRecord
 
 __all__ = ["citations", "positive_edge", "require_arguments"]
@@ -35,12 +35,7 @@ def require_arguments(
 
 def positive_edge(record: RelationshipRecord) -> bool:
     """Ordinary traversal admits only positive, unqualified world-state edges."""
-    fields = record.properties.to_dict()
-    return (
-        fields.get("polarity", ClaimPolarity.POSITIVE) == ClaimPolarity.POSITIVE
-        and fields.get("epistemic_world", "world") == "world"
-        and fields.get("holder_agent_id") is None
-    )
+    return is_positive_world_claim(record.properties.to_dict())
 
 
 def citations(selected, evidence):
