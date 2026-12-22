@@ -74,7 +74,7 @@ explicitly, never silently clips evidence. LangChain materializes its split list
 and the UTF-8 map uses per-character storage: these serialization/character limits
 are not hard RSS or deadline guarantees. Character limits are not model token
 limits. The notebook reports source/chunk bytes; embeddings are not generated
-at this D2 seam.
+during parsing.
 
 ## Shared parsing and lexical projection
 
@@ -98,7 +98,7 @@ text comes from the caller-owned bytes via verified spans, never a stored copy.
 Cross-source revisions, mismatched parses/chunks and unverified bytes fail;
 empty documents project a lone `Document`. The same bounded
 `iter_write_batches` + neutral writer + explicit policy path persists it;
-exact replay adds no commits. The final D2 notebook cell demonstrates this
+exact replay adds no commits. The [text notebook](../examples/onto_kg/notebooks/D2_text_sources.ipynb) demonstrates this
 lexical PoC on a disposable LMDB store, including section/child/sequence reads.
 
 ## Evidence and extension boundary
@@ -113,3 +113,16 @@ extraction and retrieval consume these values through their own adapters;
 see [guided extraction](GUIDED_EXTRACTION.md) and [retrieval](RETRIEVAL.md).
 Additional formats, encodings, tokenizers and content stores need concrete
 adapters/tests, not speculative registries or silent options.
+
+## Use your own text format
+
+The [staff notes example](../examples/onto_kg/notebooks/custom_parser.ipynb) turns each line into a section, stores the structure, then selects one line for extraction. Choose the component that owns the change:
+
+| What differs? | Implement or configure |
+| --- | --- |
+| How bytes arrive | Capture an explicit selection with `DocumentSource`. |
+| What counts as a section | Implement `DocumentParser.parse(revision, data) → ParsedDocument` from `synirmos.core.ports.documents`. |
+| Which passages to search or extract | Supply a `DocumentChunker`. It receives the captured bytes independently of the parser. A section boundary does not force a chunk boundary. |
+| Which relationships to propose | Compile an [ontology](ONTOLOGY_COMPILATION.md) and select an [extractor](EXTRACTION_BOUNDARY.md). |
+
+`KnowledgeStore.ingest_text` uses the built-in parser and chunker. To supply your own, call the ports directly and pass the results to `DocumentMapper.project`. Bound input size before decoding and record the parser version and settings. `decode_utf8` maps decoded positions to byte spans, including after a leading BOM. Avoid searching for each quote in the whole document: duplicates are ambiguous and repeated scans add work.

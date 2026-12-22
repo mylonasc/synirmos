@@ -1,30 +1,45 @@
-# ONTO-KG worked example: ontology-driven KG over documents
+# Build and maintain a knowledge graph
 
-Offline consumer-style examples of the [ONTO-KG feature](../../docs/epics/EPIC_ONTO_KG.md)
-and its [source-neutral seams](../../docs/epics/EPIC_DECOUPLING.md).
-Notebooks use disposable stores, synthetic inputs or the pinned CC0 corpus;
-fake proposals/hash embeddings are not real-model quality evidence.
+Start with **[Build a graph from one sentence](notebooks/00_quickstart.ipynb)**. Follow Ada from a staff note to a `works_for` link, then check its citation. Each notebook builds its own data. Choose a path by task; the filenames are stable identifiers, not prerequisites.
 
-| Notebook | Slice | Content |
-| --- | --- | --- |
-| [`00_quickstart.ipynb`](notebooks/00_quickstart.ipynb) | Start here | From one sentence to a reviewed, cited graph claim, with an optional `rag` section for ranked passage search and indexed citations (#4/#7) |
-| `00_ontology_registry.ipynb` | 0 (#2) | Metamodel, registry evolution, validation, releases |
-| `01_ontology_in_graph.ipynb` | 1 (#3) | Persisting the ontology in GestaltDB, schema compiler |
-| `02_lexical_embeddings.ipynb` | 2 (#4) | Chunk layer and bounded exact-search reference; vectors stay out of the graph |
-| `03_guided_extraction.ipynb` | 3 (#5) | Schema-guided fake proposals, validation, staging and review |
-| `04_resolution.ipynb` | 4 (#6) | Entity resolution + idempotent writer |
-| `05_dynamic_retrieval.ipynb` | 5 (#7) | Data-driven retrieval demo |
-| `06_final_demo.ipynb` | 6 (#8) | Staged CC0 walkthrough: capture, ontology, chunks, review, publication, cited answers, three GestaltDB views (facts, supporting layer, reviewed identity merge), old-pin replay and policy flip |
-| [`07_jere_to_kg.ipynb`](notebooks/07_jere_to_kg.ipynb) | JERE (#9) | Propose and review a fact, then inspect the published graph and source quote in GestaltDB’s interactive viewer |
-| [`08_gliner_extractor.ipynb`](notebooks/08_gliner_extractor.ipynb) | Extractor port | Runs the real 74M GLiNER2.5 checkpoint on CPU through the same propose/validate seam (needs the optional `gliner` extra; without it the cells print install guidance rather than fake output) |
-| [`09_ontology_induction.ipynb`](notebooks/09_ontology_induction.ipynb) | Ontology induction (#46) | Grounds new terms in source quotes, reviews and publishes a new release, then compares extraction under the old and new pins (scripted models, real temporary store) |
-| `10_reviewed_identity.ipynb` | T3 (#85) | Declared identity signals, candidate-only `resolve_identity`, reviewed reversible `ReviewedSameAs` joins |
-| `11_inferred_retrieval.ipynb` | T5 (#84/#87) | Opt-in declared-step traversal: labeled `derived` edges citing observed bases, plus native point-reasoning conformance |
-| `12_reviewed_synthesis.ipynb` | T5 (#87) | Reviewed cross-chunk synthesis: per-span byte proofs across revisions, scope/horizon guards, reversible retraction |
-| `13_discourse_context.ipynb` | T5 (#87) | Bounded rolling discourse window feeding a windowed JERE proposal: capture/horizon binding, reuse of published canonical entities, cache-identity change |
+Run `uv run --with jupyter jupyter lab examples/onto_kg/notebooks/` from the checkout. Choose **Run All** in a fresh kernel. The examples use temporary stores and local fixtures. Add `--extra rag` for indexed search. The GLiNER notebook downloads a real checkpoint when its optional dependency is installed.
 
-All listed notebooks exist and are executed by the offline notebook test suite.
-Passing them is evidence for their fixtures, not completion of all epic acceptance.
+## Build from a source
+
+- How do I turn staff notes into sections? [Bring your own parser](notebooks/custom_parser.ipynb)
+- Which types and relationships belong in the graph? [Define a vocabulary](notebooks/00_ontology_registry.ipynb)
+- What could a reader see before the vocabulary changed? [Publish and reopen a vocabulary](notebooks/01_ontology_in_graph.ipynb)
+- Which proposals are safe to present for review? [From text to a candidate link](notebooks/03_guided_extraction.ipynb)
+- When should two mentions share an identity? [Decide which mentions belong together](notebooks/04_resolution.ipynb)
+- What changes when a relationship stops providing context? [Follow the links the ontology selects](notebooks/05_dynamic_retrieval.ipynb)
+- Can I reproduce an answer after changing the graph? [Trace a public document through the graph](notebooks/06_final_demo.ipynb)
+
+## Change the extractor
+
+- How does a tool-using extractor fit into publication? [Extract a link with a chat model](notebooks/07_jere_to_kg.ipynb)
+- Can I propose links without a chat service? [Extract with a local GLiNER model](notebooks/08_gliner_extractor.ipynb)
+- How can a second passage refer to someone already mentioned? [Reuse an entity in the next passage](notebooks/13_discourse_context.ipynb)
+
+## Search and reason
+
+- Did the search consider every passage? [Rank passages with a limited search budget](notebooks/02_lexical_embeddings.ipynb)
+- Can I follow an employment link backwards? [Distinguish stated and inferred links](notebooks/11_inferred_retrieval.ipynb)
+
+## Maintain the graph
+
+- What if the schema cannot express a date? [Extend the vocabulary from a passage](notebooks/09_ontology_induction.ipynb)
+- Do matching identifiers prove two records are the same? [Join and separate stored identities](notebooks/10_reviewed_identity.ipynb)
+- What if neither passage supports a claim alone? [Combine evidence from two passages](notebooks/12_reviewed_synthesis.ipynb)
+
+## Inspect the underlying interfaces
+
+- Can identical words have different citations? [Capture and split text](notebooks/D2_text_sources.ipynb)
+- What makes a document or a claim the same across runs? [Understand identity, time and access](notebooks/D0_contracts.ipynb)
+- Can document and repository records use one writer? [Write different record types together](notebooks/D1_graph_profiles.ipynb)
+- Which records can a reader see? [Select context for a question](notebooks/D3_context_providers.ipynb)
+- Can the same proposer read standalone and repository text? [Adapt an extractor to different sources](notebooks/D4_extraction_profiles.ipynb)
+- How do I combine documents and repository text? [Process a source one page at a time](notebooks/D5_standalone_and_composed.ipynb)
+- Does replay change what readers can see? [Check a complete run](notebooks/D6_integration.ipynb)
 
 ## Wikipedia document to hybrid search
 
@@ -69,18 +84,6 @@ additions. Tune extraction with `--gliner-model`,
 `--gliner-threshold`, and `--gliner-device`, or pass `--extractor rule` for
 the original narrow lead-pattern smoke, which needs no torch. `--chunk-characters`
 (paragraph-aligned at 800 by default) applies to both paths.
-
-## Architectural prerequisites
-
-| Notebook | Seam |
-| --- | --- |
-| `D0_contracts.ipynb` | Qualified identities, independent clocks, byte spans, scope/exposure/budget and retry contracts |
-| `D1_graph_profiles.ipynb` | Profile composition, trusted policy, bounded atomic batches, corrections/replay and index readiness |
-| `D2_text_sources.ipynb` | Explicit capture, shared parsing, source maps, deterministic chunks and lexical writes |
-| `D3_context_providers.ipynb` | Interchangeable contexts, native pins, scoped evidence and exposure |
-| `D4_extraction_profiles.ipynb` | Neutral subject/profile/context proposal boundary |
-| `D5_standalone_and_composed.ipynb` | Standalone pages, repository projections and composition; shared recovery still open |
-| `D6_integration.ipynb` | Synthetic indexing, resolution, replay and cited retrieval; workload matrix still open |
 
 See [the documentation index](../../docs/README.md) for contracts, limitations
 and migration guides. The JERE and final-demo walkthroughs need no API keys and
