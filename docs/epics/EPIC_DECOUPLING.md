@@ -31,6 +31,25 @@ Temporal follow-ups:
 for PyPI with the already-merged backend requirement and records the [upgrade
 notes](../../CHANGELOG.md#050). Published 0.4.0 still resolves GestaltDB 0.17.x.
 
+Post-0.5.0 audit trackers (created from `main` at `df624e7`):
+
+- [#94](https://github.com/mylonasc/synirmos/issues/94) — Core bugs & invariant
+  gaps ([#95](https://github.com/mylonasc/synirmos/issues/95)–[#98](https://github.com/mylonasc/synirmos/issues/98)):
+  planned, pending implementation.
+- [#99](https://github.com/mylonasc/synirmos/issues/99) — Architectural &
+  structural debt ([#100](https://github.com/mylonasc/synirmos/issues/100)–[#105](https://github.com/mylonasc/synirmos/issues/105)):
+  implemented and locally verified on branch `architecture-remediation-99`
+  (lazy facade exports + `resolution/map.py` coverage/metrics, `core/paging.py`
+  breaking `storage↔context` cycle, public reader/attempt/retrieval seams,
+  consolidated positive-world/citation/equality/amendment helpers, standardized
+  mapper `capture_id` + built-in profile composition, `core/primitives.py` +
+  GestaltDB 0.18.1 capability check + worker fake extraction, and O(G)
+  `_fit_groups` / single-read staging / filtered LanceDB lookup). Next action:
+  push branch and open PR against `main`.
+- [#106](https://github.com/mylonasc/synirmos/issues/106) — Documentation,
+  packaging & repo-hygiene debt ([#107](https://github.com/mylonasc/synirmos/issues/107)–[#109](https://github.com/mylonasc/synirmos/issues/109)):
+  planned, pending implementation.
+
 The table below covers the original shared infrastructure.
 
 | Track | Current capability | Remaining acceptance |
