@@ -56,6 +56,8 @@ __all__ = [
     "AttemptOutcome",
     "JereAttemptRecord",
     "attempt_fingerprint",
+    "record_from_run",
+    "utc_now",
 ]
 
 ATTEMPT_RECORD_VERSION = 1
@@ -218,11 +220,12 @@ class AttemptJournal:
         return matches[-1] if matches else None
 
 
-def _utcnow() -> datetime:
+def utc_now() -> datetime:
+    """Return the current timezone-aware UTC timestamp."""
     return ensure_utc(datetime.now(UTC))
 
 
-def _record_from_run(
+def record_from_run(
     *,
     operation: ExtractionOperation,
     operation_fingerprint: str,
@@ -240,7 +243,7 @@ def _record_from_run(
     started_at: datetime,
     finished_at: datetime,
 ) -> JereAttemptRecord:
-    """Assemble one record; kept private so identity stays in one place."""
+    """Assemble one attempt record so identity fields stay in one place."""
 
     return JereAttemptRecord(
         operation_id=operation.operation_id,

@@ -8,9 +8,16 @@ from ..core.limits import ReadLimitError, ReadUsage
 from ..core.ports.knowledge import KnowledgeReader
 from ..embeddings.hybrid import ItemKind, MetadataFilter, SearchMode
 from ..processing.ontology.context import ApprovedOntologyContext
+from .common import citations as collect_citations
+from .common import positive_edge, require_arguments
 from .graph_hybrid import GraphCandidate, GraphLink
-from .retriever import _citations, _positive_edge, _require_arguments, contextual_predicates
-from .rules import InferenceRules, derived_facts, rule_declarations, traversal_rules
+from .rules import (
+    InferenceRules,
+    contextual_predicates,
+    derived_facts,
+    rule_declarations,
+    traversal_rules,
+)
 
 
 class CandidateSession(Protocol):
@@ -129,7 +136,7 @@ def _expand_one_hop(
     )
     reads.hydrate(links=links)
     for link in links:
-        if not _positive_edge(reads.edges[link.relationship_id]):
+        if not positive_edge(reads.edges[link.relationship_id]):
             continue
         pair = (link.source_id, link.predicate_id, link.target_id)
         if link.predicate_id in allowed_set:
@@ -149,7 +156,7 @@ def _expand_one_hop(
     reverse = candidates.incoming(sources, sorted(rules.reverse_predicates), fanout=max_fanout)
     reads.hydrate(links=reverse)
     for link in reverse:
-        if not _positive_edge(reads.edges[link.relationship_id]):
+        if not positive_edge(reads.edges[link.relationship_id]):
             continue
         pair = (link.source_id, link.predicate_id, link.target_id)
         for fact in derived_facts(rules, *pair):
@@ -187,7 +194,7 @@ def retrieve_indexed(
     """
     reader = candidates.reader
     scope = reader.scope
-    _require_arguments(scope, reader, None, top_k, max_hops, max_fanout)
+    require_arguments(scope, reader, None, top_k, max_hops, max_fanout)
     activation = scope.snapshot.ontology_release
     if activation is None:
         raise ValueError("indexed retrieval requires an exact ontology activation pin")
@@ -209,7 +216,7 @@ def retrieve_indexed(
 
     mentions = candidates.outgoing(chunk_ids, ("MENTIONS",), fanout=max_fanout)
     reads.hydrate(links=mentions)
-    mentions = tuple(link for link in mentions if _positive_edge(reads.edges[link.relationship_id]))
+    mentions = tuple(link for link in mentions if positive_edge(reads.edges[link.relationship_id]))
     seeds = {link.target_id for link in mentions}
     visited, frontier, traversed = set(seeds), seeds, {}
     derived: dict[tuple[str, str, str, str], set[str]] = {}
@@ -236,7 +243,7 @@ def retrieve_indexed(
     # Hydrated denials are not part of the positive result or its citations.
     selected_nodes = (*chunk_ids, *sorted(visited))
     selected_edges = (*mentions, *traversed.values())
-    citations, missing = _citations(
+    citations, missing = collect_citations(
         (
             *(reads.entities[key] for key in selected_nodes),
             *(reads.edges[link.relationship_id] for link in selected_edges),

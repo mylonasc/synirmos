@@ -24,21 +24,19 @@ from ..core.synthesis import (
 from ..core.temporal import RevisionTiming
 from ..processing.ontology.models import OntologyStatus
 from ..storage.mappings.synthesis import REVIEWED_LABEL, SynthesisMapper, read_decision
-from ..storage.readers import current_commit
 from .publication import PublicationError
 
 
 def _scope(reader, ontology) -> None:
     """Review compares against the current head, so a stale pin cannot hide a decision."""
     scope = reader.scope
-    head = current_commit(
-        reader._store, scope.snapshot.point, scope.snapshot.graph_profile_fingerprint
-    )
+    is_at_head = getattr(reader, "is_at_head", None)
     if (
-        scope.approvals != (ApprovalStatus.APPROVED,)
+        not callable(is_at_head)
+        or scope.approvals != (ApprovalStatus.APPROVED,)
         or ontology.activation_id != scope.snapshot.ontology_release
         or ontology.context.request.scope != scope
-        or scope.snapshot.commit_horizon != head
+        or not is_at_head()
     ):
         raise PublicationError(
             "synthesis review requires the current commit prefix and same-pin approved ontology"

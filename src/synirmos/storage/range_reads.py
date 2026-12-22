@@ -3,11 +3,11 @@
 from dataclasses import dataclass
 from itertools import chain, pairwise
 
-from ..context.providers import with_visible_evidence
 from ..core.context import ContextRequest, EvidenceRecord, _payload_bytes
 from ..core.graph import EntityRecord, RelationshipRecord
 from ..core.limits import ReadUsage
 from ..core.models import CoverageGap
+from ..core.paging import with_visible_evidence
 from ..core.reasoning import ReasoningLimitExceeded
 from ..core.temporal import ValidInterval
 from .readers import GestaltScopedReader, _materialize, _winner_key

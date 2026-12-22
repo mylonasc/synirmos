@@ -21,6 +21,7 @@ MODULES = {
     "graph": "core",
     "ids": "core",
     "models": "core",
+    "paging": "core",
     "parsing": "core",
     "protocols": "core",
     "temporal": "core",
@@ -66,6 +67,7 @@ MODULES = {
     "store": "staging",
     "map": "resolution",
     "resolved": "storage.mappings",
+    "common": "retrieval",
     "retriever": "retrieval",
     "hash": "embeddings",
     "index": "embeddings",
@@ -304,3 +306,37 @@ assert all(
         _ = importlib.import_module("synirmos").NoSuchExport
     report = measure(ROOT)
     assert "src/synirmos/resolution/map.py" in report["modules"]
+
+
+def test_storage_does_not_import_context_providers():
+    for path in (ROOT / "src/synirmos/storage").rglob("*.py"):
+        package = ".".join(path.parent.relative_to(ROOT / "src").parts)
+        for node in ast.walk(ast.parse(path.read_text(encoding="utf-8"))):
+            if isinstance(node, ast.ImportFrom):
+                module = node.module or ""
+                names = [resolve_name("." * node.level + module, package) if node.level else module]
+            elif isinstance(node, ast.Import):
+                names = [alias.name for alias in node.names]
+            else:
+                continue
+            assert not any(
+                name == "synirmos.context" or name.startswith("synirmos.context.") for name in names
+            ), path
+
+
+def test_runtime_and_retrieval_avoid_cross_module_private_imports_and_reader_store():
+    for subdir in ("runtime", "retrieval"):
+        for path in (ROOT / "src/synirmos" / subdir).rglob("*.py"):
+            tree = ast.parse(path.read_text(encoding="utf-8"))
+            for node in ast.walk(tree):
+                if isinstance(node, ast.ImportFrom):
+                    for alias in node.names:
+                        assert not alias.name.startswith("_"), (path, alias.name)
+                if isinstance(node, ast.Attribute) and node.attr == "_store":
+                    assert not (isinstance(node.value, ast.Name) and node.value.id == "reader"), (
+                        path
+                    )
+    facade_tree = ast.parse((ROOT / "src/synirmos/facade.py").read_text(encoding="utf-8"))
+    for node in ast.walk(facade_tree):
+        if isinstance(node, ast.Attribute) and node.attr == "_store":
+            assert not (isinstance(node.value, ast.Name) and node.value.id == "reader")

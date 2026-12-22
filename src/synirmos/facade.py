@@ -346,7 +346,8 @@ class KnowledgeStore:
 
     def _review_reader(self, session: Session):
         reader = session.reader
-        if reader._store is not self._store:
+        belongs_to = getattr(reader, "belongs_to", None)
+        if not callable(belongs_to) or not belongs_to(self._store):
             raise ValueError("review session belongs to a different knowledge store")
         return reader
 

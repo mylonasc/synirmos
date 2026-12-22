@@ -40,6 +40,10 @@ class ScopedGraphCandidates:
         self._links: dict[str, list[GraphLink]] | None = None
         self._inlinks: dict[str, list[GraphLink]] | None = None
 
+    def close(self) -> None:
+        """Invalidate this borrowed candidate session once its scope exits."""
+        self._closed = True
+
     def _ensure(self):
         if self._closed:
             raise ReadSessionClosedError("borrowed candidate session is closed")
@@ -225,7 +229,7 @@ class HybridVectorGraphStore:
             try:
                 yield candidates
             finally:
-                candidates._closed = True
+                candidates.close()
 
     def search(
         self,
