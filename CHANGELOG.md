@@ -5,6 +5,43 @@ available on PyPI.
 
 ## [Unreleased]
 
+## [0.5.0]
+
+### Added
+
+- Scoped `ReasoningSession` queries with cited positive and signed point
+  results, finite-range evaluation, versioned rule packs, and four-valued and
+  one-step modal queries. See [scoped readers and reasoning](docs/CONTEXT_READERS.md).
+- Typed attributes, per-claim validity, polarity, and world/holder qualifiers
+  carried through reviewed publication. Ontologies can declare ordered chains,
+  named Horn implications, validation-only constraints, and identity signals.
+  See [ontology compilation](docs/ONTOLOGY_COMPILATION.md).
+- Reviewed support correction and withdrawal, reversible read-time equality,
+  and reviewed multi-span synthesis. Extraction remains single-subject;
+  optional bounded JERE discourse supplies previously published context.
+- Opt-in inferred retrieval. Derived edges are labeled and cite admitted
+  observed edges. Default retrieval remains observed-only.
+- Task-based notebook paths for building and maintaining KGs, including an
+  offline [custom parser walkthrough](examples/onto_kg/notebooks/custom_parser.ipynb).
+
+### Changed and upgrading
+
+- **Dependency floor:** `gestaltdb[lmdb,arrow]>=0.18.1,<0.19`, locked to 0.18.1.
+  Existing v3/v4 ontology bindings were verified on LMDB after reopening. Do
+  not rewrite historical bindings. See [storage and index preparation](docs/STORAGE_PROFILES.md);
+  old unstamped records still use audited history when the optional knowledge
+  filter cannot be enabled.
+- Full-scope reads select winners in one pass and reuse verified commit
+  metadata within a bounded pinned session. Restart pagination after upgrading;
+  [old continuation tokens](docs/READ_PATH_PERFORMANCE.md#resolved-round-two-every-full-scope-read-decoded-all-history-twice)
+  do not carry over.
+- Rebuild the [default hybrid sidecar](docs/CONTEXT_READERS.md#typed-and-world-qualified-inputs)
+  using recipe v4 to filter negative and non-default-world edges before fanout.
+  Custom `CandidateSession` adapters now need `incoming`; custom
+  `ReasoningSession` implementations need `evaluate_signed_point`.
+- JERE caches miss once after the namespace bump. Regenerate any draft windowed
+  jobs using [captured revision and evidence bindings](docs/EXTRACTION_BOUNDARY.md#rolling-discourse-context).
+
 ## [0.4.0]
 
 ### Added

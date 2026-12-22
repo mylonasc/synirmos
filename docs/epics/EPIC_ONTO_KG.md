@@ -1,6 +1,6 @@
 # EPIC: Ontology-driven knowledge graphs, documents first
 
-Parent **#1 (closed)**. [Temporal maintenance](../../EPIC_TEMPORAL_REASONING-v2.md) extends the original graph lifecycle. See [the decoupling epic](EPIC_DECOUPLING.md) for the live
+Parent **#1 (closed)**. [Temporal maintenance](../README.md#maintain-a-graph) extends the original graph lifecycle. See [the decoupling epic](EPIC_DECOUPLING.md) for the live
 execution status, shared architecture, acceptance and dependency gates.
 
 ## Goal

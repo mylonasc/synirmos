@@ -19,9 +19,9 @@ noted so it is not accidentally delegated away.
 | Default backend | LMDB (`backend="lmdb"`, `map_size` configurable) |
 | Local checkout caveat | `/home/charilaos/Workspace/gource-gestalt/gestaltdb` is a different revision (0.13.0rc1) — never treat it as pinned source |
 
-The version above is the one the baseline harness and tests run against. The
-[temporal reasoning epic](../../../EPIC_TEMPORAL_REASONING-v2.md) tracks which
-native features are actually wired through Synirmos.
+The version above is the one the baseline harness and tests run against. See
+[the reader guide](../../CONTEXT_READERS.md) for the reasoning features exposed
+through Synirmos.
 
 ## Graph storage and transactions
 

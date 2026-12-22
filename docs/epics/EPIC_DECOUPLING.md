@@ -5,7 +5,33 @@ The baseline used GestaltDB 0.17.0 on LMDB.
 
 ## Execution status — update during delivery
 
-The [temporal epic](../../EPIC_TEMPORAL_REASONING-v2.md) records the merged PR #91 on GestaltDB 0.18.1, including support changes, equality, synthesis and performance evidence. The table below covers the original shared infrastructure.
+[PR #91](https://github.com/mylonasc/synirmos/pull/91) squash-merged at `a08b122`,
+raising the backend floor to GestaltDB 0.18.1 and adding cited temporal reasoning,
+support revision, opt-in equality and inferred retrieval, and reviewed synthesis.
+See the [reasoning guide](../CONTEXT_READERS.md), [ontology mapping and migration](../ONTOLOGY_COMPILATION.md),
+and [read measurements](../READ_PATH_PERFORMANCE.md). The integrated LMDB example is
+`uv run --locked pytest -qs tests/test_temporal_story.py`. The original plan and
+acceptance evidence are [preserved in Git](https://github.com/mylonasc/synirmos/blob/a08b122236962abe5b701d6b0761947b65692bef/EPIC_TEMPORAL_REASONING-v2.md).
+
+Temporal follow-ups:
+
+- [#87](https://github.com/mylonasc/synirmos/issues/87): confirm whether native
+  `resolve(infer=False)` over approved facts at each pin satisfies the original
+  `resolve_history` requirement. Reversible equality, synthesis, and bounded
+  discourse shipped in #91.
+- [#89](https://github.com/mylonasc/synirmos/issues/89): integrate and measure
+  upstream visibility-checksum reuse ([GestaltDB #621](https://github.com/mylonasc/gestaltdb/issues/621))
+  and reduced payload copying ([GestaltDB #622](https://github.com/mylonasc/gestaltdb/issues/622))
+  when released. The matching #88 fixture does not replace the broader #71
+  workload matrix. Batched commit reads and exhaustive minimal supports
+  ([GestaltDB #616](https://github.com/mylonasc/gestaltdb/issues/616)) are outside
+  the delivered first-witness contract.
+
+[PR #93](https://github.com/mylonasc/synirmos/pull/93) prepares Synirmos 0.5.0
+for PyPI with the already-merged backend requirement and records the [upgrade
+notes](../../CHANGELOG.md#050). Published 0.4.0 still resolves GestaltDB 0.17.x.
+
+The table below covers the original shared infrastructure.
 
 | Track | Current capability | Remaining acceptance |
 | --- | --- | --- |

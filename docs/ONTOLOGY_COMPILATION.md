@@ -48,6 +48,25 @@ model calls, evaluation or global rule activation. Tests execute real native
 Datalog rules with source-axiom origins for the admitted logical subset; this
 does not approve extracted facts, equality merges or autonomous publication.
 
+### Property entailment
+
+Use `OntologyProperty.entailment` for transitivity, symmetry or inverses. For
+example, after declaring `onto:follows` as an object property:
+
+```python
+from synirmos.processing.ontology import OntologyProperty, PropertyEntailment
+
+precedes = OntologyProperty(
+    property_id="onto:precedes",
+    name="Precedes",
+    entailment=PropertyEntailment(transitive=True, inverse_of="onto:follows"),
+)
+```
+
+`OntologyDocument` writes the corresponding OWL statements and checks them
+against the policy manifest on import. The declarations change native inference,
+not what a model is allowed to extract.
+
 ### Ordered property chains
 
 `OntologyProperty.chains` accepts `PropertyChainDeclaration(steps=(p, q, ...))`:
