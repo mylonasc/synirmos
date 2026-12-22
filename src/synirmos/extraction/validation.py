@@ -51,6 +51,7 @@ def validate_proposal(
             continue
         kept_entities.append(entity)
     kept_relations = []
+    subjects = {e.local_key: e for e in kept_entities}
     for relation in candidates.relations:
         if relation.subject_key in dropped_entities or relation.object_key in dropped_entities:
             gaps.append(
@@ -63,7 +64,6 @@ def validate_proposal(
             )
             continue
         try:
-            subjects = {e.local_key: e for e in kept_entities}
             schema.check_predicate(
                 relation.predicate_id,
                 subjects[relation.subject_key].class_id,

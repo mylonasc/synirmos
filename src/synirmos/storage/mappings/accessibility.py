@@ -69,10 +69,18 @@ class WorldAccessMapper:
             intent=VersionIntent(version_key=contract_id("intent", _FORMAT, identity)),
         )
 
-    def context(self, *, run_id: str, record_id: str) -> WriteContext:
+    def context(
+        self,
+        *,
+        run_id: str,
+        record_id: str | None = None,
+        capture_id: str | None = None,
+    ) -> WriteContext:
+        if (record_id is None) == (capture_id is None):
+            raise ValueError("provide exactly one of record_id or capture_id")
         return WriteContext(
             run_id=run_id,
-            operation_id=record_id,
+            operation_id=record_id if record_id is not None else capture_id,
             mapping=self.profile.mapping,
             profile_fingerprint=self.profile.fingerprint,
         )

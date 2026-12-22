@@ -20,7 +20,7 @@ from .contracts import (
 from .documents import SourceSpan
 from .graph import EntityRecord, GraphScope, Properties, RelationshipRecord, Visibility
 from .limits import ReadUsage
-from .models import CoverageGap
+from .primitives import CoverageGap
 
 
 class KnowledgeQuery(ContractModel):

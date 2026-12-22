@@ -34,6 +34,7 @@ from ..core.extraction import ExtractionCandidates, ExtractionOperation
 from ..core.ids import IdFactory, stable_id
 from ..core.models import Budgets, CoverageGap, FrozenModel, ensure_utc
 from ..extraction.agentic import JereExtractor
+from ..extraction.fakes import FakeChatMessage, FakeToolCall, scripted_chat_model
 from ..extraction.schema import ExtractionSchema
 from ..processing.agentic import (
     AgentCache,
@@ -72,21 +73,6 @@ JOB_ENVELOPE_VERSION = 1
 JERE_JOB_ENVELOPE_VERSION = 1
 
 JobStatus = Literal["pending", "running", "completed", "failed"]
-
-
-class FakeToolCall(FrozenModel):
-    """One scripted tool call inside a worker-safe fake model reply."""
-
-    name: str
-    args: dict[str, Any] = {}
-    call_id: str = "call-1"
-
-
-class FakeChatMessage(FrozenModel):
-    """One scripted chat-model reply: optional tool calls plus text content."""
-
-    content: str = ""
-    tool_calls: tuple[FakeToolCall, ...] = ()
 
 
 class JereJobSpec(FrozenModel):
@@ -383,7 +369,7 @@ def run_job_file(
 
     if job.method == "deterministic+llm":
         try:
-            optional, usage = _run_optional_llm(job, cache_dir)
+            optional, usage = _run_optional_llm(job, cache_dir, queue._root)
         except Exception as exc:  # optional enrichment never fails the job
             optional = None
             optional_error = f"{type(exc).__name__}: {exc}"
@@ -415,7 +401,9 @@ def run_job_file(
     }
 
 
-def _run_optional_llm(job: WorkJob, cache_dir: str | None) -> tuple[AnalysisResult, dict[str, int]]:
+def _run_optional_llm(
+    job: WorkJob, cache_dir: str | None, queue_root: Path
+) -> tuple[AnalysisResult, dict[str, int]]:
     from langchain_core.language_models.fake_chat_models import GenericFakeChatModel
     from langchain_core.messages import AIMessage
 
@@ -432,7 +420,7 @@ def _run_optional_llm(job: WorkJob, cache_dir: str | None) -> tuple[AnalysisResu
         model = build_chat_model(job.llm)
         model_id = f"{job.llm.provider}:{job.llm.model}"
     del model_id
-    cache_root = Path(cache_dir) if cache_dir else Path("data/llm")
+    cache_root = Path(cache_dir) if cache_dir else queue_root / "llm_cache"
     cache_root.mkdir(parents=True, exist_ok=True)
     ledger = BudgetLedger(Budgets())
     enricher = Enricher(
@@ -457,41 +445,6 @@ def _run_optional_llm(job: WorkJob, cache_dir: str | None) -> tuple[AnalysisResu
     return result, usage
 
 
-def _fake_jere_model(script: tuple[FakeChatMessage, ...]):
-    """Rebuild a scripted tool-calling model from its JSON-safe job embedding.
-
-    The agent loop binds tools to the model via ``bind_tools``; like the
-    ``ScriptedChatModel`` used across the JERE tests, the rebuilt model
-    returns itself there so scripted ``tool_calls`` survive binding
-    untouched. A plain ``GenericFakeChatModel`` would wrap the replies
-    and drop the calls the loop dispatches on.
-    """
-
-    from langchain_core.language_models.fake_chat_models import GenericFakeChatModel
-    from langchain_core.messages import AIMessage
-
-    class _ScriptedToolModel(GenericFakeChatModel):
-        def bind_tools(self, tools: Any, **kwargs: Any):  # type: ignore[override]
-            return self
-
-    messages = [
-        AIMessage(
-            content=item.content,
-            tool_calls=[
-                {
-                    "name": call.name,
-                    "args": dict(call.args),
-                    "id": call.call_id,
-                    "type": "tool_call",
-                }
-                for call in item.tool_calls
-            ],
-        )
-        for item in script
-    ]
-    return _ScriptedToolModel(messages=iter(messages))
-
-
 def _run_jere(queue: JobQueue, job: WorkJob, pid: int, cache_dir: str | None) -> dict[str, Any]:
     """Execute one JERE proposal job in this process; never invents output."""
 
@@ -506,14 +459,14 @@ def _run_jere(queue: JobQueue, job: WorkJob, pid: int, cache_dir: str | None) ->
     except ValueError as exc:  # binascii.Error subclasses ValueError
         raise ValueError(f"JERE job {job.job_id} has undecodable bytes") from exc
     if spec.fake_script is not None:
-        model = _fake_jere_model(spec.fake_script)
+        model = scripted_chat_model(spec.fake_script)
     else:
         model = build_chat_model(spec.llm)
     vocabulary = ProposerVocabulary(
         allowed_classes=spec.extraction_schema.allowed_classes,
         allowed_predicates=spec.extraction_schema.allowed_predicates,
     )
-    cache_root = Path(cache_dir) if cache_dir else Path("data/llm")
+    cache_root = Path(cache_dir) if cache_dir else queue._root / "llm_cache"
     cache_root.mkdir(parents=True, exist_ok=True)
     provider = JereExtractor(
         model,

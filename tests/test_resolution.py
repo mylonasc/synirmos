@@ -279,3 +279,56 @@ def test_resolution_has_no_storage_or_model_imports(tmp_path):
         env=dict(os.environ, PYTHONPATH=str(root / "src")),
         check=True,
     )
+
+
+def test_resolution_validation_guards_and_cycle_detection():
+    from synirmos.resolution import normalize
+
+    with pytest.raises(ValueError, match="nonblank"):
+        normalize("   ")
+    mapping = ResolutionMap()
+    with pytest.raises(ValueError, match="mention IDs"):
+        mapping.resolve("   ", "onto:person", "Ada")
+    with pytest.raises(ValueError, match="class IDs"):
+        mapping.resolve("docs:test:1", "   ", "Ada")
+
+    a, _ = mapping.resolve("docs:test:a", "onto:person", "A")
+    b, _ = mapping.resolve("docs:test:b", "onto:person", "B")
+    c, _ = mapping.resolve("docs:test:c", "onto:person", "C")
+    with pytest.raises(ValueError, match="survivor"):
+        mapping.merge("   ", b, review=review())
+    with pytest.raises(ValueError, match="absorbed"):
+        mapping.merge(a, "   ", review=review())
+
+    mapping.merge(a, b, review=review("m:1"))
+    with pytest.raises(ValueError, match="already merged"):
+        mapping.merge(c, b, review=review("m:2"))
+
+    with pytest.raises(ValueError, match="invalid resolution entity state"):
+        ResolutionMap.from_state(
+            {"format": "resolution-map-v2", "entities": {a: "corrupted"}, "mentions": {}}
+        )
+
+    cycled = ResolutionMap.from_state(
+        {
+            "format": "resolution-map-v2",
+            "mentions": {"docs:test:a": a},
+            "entities": {
+                a: {
+                    "class_id": "onto:person",
+                    "canonical": "A",
+                    "aliases": ["A"],
+                    "merged_into": b,
+                },
+                b: {
+                    "class_id": "onto:person",
+                    "canonical": "B",
+                    "aliases": ["B"],
+                    "merged_into": a,
+                },
+            },
+            "merges": [],
+        }
+    )
+    with pytest.raises(ValueError, match="cycle"):
+        cycled.resolve("docs:test:a", "onto:person", "A")

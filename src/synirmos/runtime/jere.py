@@ -36,9 +36,9 @@ from ..processing.agentic.attempts import (
     AttemptJournal,
     AttemptOutcome,
     JereAttemptRecord,
-    _record_from_run,
-    _utcnow,
     attempt_fingerprint,
+    record_from_run,
+    utc_now,
 )
 
 if TYPE_CHECKING:
@@ -109,7 +109,7 @@ def run_recorded_attempt(
             prior,
         )
 
-    started_at = _utcnow()
+    started_at = utc_now()
     try:
         if schema is not None and original is not None:
             candidates, gaps = propose_and_validate(
@@ -120,7 +120,7 @@ def run_recorded_attempt(
     except Exception as exc:
         if journal is not None:
             journal.record(
-                _record_from_run(
+                record_from_run(
                     operation=operation,
                     operation_fingerprint=fingerprint,
                     run_id=run_id,
@@ -135,7 +135,7 @@ def run_recorded_attempt(
                     outcome="failed",
                     gap_codes=(),
                     started_at=started_at,
-                    finished_at=_utcnow(),
+                    finished_at=utc_now(),
                 )
             )
         raise
@@ -147,7 +147,7 @@ def run_recorded_attempt(
     record: JereAttemptRecord | None = None
     if journal is not None:
         record = journal.record(
-            _record_from_run(
+            record_from_run(
                 operation=operation,
                 operation_fingerprint=fingerprint,
                 run_id=run_id,
@@ -162,7 +162,7 @@ def run_recorded_attempt(
                 outcome=outcome,
                 gap_codes=tuple(sorted({gap.code for gap in gaps})),
                 started_at=started_at,
-                finished_at=_utcnow(),
+                finished_at=utc_now(),
             )
         )
     return candidates, gaps, record

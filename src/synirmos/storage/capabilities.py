@@ -1,4 +1,4 @@
-"""Explicit dependency and API capability checks for a fail-closed startup."""
+"""Explicit dependency and GestaltDB 0.18.1 API capability checks for fail-closed startup."""
 
 from __future__ import annotations
 
@@ -58,22 +58,21 @@ def check_capabilities(*, backend: str = "lmdb") -> tuple[Capability, ...]:
             "open",
             "put_node",
             "put_edge",
+            "delete_edge",
             "create_node_property_index",
+            "current_read_view",
+            "stale_indexes",
             "close",
         )
         missing = [name for name in required if not hasattr(graphdb, name)]
         temporal = importlib.import_module("gestaltdb.temporal_engine").TemporalEngine
         for name in (
-            "put_node_version",
-            "put_edge_version",
-            "get_node_version",
-            "get_edge_version",
-            "get_node_as_of",
-            "get_edge_as_of",
+            "commit_versions",
+            "open_read_view",
             "iter_node_versions",
             "iter_edge_versions",
-            "correct_node_version",
-            "correct_edge_version",
+            "get_temporal_commit",
+            "get_versions_through_batch",
         ):
             if not hasattr(temporal, name):
                 missing.append(f"TemporalEngine.{name}")
@@ -102,14 +101,18 @@ def check_capabilities(*, backend: str = "lmdb") -> tuple[Capability, ...]:
         checks.append(Capability("gestaltdb-temporal-api", False, str(error)))
 
     try:
-        sampling = importlib.import_module("gestaltdb.sampling")
+        ontology = importlib.import_module("gestaltdb.ontology")
+        engine = importlib.import_module("gestaltdb.reasoning.engine")
+        ok = hasattr(ontology, "compile_ontology") and hasattr(engine, "DatalogEngine")
         checks.append(
             Capability(
-                "gestaltdb-sampling", hasattr(sampling, "SamplerSnapshot"), str(sampling.__file__)
+                "gestaltdb-reasoning",
+                ok,
+                "available" if ok else "missing compile_ontology or DatalogEngine",
             )
         )
     except Exception as error:
-        checks.append(Capability("gestaltdb-sampling", False, str(error)))
+        checks.append(Capability("gestaltdb-reasoning", False, str(error)))
 
     return tuple(checks)
 

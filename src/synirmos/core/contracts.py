@@ -13,7 +13,7 @@ from typing import Annotated, Literal
 from pydantic import ConfigDict, JsonValue, StringConstraints, TypeAdapter, field_validator
 
 from .ids import stable_id
-from .models import FrozenModel
+from .primitives import FrozenModel
 
 NonBlank = Annotated[str, StringConstraints(min_length=1, pattern=r"\S")]
 SHA256 = Annotated[str, StringConstraints(pattern=r"^sha256:[0-9a-f]{64}$")]

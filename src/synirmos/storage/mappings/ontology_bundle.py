@@ -15,7 +15,7 @@ from collections.abc import Iterator
 from dataclasses import dataclass, field
 from datetime import datetime
 
-from ...core.contracts import contract_id, json_fingerprint
+from ...core.contracts import contract_id
 from ...core.graph import (
     ApprovalStatus,
     EntityValue,
@@ -35,17 +35,13 @@ from ...processing.ontology.rdf import manifest_fingerprint
 from ...processing.ontology.registry import OntologyRegistry
 from ..batches import MappingItem
 from ..errors import ReadIntegrityError
-from ..ontology import ontology_bundle_profile
+from ..ontology import ontology_bundle_profile, record_fingerprint
 
 FORMAT_V4 = "synirmos-ontology-release-v4"
 
 #: Documents above this size split into content-addressed chunk records so
 #: every single record stays far below the default 1 MiB publication budget.
 DEFAULT_MAX_CHUNK_BYTES = 256 * 1024
-
-
-def _record_fingerprint(record) -> str:
-    return json_fingerprint(record.model_dump(mode="json", exclude={"intent", "version_id"}))
 
 
 @dataclass(frozen=True)
@@ -190,7 +186,7 @@ class OntologyBundleMapper:
                         "version": release.version,
                         "created_at": release.created_at.isoformat(),
                         "bundle_id": bundle.entity_id,
-                        "bundle_fingerprint": _record_fingerprint(bundle),
+                        "bundle_fingerprint": record_fingerprint(bundle),
                         "document_sha256": manifest["document_sha256"],
                         "manifest_fingerprint": manifest["manifest_fingerprint"],
                     }
@@ -230,7 +226,7 @@ def load_bundle_release(marker, records: dict) -> OntologyRelease:
         bundle = records[props["bundle_id"]]
         if (
             bundle.labels != ("OntologyBundle",)
-            or _record_fingerprint(bundle) != props["bundle_fingerprint"]
+            or record_fingerprint(bundle) != props["bundle_fingerprint"]
         ):
             raise ValueError("ontology activation/bundle mismatch")
         body = bundle.properties.to_dict()

@@ -59,7 +59,12 @@ def validate_profile(profile: GraphProfile) -> None:
         raise ProfileConflictError("profile requires reserved properties: " + ", ".join(conflicts))
 
 
-def _check_composable(profiles: Sequence[GraphProfile], identity_version: NonBlank) -> None:
+def _check_composable(
+    profiles: Sequence[GraphProfile],
+    identity_version: NonBlank,
+    *,
+    allow_mixed_identity_versions: bool = False,
+) -> None:
     """Reject duplicate, divergent, or scheme-mismatched profile identities."""
     seen: dict[str, GraphProfile] = {}
     for profile in profiles:
@@ -76,11 +81,12 @@ def _check_composable(profiles: Sequence[GraphProfile], identity_version: NonBla
                 f"profile {profile.profile_id!r} version {profile.version!r} "
                 "has conflicting definitions"
             )
-    schemes = {profile.identity_version for profile in profiles}
-    if len(schemes) != 1 or identity_version not in schemes:
-        raise ProfileConflictError(
-            f"composition identity {identity_version!r} does not match inputs {sorted(schemes)}"
-        )
+    if not allow_mixed_identity_versions:
+        schemes = {profile.identity_version for profile in profiles}
+        if len(schemes) != 1 or identity_version not in schemes:
+            raise ProfileConflictError(
+                f"composition identity {identity_version!r} does not match inputs {sorted(schemes)}"
+            )
 
 
 def compose_profiles(
@@ -90,18 +96,25 @@ def compose_profiles(
     version: NonBlank,
     mapping: ArtifactSpec,
     identity_version: NonBlank,
+    allow_mixed_identity_versions: bool = False,
 ) -> GraphProfile:
     """Merge descriptors deterministically; reject conflicting definitions.
 
     Union semantics apply to labels, predicates, properties, indexes, and
     capabilities. The same ``profile_id`` must always carry identical content;
-    identity schemes cannot be mixed within one composition. ``mapping`` names
+    by default identity schemes cannot be mixed unless the caller opts in via
+    ``allow_mixed_identity_versions=True`` (for composing distinct built-in
+    profiles under an explicit composed ``identity_version``). ``mapping`` names
     the composer implementation/config; the returned mapping also fingerprints
     the exact constituent profiles, including their mapping/version lineage.
     """
     if not profiles:
         raise ProfileConflictError("composition requires at least one profile")
-    _check_composable(profiles, identity_version)
+    _check_composable(
+        profiles,
+        identity_version,
+        allow_mixed_identity_versions=allow_mixed_identity_versions,
+    )
     composed = GraphProfile(
         profile_id=profile_id,
         version=version,

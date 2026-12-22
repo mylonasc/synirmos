@@ -8,7 +8,7 @@ from pydantic import field_validator, model_validator
 from .contracts import ContractModel, NonBlank, contract_id
 from .extraction import ClaimPolarity
 from .graph import ApprovedVersionReview, Properties, RelationshipRecord, WriteOperation
-from .models import ensure_utc
+from .primitives import ensure_utc
 from .temporal import ValidInterval
 
 

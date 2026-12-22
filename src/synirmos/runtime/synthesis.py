@@ -8,9 +8,7 @@ never touches the records it interprets, so a retraction restores the earlier
 read exactly.
 """
 
-from ..core.context import ContextRequest, KnowledgeQuery, ResultStatus
 from ..core.graph import (
-    ApprovalStatus,
     EntityWrite,
     GraphWriteBatch,
     VersionIntent,
@@ -24,39 +22,27 @@ from ..core.synthesis import (
 from ..core.temporal import RevisionTiming
 from ..processing.ontology.models import OntologyStatus
 from ..storage.mappings.synthesis import REVIEWED_LABEL, SynthesisMapper, read_decision
-from ..storage.readers import current_commit
+from .amendments import (
+    amended_entity_fields,
+    entity_unchanged,
+    read_review_entities,
+    require_review_head_scope,
+)
 from .publication import PublicationError
 
 
 def _scope(reader, ontology) -> None:
     """Review compares against the current head, so a stale pin cannot hide a decision."""
-    scope = reader.scope
-    head = current_commit(
-        reader._store, scope.snapshot.point, scope.snapshot.graph_profile_fingerprint
-    )
-    if (
-        scope.approvals != (ApprovalStatus.APPROVED,)
-        or ontology.activation_id != scope.snapshot.ontology_release
-        or ontology.context.request.scope != scope
-        or scope.snapshot.commit_horizon != head
-    ):
-        raise PublicationError(
-            "synthesis review requires the current commit prefix and same-pin approved ontology"
-        )
+    require_review_head_scope(reader, ontology, label="synthesis review")
 
 
 def _read(reader, entity_ids: tuple[str, ...]):
-    request = ContextRequest(
+    return read_review_entities(
+        reader,
+        entity_ids,
         subject_id="publication:reviewed-synthesis",
-        scope=reader.scope,
-        query=KnowledgeQuery(entity_ids=entity_ids),
+        label="synthesis",
     )
-    result = reader.read(request)
-    if result.request != request or result.status != ResultStatus.COMPLETE or result.gaps:
-        raise PublicationError(
-            "the review pin does not expose a complete selection for this synthesis"
-        )
-    return result
 
 
 def _visible(reader, entity_id: str, label: str):
@@ -140,7 +126,7 @@ def _decision_at(reader, mapper: SynthesisMapper, entity_id: str):
 
 def _unchanged(proposed: EntityWrite, current) -> bool:
     """Same claim, review, evidence and timing: a replay, not a new revision."""
-    return proposed.model_dump(exclude={"intent"}) == current.model_dump(exclude={"version_id"})
+    return entity_unchanged(proposed, current)
 
 
 def record_reviewed_synthesis(
@@ -185,14 +171,7 @@ def record_reviewed_synthesis(
 
 def _amended(current, retraction: SynthesisRetraction):
     """Claim identity, spans and evidence stay fixed; timing may only narrow."""
-    return current.model_dump(exclude={"version_id"}) | {
-        "visibility": current.visibility.model_copy(
-            update={
-                "reviewed_at": retraction.review.decided_at,
-                "timing": current.visibility.timing.model_copy(update={"valid": retraction.valid}),
-            }
-        )
-    }
+    return amended_entity_fields(current, retraction.review, retraction.valid)
 
 
 def retract_reviewed_synthesis(

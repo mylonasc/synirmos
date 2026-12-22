@@ -8,7 +8,7 @@ from typing import Self
 from pydantic import field_validator, model_validator
 
 from .contracts import ContractModel, NonBlank
-from .models import ensure_utc
+from .primitives import ensure_utc
 
 
 class ValidInterval(ContractModel):

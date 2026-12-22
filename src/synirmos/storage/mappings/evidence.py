@@ -14,10 +14,18 @@ class EvidenceMapper:
     def profile(self):
         return evidence_profile()
 
-    def context(self, *, run_id: str, operation_id: str) -> WriteContext:
+    def context(
+        self,
+        *,
+        run_id: str,
+        operation_id: str | None = None,
+        capture_id: str | None = None,
+    ) -> WriteContext:
+        if (operation_id is None) == (capture_id is None):
+            raise ValueError("provide exactly one of operation_id or capture_id")
         return WriteContext(
             run_id=run_id,
-            operation_id=operation_id,
+            operation_id=operation_id if operation_id is not None else capture_id,
             profile_fingerprint=self.profile.fingerprint,
             mapping=self.profile.mapping,
         )

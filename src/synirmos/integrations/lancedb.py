@@ -259,10 +259,15 @@ class LanceDBHybridIndex(HybridIndex):
     def lookup(self, item_id: str) -> IndexItem | None:
         if not self._count:
             return None
-        rows = self._table.search().select(list(_ITEM_FIELDS)).limit(self._count).to_arrow()
-        import pyarrow.compute as pc
-
-        matching = rows.filter(pc.equal(rows["item_id"], item_id)).to_pylist()
+        escaped = item_id.replace("'", "''")
+        matching = (
+            self._table.search()
+            .where(f"item_id = '{escaped}'")
+            .select(list(_ITEM_FIELDS))
+            .limit(1)
+            .to_arrow()
+            .to_pylist()
+        )
         return _item(matching[0]) if matching else None
 
     def relation_metadata(self) -> tuple[dict, ...]:

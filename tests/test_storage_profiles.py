@@ -367,3 +367,51 @@ def test_composed_fingerprint_binds_constituent_identity_and_mapping_lineage(upd
     assert before.mapping != after.mapping
     assert before.fingerprint != after.fingerprint
     assert plan_migration(before, after).mapping_changed
+
+
+def test_compose_builtin_profiles_and_uniform_mapper_capture_id():
+    from synirmos.storage.document import document_profile
+    from synirmos.storage.evidence import evidence_profile
+    from synirmos.storage.mappings.accessibility import WorldAccessMapper
+    from synirmos.storage.mappings.equality import EqualityMapper
+    from synirmos.storage.mappings.evidence import EvidenceMapper
+    from synirmos.storage.mappings.knowledge_import import knowledge_import_profile
+    from synirmos.storage.mappings.rule_pack import RulePackMapper
+    from synirmos.storage.mappings.synthesis import SynthesisMapper
+    from synirmos.storage.ontology import ontology_bundle_profile
+
+    builtins = (
+        document_profile(),
+        evidence_profile(),
+        ontology_bundle_profile(),
+        knowledge_import_profile(labels=("Imported",)),
+    )
+    with pytest.raises(ProfileConflictError, match="identity"):
+        compose_profiles(
+            builtins,
+            profile_id="synirmos:combined",
+            version="1",
+            mapping=mapping("combined"),
+            identity_version="combined-v1",
+        )
+    merged = compose_profiles(
+        builtins,
+        profile_id="synirmos:combined",
+        version="1",
+        mapping=mapping("combined"),
+        identity_version="combined-v1",
+        allow_mixed_identity_versions=True,
+    )
+    assert {"Document", "Evidence", "OntologyBundle", "Imported"} <= set(merged.labels)
+
+    for mapper in (
+        EvidenceMapper(),
+        EqualityMapper("s:eq"),
+        WorldAccessMapper("s:wa"),
+        RulePackMapper("s:rp"),
+        SynthesisMapper("s:sy"),
+    ):
+        ctx = mapper.context(run_id="r1", capture_id="cap:1")
+        assert ctx.operation_id == "cap:1"
+        with pytest.raises(ValueError, match="exactly one"):
+            mapper.context(run_id="r1")

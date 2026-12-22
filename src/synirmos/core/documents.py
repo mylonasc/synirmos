@@ -16,7 +16,7 @@ from .contracts import (
     contract_id,
     json_fingerprint,
 )
-from .models import CoverageGap
+from .primitives import CoverageGap
 from .temporal import RevisionTiming
 
 

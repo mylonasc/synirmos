@@ -21,7 +21,9 @@ MODULES = {
     "graph": "core",
     "ids": "core",
     "models": "core",
+    "paging": "core",
     "parsing": "core",
+    "primitives": "core",
     "protocols": "core",
     "temporal": "core",
     "context": "core",
@@ -64,10 +66,13 @@ MODULES = {
     "ontology.context": "processing",
     "artifacts": "processing.ontology",
     "store": "staging",
+    "map": "resolution",
     "resolved": "storage.mappings",
+    "common": "retrieval",
     "retriever": "retrieval",
     "hash": "embeddings",
     "index": "embeddings",
+    "amendments": "runtime",
     "orchestration": "runtime",
     "document_jobs": "runtime",
     "worker": "runtime",
@@ -273,3 +278,98 @@ def test_project_name_matches_the_default_uv_module_layout():
     assert "module-name" not in project.get("tool", {}).get("uv", {}).get("build-backend", {})
     assert (ROOT / "src/synirmos/__init__.py").is_file()
     assert not (ROOT / "src/repo_history").exists()
+
+
+def test_top_level_package_lazily_exports_facade_and_resolution_is_measured(tmp_path):
+    code = """
+import sys
+import synirmos
+for name in sys.modules:
+    assert not name.startswith((
+        'gestaltdb', 'pygit2', 'langchain', 'synirmos.storage', 'synirmos.facade',
+    )), name
+assert 'Synirmos' in dir(synirmos)
+assert 'TrustedAccess' in synirmos.__all__
+from synirmos import KnowledgeStore, OntologyGateway, PublishedRelease, Session, Synirmos, TrustedAccess
+from synirmos.facade import Synirmos as FacadeSynirmos
+assert Synirmos is FacadeSynirmos
+assert all(
+    cls is not None
+    for cls in (KnowledgeStore, OntologyGateway, PublishedRelease, Session, TrustedAccess)
+)
+"""
+    subprocess.run(
+        [sys.executable, "-c", code],
+        cwd=tmp_path,
+        env={**os.environ, "PYTHONPATH": str(ROOT / "src")},
+        check=True,
+    )
+    with pytest.raises(AttributeError):
+        _ = importlib.import_module("synirmos").NoSuchExport
+    report = measure(ROOT)
+    assert "src/synirmos/resolution/map.py" in report["modules"]
+
+
+def test_storage_does_not_import_context_providers():
+    for path in (ROOT / "src/synirmos/storage").rglob("*.py"):
+        package = ".".join(path.parent.relative_to(ROOT / "src").parts)
+        for node in ast.walk(ast.parse(path.read_text(encoding="utf-8"))):
+            if isinstance(node, ast.ImportFrom):
+                module = node.module or ""
+                names = [resolve_name("." * node.level + module, package) if node.level else module]
+            elif isinstance(node, ast.Import):
+                names = [alias.name for alias in node.names]
+            else:
+                continue
+            assert not any(
+                name == "synirmos.context" or name.startswith("synirmos.context.") for name in names
+            ), path
+
+
+def test_runtime_and_retrieval_avoid_cross_module_private_imports_and_reader_store():
+    for subdir in ("runtime", "retrieval"):
+        for path in (ROOT / "src/synirmos" / subdir).rglob("*.py"):
+            tree = ast.parse(path.read_text(encoding="utf-8"))
+            for node in ast.walk(tree):
+                if isinstance(node, ast.ImportFrom):
+                    for alias in node.names:
+                        assert not alias.name.startswith("_"), (path, alias.name)
+                if isinstance(node, ast.Attribute) and node.attr == "_store":
+                    assert not (isinstance(node.value, ast.Name) and node.value.id == "reader"), (
+                        path
+                    )
+    facade_tree = ast.parse((ROOT / "src/synirmos/facade.py").read_text(encoding="utf-8"))
+    for node in ast.walk(facade_tree):
+        if isinstance(node, ast.Attribute) and node.attr == "_store":
+            assert not (isinstance(node.value, ast.Name) and node.value.id == "reader")
+
+
+def test_neutral_core_contracts_do_not_import_legacy_repository_models():
+    neutral_modules = (
+        "attributes.py",
+        "context.py",
+        "contracts.py",
+        "documents.py",
+        "extraction.py",
+        "graph.py",
+        "limits.py",
+        "paging.py",
+        "parsing.py",
+        "primitives.py",
+        "reasoning.py",
+        "supports.py",
+        "synthesis.py",
+        "temporal.py",
+    )
+    for filename in neutral_modules:
+        path = ROOT / "src/synirmos/core" / filename
+        tree = ast.parse(path.read_text(encoding="utf-8"))
+        for node in ast.walk(tree):
+            if isinstance(node, ast.ImportFrom):
+                module = node.module or ""
+                resolved = (
+                    resolve_name("." * node.level + module, "synirmos.core")
+                    if node.level
+                    else module
+                )
+                assert resolved != "synirmos.core.models", path

@@ -8,6 +8,7 @@ from pydantic import TypeAdapter
 
 from ..core.budgets import BudgetLedger
 from ..core.contracts import SHA256
+from ..core.extraction import is_positive_world_claim
 from ..core.graph import ApprovalStatus, GraphScope
 from ..core.ports.knowledge import KnowledgeReader, ReadSessionClosedError
 from ..embeddings.budgeted import BudgetedEmbeddings
@@ -39,6 +40,10 @@ class ScopedGraphCandidates:
         self._closed = False
         self._links: dict[str, list[GraphLink]] | None = None
         self._inlinks: dict[str, list[GraphLink]] | None = None
+
+    def close(self) -> None:
+        """Invalidate this borrowed candidate session once its scope exits."""
+        self._closed = True
 
     def _ensure(self):
         if self._closed:
@@ -84,11 +89,7 @@ class ScopedGraphCandidates:
         links: dict[str, list[GraphLink]] = {}
         inlinks: dict[str, list[GraphLink]] = {}
         for row in self._index.relation_metadata():
-            if (
-                row.get("polarity", "positive") != "positive"
-                or row.get("epistemic_world", "world") != "world"
-                or row.get("holder_agent_id") is not None
-            ):
+            if not is_positive_world_claim(row):
                 continue
             link = GraphLink(
                 row["graph_id"],
@@ -225,7 +226,7 @@ class HybridVectorGraphStore:
             try:
                 yield candidates
             finally:
-                candidates._closed = True
+                candidates.close()
 
     def search(
         self,

@@ -22,7 +22,7 @@ from .contracts import SHA256, ContractModel, NonBlank, json_fingerprint
 from .documents import SourceSpan
 from .extraction import ClaimPolarity
 from .graph import SnapshotPin
-from .models import CoverageGap, ensure_utc
+from .primitives import CoverageGap, ensure_utc
 from .supports import ReviewedSameAs
 from .temporal import ValidInterval
 

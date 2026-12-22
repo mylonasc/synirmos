@@ -53,26 +53,7 @@ def ontology_bundle_profile() -> GraphProfile:
     )
 
 
-def knowledge_import_profile(
-    *, labels: tuple[str, ...] = (), predicates: tuple[str, ...] = ()
-) -> GraphProfile:
-    """Controlled import landing: imported records publish as PROPOSED only.
+def record_fingerprint(record) -> str:
+    """Canonical semantic fingerprint of a graph record or write, excluding intent/version."""
 
-    The closed label/predicate vocabulary is derived from the snapshot being
-    imported, so the profile covers exactly that snapshot and nothing else.
-    """
-
-    return GraphProfile(
-        profile_id="synirmos:knowledge-import",
-        version="1",
-        mapping=ArtifactSpec(
-            implementation="synirmos.storage.mappings.knowledge_import:KnowledgeImportMapper",
-            implementation_version="1",
-            config_fingerprint=json_fingerprint({"knowledge": "snapshot-import-proposed-v1"}),
-        ),
-        identity_version="knowledge-import-qualified-v1-neutral-intents-v1",
-        labels=labels,
-        predicates=predicates,
-        indexes=tuple(IndexRequirement(entity_kind="node", property_name=p) for p in NODE_INDEXES),
-        required_capabilities=("temporal", "atomic_history_current", "indexes", "json_properties"),
-    )
+    return json_fingerprint(record.model_dump(mode="json", exclude={"intent", "version_id"}))

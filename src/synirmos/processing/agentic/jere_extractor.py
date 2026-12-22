@@ -32,7 +32,7 @@ from langchain_core.messages import AIMessage, HumanMessage
 from langchain_core.tools import StructuredTool
 from pydantic import BaseModel, Field
 
-from ...core.contracts import json_fingerprint
+from ...core.contracts import ArtifactSpec, json_fingerprint
 from ...core.documents import ContentMismatchError
 from ...core.extraction import (
     ClaimPolarity,
@@ -60,6 +60,7 @@ from .prompts import (
     feedback_message,
     subject_message,
     system_message,
+    tool_specs,
 )
 from .vocabulary import ProposerVocabulary
 
@@ -191,6 +192,46 @@ class JereExtractor:
         """Retry allowance bound into cache keys and attempt fingerprints."""
 
         return self._settings.max_attempts
+
+    @property
+    def task_spec(self) -> ArtifactSpec:
+        return ArtifactSpec(
+            implementation="synirmos.processing.agentic.jere_extractor:JereExtractor",
+            implementation_version=self.version,
+            config_fingerprint=json_fingerprint(
+                {
+                    "limits": self._limits.model_dump(mode="json"),
+                    "max_attempts": self.max_attempts,
+                    "vocabulary": self._vocabulary.fingerprint,
+                }
+            ),
+        )
+
+    @property
+    def model_spec(self) -> ArtifactSpec:
+        return ArtifactSpec(
+            implementation=f"jere-chat:{self.model_id}",
+            implementation_version="1",
+            config_fingerprint=json_fingerprint({"model_id": self.model_id}),
+        )
+
+    @property
+    def prompt_spec(self) -> ArtifactSpec:
+        return ArtifactSpec(
+            implementation="synirmos.processing.agentic.prompts:system_message",
+            implementation_version=self.prompt_version,
+            config_fingerprint=json_fingerprint({"prompt_version": self.prompt_version}),
+        )
+
+    @property
+    def tools_spec(self) -> ArtifactSpec:
+        return ArtifactSpec(
+            implementation="synirmos.processing.agentic.prompts:tool_specs",
+            implementation_version=self.prompt_version,
+            config_fingerprint=json_fingerprint(
+                {"tools": [spec.model_dump(mode="json") for spec in tool_specs()]}
+            ),
+        )
 
     # -- neutral entry point --------------------------------------------------
 

@@ -23,7 +23,7 @@ ontology state:
 
 from __future__ import annotations
 
-from ..core.contracts import ArtifactSpec
+from ..core.contracts import ArtifactSpec, json_fingerprint
 from ..core.extraction import (
     ExtractionCandidates,
     ExtractionLimits,
@@ -158,6 +158,70 @@ def profile_for_schema(
         schema_fingerprint=schema.fingerprint,
         ontology_release=ontology_release,
         limits=limits if limits is not None else ExtractionLimits(),
+    )
+
+
+def _derived_extractor_specs(
+    extractor: Extractor,
+) -> tuple[ArtifactSpec, ArtifactSpec, ArtifactSpec, ArtifactSpec]:
+    cls = type(extractor)
+    impl = f"{cls.__module__}:{cls.__qualname__}"
+    version = str(getattr(extractor, "version", "1"))
+    default_task = ArtifactSpec(
+        implementation=impl,
+        implementation_version=version,
+        config_fingerprint=json_fingerprint({"implementation": impl, "version": version}),
+    )
+
+    def role(attr: str, fallback: ArtifactSpec) -> ArtifactSpec:
+        value = getattr(extractor, attr, None)
+        return value if isinstance(value, ArtifactSpec) else fallback
+
+    def unused(name: str) -> ArtifactSpec:
+        return ArtifactSpec(
+            implementation=f"{impl}/no-{name}",
+            implementation_version="0",
+            config_fingerprint=json_fingerprint({}),
+        )
+
+    return (
+        role("task_spec", default_task),
+        role("model_spec", unused("model")),
+        role("prompt_spec", unused("prompt")),
+        role("tools_spec", unused("tools")),
+    )
+
+
+def profile_for_extractor(
+    extractor: Extractor,
+    schema: ExtractionSchema,
+    *,
+    ontology_release: str,
+    limits: ExtractionLimits | None = None,
+    task: ArtifactSpec | None = None,
+    model: ArtifactSpec | None = None,
+    prompt: ArtifactSpec | None = None,
+    tools: ArtifactSpec | None = None,
+) -> ExtractionProfile:
+    """Derive an ``ExtractionProfile`` from the actual extractor component.
+
+    Reads ``task_spec``, ``model_spec``, ``prompt_spec``, and ``tools_spec``
+    when the extractor exposes them, and truthfully marks unused roles as
+    ``no-model`` / ``no-prompt`` / ``no-tools`` rather than inventing dummy
+    model or prompt specifications for deterministic or parser-driven extractors.
+    """
+
+    if not isinstance(extractor, Extractor):
+        raise TypeError("extractor must implement the neutral Extractor port")
+    derived_task, derived_model, derived_prompt, derived_tools = _derived_extractor_specs(extractor)
+    return profile_for_schema(
+        schema,
+        ontology_release=ontology_release,
+        task=task or derived_task,
+        model=model or derived_model,
+        prompt=prompt or derived_prompt,
+        tools=tools or derived_tools,
+        limits=limits,
     )
 
 

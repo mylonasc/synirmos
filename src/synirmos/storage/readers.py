@@ -19,6 +19,7 @@ from ..core.graph import (
 )
 from ..core.limits import ReadCapabilities, UnsupportedReadError
 from ..core.models import ensure_utc
+from ..core.paging import page_records, with_visible_evidence
 from ..core.ports.knowledge import ReadSessionClosedError
 from ..core.temporal import ReadPoint
 from .backends.gestaltdb_writes import FORMAT, StoredWrite, _verify_version
@@ -146,6 +147,19 @@ class GestaltScopedReader:
         self._audit_cache_bytes = 0
         self.ontology_policy_memo.clear()
 
+    def belongs_to(self, store) -> bool:
+        """Whether this borrowed reader is bound to the given graph store."""
+        return self._store is store
+
+    def is_at_head(self) -> bool:
+        """Whether this pinned reader observes the store's newest commit horizon."""
+        if self._closed:
+            raise ReadSessionClosedError("borrowed reader is closed")
+        self._store._ensure_open("inspect commit horizon")
+        snapshot = self._scope.snapshot
+        head = current_commit(self._store, snapshot.point, snapshot.graph_profile_fingerprint)
+        return snapshot.commit_horizon == head
+
     @property
     def audit_cache_stats(self) -> dict:
         """Session-local audit-table cache occupancy and hit/miss counts."""
@@ -166,8 +180,6 @@ class GestaltScopedReader:
         self.capabilities.require(request.scope.limits)
 
     def read(self, request: ContextRequest) -> ContextResult:
-        from ..context.providers import page_records, with_visible_evidence
-
         self._ensure(request)
         if self._scope.is_empty:
             if request.continuation is not None:

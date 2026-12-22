@@ -1,6 +1,6 @@
 """Canonical end-to-end flow: author, publish, ingest, retrieve with citations.
 
-Offline demonstration of the Stage 6 public API: no models, no network, no
+Offline demonstration of the simplified public API: no models, no network, no
 user data. The host supplies every trust input; the facade only composes.
 """
 
@@ -8,14 +8,12 @@ from datetime import UTC, datetime
 from pathlib import Path
 from tempfile import TemporaryDirectory
 
+from synirmos import KnowledgeStore, Synirmos, TrustedAccess
 from synirmos.core.contracts import json_fingerprint
 from synirmos.core.graph import ApprovalStatus
 from synirmos.core.temporal import ReadPoint, RevisionTiming, ValidInterval
-from synirmos.facade import Synirmos, TrustedAccess
 from synirmos.processing.ontology.document import OntologyDocument
 from synirmos.processing.ontology.models import OntologyClass
-from synirmos.storage.mappings.document import DocumentMapper
-from synirmos.storage.mappings.ontology_bundle import OntologyBundleMapper
 from synirmos.storage.write_policy import WritePolicy
 
 AT = datetime(2026, 11, 30, tzinfo=UTC)
@@ -24,20 +22,19 @@ AT = datetime(2026, 11, 30, tzinfo=UTC)
 def seed(path: str | Path):
     """Publish a small ontology and ingest one approved document."""
     point = ReadPoint(valid_time=AT, info_horizon=AT)
-    onto_collection = OntologyBundleMapper().collection_id
-    doc_collection = DocumentMapper("documents:demo").collection_id
+    collections = KnowledgeStore.collections_for("documents:demo")
     policy = WritePolicy(
         principal_id="demo",
-        authorization_fingerprint=json_fingerprint("demo"),
+        authorization_fingerprint=json_fingerprint("demo-write"),
         source_instances=("ontology:releases", "documents:demo"),
-        collection_ids=(onto_collection, doc_collection),
+        collection_ids=collections,
         approvals=(ApprovalStatus.APPROVED,),
     )
     access = TrustedAccess(
         principal_id="demo",
-        authorization_fingerprint=json_fingerprint("demo"),
+        authorization_fingerprint=json_fingerprint("demo-read"),
         source_instances=("ontology:releases", "documents:demo"),
-        collection_ids=(onto_collection, doc_collection),
+        collection_ids=collections,
     )
     with Synirmos.open(path, run_id="demo") as kg:
         registry = kg.ontologies.blank(at=AT)

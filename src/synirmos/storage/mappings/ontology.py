@@ -6,7 +6,7 @@ from collections.abc import Iterator
 from dataclasses import dataclass, field
 
 from ...core.context import ContextRequest, ContextResult, KnowledgeQuery, ResultStatus
-from ...core.contracts import contract_id, json_fingerprint
+from ...core.contracts import contract_id
 from ...core.graph import (
     ApprovalStatus,
     EntityValue,
@@ -27,14 +27,10 @@ from ...processing.ontology.models import OntologyRelease
 from ...processing.ontology.native import NativeOntologyCompiler
 from ..batches import MappingItem
 from ..errors import ReadIntegrityError
-from ..ontology import SUBCLASS_OF, SUBPROPERTY_OF, ontology_profile
+from ..ontology import SUBCLASS_OF, SUBPROPERTY_OF, ontology_profile, record_fingerprint
 from .ontology_bundle import FORMAT_V4, load_bundle_release
 
 FORMAT = "synirmos-ontology-release-v3"
-
-
-def _record_fingerprint(record) -> str:
-    return json_fingerprint(record.model_dump(mode="json", exclude={"intent", "version_id"}))
 
 
 @dataclass(frozen=True)
@@ -89,7 +85,7 @@ class OntologyMapper:
             {
                 "record_id": _identity(v),
                 "kind": "entity" if isinstance(v, EntityValue) else "relationship",
-                "fingerprint": _record_fingerprint(v),
+                "fingerprint": record_fingerprint(v),
             }
             for v in self._members(release, visibility)
         ]
@@ -120,7 +116,7 @@ class OntologyMapper:
                         "version": release.version,
                         "created_at": release.created_at.isoformat(),
                         "artifact_id": artifact.entity_id,
-                        "artifact_fingerprint": _record_fingerprint(artifact),
+                        "artifact_fingerprint": record_fingerprint(artifact),
                     }
                 ),
             )
@@ -250,7 +246,7 @@ class GraphOntologyContextProvider:
         if props.get("format") == FORMAT_V4:
             result = read((activation, props["bundle_id"]))
             bundle = next((e for e in result.entities if e.entity_id == props["bundle_id"]), None)
-            if bundle is None or _record_fingerprint(bundle) != props["bundle_fingerprint"]:
+            if bundle is None or record_fingerprint(bundle) != props["bundle_fingerprint"]:
                 raise ReadIntegrityError("ontology activation/bundle mismatch")
             chunks = bundle.properties.to_dict().get("chunks", ())
             if chunks:
@@ -262,7 +258,7 @@ class GraphOntologyContextProvider:
         artifact = read((artifact_id,))
         if artifact.status != ResultStatus.COMPLETE or len(artifact.entities) != 1:
             raise ReadIntegrityError("missing exact ontology artifact")
-        if _record_fingerprint(artifact.entities[0]) != props["artifact_fingerprint"]:
+        if record_fingerprint(artifact.entities[0]) != props["artifact_fingerprint"]:
             raise ReadIntegrityError("ontology activation/artifact mismatch")
         members = artifact.entities[0].properties.to_dict()["members"]
         nodes = tuple(m["record_id"] for m in members if m["kind"] == "entity")
@@ -403,7 +399,7 @@ def _load_exact_v3(marker, records) -> OntologyRelease:
         artifact = records[props["artifact_id"]]
         if (
             artifact.labels != ("OntologyArtifact",)
-            or _record_fingerprint(artifact) != props["artifact_fingerprint"]
+            or record_fingerprint(artifact) != props["artifact_fingerprint"]
         ):
             raise ValueError("ontology activation/artifact mismatch")
         body = artifact.properties.to_dict()
@@ -418,7 +414,7 @@ def _load_exact_v3(marker, records) -> OntologyRelease:
         if marker.entity_id != mapper.release_id(release.version):
             raise ValueError("ontology release identity mismatch")
         for value in expected:
-            if _record_fingerprint(records[_identity(value)]) != _record_fingerprint(value):
+            if record_fingerprint(records[_identity(value)]) != record_fingerprint(value):
                 raise ValueError("ontology release member/manifest mismatch")
         return release
     except (KeyError, TypeError, ValueError, AttributeError) as exc:
