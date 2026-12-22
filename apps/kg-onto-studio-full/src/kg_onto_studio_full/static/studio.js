@@ -105,6 +105,14 @@ function stamp(snapshot) {
   return el("p", `Commit ${snapshot.commit_horizon ?? "—"} · valid ${snapshot.point.valid_time} · known ${snapshot.point.info_horizon}`);
 }
 
+function setIndexControls() {
+  const index = state.indexes.find((row) => row.pin === pin());
+  $("index-tools").hidden = !state.index_available;
+  $("build-index").disabled = !pin() || !!index;
+  $("index-status").textContent = index ? `Indexed · ${index.generation.slice(-12)} · offline fixture embeddings` : (pin() ? "No index built for this snapshot" : "Save and select a snapshot to build a scoped index");
+  options("search-mode", [["reference", "Exact phrase · reference"], ...(index && state.index_available ? [["lexical", "Indexed · BM25"], ["hybrid", "Indexed · BM25 + fixture vectors"]] : [])]);
+}
+
 async function refresh(prefer = {}) {
   state = await api("/state");
   options("release", state.releases.map((r) => [r.id, r.version]), "Latest release", prefer.release);
@@ -112,6 +120,7 @@ async function refresh(prefer = {}) {
   options("source-view-select", sources, sources.length ? null : "No captured sources", prefer.source);
   options("extract-source", sources, sources.length ? null : "No captured sources", prefer.source);
   options("pin", state.pins.map((p) => [p.id, p.label]), "Current graph", prefer.pin);
+  setIndexControls();
   options("induction", state.induction.map((row) => [row.id, `${row.release_id ? "Released" : "Pending"} · ${row.id.slice(-8)}`]), null, prefer.induction);
   options("staged", [...state.proposals].reverse().map((p) => [p.id, `${sourceLabel(p.source_id)} · ${p.published ? "published" : (p.reviews.at(-1)?.status ?? "staged")} · ${p.id.slice(-8)}`]), null, prefer.proposal);
   $("samples").replaceChildren();
@@ -344,6 +353,7 @@ for (const button of document.querySelectorAll("[data-pane]")) {
 
 action("release", "change", async () => {
   $("search-view").replaceChildren();
+  $("reason-pin-view").replaceChildren();
   await render();
 });
 action("author", "submit", async () => {
@@ -372,18 +382,28 @@ action("save-pin", "submit", async (e) => {
   const saved = await api("/pins", {...formData(e.target), activation: activation()});
   e.target.reset();
   $("search-view").replaceChildren();
+  $("reason-pin-view").replaceChildren();
   await refresh({pin: saved.id});
   return `Saved snapshot: ${saved.label}.`;
 });
 action("pin", "change", async () => {
   $("search-view").replaceChildren();
+  $("reason-pin-view").replaceChildren();
+  setIndexControls();
   await showGraph();
+});
+action("build-index", "click", async () => {
+  await api(`/pins/${enc(pin())}/index`, {});
+  await refresh();
+  $("search-mode").value = "hybrid";
+  return "Scoped index built. Search the saved snapshot in indexed mode.";
 });
 action("search", "submit", async (e) => {
   const data = formData(e.target);
-  const result = await api("/retrieve", {query: data.query, include_inferred: !!data.include_inferred, activation: activation(), pin: pin()});
+  const result = await api("/retrieve", {query: data.query, mode: data.mode, include_inferred: !!data.include_inferred, activation: activation(), pin: pin()});
   const output = $("search-view");
   output.replaceChildren(card(`Search · ${result.status} · ${result.release}`, stamp(result.snapshot),
+    el("small", result.generation ? `Indexed generation ${result.generation}` : "Reference search"),
     el("p", `${result.chunk_ids.length} matched passages · ${result.traversed.length} observed edges · ${result.derived.length} derived edges`),
     ...result.citations.map(evidence), details("Observed edges", result.traversed), details("Derived edges and supporting record IDs", result.derived), details("Read status and gaps", result.gaps)));
 });
@@ -400,12 +420,14 @@ action("merge", "submit", async (e) => {
   await refresh();
   return "Reviewed identity decision added. Observed records are unchanged.";
 });
-action("reason", "click", async () => {
-  const result = await api("/reason");
-  $("reason-view").replaceChildren(card(`Reasoning · ${result.complete ? "complete" : "partial"}`,
+async function showReasoning(output, params = "") {
+  const result = await api(`/reason?${params}`);
+  $(output).replaceChildren(card(`Reasoning · ${result.complete ? "complete" : "partial"}`,
     el("p", `${result.equality?.classes.length ?? 0} reviewed equivalence classes · ${result.inferred.length} inferred facts`),
     details("Identity classes and decisions", result.equality), details("Inferred facts and source proofs", result.inferred), details("Gaps", result.gaps)));
-});
+}
+action("reason", "click", () => showReasoning("reason-view"));
+action("reason-pin", "click", () => showReasoning("reason-pin-view", readParams()));
 
 run(async () => {
   await refresh();

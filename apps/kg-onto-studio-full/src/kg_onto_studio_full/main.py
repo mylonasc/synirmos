@@ -18,7 +18,7 @@ from synirmos.processing.ontology.induction_review import TermDecision
 from synirmos.processing.ontology.models import OntologyClass, OntologyProperty
 from synirmos.storage.errors import GraphError
 
-from . import demo, maintenance, workflow
+from . import demo, indexed, maintenance, workflow
 from .workspace import Missing, Workbench, Workspace, point
 
 STATIC = Path(__file__).with_name("static")
@@ -66,6 +66,7 @@ class Search(Command):
     activation: Short | None = None
     pin: Short | None = None
     include_inferred: bool = False
+    mode: Literal["reference", "lexical", "hybrid"] = "reference"
 
 
 class Evolve(Command):
@@ -144,6 +145,8 @@ def register_build_routes(app, workbench):
                 for row in w.rows("source")
             ],
             "pins": w.rows("pin"),
+            "index_available": indexed.available(),
+            "indexes": w.rows("index"),
             "induction": w.rows("induction"),
             "proposals": [
                 workflow.proposal_view(w, row) for row in workflow.staging(w).list(limit=64)[0]
@@ -214,6 +217,10 @@ def register_read_and_maintenance_routes(app, workbench):
     def save_pin(data: SavePin, w: W):
         return w.save_pin(**data.model_dump())
 
+    @app.post("/api/pins/{pin}/index", status_code=201)
+    def build_index(pin: str, w: W):
+        return indexed.build(w, pin)
+
     @app.get("/api/graph")
     def graph(w: W, pin: str | None = None, activation: str | None = None):
         with w.replay(pin) if pin else w.session(activation) as (session, release):
@@ -221,8 +228,21 @@ def register_read_and_maintenance_routes(app, workbench):
 
     @app.post("/api/retrieve")
     def search(data: Search, w: W):
+        if data.mode != "reference" and not data.pin:
+            raise ValueError("Indexed retrieval requires a saved snapshot and its index")
         with w.replay(data.pin) if data.pin else w.session(data.activation) as (session, release):
-            result = session.retrieve(data.query, include_inferred=data.include_inferred)
+            if data.mode == "reference":
+                result = session.retrieve(data.query, include_inferred=data.include_inferred)
+            else:
+                result = indexed.search(
+                    w,
+                    session,
+                    release,
+                    pin=data.pin,
+                    query=data.query,
+                    mode=data.mode,
+                    include_inferred=data.include_inferred,
+                )
             return {
                 "snapshot": session.scope.snapshot,
                 "release": release.release.version,

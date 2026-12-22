@@ -32,6 +32,7 @@ Run `uv run --locked pytest -qs tests/test_temporal_story.py` to follow one beli
 | Runtime and answers | [Run composition/recovery](RUNTIME_COMPOSITION.md), [retrieval/citations](RETRIEVAL.md), [cross-chunk synthesis](CROSS_CHUNK_SYNTHESIS.md), [synthetic integration](INTEGRATION_GATE.md), [final demo](FINAL_DEMO.md) |
 | Model providers and search | [OpenAI/Ollama and LanceDB hybrid retrieval](LLM_HYBRID_RAG.md) |
 | Repository analysis and visual review | [Git and GitHub analysis](REPOSITORY_ANALYSIS.md), [KG Studio](../apps/kg-studio/README.md) |
+| Interactive ontology and graph lifecycle | [KG Onto Studio Full](../apps/kg-onto-studio-full/README.md) |
 | Backend and release | [GestaltDB capabilities/measurements](GESTALTDB_SCALE_REVIEW.md), [read costs and profiling](READ_PATH_PERFORMANCE.md), [PyPI publishing](PUBLISHING.md) |
 
 [Project specification](../PROJECT_SPEC.md) · [Release notes](../CHANGELOG.md) · [Epic trackers](epics/README.md)

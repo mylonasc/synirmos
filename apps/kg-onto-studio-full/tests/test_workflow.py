@@ -1,3 +1,4 @@
+import pytest
 from fastapi.testclient import TestClient
 from kg_onto_studio_full.main import create_app
 
@@ -167,3 +168,35 @@ def test_local_http_and_source_bytes(tmp_path):
             span = chunk["span"]
             assert text.encode()[span["start"] : span["end"]].decode() == chunk["text"]
         assert get(c, f"/api/sources/{source['id']}")["text"] == text
+
+
+def test_index_binds_saved_pin_and_reopens(tmp_path):
+    pytest.importorskip("lancedb")
+    with client(tmp_path) as c:
+        author(c)
+        approve(c, propose(c, "roster"))
+        pin = post(c, "/api/pins", {"label": "Indexed view"})["id"]
+        post(c, "/api/retrieve", {"query": "Observatory", "mode": "lexical"}, expected=400)
+        generation = post(c, f"/api/pins/{pin}/index")["generation"]
+        assert generation == post(c, f"/api/pins/{pin}/index")["generation"]
+        approve(c, propose(c, "alias"))
+        newer = post(c, "/api/pins", {"label": "Unindexed view"})["id"]
+        post(
+            c,
+            "/api/retrieve",
+            {"query": "Observatory", "mode": "lexical", "pin": newer},
+            expected=404,
+        )
+    with client(tmp_path) as reopened:
+        for mode in ("lexical", "hybrid"):
+            result = post(
+                reopened,
+                "/api/retrieve",
+                {"query": "Observatory", "mode": mode, "pin": pin, "include_inferred": True},
+            )
+            assert result["generation"] == generation
+            assert result["status"] == "complete"
+            assert result["derived"]
+            quotes = [row["quote"] for row in result["citations"]]
+            assert "Ada Vale works for North Observatory." in quotes
+            assert not any("A. Vale" in quote for quote in quotes)

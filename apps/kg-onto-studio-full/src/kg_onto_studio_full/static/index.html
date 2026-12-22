@@ -62,11 +62,15 @@
       <p>Inspect published supports, then search the same scope for cited passages. Saving a pin freezes both the native commit and information horizon.</p>
       <form id="save-pin" class="toolbar"><label>Snapshot label<input name="label" placeholder="Before retraction" required maxlength="240"></label><button>Save current snapshot</button></form>
       <label>Read point<select id="pin"></select></label>
+      <div id="index-tools" class="toolbar" hidden><button id="build-index">Build index for this snapshot</button><small id="index-status"></small></div>
       <div id="graph-view"></div>
-      <form id="search" class="toolbar"><label>Search exact phrase<input name="query" value="Ada Vale works for" required maxlength="1000"></label>
+      <form id="search" class="toolbar"><label>Search text<input name="query" value="Ada Vale works for" required maxlength="1000"></label>
+        <label>Mode<select id="search-mode" name="mode"></select></label>
         <label class="check"><input type="checkbox" name="include_inferred"> Include declared inference</label><button class="primary">Search</button>
       </form>
       <div id="search-view"></div>
+      <button id="reason-pin">Evaluate inference at this read point</button>
+      <div id="reason-pin-view"></div>
     </section>
     <section id="evolve" class="pane" hidden>
       <h2>Grow the ontology</h2>

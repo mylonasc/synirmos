@@ -11,12 +11,16 @@ The existing extraction workbench changes are separately under review in
 `apps/kg-onto-studio-full/` and its local data, and does not depend on that PR.
 The app uses Synirmos for ontology bundles, source capture, proposal staging,
 approved supports, same-pin cited reads, reviewed induction, and temporal
-identity/support maintenance. Initial API checks cover pending/rejected
-publication, independent supports, restart and old-pin replay, and release
-growth. Browser walkthrough, packaging and repository gates are the remaining
-verification steps. Live models, indexed/hybrid search, synthesis, and durable
-batch jobs are not part of this initial browser slice (shared-budget recovery
-remains under #73).
+identity/support maintenance. The optional `indexed` extra builds a scoped
+LanceDB generation from a saved pin with labeled hash-embedding fixtures.
+Verified offline/CPU: four API integration tests (publication gating,
+independent supports, restart/old-pin replay, release growth, and index
+generation binding), Chromium walkthrough of all six stages plus the indexed
+path, app wheel static assets, and the library's full quality gate (1281
+passed, one opt-in checkpoint test skipped; 92.89% coverage; all examples and
+installed-wheel checks passed). Live providers, synthesis and resumable batch
+jobs are outside this release (shared-budget recovery remains under #73).
+Next: review the app PR; the existing KG Studio continues independently.
 
 [PR #91](https://github.com/mylonasc/synirmos/pull/91) squash-merged at `a08b122`,
 raising the backend floor to GestaltDB 0.18.1 and adding cited temporal reasoning,
