@@ -51,6 +51,17 @@ Post-0.5.0 audit trackers (created from `main` at `df624e7`):
   plus CI deduplication and `0.6.0` release bump: squash-merged to `main` in
   [PR #111](https://github.com/mylonasc/synirmos/pull/111) (`cc30284`).
 
+Flagship narrative example (branch `example-drammar-sherlock`):
+`examples/drammar_sherlock` now also carries the offline interactive HTML
+explorer and an optional CPU-pinned real-model extraction path
+(`--gliner`, library `GlinerExtractor` with the 74M GLiNER 2.5 pin). Model
+proposals travel the same propose→validate→review→publish→retrieve seam under
+a separate `resolution:gliner-cpu` source and run only after the deterministic
+demo, so the curated fixture remains the reproducible default; the offline
+stub-backend conformance test always runs and the real-checkpoint test stays
+`SYNIRMOS_MODEL_TESTS=1`-gated CPU-only, consistent with the #8/#9
+live-model policy. No core API changes.
+
 The table below covers the original shared infrastructure.
 
 | Track | Current capability | Remaining acceptance |

@@ -16,6 +16,10 @@ downstream exactly as for every other implementer.
   real 74M checkpoint on CPU. In environments without the extra (the offline
   notebook gate), the cells detect the missing package and print installation
   guidance instead of simulating a model run.
+- Flagship example: `uv run python examples/drammar_sherlock/pipeline.py --gliner`
+  proposes over 14 scene chunks of the pinned Conan Doyle novel on a CPU-pinned
+  checkpoint and publishes reviewed model claims under their own
+  `resolution:gliner-cpu` source instance through the same validation seam.
 
 ## Installing
 

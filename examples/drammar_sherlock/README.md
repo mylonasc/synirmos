@@ -72,6 +72,11 @@ proofs.
    (`kg.record_synthesis` + `session.retrieve(..., include_inferred=True)`):
    links Ch. 2 footprints and Ch. 13's portrait across chunks with per-span
    byte proofs, and retrieves cited passages with zero uncited records.
+9. **Optional real-model CPU extraction** (`--gliner`): the library
+   `GlinerExtractor` (local GLiNER 2.5, no API key) proposes over the same
+   scene chunks through the identical `propose` → validate → review → publish
+   → retrieve seam, under its own `resolution:gliner-cpu` provenance — see
+   [Running with CPU-only GLiNER](#running-with-cpu-only-gliner).
 
 ## Files
 
@@ -109,8 +114,50 @@ Run the offline regression tests:
 uv run pytest examples/drammar_sherlock/tests -q
 ```
 
-> **Note:** The extraction step uses an offline, deterministic, byte-grounded
-> fixture (`DrammarNarrativeExtractor`) implementing Synirmos's neutral
-> `Extractor` port so the walkthrough runs reproducibly without API keys or
-> network access. Swapping in `JereExtractor` or `GlinerExtractor` uses the
-> exact same `KnowledgePublisher.propose` → `publish` seam.
+> **Note:** The default extraction step is an offline, deterministic,
+> byte-grounded fixture (`DrammarNarrativeExtractor`) implementing Synirmos's
+> neutral `Extractor` port, so the walkthrough runs reproducibly without API
+> keys or network access. That makes the flagship reasoning numbers stable;
+> real-model proposals are opt-in below.
+
+## Running with CPU-only GLiNER
+
+The example can additionally run **real entity/relation proposals from a local
+GLiNER 2.5 checkpoint, pinned to `device="cpu"`** (no API key, no GPU, no
+accelerator probing). See [docs/EXTRACTION_GLINER.md](../../docs/EXTRACTION_GLINER.md)
+for the full backend contract, model family and device policy.
+
+```bash
+uv sync --extra gliner        # adds gliner2[local] (pulls PyTorch)
+uv run python examples/drammar_sherlock/pipeline.py --gliner
+```
+
+- `--gliner` appends the model pass **after** every deterministic demo (it can
+  never change the fixture reasoning, merge, alibi, epistemic or retrieval
+  assertions) and prints per-class/per-predicate counts, backend drops,
+  validation gaps and a cited retrieval check.
+- `--gliner-model` selects the checkpoint; the default is the 74M CPU pin
+  `fastino/gliner2.5-small-v1` (use `fastino/gliner2.5-base-v1` for better
+  English quality). Checkpoints download from Hugging Face on first load.
+- The device is hard-pinned to `cpu`. To make sure no GPU is even visible to
+  torch: `CUDA_VISIBLE_DEVICES="" uv run python examples/drammar_sherlock/pipeline.py --gliner`.
+- GLiNER proposals flow through the same closed-world validation: only
+  schema-admissible, byte-grounded candidates survive; every published proposal
+  still carries an explicit `ReviewDecision`. Model output is reported as
+  observed (counts/gaps) and is **not** asserted to reproduce the curated
+  Drammar graph.
+- Proposals are published under their own source instance
+  `resolution:gliner-cpu` with a separate staging file (`staging/gliner_staging.jsonl`),
+  so reviewed fixture claims and model proposals never mix.
+- If you want the CPU-only PyTorch wheel instead of the default CUDA build,
+  apply the `pytorch-cpu` index recipe in
+  [docs/EXTRACTION_GLINER.md](../../docs/EXTRACTION_GLINER.md#installing).
+
+Tests: the offline suite drives the same `--gliner` route with an injected
+GLiNER-shaped stub backend (no torch or downloads, always runs), and an
+opt-in `model`-marked test runs the real 74M checkpoint on CPU:
+
+```bash
+SYNIRMOS_MODEL_TESTS=1 CUDA_VISIBLE_DEVICES="" \
+  uv run pytest examples/drammar_sherlock/tests -q -m model
+```
