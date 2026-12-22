@@ -63,7 +63,7 @@ revisions)` and `KnowledgeStore.retract_synthesis(session, retraction)`.
 
 ## Version and scope decisions
 
-- New capability (GestaltDB 0.18.1, temporal epic T5, #87); no existing API
+- New capability (GestaltDB 0.18.1); no existing API
   changed. Retrieval still returns observed records by default; treating a
   published synthesis as an ordinary assertion is a host decision.
 - This is not extraction or model-quality evidence: the claim, its spans and

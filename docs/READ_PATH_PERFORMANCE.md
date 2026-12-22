@@ -1,22 +1,10 @@
-# Read-path performance: what was fixed, what remains
+# Read costs: choosing a query path
 
-Written 2026-12-21, after slice T4/#88 (session read reuse), and updated the same
-day after the one-pass winner-selection slice. This document explains, in
-mechanism-level detail:
+For an occasional question on a small graph use `retrieve`. It scans the permitted corpus even with a warm ontology. For repeated queries, [build a scoped generation](SEARCH_PATHS.md) and use `retrieve_indexed` to load selected records. Reuse a session only within its pin and grant. `prepare_horizon_filter()` trades a verification scan for less work on repeated historical reads.
 
-1. what made whole-corpus authenticated reads quadratic (> 10 s on a ~150-chunk
-   store), and what removed that behavior;
-2. what made every whole-scope read decode all history twice, and what removed
-   the second pass;
-3. what still costs ~1.15 s per whole-scope read and ~1.3 s per `retrieve()` on
-   the same store, and which concrete options remain for sub-second behavior.
+**Reference path, GestaltDB 0.18.1, Python 3.11.14, LMDB.** At 150 chunks, 1,208 records and 304 commits: 0.754 s full scan, 9.6 ms cold pinned policy, zero warm exact-release reads. Median of ten: 0.7968 s retrieval, 0.7757 s point reasoning. Peak RSS 158,960 KiB. These are fixture observations without the optional horizon filter, not service targets. [Reproduce the measurements](#reproducing).
 
-It is not the formal scale review — that is
-[GestaltDB capabilities/measurements](GESTALTDB_SCALE_REVIEW.md) plus the
-deferred workload/SLO matrix in [#71] — and no number here is a capacity claim.
-Every number below is reproducible with `scripts/benchmark_reads.py`
-(section "Reproducing"). Issues: [#88] (measured, kept open pending review),
-[#89] (re-scoped to the upstream checksum/defensive-copy floor).
+The experiments below explain the costs. Earlier runs used different commit counts and machine loads; compare within each experiment.
 
 ## Glossary
 
@@ -86,7 +74,7 @@ unit of output, and how much irreducible native work remains.
 
 ## The workload being discussed
 
-`scripts/benchmark_reads.py` rebuilds the shape reported in #88 (deterministic
+`scripts/benchmark_reads.py` rebuilds the shape in the original benchmark (deterministic
 extraction fake, no network/model; publish phase included in wall time but not
 counted as read cost):
 
@@ -102,7 +90,7 @@ machine noise; the pre/post differences are orders of magnitude larger.
 
 ## The resolved problem: quadratic whole-scope reads
 
-Reported shape (#88): a ~150-chunk LMDB store, one pinned session, a whole
+Reported shape: a ~150-chunk LMDB store, one pinned session, a whole
 authorized `select` — **> 10 s**, growing superlinearly with corpus size. Two
 independent compounding causes; both had to go.
 
@@ -201,8 +189,7 @@ unchanged pinned data:
 
 Caveats that survive the fix on purpose: the caches bound *retained neutral
 tables*, not RSS or physical work; the benchmark thresholds are noise-tolerant
-gates, not SLOs; and #88 stays open because the sub-second bar is met at 888
-records but not at 1,208 (2.07 s > 1 s).
+gates, not SLOs.
 
 ## Resolved (round two): every full-scope read decoded all history twice
 
@@ -296,10 +283,10 @@ baseline; after the digest slice below, C/E/F are 0.532 / 0.757 / 0.765 s):
 | --- | --- | --- |
 | A raw LMDB byte scan, no decoding | **0.001 s** | page-cache supply rate for all 10 MB |
 | B native version discovery only (iterate, no audit) | 0.277 s | GestaltDB envelope decode + version objects + per-id grouping |
-| C B + audit decode + cross-check for **every** version | 0.593 s | the neutral audit layer (#88's floor) |
+| C B + audit decode + cross-check for **every** version | 0.593 s | the neutral audit layer |
 | D one-pass winner maps, both kinds | 0.629 s | selection bookkeeping (~4% of scan) |
 | E full `reader.read()` | 0.808 s | + `_materialize`, visibility filtering, paging, selection digest |
-| F `GraphOntologyContextProvider().select()` | 0.815 s | the #88 scan path, warm |
+| F `GraphOntologyContextProvider().select()` | 0.815 s | the reference scan path, warm |
 
 Component costs inside C (from `scripts/experiments/read_floor_micro.py`, same
 corpus): `json.loads` of one audit envelope 3.8 µs, `StoredWrite.model_validate_json`
@@ -309,7 +296,7 @@ SHA-256 runs at ~2.5 GiB/s, so hashing 2.8 MB of audit bytes is noise.
 Conclusion: the scan is nowhere near a *hardware* limit — the storage layer
 supplies every byte in ~1 ms, 0.1% of the 0.8 s warm scan (the same path cold
 adds first-touch pages plus the one-time per-commit audit-table fill, ≈0.05 s
-on the current machine; the 1.15 s figure reported in #88 was that same path
+on the current machine; the 1.15 s figure in the original benchmark was that same path
 on an earlier, loaded machine — always compare same-machine baselines). What
 remains is Python CPU: native version construction (~170 µs/version) and the
 audit layer (~190 µs/version), of which the single largest owned component was
@@ -350,12 +337,12 @@ second canonicalization cost — real, but only ~6%: constant-factor work of
 this kind cannot cross the 0.27 s native-decode floor, and against a loaded
 earlier machine's 1.15 s the same code reads 0.755 s today mostly because the
 baseline moved. The lever that changes *per-query* cost at scale stays
-candidate scoping (#84), and the largest remaining constant-factor slices are
-upstream (#89).
+candidate scoping, and the largest remaining constant-factor slices are
+upstream.
 
-### Why the decode memo was rejected (re-scoping #89)
+### Why the decode memo was rejected
 
-The earlier #89 proposal was an in-memory session-local memo keyed by
+The alternative was an in-memory session-local memo keyed by
 `version_id`. It is explicitly dropped:
 
 - A hit is only as trustworthy as a re-check of the stored envelope bytes (one
@@ -367,53 +354,6 @@ The earlier #89 proposal was an in-memory session-local memo keyed by
 - The scalability policy is to remove recomputed constants, not cache them.
   The full-scope path now contains none: every decoded version is
   cross-checked against independently stored commitments exactly once.
-
-#89 now tracks what actually remains, mostly upstream in GestaltDB: (a) a
-visibility-checksum memo inside `ensure_temporal_indexes` — markers for
-commits ≤ a pinned horizon are immutable, yet each targeted per-id lookup
-re-digests 1..horizon (this dominates per-id paths such as
-`_reasoning_version` used by reasoning and indexed retrieval); and (b) a
-defensive-copy audit — GestaltDB deep-copies every payload into callers that
-immediately re-project into immutable neutral models.
-
-### Options, ranked by measured headroom
-
-Warm scan = 0.815 s over 1,658 versions. Each option's slice of that is now
-measured, so the ranking is by evidence, not guess:
-
-1. **~~Digest cross-check instead of entity rebuild in `_verify_version`~~
-   (shipped, see above).** Removed ~40 ms/scan (~6%); the projected larger
-   win assumed `_verify_version`'s full 120 µs/version was rebuild-related,
-   but only ~45 µs is — the rest is `native()` and property work that the
-   comparison still needs, plus per-version decode overhead. A no-copy
-   raw-bytes accessor upstream (#89) would remove the last canonicalization.
-2. **Upstream: checksum memo + defensive-copy audit — filed as
-   [gestaltdb#621][g621] and [gestaltdb#622][g622], tracked for integration
-   by #89.** The native discovery slice (B = 0.277 s ≈ 170 µs/version, copy
-   included) is GestaltDB's cost and is now the largest single slice of the
-   scan; the checksum memo additionally dominates targeted per-id paths
-   (reasoning's cited-version verification, indexed retrieval). Any change
-   must keep "a caller can never corrupt store-owned objects" and the tamper
-   tests true — both upstream issues carry that as explicit acceptance.
-3. **Single-validation materialization** (ours; ~0.05 s). `StoredWrite` already
-   validates the inner write; `_materialize` and paging re-validate parts of
-   it. Passing the typed, already-validated object through is bounded and
-   safe, but small.
-4. **Stop full-corpus reads for ranking.** The reference retriever reads the
-   entire authorized corpus to rank candidates — every call pays the scan
-   again (13.1 s for 10 calls, ≈1.3 s each). Scoped query pushdown
-   (`entity_ids`/`predicate_ids`/text filters already in the contract) and the
-   polarity-aware hybrid sidecar (#84, LanceDB BM25/vectors) shrink the ranked
-   candidate set *before* authentication, so only admitted candidates pay the
-   per-version pipeline. This is the only option that changes asymptotics for
-   large stores; options 1–3 lower the constant.
-5. **Multiprocessing scan partitioning** — only if the #71 SLO matrix demands
-   it; added complexity buys ~cores× on a CPU-bound pass with no I/O contention.
-
-Sub-second at 1,208 records *cold* (currently 1.15 s) is within reach of
-option 1 alone (~0.2 s) plus the cold-start fill; sub-second *per query* over
-repeated calls needs option 4. The workload/SLO matrix that turns these into
-certified numbers remains #71.
 
 ## Reproducing
 
@@ -436,9 +376,3 @@ wrong-release fail-closed, cache counters), `tests/test_one_pass_reads.py`
 retraction/correction winners, continuation round-trip),
 `tests/test_context_paging.py` (byte-exact accounting decomposition),
 `tests/test_read_sessions.py`.
-
-[#71]: https://github.com/mylonasc/synirmos/issues/71
-[#88]: https://github.com/mylonasc/synirmos/issues/88
-[#89]: https://github.com/mylonasc/synirmos/issues/89
-[g621]: https://github.com/mylonasc/gestaltdb/issues/621
-[g622]: https://github.com/mylonasc/gestaltdb/issues/622

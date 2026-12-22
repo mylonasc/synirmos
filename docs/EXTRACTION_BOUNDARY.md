@@ -33,7 +33,7 @@ checks do not prove the claim is true.
   compatible relations; capitalization, a compatible predicate and matching quote
   bytes are not semantic grounding. Saved match coordinates preserve evidence
   offsets even with repeated/overlapping names, Unicode, BOM and CRLF.
-- **Opt-in agent (#9):** `JereExtractor` implements the same port using
+- **Opt-in agent:** `JereExtractor` implements the same port using
   LangChain `create_agent` and `StructuredTool`, supplied vocabulary and
   exposure-backed context. It mints no canonical IDs and folds no predicates. It
   is constructed explicitly; the default pipeline does not invoke it.
@@ -52,7 +52,7 @@ Use `extraction.subjects` for subject composition. For existing v1 policies,
 recompile the ontology explicitly to schema v2 rather than reinterpreting
 persisted policy.
 
-## Rolling discourse context (#87, T5)
+## Rolling discourse context
 
 Extraction stays **single-subject**: one `ExtractionOperation` per chunk, and
 every candidate evidence span verifies inside that chunk's own
@@ -72,7 +72,7 @@ explicit bounded window (`processing/agentic/discourse.py`):
   fixed-length digests); a record that cannot fit even after rolling older ones
   out is refused without eviction. Direct construction, worker replay and JERE
   also check the assembled snapshot.
-- **Migration (#90):** use the frozen `DocumentRevision.revision_id` as
+- **Migration:** use the frozen `DocumentRevision.revision_id` as
   `capture_id`. Pass exactly the cited, delivered `EvidenceRecord` values via
   `rolling.window(evidence=...)`; leave space for these in the byte budget.
   JERE and queued jobs require each record to cite evidence from this revision
@@ -111,5 +111,4 @@ Offline example: `examples/onto_kg/notebooks/D4_extraction_profiles.ipynb`.
 
 See [contracts](EXTRACTION_CONTRACTS.md), [compilation](ONTOLOGY_COMPILATION.md),
 [validation/staging](GUIDED_EXTRACTION.md) and [publication](RESOLUTION.md).
-Live-model quality, agent evaluation and runtime wiring remain #9 work;
-composed budget recovery remains #16.
+For replay and recovery limits see [runtime composition](RUNTIME_COMPOSITION.md).

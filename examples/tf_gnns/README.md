@@ -92,6 +92,6 @@ or overwritten. See [migration notes](../../docs/STORAGE_PROFILES.md).
 run manifest. These capture an earlier run and are not rewritten during tests;
 their hashes, timestamps, configuration fingerprints, and software versions are
 historical provenance, not descriptions of the current checkout. The
-[original design](DESIGN.md) retains the initial workload and implementation
+[original design](../../docs/epics/EPIC_REPOSITORY_ORIGINAL.md) retains the initial workload and implementation
 tracking references. This bounded workload does not establish full-history
 coverage or general model accuracy.

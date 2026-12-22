@@ -1,15 +1,8 @@
 # Synirmos: project specification
 
-Synirmos is a flexible, ontology-enabled Python layer for building, indexing,
-and retrieving knowledge graphs (KGs) in agentic and knowledge graph
-applications. It combines graph traversal with lexical and optional vector
-search, while keeping results tied to source evidence and graph history.
+Synirmos helps applications build and maintain knowledge graphs. A parser describes source structure. An ontology defines the graph vocabulary. A mapper turns structured records into writes; an extractor suggests claims from prose. Applications can query published records with citations and replay earlier views.
 
-Currently the following sources are supported:
-* Python Git/GitHub repositories
-* Text documents. 
-
-The library will be extended to support multiple indexed artifacts in the future. 
+Built-in inputs include plain text, Markdown, local Git history, Python source and selected GitHub issues and pull requests. [Custom parsers](examples/onto_kg/notebooks/custom_parser.ipynb) operate on captured bytes.
 
 ## Core capabilities
 
@@ -40,13 +33,7 @@ These capabilities compose but can be used independently. A document does not
 need a repository identity, structured inputs do not need a model, and indexed
 retrieval does not require an agent. Source support requires an adapter or
 mapper that preserves the shared contracts; the library is not a universal
-importer. See the [documentation](docs/README.md) for supported workflows and
-the [execution plan](docs/epics/EPIC_DECOUPLING.md) for open work.
-
-The [extensibility refactoring plan](docs/REFACTORING_PLAN.md) specifies the next
-migration: platform integrations independent of repository identity, remote-only
-source authority, a dedicated `repository_history` layer, and language-parser
-plugins. It distinguishes current functionality from target architecture.
+importer. See the [documentation](docs/README.md) for supported workflows.
 
 ## Package boundaries
 
@@ -108,7 +95,7 @@ Examples are excluded from both wheels and source distributions.
 - Missing ancestry, unavailable historical revisions, unsupported content,
   exhausted budgets, and truncated results are explicit coverage gaps.
 - Journal/checkpoint resumes retain budget usage and verify the journal prefix.
-  General shared-ledger recovery across composed document execution remains #16.
+  Composed document runs do not restore a shared spending ledger.
   Retries and duplicate ingestion must not invent events or duplicate assertions.
 - Scope/access/approval and source horizons apply before ranking to records,
   endpoints and evidence. Runtime owns native pinned sessions; unsupported scopes

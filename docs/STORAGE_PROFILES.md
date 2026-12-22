@@ -41,8 +41,7 @@ to `repository_profile(link_predicates=...)`, then inject that profile into the
 mapper. Predicate choices participate in mapping/profile/intent identity. The
 repository inspector moved to `reporting/repository/inspection.py` and accepts
 the same vocabulary. No aliases under the former general module are retained.
-Document canonical resolution is separate (see [resolution](RESOLUTION.md));
-remaining provider-neutral repository consumer work is tracked in #20.
+Document canonical resolution is separate (see [resolution](RESOLUTION.md)).
 
 ### Source clocks, endpoints and bounded recovery
 
@@ -71,8 +70,7 @@ Graph-prefix recovery replays those inputs without re-observing branches/API
 values. Fingerprints detect corruption; they are not an adversarial signature.
 Missing/inconsistent or uncheckpointed captures fail safely; preserve the old
 output and explicitly start a fresh directory. The external JSONL checkpoint
-and graph are not one transaction. D5 still owns the general runtime/recovery
-composition, not a new generic capture engine introduced by this example.
+and graph are not one transaction.
 
 ## Profile validation, composition and review
 
@@ -117,7 +115,7 @@ historical/indexed/traversal/count reads fail with `IndexNotReadyError` instead
 of repairing indexes. An undeclared exact-match property also fails explicitly,
 since native unindexed lookup can otherwise return a misleading empty result.
 The old read-repair facade is removed. This backend is not a scoped knowledge reader:
-collection/horizon/approval enforcement and pinned read sessions belong to D3.
+collection/horizon/approval enforcement and pinned read sessions are described in [scoped reads](CONTEXT_READERS.md).
 
 ```python
 from synirmos.core.models import GraphSettings
@@ -198,7 +196,7 @@ authenticated commit metadata. Native history payloads and audit values are
 cross-checked during admission. Node retractions write label-free provenance-only
 current tombstones: native `delete_node` would cascade into incident edges outside
 the proposed batch/authority. Edge retractions remove only the current edge.
-Tombstones are not assertions; D3 readers must exclude them and enforce endpoint/
+Tombstones are not assertions; scoped readers must exclude them and enforce endpoint/
 approval/time scope. Prior versions and incident assertion histories stay intact.
 
 An exception/cancellation after temporal publication or partial current updates
@@ -223,8 +221,7 @@ instead of being repaired from admission/reads.
 per batch; commit/audit/destination decode is reused within that transaction.
 Native indexed selection can materialize candidates and authenticate commit
 siblings before yielding, so these hydration caps are **not** physical native
-I/O, memory or deadline guarantees. Source/commit/degree growth still requires
-D6 workload/SLO measurement; unsupported hard guarantees must not be claimed.
+I/O, memory or deadline guarantees.
 
 Real-LMDB tests publish 32 distinct versions in batches of 1/8/32: visible commit
 counts are 32/4/1, respectively; reversed replay adds zero commits. Fault injection

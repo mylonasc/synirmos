@@ -1,6 +1,6 @@
 # Corpus-level ontology induction
 
-[Issue #46](https://github.com/mylonasc/synirmos/issues/46) changes who can suggest
+Induction changes who can suggest
 vocabulary, not who can activate it. Existing extraction, ontology bundles and
 historical pins require no migration. A normal extractor still cannot invent IDs.
 
@@ -48,7 +48,4 @@ uv run pytest tests/test_ontology_induction.py -q
    existing extraction operations remain tied to their old pins.
 
 This is an explicitly invoked bounded reference path. Its graph byte cap is a
-prompt-admission limit, not a physical backend work limit. Release-qualified term
-indexing, selective index-first graph hydration, and scale validation remain
-tracked under #7/#29 and #17. Recurring scheduling and bulk external ontology
-onboarding are not introduced here.
+prompt-admission limit, not a physical backend work limit. This workflow does not schedule recurring runs or import external ontologies in bulk.

@@ -4,20 +4,7 @@ Reviewed 2026-11-28 against released **0.17.0**, tag commit
 `8199b1d1025ae64967f8fa300f9542a324a15bd3`, not upstream `main`.
 This is a capability audit and small local characterization, **not** a
 production-capacity certification. Native capabilities are distinguished from
-synirmos integration below; current slice status lives in
-[the decoupling epic](epics/EPIC_DECOUPLING.md).
-
-The 0.17 results below are historical, not a prescription for the current
-dependency. See the [temporal reasoning epic](../EPIC_TEMPORAL_REASONING-v2.md)
-for the 0.18.1 upgrade, new native capabilities, and current read-path work.
-
-## Decision
-
-Depend on `gestaltdb[lmdb,arrow]>=0.17,<0.18` (lock: 0.17.0). Reuse its scoped
-services, transactions, history, indexes, ontology compiler, and explicitly
-selected reasoning/claim adapters. Keep synirmos responsible for document
-identity, authorization, extraction admissibility, approval, provenance policy,
-and retrieval policy. Do not build a second generic graph or reasoning engine.
+the integration as it stood at 0.17.0. For current results see [read costs](READ_PATH_PERFORMANCE.md).
 
 ## Native capabilities and ownership
 
@@ -49,7 +36,7 @@ Python surface. Float-array property round-trips are storage, not search.
 Keep an `EmbeddingIndex` port: exact search is a bounded small-corpus oracle;
 larger deployments need a measured ANN adapter, potentially a derived sidecar.
 Co-location is a preference, not a reason to force whole-graph vector scans.
-The incoming [LanceDB integration](LLM_HYBRID_RAG.md) implements a separate
+The [LanceDB integration](LLM_HYBRID_RAG.md) implements a separate
 derived sidecar with BM25 and exact vectors on bounded, pre-scoped corpora.
 It does not establish ANN performance or change the GestaltDB findings.
 
@@ -111,19 +98,7 @@ also evidence. Opening and retaining a view has costs of its own.
    temporal candidates, positive membership, and materialized outputs all cost
    memory/work. Measure the complete pipeline, not only the sampling kernel.
 
-## Synirmos integration and remaining work
-
-| Area | Current integration | Boundary / open work |
-| --- | --- | --- |
-| Writes | Bounded `commit_versions` plus current projection in one LMDB transaction; idempotent replay and rollback tests | Journal/graph are separate durability boundaries; serialization caps are not physical RSS/I/O bounds |
-| Indexes | Explicit writer-owned `prepare_reads()` readiness barrier and freshness checks | Scoped readers never repair indexes; native unindexed lookup may otherwise look empty |
-| Reads | Owned MVCC/authenticated temporal views, exact pins, scoped evidence and reusable borrowed readers | Hard candidate/read-byte/RSS/deadline limits unsupported and refused; unknown native work is `None` |
-| Documents | Frozen bounded pages, deterministic chunk/source maps and content/occurrence separation | Split lists/maps and mapping tuples materialize within page/input caps; not streaming or hard RSS guarantees |
-| Ontology | Real selected native compilation with persisted exact application/schema/native bindings | Alternative domain/range constraints remain extraction-only; native entailment/equality never approves facts/physical merges |
-| Retrieval | Full-context lexical reference plus opt-in indexed ranking and selective same-pin graph reads | Native authentication and sidecar filtering still do work; #71 tracks measured workload behavior |
-| Visualization | Native offline viewer fed from an approved, pinned context read (JERE walkthrough) | The viewer gets materialized nodes/edges, not a database session; exports contain displayed evidence and are a disclosure decision; no unbounded or unscoped graph rendering |
-| Runtime | Validated single-writer journal append state, rollback/poisoning and explicit resumable pages | Shared execution/ledger recovery remains #16 |
-| Workloads | Small LMDB probes above and fixture characterization | Scoped search and cited retrieval benchmark harness, workload matrix and thresholds are deferred to #71; #17 is the functional integration gate |
+## Interpreting the results
 
 Scope before ranking; native indexes are not authorization. A global top-k
 followed by access filtering is neither isolation nor recall parity. Define

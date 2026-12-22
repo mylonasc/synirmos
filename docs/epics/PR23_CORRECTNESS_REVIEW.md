@@ -1,17 +1,16 @@
 # PR #23 correctness review register
 
-**PR #23 merged as a foundation checkpoint on 2026-11-29; repair coverage is
-not approval and the findings below remain open until their terms are met.**
+Historical findings at PR #23. For current acceptance see [the tracker](EPIC_DECOUPLING.md).
 The initial review examined `772eea4297878386fda997b9e3269e89bfb12f40`
 on 2026-11-29 and required changes. Current implementation and unfinished slice
-acceptance are summarized in the [execution status](../epics/EPIC_DECOUPLING.md).
+acceptance are summarized in the [execution status](EPIC_DECOUPLING.md).
 
 This register keeps finding IDs, correction requirements and regression evidence.
 The [original review](https://github.com/mylonasc/synirmos/blob/d75522c/docs/reviews/PR23_CORRECTNESS_REVIEW.md)
 preserves the detailed failure descriptions and original locations. Those line
 numbers and initial failure counts do not describe the repaired head.
 
-## Current verification baseline
+## Historical verification baseline
 
 - Latest recorded full gates at `b5be279`: **859 library tests, 94.18% coverage**,
   three repository-example checks, 16 notebook checks, lint/format, metrics,

@@ -97,7 +97,7 @@ selected graph records, version-checked links, and evidence by ID. Both `MENTION
 and policy traversal are bounded. Logical graph read usage is cumulative across
 policy and hydration calls. Some metadata filtering and neighborhood discovery
 scan the bounded sidecar; native pin authentication still does work. No physical
-work or performance guarantee is implied. Benchmarking and tuning are deferred.
+work or performance guarantee is implied.
 
 Run `uv run --extra rag python -m examples.onto_kg.indexed_retrieval` without
 credentials, a network model, or user data.

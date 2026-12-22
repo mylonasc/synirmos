@@ -1,8 +1,8 @@
-# Repository extensibility roadmap
+# EPIC: Repository source adapters and language parsers
 
 This roadmap covers provider-neutral repository analysis, remote-authoritative
 Git and language-parser extensions. The document-first delivery track lives in
-[EPIC_DECOUPLING.md](epics/EPIC_DECOUPLING.md); its execution status is authoritative
+[EPIC_DECOUPLING.md](EPIC_DECOUPLING.md); its execution status is authoritative
 for ONTO-KG. Completing document seams does not complete this wider roadmap.
 
 ## Current implementation
@@ -15,7 +15,7 @@ for ONTO-KG. Completing document seams does not complete this wider roadmap.
 | Documents | Neutral capture, shared Markdown/plain-text parser, deterministic byte-mapped chunking | Full code-parser plugin system and second-language implementation |
 | Graph | One neutral profile/mapper/writer path; repository mappings outside the backend | Provider-neutral identity/projection migration for remaining repository consumers (#20) |
 | Linking/reporting | Neutral link values/scoring; explicit repository specializations and configurable predicates | Remove remaining GitHub DTO assumptions from consumers |
-| Model/search adapters | [OpenAI and Ollama constructors, local hybrid index and bounded scoped graph bridge](LLM_HYBRID_RAG.md) | Selective graph hydration, revocation/retention and workload evaluation (#4/#7/#29) |
+| Model/search adapters | [OpenAI and Ollama constructors, local hybrid index and bounded scoped graph bridge](../LLM_HYBRID_RAG.md) | Host revocation/retention; workload evaluation (#71). Selective reads shipped under #7. |
 
 Old APIs may be removed once a more general replacement preserves capabilities.
 Do not maintain parallel legacy implementations or compatibility-only shims.
@@ -175,6 +175,6 @@ Live services remain opt-in. Enforce dependency rules recursively.
 `uv run python scripts/check.py` remains the shared gate: Ruff, 90% combined
 coverage, example/notebook checks, recursive metrics, build and wheel smoke.
 Complexity ceiling is 30 for existing functions, with smaller new units preferred.
-Follow the [GestaltDB scale review](GESTALTDB_SCALE_REVIEW.md) for native reuse
+Follow the [GestaltDB scale review](../GESTALTDB_SCALE_REVIEW.md) for native reuse
 and physical-limit boundaries; capability presence is not integrated behavior
 or a measured deployment SLO.

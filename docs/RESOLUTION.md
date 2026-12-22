@@ -146,13 +146,9 @@ retractions, while historical pins and corroborating supports remain intact.
 Run `uv run --locked pytest -q tests/test_reviewed_supports.py` for the
 offline LMDB example. No migration is required for existing unreviewed intents.
 
-## Open work and evidence
+## Choosing the right change
 
-Replaying staged resolution into an already-published store does not retract
-already-published facts; cross-chunk reviewed synthesis remains open
-(identity declarations and candidate-only `resolve` landed with this slice).
-Multi-collection approval partitioning needs an explicit policy before
-broader use; the current composer is not a general authorization service.
+Replaying a resolution map changes future publication. To withdraw a published support, use `revise_support`. To interpret several passages together, use [cross-chunk synthesis](CROSS_CHUNK_SYNTHESIS.md). Applications must enforce approval boundaries between collections.
 
 Tests: `tests/test_resolution.py`, `tests/test_publication.py`,
 `tests/test_reviewed_equality.py` (offline LMDB merge/unmerge, pin eligibility

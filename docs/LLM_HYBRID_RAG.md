@@ -213,7 +213,7 @@ not erase LanceDB files or backups. Physical deletion and retention policies
 remain deployment responsibilities. Do not remove tombstones when removing
 retired data if the retired IDs must stay blocked.
 
-## Verification and remaining work
+## Verification and limits
 
 Run the low-level fixture or the full Ollama-backed demo:
 
@@ -250,6 +250,5 @@ ANN performance. The pinned graph integration is exercised by
 `pytest tests/test_graph_hybrid.py` against real GestaltDB and LanceDB. Exact
 fixture recall and embedding accounting are not semantic or scale evidence.
 Automated revocation orchestration and physical retention/erasure remain host
-responsibilities. ANN support is verified functionally; benchmarks and tuning
-are deferred until explicitly requested. Search hits are candidate context,
+responsibilities. ANN support is verified functionally. Search hits are candidate context,
 not cited answers.

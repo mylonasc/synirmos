@@ -1,6 +1,6 @@
 # EPIC: Ontology-driven knowledge graphs, documents first
 
-Parent **#1**. See [the decoupling epic](EPIC_DECOUPLING.md) for the live
+Parent **#1 (closed)**. [Temporal maintenance](../../EPIC_TEMPORAL_REASONING-v2.md) extends the original graph lifecycle. See [the decoupling epic](EPIC_DECOUPLING.md) for the live
 execution status, shared architecture, acceptance and dependency gates.
 
 ## Goal
@@ -23,7 +23,7 @@ approved ontology -> extraction schema -> proposals
 ```
 
 Repository text is a document projection, not a prerequisite for documents.
-Use one neutral storage path backed by GestaltDB 0.17 transactions/history.
+Use one neutral storage path backed by GestaltDB transactions/history.
 
 ## Current shape
 
@@ -79,7 +79,7 @@ misclassified Ada. Keep semantic evaluation separate from replay checks. See
 for ownership and the completion DAG. A notebook or closed issue alone is not
 proof that parent acceptance passed.
 
-The [scope map](../ISSUE_4_SCOPE.md) distinguishes full-context hybrid search
+The [scope map](../SEARCH_PATHS.md) distinguishes full-context hybrid search
 from the opt-in indexed cited path. Benchmarking is tracked in #71, deferred
 until explicitly requested; tuning and new configuration remain out of scope.
 
@@ -106,8 +106,7 @@ and autonomous publication are not this epic's delivery requirements. Selected
 native compilation/reasoning is reusable behind neutral ports; it is not a
 second reasoner or automatic integration of every GestaltDB subsystem.
 
-A later evolution loop may mine reviewed gaps, propose ontology changes,
-estimate re-extraction impact and support reviewer workflows. Observe/Suggest
+Reviewed corpus induction shipped under #46. Mining gaps and estimating re-extraction impact are separate extensions. Observe/Suggest
 does not authorize unattended publication; Guarded/Policy modes currently refuse
 it. This future governance work is **not** Slice 6/#8, the sole final demo.
 

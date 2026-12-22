@@ -1,48 +1,20 @@
 # Synirmos
 
-**Build and index knowledge graphs, give agents cited context, and grow the
-ontologies that guide both.**
+**Build and maintain knowledge graphs with your own parsers and versioned ontologies.**
 
-Synirmos is an ontology-enabled Python layer for knowledge graph construction
-and hybrid retrieval in agentic and other knowledge graph applications. It
-combines graph traversal with lexical and optional vector search. It stores
-claims and their evidence in [GestaltDB](https://github.com/mylonasc/gestaltdb)
-and distinguishes when a claim was valid from when its evidence was available.
+Suppose a staff note says *Ada works for Harbor*. A parser locates the passage. An ontology defines `Person → works for → Organization`. Synirmos can store the passage, publish the relationship with its supporting quote, and answer “Who employs Ada?” If the note is corrected, you can withdraw its support and still reproduce an earlier answer.
 
-## What Synirmos does
+## Start with your data
 
-1. **Build and index knowledge graphs.** Use specialized source adapters,
-   parsers, and mappers to turn inputs into graph records with provenance. The
-   Git/GitHub integration captures repository structure, history, and selected
-   work items. Plain text and Markdown can go directly through capture,
-   parsing, and chunking, with optional ontology-guided extraction and review.
-2. **Give agents access to indexed graphs.** Find starting points with text or
-   hybrid search, follow relationships allowed by an approved ontology, and
-   return selected graph records and source quotes from the same snapshot.
-   Hosts control what context agents can see; retrieval is useful without an
-   agent or a chat model too.
-3. **Use and grow ontologies.** An ontology defines the kinds of things and
-   relationships the graph represents. Compile it into an extraction schema or
-   use it to select which links retrieval follows. The separate [induction
-   workflow](docs/ONTOLOGY_INDUCTION.md) suggests new vocabulary from source
-   passages. After review, publish a new release for future graph construction
-   and indexing without changing older snapshots.
+| What you have | Where to start |
+| --- | --- |
+| A sentence and a relationship to model | [Build and query your first graph](examples/onto_kg/notebooks/00_quickstart.ipynb) offline. |
+| Your own text format | [Write a parser](examples/onto_kg/notebooks/custom_parser.ipynb) that preserves byte offsets and stores sections in GestaltDB. |
+| Documents to search without extracting relationships | [Ingest and retrieve passages](examples/onto_kg/simplified_lifecycle.py) with `Synirmos.open()`. |
+| Structured records with known fields | [Map records to graph writes](docs/STORAGE_PROFILES.md) directly. No model required. |
+| An existing graph | [Maintain claims, identities and vocabulary](docs/README.md#maintain-a-graph) or [choose a search path](docs/SEARCH_PATHS.md). |
 
-The pipeline is source-neutral, not a universal importer. PDFs, APIs, databases,
-and event streams need adapters that preserve source identity, evidence, access
-scope, and observation time. Text-producing adapters can feed the document
-pipeline; structured records can be mapped to graph writes under a trusted
-policy without turning them into prose for a model.
-
-Start with the [Quickstart notebook](examples/onto_kg/notebooks/00_quickstart.ipynb)
-for a feature map and a runnable example from source text to a cited graph,
-with optional hybrid search over the same reviewed example.
-Then try the [JERE-to-KG notebook](examples/onto_kg/notebooks/07_jere_to_kg.ipynb)
-to use a chat-based proposer, or the
-[cited retrieval walkthrough](examples/onto_kg/notebooks/06_final_demo.ipynb) to
-see historical replay and a policy change. Both run offline with fixtures; they
-do not demonstrate real-model accuracy or production-scale retrieval. See the
-[documentation index](docs/README.md) for more examples.
+From a checkout, run `uv run --with jupyter jupyter lab examples/onto_kg/notebooks/` and open `00_quickstart.ipynb`. See the [notebook paths](examples/onto_kg/README.md) and [technical guides](docs/README.md) for other workflows.
 
 ## Repository and SDLC specialization
 
@@ -56,7 +28,7 @@ does not invoke JERE by default. The shared writer is available for temporal
 persistence.
 
 See the [project specification](PROJECT_SPEC.md) for architecture and guarantees,
-and the [decoupling epic](docs/epics/EPIC_DECOUPLING.md) for open work.
+including how source time and access scope affect historical queries.
 
 ## Development
 
@@ -124,12 +96,6 @@ published. See [publishing instructions](docs/PUBLISHING.md) for version bumps,
 lockfile updates, retries, and trusted-publisher configuration.
 
 ## Package structure
-
-The [detailed refactoring plan](docs/REFACTORING_PLAN.md) describes the next
-steps toward remote-authoritative Git captures, interchangeable GitHub/GitLab
-integrations, future Jira issues, and independent language-parser plugins.
-Initial platform contracts live in `platform_integrations/`; the existing
-GitHub pipeline has not yet been migrated to them.
 
 ```text
 src/synirmos/

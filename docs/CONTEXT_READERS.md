@@ -119,7 +119,7 @@ and not invented evidence). Invisible evidence payloads do not leak into gaps.
 The mapping does no acquisition or model/source-byte verification: it accepts
 trusted application records and never authorizes approval. The
 [publication composer](RESOLUTION.md) verifies extraction bytes/review;
-[runtime shared recovery](RUNTIME_COMPOSITION.md) remains #16 work.
+see [recovery limits](RUNTIME_COMPOSITION.md) for composed runs.
 
 Evidence: `tests/test_context.py`, `tests/test_context_paging.py`,
 `tests/test_read_sessions.py` and `tests/test_knowledge_contracts.py`.

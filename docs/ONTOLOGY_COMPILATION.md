@@ -91,7 +91,7 @@ See `ONTOLOGY_PERSISTENCE.md` for explicit v1/v2 reconstruction, never silent da
 conversion, and `RETRIEVAL.md` for trust/budget/citation boundaries. Tests:
 `tests/test_ontology_artifact.py` and `tests/test_ontology_compilation.py`.
 
-## Named Horn implications (#83)
+## Named Horn implications
 
 Named Horn declarations use `OntologyClass.horn` and `OntologyProperty.horn`.
 `equivalent_to` is represented in both Turtle and the manifest. `implied_by`
@@ -108,7 +108,7 @@ the named Horn adapter and base mapping. Releases without these declarations
 retain their previous binding. `uv run --locked pytest tests/test_named_horn.py`
 exercises directional rules, exchange and v3/v4 replay after reopen.
 
-## Validation-only plans (#83)
+## Validation-only plans
 
 Use `OntologyClass(validation=ClassValidation(...), ...)` and
 `OntologyProperty(validation=PropertyValidation(...), ...)`. Both accept

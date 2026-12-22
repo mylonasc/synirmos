@@ -7,39 +7,26 @@ merge-readiness commit. Do not close issues on partial acceptance.
 
 ## Execution status
 
-**Review remediation — [#90](https://github.com/mylonasc/synirmos/issues/90), verified on branch, pending review.**
-T0-A: seven failing regressions now pass. Mapping selection uses the highest
-active capability; only JSON arrays are admitted for manifest chains. Verified
-mixed declarations and old pins after append/reopen (164 focused checks including
-notebook 11). All ten v3/v4 baseline cases and interrupted recovery completed.
-T5-3: five failing regressions now pass; effective cutoff, uniqueness and caps
-are enforced on snapshots and replay. Bulk eviction measures only the incoming
-record (34 focused checks including notebook 13). Capture binding now requires
-the frozen revision and exact delivered evidence for earlier spans; rebuild
-windowed jobs per `docs/EXTRACTION_BOUNDARY.md`. Notebook 13 uses two spans
-of one revision. Reasoning adapters now consume explicit inputs, shared
-`reasoning_support` and `positive_projection` rather than importing the point
-session. The range verifier replaces visible citations per segment while sharing
-the query byte budget (`tests/test_range_reasoning.py`). No pin migration or
-public session change. `uv run --locked python scripts/check.py`: 1,221 passed,
-2 skipped; coverage 93.11%; examples 7 + 25 passed, 1 skipped; installed wheel
-smoke passed. GLiNER model, OpenAI and Ollama integrations were skipped.
-Draft [PR #91](https://github.com/mylonasc/synirmos/pull/91) is open. T0-B
-validation-only plans verified: eight focused cases including v3/v4 LMDB reopen,
-1,229 library tests passed (2 skipped), 93.10% coverage, 32 examples passed
-(1 skipped), installed-wheel smoke passed. T1 projection verified: point/range
-proof parity and exclusive end in `tests/test_range_reasoning.py`. T1 filter-only
-pushdown verified in `tests/test_one_pass_reads.py`: opt-in per pin, checked
-fallback for legacy versions, fail-closed index disagreement. Full locked gate:
-1,233 library tests passed (2 skipped), 93.08% coverage, 32 example tests passed
-(1 skipped), build and installed-wheel smoke passed.
+**Implemented on [draft PR #91](https://github.com/mylonasc/synirmos/pull/91); awaiting independent review.**
+The [documentation review](docs/epics/EPIC_DECOUPLING.md#documentation-and-api-review--pr-91) covers the learning path and API friction (#92). All 23 notebooks executed, including a custom parser writing sections to LMDB. Issue acceptance is separate from branch verification.
+
+| Work | Branch evidence | Review focus |
+| --- | --- | --- |
+| T0 / #83 | Ordered chains, validation plans, identity signals and named Horn mapping 5; ten v3/v4 baseline cases, interrupted recovery and reopen | Exact exchange and replay; diagnostics never authorize publication |
+| T1 / #85, #86 | Typed and signed point/range parity, exclusive end and late flashback; opt-in horizon filtering | Legacy fallback, mismatched index rejection and independent clocks |
+| T2 / #84, #86 | Cited point, finite range, RulePacks and one-step modal queries | First witness and bounded scope; no exhaustive proof claim |
+| T3 / #81, #87 | `revise_support`, `resolve_identity`, `merge_entities` and `unmerge_entities`; `tests/test_reviewed_equality.py` | Independent support survival and opt-in reversible equality |
+| T4 / #88 | Matching fixture below; [method and measurements](docs/READ_PATH_PERFORMANCE.md) | No warm exact-release reads, bounded session reuse, polarity before fanout |
+| T5 / #84, #87 | Notebooks 11–13: single-step inferred retrieval, reviewed synthesis and bounded discourse | Observed-only default, per-span bytes, capture isolation and cache invalidation |
+| #90 | Seven ontology and five discourse regressions fixed; shared projection and per-segment citations | Deterministic mapping/manifest validation, replay caps, delivered evidence and cumulative byte budget |
+
+Migration: [release and mapping versions](docs/ONTOLOGY_COMPILATION.md), [read/index behavior](docs/CONTEXT_READERS.md), [JERE cache and queued windows](docs/EXTRACTION_BOUNDARY.md), [candidate port and sidecar](docs/RETRIEVAL.md). Optional skips: GLiNER checkpoint, OpenAI and Ollama adapters.
 
 Integrated gate: `uv run --locked pytest -qs tests/test_temporal_story.py` holds
 one story date fixed. Alice's belief remains supported as the objective answer
 changes from unknown to refuted to both, then supported after reviewed withdrawal.
 It verifies cited bytes, exact early/late replay after append and reopen, and
-reversible reviewed equality. Full locked gate: 1,234 passed, 2 skipped, 93.08%
-coverage; 32 examples passed, 1 skipped; wheel smoke passed. #88 matching fixture
+reversible reviewed equality. #88 matching fixture
 (`uv run --locked python scripts/benchmark_reads.py`, Python 3.11.14, 0.18.1):
 150 chunks, 1,208 records, 304 commits; full scan 0.754 s, cold pinned select
 0.0096 s, median retrieval 0.7968 s and point evaluation 0.7757 s over ten runs,
@@ -47,119 +34,8 @@ zero warm exact-release reads, peak RSS 158,960 KiB, no threshold violations.
 These numbers cover the default reader, not the optional horizon filter or #71
 capacity matrix. Named Horn scope (#83) verified: mapping 5, directional execution,
 scoped named individuals and exact v3/v4 replay. Full locked gate: 1,238 library
-tests passed (2 skipped), 93.05% coverage, 32 examples passed (1 skipped),
+tests passed (2 skipped), 93.05% coverage, 33 examples passed (1 skipped),
 build and installed-wheel smoke passed. Pending independent review on PR #91.
-
-| Slice | State | Evidence or next action |
-| --- | --- | --- |
-| T0 — Upgrade and ontology | Implemented, pending review | Locked GestaltDB 0.18.1; all ten v3/v4 baseline cases and interrupted recovery passed. Transitive, symmetric, inverse and ordered chains execute natively. Mapping 4 adds validation-only disjointness, irreflexivity, functional conflicts and closed-class structural checks. Identity signals landed with T3. Named equivalence, left-side class groups, scoped reflexivity and directional restrictions execute under mapping 5. |
-| T1 — Publication clocks and typed/signed inputs | Implemented, pending merge gates | Earlier-valid flashbacks retain a later source and review cutoff. Reviewed typed attributes and signed claims project to native facts in `evaluate_signed_point` and `evaluate_range`. `prepare_horizon_filter()` verifies native knowledge filtering for repeated full-scope discovery. |
-| T2 — Cited reasoning | Verified for the bounded first release | Cited point-Horn, exact RulePacks, one-step modal queries, and typed/signed finite-range evaluation work on scoped LMDB. Explicit denial and a typed integer guard produce a cited result only on their shared interval. A later retraction changes the next pin, not the old one. |
-| T3 — Reviewed lifecycle and equality | In progress | Public `revise_support` preserves the exact assertion/evidence, writes a reviewed interval-scoped correction or tombstone, and rejects stale/conflicting decisions atomically. Pushed at `17d4111`: `merge_entities`/`unmerge_entities` publish/withdraw an audited `ReviewedSameAs` node at the decision clock (revisions are reviewed CORRECT versions that inherit availability clocks), review requires the current commit head, and opt-in `EqualityPolicy` returns separate cited reports in point reasoning and per-segment `RangeEqualityReport`s in finite-range evaluation; unmerge restores separation with observed supports byte-identical. Identity declarations (`PropertyIdentity` FP/IFP, `ClassKey` HasKey) now round-trip through Turtle typing triples plus manifest key groups, are recorded as extraction-only signals without changing the native program or undeclared release fingerprints, and feed a pinned report-only `resolve_identity` scan whose cited candidates never join anything; a merge still requires review. Demonstrated end to end in `examples/onto_kg/notebooks/10_reviewed_identity.ipynb`. Next: T5 inferred retrieval/cross-chunk synthesis. |
-| T4 — Read performance and traversal | Implemented, measured | Bounded snapshot-local audit cache (raised to 256 commit tables / 32 MiB per session, `audit_cache_stats` exposed), session-local exact pinned-policy reuse (`GestaltScopedReader.ontology_policy_memo` keyed by the pinned activation; consumers with a different expected release still fail closed), per-reasoning-session program memo, exact incremental payload accounting that removed the quadratic cumulative trial in `_fit_groups`, and one-pass winner selection: full-scope reads now select per-logical-id winners inside the discovery pass itself (reader artifact v5; evidence-cutoff reads ride the same pass; no native payloads retained; targeted reads keep the per-id history path) while the continuation selection digest reuses each record's canonical bytes instead of re-serializing. Measured by `scripts/benchmark_reads.py` on a 150-chunk/1208-record/303-commit LMDB store: whole-graph scan 1.15 s (was ~12 s quadratic, 2.07 s before the one-pass slice), exact `select_pinned` 9.9–13.6 ms cold and 0.0 s for 20 warm loads with 0 warm exact-release re-reads, retrieve x10 13.1 s and point reason x10 13.6 s (both ~1.3 s/call, scan-bound), audit cache ~17k hits / ~3k misses per session. New tests cover reuse per pin/session, wrong `expected_release` on the warm path, concurrent writes, cache counters, scan≡targeted equality, one-pass native iteration guards and continuation round-trips. Remaining per-version decode cost is tracked as #89, re-scoped to upstream visibility-checksum memo + defensive-copy audit after rejecting an in-memory decode memo (a hit must re-read and re-digest the envelope anyway; scalability policy is to remove recomputed constants, not cache them). A floor attribution then showed I/O is 1 ms of the scan and the remainder is CPU integrity work, and shipped the owned slice: publication audits carry a write-time `entity_digest` and `_verify_version`/`_Admission.destination` compare digests instead of rebuilding and re-canonicalizing both sides (pre-digest stores keep the rebuild fallback; forged native and forged audit payloads both fail closed; `entity_digest` is excluded from `semantic_json`). Same-machine before/after: cold scan 0.811→0.755 s, retrieve x10 8.55→7.99 s, reason x10 8.30→7.71 s. Rebuild the default hybrid sidecar for polarity-aware ranking of edge candidates before indexed fanout. |
-| T5 — Inferred retrieval and synthesis | Implemented, pending merge gates | T5-1 shipped (opt-in inference-aware traversal): `retrieval.rules.traversal_rules` builds single-step `SubPropertyOf`/`InverseOf`/`Symmetric` expansions from the pinned release only (no storage imports; the `retrieve`-never-imports-`gestaltdb` guard still passes), `retrieve`/`retrieve_indexed` accept `include_inferred=False` and report labeled `derived` edges plus an `inference` summary while `traversed` stays observed-only, and `CandidateSession` gained `incoming` fanout (implemented by `ScopedGraphCandidates` over the same positive world-state adjacency). Negative/belief/staged records never ground a derivation, observed pairs are never re-reported as derived, each derived edge cites its observed base IDs, and conformance is checked against native point entailment at the same pin with the same leaf evidence. Executed in `examples/onto_kg/notebooks/11_inferred_retrieval.ipynb` and `tests/test_inferred_retrieval.py`; documented in `docs/RETRIEVAL.md`. T5-2 implemented: reviewed cross-chunk synthesis (`core/synthesis.py`, `storage/mappings/synthesis.py`, `runtime/synthesis.py`, facade `record_synthesis`/`retract_synthesis`) — claims need >=2 distinct chunk anchors with distinct spans/evidence, every span re-verifies against its own revision's frozen bytes, cited chunk/evidence/endpoints are re-read at the current-head review pin, horizon/backdate/replay rules enforced, retraction restores absence without touching supports; `tests/test_reviewed_synthesis.py` (13 cases) and `12_reviewed_synthesis.ipynb` execute it; contract in `docs/CROSS_CHUNK_SYNTHESIS.md`. T5-3 implemented: bounded rolling discourse context for `JereExtractor` (`processing/agentic/discourse.py`: `DiscourseLimits`/`DiscourseWindow`/`RollingDiscourse`) — a window is fixed by capture ID + information horizon + explicit caps, refuses unapproved and post-horizon records, dedupes by record ID, rolls oldest-first and enforces a serialized-payload byte budget; the window joins the extractor's existing known state (window first, no duplicate IDs) and its `context_id` joins the cache identity, and `JereJobSpec.discourse` carries it through the worker queue. Extraction stays single-subject and the window mints no IDs/approves nothing. `tests/test_discourse_context.py` (10 cases) and `13_discourse_context.ipynb` execute it; contract and breaking note (cache namespace `v4`→`v5`, method version `2`→`3`, one-time JERE cache invalidation) in `docs/EXTRACTION_BOUNDARY.md`. T5 code scope is now complete; remaining T5 work is the merge-readiness gate set. |
-
-**Checkpoint verification:** `uv run --locked --extra rag python scripts/check.py`
-passed with 1,150 library tests, 29 example tests (including the new
-`10_reviewed_identity.ipynb`), 93.25% reported coverage, build and
-installed-wheel smoke. The live GLiNER checkpoint and uninstalled OpenAI
-and Ollama adapters account for the skips; LanceDB retrieval ran. This is not
-merge readiness. Since the identity-declarations slice: ruff, 1,150 library
-tests (7 new `tests/test_ontology_identity.py` cases plus 4 new `signals_world`
-resolve cases in `tests/test_reviewed_equality.py`: cited IFP/HasKey candidates,
-no-effect-until-review, `max_matches`/`max_work` caps and undeclared-release
-emptiness) and the executed notebook (declared signals, cited candidates that
-apply nothing, reviewed join) pass. Since the #88 read-reuse slice: ruff, the
-library suite (new `tests/test_read_reuse.py`: per-session/per-pin policy reuse
-with zero warm graph reads, wrong `expected_release` fail-closed on the warm
-path, concurrent writes never refreshing a warm pin, one program load per
-reasoning session; audit hit/miss counter assertions; a decomposition-invariant
-test for incremental payload accounting) and `uv run python
-scripts/benchmark_reads.py` (exit 0; numbers above) pass; the remaining
-per-version decode cost is published as #89. Since the one-pass read slice
-(reader artifact v5): ruff, the full gate (`1,159` library tests, `7+22`
-example tests, 93.30% coverage, build and wheel smoke) and a clean
-`scripts/benchmark_reads.py` (exit 0; whole-scope scan 1.15 s, retrieve x10
-13.1 s, point reason x10 13.6 s) pass; new `tests/test_one_pass_reads.py`
-pins scan≡targeted equality (corrections/retractions/evidence), the
-one-native-pass guard and continuation round-trips, and the
-indexed-retrieval test now forbids full-scan winner selection. #89 is
-re-scoped to the upstream checksum-memo/defensive-copy floor after rejecting
-an in-memory decode memo. A follow-up floor measurement (`scripts/experiments/
-read_floor_breakdown.py`, `read_floor_micro.py`; documented in
-`docs/READ_PATH_PERFORMANCE.md`) attributes the warm 0.81 s scan as 1 ms raw
-LMDB supply / 0.27 s native decode / 0.32 s audit decode+cross-check (of which
-`_verify_version` alone is 120 µs/version) / 0.18 s materialise+paging: the
-floor is the integrity protocol in Python CPU, not the hardware, and the
-ranked next levers are a write-time entity-digest cross-check (ours), the #89
-upstream items, and candidate scoping (#84) for per-query asymptotics. The
-digest slice shipped on top of that (new `tests/test_audit_digest.py` plus an
-exactly-one-canonicalization guard in `tests/test_one_pass_reads.py`):
-audits carry a write-time projection digest, verification compares digests,
-and same-machine before/after measures cold scan 0.811→0.755 s, retrieve x10
-8.55→7.99 s, reason x10 8.30→7.71 s — a ~6% constant-factor cut, confirming
-the remaining big slices are upstream #89 and candidate scoping, not more
-owned per-version work. The two #89 items are now specified upstream with
-code-level specs and acceptance: [gestaltdb#621][g621] (immutable-prefix
-visibility-checksum memo in `ensure_temporal_indexes`, dominating targeted
-per-id paths) and [gestaltdb#622][g622] (no per-read `copy_payload` deepcopy —
-frozen or borrowed payloads, isolating the 0.277 s discovery slice). #89
-remains open as the integration tracker until a GestaltDB release ships them
-and the targeted-lookup paths are re-measured on the same harness.
-
-Since the T5-1 inferred-traversal slice: `uv run --locked --extra rag python
-scripts/check.py` passes with 1,175 library tests (2 skipped), 7 + 23 example
-tests (1 skipped, including the new `11_inferred_retrieval.ipynb`), 93.26%
-reported coverage, build and installed-wheel smoke. New
-`tests/test_inferred_retrieval.py` adds 10 cases: opt-in inverse/subproperty/
-symmetric steps with cited observed bases, negative/belief and staged records
-never grounding a derivation, observed-pair deduplication, declaration counts,
-byte-identical default-off output, native point-entailment conformance at the
-same pin with identical leaf evidence, and indexed `incoming`-fanout parity. The
-executed `examples/onto_kg/notebooks/11_inferred_retrieval.ipynb` demonstrates
-the same slice end to end. Expansions live in the
-storage-free `retrieval.rules` module, so the `retrieve`-never-imports-storage
-guard still passes; `retrieve_indexed` was split (`_expand_one_hop`) to keep
-cyclomatic complexity at 25 instead of 42. Breaking note recorded in
-`docs/RETRIEVAL.md`: the `CandidateSession` port requires
-`incoming(target_ids, predicates, *, fanout)`; retrieval output only gains the
-`derived`/`inference` keys and the `derived_edges` metric.
-
-Since the T5-2 cross-chunk synthesis slice: `uv run --locked --extra rag python
-scripts/check.py` passes with 1,188 library tests (2 skipped), 7 + 24 example
-tests (1 skipped, including the new `12_reviewed_synthesis.ipynb`), 93.08%
-reported coverage, build and installed-wheel smoke. New
-`tests/test_reviewed_synthesis.py` adds 13 cases: tampered/missing per-revision
-bytes named in the failure, chunk-window containment, crossed and shifted
-citations refused, single-chunk/repeated-span/shared-evidence claims rejected
-at the contract, foreign predicates, past-horizon spans refused at the pin and
-accepted at their own capture horizon, backdated reviews, replay idempotence,
-and retraction restoring absence while supports stay byte-identical and the
-claim is re-endorsable as a fresh audited decision. Scoped readers attach
-evidence through citing records (`ContextResult.evidence`), so span validation
-reads chunk anchors once and checks each span's evidence citation that way;
-synthesis writes carry the pinned `ontology_release`, so their `WritePolicy`
-must match it. Contract and version notes in `docs/CROSS_CHUNK_SYNTHESIS.md`;
-no existing API changed (new facade methods `record_synthesis`/`retract_synthesis`).
-
-Since the T5-3 rolling discourse slice: `uv run --locked --extra rag python
-scripts/check.py` passes with 1,198 library tests (2 skipped), 7 + 25 example
-tests (1 skipped, including the new `13_discourse_context.ipynb`), 93.06%
-reported coverage, build and installed-wheel smoke. New
-`tests/test_discourse_context.py` adds 10
-cases: oldest-first eviction inside the entity cap, refusal of post-horizon and
-non-approved records, the single shared byte budget across both slots (refusal
-when a record cannot fit, older records rolling out when it can), window
-identity binding capture ID/horizon/order, over-limit snapshot refusal,
-`JereJobSpec` queue round-trip, a windowed proposal reusing a published
-canonical entity while every evidence span still verifies inside its own
-subject, replay hitting the cache, and windowed vs unwindowed attempts never
-sharing a cache entry. `processing/agentic/discourse.py` holds the contracts;
-`JereExtractor` merges the window into its existing known state and hashes
-`context_id` into the cache identity, so the bump `jere-neutral-v4`→`v5` and
-method version `2`→`3` invalidates existing JERE caches exactly once
-(breaking note in `docs/EXTRACTION_BOUNDARY.md`). Extraction remains
-single-subject and cross-chunk claims remain the reviewed-synthesis path.
 
 ## What upstream now covers
 
@@ -350,21 +226,61 @@ select winners inside the single native discovery pass — winner state is the
 validated audit envelope plus version id, never a native payload object —
 and the evidence-cutoff lookups reuse that same pass; targeted requests keep
 the per-id history path, and every iterated version still pays the full
-audit decode and cross-check. Measured on the #88 harness
-(`scripts/benchmark_reads.py`, 150 chunks/1208 records/303 commits, LMDB):
-the whole-graph `select` scan takes 1.15 s (reported ~12 s quadratic, 12.3 s
-at 888 records after the audit fix, 2.07 s after incremental accounting),
-exact pinned policy load is 9.9–13.6 ms cold, 0.0 s across 20 warm loads with
-zero warm exact-release re-reads, `retrieve()` x10 takes 13.1 s and point
-reasoning x10 13.6 s — both scan-bound at ~1.3 s/call, with the residual
-per-version decode/verification floor re-scoped to #89 (upstream
-visibility-checksum memo and defensive-copy audit; an in-memory decode memo
-was rejected as both weakly effective and against the scalability direction).
-`docs/READ_PATH_PERFORMANCE.md` explains the mechanism end to end. Default
+audit decode and cross-check. See the matching fixture above. Default
+hybridDefault
 hybrid generation recipe v3 adds edge polarity to candidate metadata; rebuild
 sidecars explicitly. Hydrated edges always get a same-pin polarity check,
 including older custom recipes that do not have polarity in their metadata
 (where denials can consume the candidate fanout until the sidecar is rebuilt).
+
+#### Performance follow-ups outside the gate
+
+#89 now tracks what actually remains, mostly upstream in GestaltDB: (a) a
+visibility-checksum memo inside `ensure_temporal_indexes` — markers for
+commits ≤ a pinned horizon are immutable, yet each targeted per-id lookup
+re-digests 1..horizon (this dominates per-id paths such as
+`_reasoning_version` used by reasoning and indexed retrieval); and (b) a
+defensive-copy audit — GestaltDB deep-copies every payload into callers that
+immediately re-project into immutable neutral models.
+
+### Options, ranked by measured headroom
+
+Warm scan = 0.815 s over 1,658 versions. Each option's slice of that is now
+measured, so the ranking is by evidence, not guess:
+
+1. **~~Digest cross-check instead of entity rebuild in `_verify_version`~~
+   (shipped, see above).** Removed ~40 ms/scan (~6%); the projected larger
+   win assumed `_verify_version`'s full 120 µs/version was rebuild-related,
+   but only ~45 µs is — the rest is `native()` and property work that the
+   comparison still needs, plus per-version decode overhead. A no-copy
+   raw-bytes accessor upstream (#89) would remove the last canonicalization.
+2. **Upstream: checksum memo + defensive-copy audit — filed as
+   [gestaltdb#621][g621] and [gestaltdb#622][g622], tracked for integration
+   by #89.** The native discovery slice (B = 0.277 s ≈ 170 µs/version, copy
+   included) is GestaltDB's cost and is now the largest single slice of the
+   scan; the checksum memo additionally dominates targeted per-id paths
+   (reasoning's cited-version verification, indexed retrieval). Any change
+   must keep "a caller can never corrupt store-owned objects" and the tamper
+   tests true — both upstream issues carry that as explicit acceptance.
+3. **Single-validation materialization** (ours; ~0.05 s). `StoredWrite` already
+   validates the inner write; `_materialize` and paging re-validate parts of
+   it. Passing the typed, already-validated object through is bounded and
+   safe, but small.
+4. **Stop full-corpus reads for ranking.** The reference retriever reads the
+   entire authorized corpus to rank candidates — every call pays the scan
+   again (13.1 s for 10 calls, ≈1.3 s each). Scoped query pushdown
+   (`entity_ids`/`predicate_ids`/text filters already in the contract) and the
+   polarity-aware hybrid sidecar (#84, LanceDB BM25/vectors) shrink the ranked
+   candidate set *before* authentication, so only admitted candidates pay the
+   per-version pipeline. This is the only option that changes asymptotics for
+   large stores; options 1–3 lower the constant.
+5. **Multiprocessing scan partitioning** — only if the #71 SLO matrix demands
+   it; added complexity buys ~cores× on a CPU-bound pass with no I/O contention.
+
+Sub-second at 1,208 records *cold* (currently 1.15 s) is within reach of
+option 1 alone (~0.2 s) plus the cold-start fill; sub-second *per query* over
+repeated calls needs option 4. The workload/SLO matrix that turns these into
+certified numbers remains #71.
 
 ### T5 — Inferred retrieval and cross-chunk synthesis ([#84][s84], [#87][s87])
 
@@ -402,5 +318,8 @@ extraction single-subject and leave standard retrieval observed-only by default.
 [g614]: https://github.com/mylonasc/gestaltdb/issues/614
 [g615]: https://github.com/mylonasc/gestaltdb/issues/615
 [g616]: https://github.com/mylonasc/gestaltdb/issues/616
+[g621]: https://github.com/mylonasc/gestaltdb/issues/621
+[g622]: https://github.com/mylonasc/gestaltdb/issues/622
+
 [g621]: https://github.com/mylonasc/gestaltdb/issues/621
 [g622]: https://github.com/mylonasc/gestaltdb/issues/622

@@ -68,12 +68,10 @@ subject and use its exact encoding. Multi-source publication supports are
 separate assertion records, not permission for a model to cite unexposed text.
 `ExtractionCandidates.status` can only be `proposed`; a model reply cannot approve
 it. Empty legitimate results are allowed; dispatcher failures must be explicit
-errors/gaps rather than fabricated successful empty extraction. Raw failed
-attempts need durable audit capture before validation, as part of D4/D5.
+errors/gaps rather than fabricated successful empty extraction.
 
 These checks establish structural consistency, not factual truth, quote
-authentication, closed-vocabulary admissibility or canonical resolution. #5
-validates approved schema/grounding/evidence and persists staging; #6 controls
+authentication, closed-vocabulary admissibility or canonical resolution. [Validation](GUIDED_EXTRACTION.md) checks vocabulary and source evidence; the [publication workflow](RESOLUTION.md) controls
 resolution/publication. Native domain/range **entailment** is not closed-world
 validation, and native scoped equality is not physical merge approval.
 
