@@ -93,6 +93,26 @@ relation capability, are now the binding constraint. Offline conformance runs
 against stub v1 models; the real 225M checkpoint test is
 `SYNIRMOS_MODEL_TESTS=1`-gated and CPU-pinned.
 
+Wrapper verification outside the example (2026-12-22, CPU): both adapters were
+driven over a brand-new maritime mini-ontology (Person/Organization/Location +
+bornIn/worksFor/locatedIn) and four non-sherlock texts (fact-dense English,
+Greek/accented Unicode, a 1395-word text exceeding `long_above_chars`, and a
+blank input), plus a fresh-store facade cycle (publish → ingest → per-chunk
+propose → review → publish → prepare_reads → cited retrieval) per model. All
+invariants passed for both checkpoints: deterministic re-propose, every
+admitted evidence span re-verifies byte-exactly (118 and 309 spans), relation
+endpoints bind to same-proposal candidates, ids stay inside the closed schema,
+blank input abstains with zero backend calls, and retrieval citation quotes
+ground in the ingested bodies. This exercised the real long-document paths for
+the first time: the gliner2 `AutoExtractor` provides `extract_long` natively
+(single adapter-level call, tail fact still found), and the relex adapter's
+own 1024-word windowing produced no truncation and kept the tail fact. On the
+long text relex proposed 244 raw relations across windows (188 after dedup,
+184 admitted); the validation boundary honestly excluded exactly 4
+endpoint-class mismatches (`locatedIn` location→location/person→location) as
+`extraction-schema-violation` gaps — closed-world domain/range enforcement
+working as designed, no wrapper change required.
+
 The table below covers the original shared infrastructure.
 
 | Track | Current capability | Remaining acceptance |
