@@ -53,14 +53,17 @@ Post-0.5.0 audit trackers (created from `main` at `df624e7`):
 
 Flagship narrative example (branch `example-drammar-sherlock`):
 `examples/drammar_sherlock` now also carries the offline interactive HTML
-explorer and an optional CPU-pinned real-model extraction path
-(`--gliner`, library `GlinerExtractor` with the 74M GLiNER 2.5 pin). Model
-proposals travel the same propose→validate→review→publish→retrieve seam under
-a separate `resolution:gliner-cpu` source and run only after the deterministic
-demo, so the curated fixture remains the reproducible default; the offline
-stub-backend conformance test always runs and the real-checkpoint test stays
-`SYNIRMOS_MODEL_TESTS=1`-gated CPU-only, consistent with the #8/#9
-live-model policy. No core API changes.
+explorer and a **default** CPU-pinned real-model extraction flow (library
+`GlinerExtractor` with the 74M GLiNER 2.5 pin) publishing under a separate
+`resolution:gliner-cpu` source through the same
+propose→validate→review→publish→retrieve seam. The curated fixture walkthrough
+(reasoning showcase + explorer) is now the `--fixture` override; the offline
+suite pins both flows (model flow via injected stub backend, fixture flow via
+the deterministic flagship numbers) and the real-checkpoint test stays
+`SYNIRMOS_MODEL_TESTS=1`-gated CPU-only, consistent with the #8/#9 live-model
+policy. No core API changes; breaking example-CLI change: `--gliner` removed,
+model flow is the default, `--fixture` overrides it and `--html` now requires
+`--fixture`.
 
 The table below covers the original shared infrastructure.
 

@@ -13,6 +13,7 @@ EXAMPLE_DIR = Path(__file__).resolve().parents[1]
 if str(EXAMPLE_DIR) not in sys.path:
     sys.path.insert(0, str(EXAMPLE_DIR))
 
+import pipeline  # noqa: E402
 from pipeline import (  # noqa: E402
     NOVEL_SHA256,
     GlinerOptions,
@@ -52,7 +53,11 @@ def test_novel_asset_pinned_and_15_chapters():
 
 def test_end_to_end_drammar_sherlock_061(tmp_path):
     html_path = tmp_path / "drammar-explorer.html"
-    result = run_example(workspace_dir=tmp_path, html_output=html_path, include_ui_payload=True)
+    result = run_example(
+        workspace_dir=tmp_path, html_output=html_path, include_ui_payload=True, gliner=None
+    )
+    assert result["extraction_flow"] == "fixture"
+    assert "gliner" not in result
 
     # 1. Corpus and native Drammar ontology checks.
     assert result["novel_sha256"] == NOVEL_SHA256
@@ -241,21 +246,22 @@ class _NarrativeStubBackend:
         }
 
 
-def test_gliner_cpu_pass_over_same_seam_offline_stub(tmp_path):
-    """The optional real-model extraction path runs end-to-end with a stub backend.
+def test_gliner_cpu_default_flow_over_same_seam_offline_stub(tmp_path):
+    """The default real-model flow runs end-to-end with a stub backend.
 
     Counts below are deterministic over the pinned novel asset, chunker settings
     and the 14 curated scene chunks, so they pin the full propose -> validate ->
     review -> publish -> retrieve route for ``GlinerExtractor(device="cpu")``.
+    The pure model flow never carries the hard-coded showcase keys.
     """
 
     backend = _NarrativeStubBackend()
     result = run_example(workspace_dir=tmp_path, gliner=GlinerOptions(backend=backend))
 
-    # The deterministic fixture demo is untouched by the model pass.
-    assert len(result["schema_rejection_gaps"]) == 1
-    assert len(result["post_revelation_ch15"]["stapleton_motive_facts"]) == 2
-    assert result["epistemic"]["watson_believes_sibling"] == "supported"
+    # Pure model flow: the curated showcase belongs to the --fixture override only.
+    assert result["extraction_flow"] == "gliner-cpu"
+    for fixture_key in ("schema_rejection_gaps", "post_revelation_ch15", "epistemic"):
+        assert fixture_key not in result
 
     gliner = result["gliner"]
     assert gliner["model_id"] == CPU_TEST_MODEL_ID
@@ -279,16 +285,33 @@ def test_gliner_cpu_pass_over_same_seam_offline_stub(tmp_path):
     assert gliner["uncited_record_ids"] == []
 
 
+def test_gliner_default_flow_requires_extra_or_backend(tmp_path, monkeypatch):
+    """Without the gliner extra (and without an injected backend) the default fails fast."""
+
+    monkeypatch.setattr(pipeline, "_gliner_extra_installed", lambda: False)
+    with pytest.raises(RuntimeError, match=r"--fixture"):
+        run_example(workspace_dir=tmp_path, gliner=GlinerOptions())
+    assert not (tmp_path / "drammar_sherlock_lmdb").exists()
+
+
+def test_fixture_flow_rejects_explorer_with_model(tmp_path):
+    """The explorer options belong to the hard-coded flow, not the model flow."""
+
+    with pytest.raises(ValueError, match="hard-coded flow"):
+        run_example(workspace_dir=tmp_path, include_ui_payload=True)
+
+
 @pytest.mark.model
 @pytest.mark.skipif(
     os.environ.get("SYNIRMOS_MODEL_TESTS") != "1",
     reason="opt-in: SYNIRMOS_MODEL_TESTS=1 downloads the 74M small checkpoint (CPU)",
 )
 def test_gliner_cpu_real_checkpoint(tmp_path, monkeypatch):
-    """Opt-in real GLiNER 2.5 checkpoint run over the 14 scene chunks, CPU-pinned."""
+    """Opt-in real GLiNER 2.5 checkpoint run of the default flow over the 14 scene chunks."""
 
     monkeypatch.setenv("CUDA_VISIBLE_DEVICES", "")
-    result = run_example(workspace_dir=tmp_path, gliner=GlinerOptions())
+    result = run_example(workspace_dir=tmp_path)
+    assert result["extraction_flow"] == "gliner-cpu"
     gliner = result["gliner"]
     assert gliner["model_id"] == CPU_TEST_MODEL_ID
     assert gliner["device"] == "cpu"
