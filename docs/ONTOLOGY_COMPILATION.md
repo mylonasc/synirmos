@@ -101,7 +101,8 @@ reasoning path). Tests:
 `tests/test_ontology_document.py::test_property_chain_round_trips_and_executes_natively`
 and the chain validation/rejection tests beside it.
 
-The binding is persisted in the ontology v3 artifact, authenticated by its
+The binding is persisted in the ontology v4 bundle (and read back from frozen
+historical v3 artifacts for backward-compatible pins), authenticated by its
 final activation and re-derived/verified through `GraphOntologyContextProvider`
 on the borrowed retrieval reader's same pin/grant. The neutral provider port
 does not import native framework types; `CompilationBinding` lives with the pure

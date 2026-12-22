@@ -46,7 +46,7 @@ checks do not prove the claim is true.
   projection and byte-grounded spans. See
   [the GLiNER backend guide](EXTRACTION_GLINER.md) for device, budget and
   testing policy; offline evidence is
-  `tests/test_gliner_extractor.py` and `notebooks/08_gliner_extractor.ipynb`.
+  `tests/test_gliner_extractor.py` and `examples/onto_kg/notebooks/08_gliner_extractor.ipynb`.
 
 Use `extraction.subjects` for subject composition. For existing v1 policies,
 recompile the ontology explicitly to schema v2 rather than reinterpreting

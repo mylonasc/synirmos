@@ -1,8 +1,8 @@
 # Stage 1 — Standardized RDF interchange foundations
 
-**Parent epic:** [`EPIC_REFACTOR_ONTO.md`](../../../EPIC_REFACTOR_ONTO.md) (#48).
+**Parent epic:** [`EPIC_REFACTOR_ONTO.md`](../EPIC_REFACTOR_ONTO.md) (#48).
 **Stage issue:** **#50**. GestaltDB mirror: **mylonasc/gestaltdb#545** (G1).
-**Status:** Complete under [#48](../../../EPIC_REFACTOR_ONTO.md).
+**Status:** Complete under [#48](../EPIC_REFACTOR_ONTO.md).
 
 Bounded RDF interchange. Persistent release layout is outside this stage.
 

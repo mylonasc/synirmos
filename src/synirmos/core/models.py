@@ -177,7 +177,7 @@ class GitHubSettings(FrozenModel):
     max_rate_limit_wait_seconds: float = Field(default=60.0, ge=0.0, le=3_600.0)
     max_response_bytes: int = Field(default=2 * 1024 * 1024, ge=1_024)
     required_scopes: tuple[str, ...] = ()
-    user_agent: str = "synirmos/0.1"
+    user_agent: str = "synirmos/0.5"
 
     @field_validator("api_url")
     @classmethod

@@ -10,4 +10,4 @@ Use the [guides](../README.md) for supported workflows. Record proposed changes,
 | Extraction agent, tools and evaluation | [JERE](EPIC_JERE.md) |
 | Git capture, language parsers and hosting providers | [Repository extensions](EPIC_REPOSITORY.md) |
 
-Historical records: [ontology simplification](../../EPIC_REFACTOR_ONTO.md), [original repository workload](EPIC_REPOSITORY_ORIGINAL.md), [PR 23 review](PR23_CORRECTNESS_REVIEW.md).
+Historical records: [ontology simplification](EPIC_REFACTOR_ONTO.md), [original repository workload](EPIC_REPOSITORY_ORIGINAL.md), [PR 23 review](PR23_CORRECTNESS_REVIEW.md).

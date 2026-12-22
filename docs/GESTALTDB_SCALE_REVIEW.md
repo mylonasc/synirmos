@@ -1,10 +1,11 @@
-# GestaltDB 0.17: reuse and scale review
+# GestaltDB 0.17: historical reuse and scale baseline
 
 Reviewed 2026-11-28 against released **0.17.0**, tag commit
 `8199b1d1025ae64967f8fa300f9542a324a15bd3`, not upstream `main`.
-This is a capability audit and small local characterization, **not** a
-production-capacity certification. Native capabilities are distinguished from
-the integration as it stood at 0.17.0. For current results see [read costs](READ_PATH_PERFORMANCE.md).
+Synirmos 0.5.0 now requires **GestaltDB 0.18.1**; keep this document as the
+original capability baseline and use [read costs](READ_PATH_PERFORMANCE.md) for
+current 0.18.1 measurements. This is a capability audit and small local
+characterization, **not** a production-capacity certification.
 
 ## Native capabilities and ownership
 

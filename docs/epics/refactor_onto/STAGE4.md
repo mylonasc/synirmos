@@ -1,8 +1,8 @@
 # Stage 4 — Simplify graph initialization, history, and scoped access
 
-**Parent epic:** [`EPIC_REFACTOR_ONTO.md`](../../../EPIC_REFACTOR_ONTO.md) (#48).
+**Parent epic:** [`EPIC_REFACTOR_ONTO.md`](../EPIC_REFACTOR_ONTO.md) (#48).
 **Stage issue:** **#53**. GestaltDB mirror: **mylonasc/gestaltdb#547** (G4-01).
-**Status:** Complete under [#48](../../../EPIC_REFACTOR_ONTO.md).
+**Status:** Complete under [#48](../EPIC_REFACTOR_ONTO.md).
 
 Trusted storage and scoped-read composition helpers over the native reader and writer.
 
