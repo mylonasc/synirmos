@@ -118,7 +118,8 @@ def descriptor_for() -> dict[str, Any]:
         details=[
             "Runs the library's GlinerExtractor through the neutral validation boundary.",
             "Candidate confidence and drop counts are reported per chunk.",
-            "Class and predicate descriptions condition the gliner2 schema as soft hints.",
+            "Class and predicate descriptions condition the gliner2 schema as soft hints; "
+            "they shift score distributions, so retune the threshold when enabling them.",
             "The checkpoint downloads on first use and stays on this machine.",
         ],
         fields=_FIELDS,

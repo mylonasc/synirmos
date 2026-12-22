@@ -46,6 +46,9 @@ def test_bootstrap_exposes_catalog_limits_and_samples(client: TestClient) -> Non
         "tfidf",
     }
     assert payload["presets"]
+    for preset in payload["presets"]:
+        assert all(item["description"] for item in preset["classes"]), preset["id"]
+        assert all(item["description"] for item in preset["predicates"]), preset["id"]
     assert {sample["name"] for sample in payload["samples"]} == {
         "research",
         "contract",

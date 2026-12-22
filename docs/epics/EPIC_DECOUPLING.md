@@ -155,6 +155,16 @@ assertions pin the exact description maps reaching the gliner2 backend, plus a
 relex adapter forwarding test); live CPU probe with hints extracted 6
 entities/2 relations in 4.2s; repo suite and gates green.
 
+The four starter presets now carry one-line descriptions for every class and
+predicate so GLiNER conditioning is exercised out of the box (guard test: no
+preset label ships blank). Measured on the research sample with the cached
+small checkpoints (CPU): class descriptions raise resolved entities
+24→27; predicate descriptions condition gliner2.5-small toward true relations
+but shift relation scores down (a correct `affiliated_with` scores 0.155 with
+hints vs 0.305 without), so the descriptor tells users to retune the threshold
+when enabling hints (0.15 recovers 4 true relations). Relex relations are
+unaffected by predicate hints by design (v1 bare relation labels).
+
 The table below covers the original shared infrastructure.
 
 | Track | Current capability | Remaining acceptance |
