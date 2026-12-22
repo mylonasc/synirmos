@@ -73,6 +73,26 @@ definitions next to class definitions. Observed 74M-checkpoint effect on the
 `onto:physical_clue` 2→16, `onto:action` 5→15, `onto:drama_object` 34→3) with
 zero validation gaps; relations at 0.1 threshold publish through the same seam.
 
+A second grounded proposer implementation,
+`synirmos.extraction.gliner_relex.GlinerRelexExtractor` (branch commit
+`55aedd8`), runs Knowledgator GLiNER-relex checkpoints (joint entity+relation
+scoring, arXiv 2605.10108) on the original `gliner` v1 package via a lazy
+import behind a new bounded `gliner-relex` extra; the example's default flow
+is unchanged (GLiNER 2.5 small, CPU-pinned). Measured A/B on the same 14 scene
+chunks against the 42 curated gold relations (CPU, identical label/definition
+conditioning): GLiNER 2.5-small proposes 0/8 raw relations at thresholds
+0.3/0.1 (2 published, all conf ≤0.13), while `gliner-relex-base-v1.0`
+proposes 25/815 raw (8/102 published) and activates the schema's full
+narrative vocabulary at 0.1 (`siblingOf` 0.59–0.68 on the real sibling pair,
+plus `protects`, `deceives`, `boundTo`, `hasGoal`, `motivatesPlan`). Exact
+gold-pair recall stays 0 for both models: 31/42 gold endpoints are curated
+abstract names that exist as no surface text, and concrete pairs ground the
+right relation onto alias/coreferent spans (e.g. `locatedAt 'black-bearded
+spy'→'Hall'` for Barrymore→Hall). Span selection and mention resolution, not
+relation capability, are now the binding constraint. Offline conformance runs
+against stub v1 models; the real 225M checkpoint test is
+`SYNIRMOS_MODEL_TESTS=1`-gated and CPU-pinned.
+
 The table below covers the original shared infrastructure.
 
 | Track | Current capability | Remaining acceptance |

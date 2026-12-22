@@ -234,8 +234,10 @@ def test_relex_backend_dedupes_identical_v1_items():
     relation = _v1_relation(person, org, "works_for")
     model = FakeV1Model([person, dict(person), dict(person)], [relation, dict(relation)])
     backend = _RelexBackend(model)
-    schema = backend.create_schema().entities({"person": "", "organization": ""}).relations(
-        {"works_for": ""}
+    schema = (
+        backend.create_schema()
+        .entities({"person": "", "organization": ""})
+        .relations({"works_for": ""})
     )
     payload = backend.extract(ASCII_TEXT, schema, threshold=0.3)
     assert len(payload["entities"]["person"]) == 1
