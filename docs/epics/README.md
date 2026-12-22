@@ -4,7 +4,7 @@ Use the [guides](../README.md) for supported workflows. Record proposed changes,
 
 | Scope | Tracker |
 | --- | --- |
-| Temporal maintenance, reasoning, read costs, integration gates | [Temporal reasoning](../../EPIC_TEMPORAL_REASONING-v2.md) |
+| Temporal reasoning and performance follow-ups | [Decoupling execution status](EPIC_DECOUPLING.md#execution-status--update-during-delivery) |
 | Parser and publication API review, shared document infrastructure, recovery and scale | [Decoupling](EPIC_DECOUPLING.md#documentation-and-api-review--pr-91) |
 | Document graph, ontology growth and retrieval | [ONTO-KG](EPIC_ONTO_KG.md) |
 | Extraction agent, tools and evaluation | [JERE](EPIC_JERE.md) |

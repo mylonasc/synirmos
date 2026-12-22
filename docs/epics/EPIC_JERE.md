@@ -1,6 +1,6 @@
 # EPIC: Joint entity-and-relation extraction (JERE)
 
-Tracker **#9 closed**. The provider is opt-in. See the [extraction guide](../EXTRACTION_BOUNDARY.md) for usage and the [temporal epic](../../EPIC_TEMPORAL_REASONING-v2.md) for cross-chunk context.
+Tracker **#9 closed**. The provider is opt-in. See the [extraction guide](../EXTRACTION_BOUNDARY.md) for usage and [bounded discourse context](../EXTRACTION_BOUNDARY.md#rolling-discourse-context).
 
 ## Goal and boundary
 

@@ -4,7 +4,7 @@ build-backend = "uv_build"
 
 [project]
 name = "synirmos"
-version = "0.4.0"
+version = "0.5.0"
 description = "Ontology-enabled knowledge graph construction, hybrid indexing and retrieval for agents and applications"
 readme = "README.md"
 requires-python = ">=3.11,<3.14"
@@ -57,7 +57,7 @@ package = true
 source-include = [
   "tests/**", "scripts/**", "docs/**", "configs/repository.toml",
   ".github/workflows/**", "PROJECT_SPEC.md", "CHANGELOG.md", "LICENSE",
-  "uv.lock", ".python-version", "EPIC_TEMPORAL_REASONING-v2.md",
+  "uv.lock", ".python-version",
 ]
 
 [tool.pytest.ini_options]

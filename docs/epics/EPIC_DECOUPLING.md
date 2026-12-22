@@ -5,7 +5,33 @@ The baseline used GestaltDB 0.17.0 on LMDB.
 
 ## Execution status — update during delivery
 
-The [temporal epic](../../EPIC_TEMPORAL_REASONING-v2.md) owns PR #91 on GestaltDB 0.18.1, including support changes, equality, synthesis and performance evidence. The table below covers the original shared infrastructure.
+[PR #91](https://github.com/mylonasc/synirmos/pull/91) squash-merged at `a08b122`,
+raising the backend floor to GestaltDB 0.18.1 and adding cited temporal reasoning,
+support revision, opt-in equality and inferred retrieval, and reviewed synthesis.
+See the [reasoning guide](../CONTEXT_READERS.md), [ontology mapping and migration](../ONTOLOGY_COMPILATION.md),
+and [read measurements](../READ_PATH_PERFORMANCE.md). The integrated LMDB example is
+`uv run --locked pytest -qs tests/test_temporal_story.py`. The original plan and
+acceptance evidence are [preserved in Git](https://github.com/mylonasc/synirmos/blob/a08b122236962abe5b701d6b0761947b65692bef/EPIC_TEMPORAL_REASONING-v2.md).
+
+Temporal follow-ups:
+
+- [#87](https://github.com/mylonasc/synirmos/issues/87): confirm whether native
+  `resolve(infer=False)` over approved facts at each pin satisfies the original
+  `resolve_history` requirement. Reversible equality, synthesis, and bounded
+  discourse shipped in #91.
+- [#89](https://github.com/mylonasc/synirmos/issues/89): integrate and measure
+  upstream visibility-checksum reuse ([GestaltDB #621](https://github.com/mylonasc/gestaltdb/issues/621))
+  and reduced payload copying ([GestaltDB #622](https://github.com/mylonasc/gestaltdb/issues/622))
+  when released. The matching #88 fixture does not replace the broader #71
+  workload matrix. Batched commit reads and exhaustive minimal supports
+  ([GestaltDB #616](https://github.com/mylonasc/gestaltdb/issues/616)) are outside
+  the delivered first-witness contract.
+
+[PR #93](https://github.com/mylonasc/synirmos/pull/93) prepares Synirmos 0.5.0
+for PyPI with the already-merged backend requirement and records the [upgrade
+notes](../../CHANGELOG.md#050). Published 0.4.0 still resolves GestaltDB 0.17.x.
+
+The table below covers the original shared infrastructure.
 
 | Track | Current capability | Remaining acceptance |
 | --- | --- | --- |
@@ -37,7 +63,7 @@ The [learning path](../../examples/onto_kg/README.md) follows one graph from sou
 | `simplified_lifecycle.py` repeats principal, fingerprint, sources and collections in read and write objects. Review decisions, staging IDs and publication receipts are visible plumbing for one link. | Let the host provide separate grants and one explicit publication decision. Carry the decision through internally; expose the trace on demand. | Never infer read authority from writes, auto-approve or auto-join; test denial, independent supports, withdrawal and stale decisions. |
 | Rebuilding a reader or index for each query hides the cost of verification. | Make scoped session reuse obvious; separate index construction from queries. | Compare equal grants and data, cold/warm time, scans, commits and RSS; no unbounded cache. |
 
-Documentation gate passed: 23 notebooks executed in fresh processes, local Markdown and notebook links checked, and `uv run --locked --extra rag python scripts/check.py` passed including installed-wheel smoke. The parser example checks a UTF-8/CRLF citation, writes sections and chunks to LMDB and supplies a section to extraction. No API, persisted format or index migration. Next: independent integration review on PR #91.
+Documentation gate passed: 23 notebooks executed in fresh processes, local Markdown and notebook links checked, and `uv run --locked --extra rag python scripts/check.py` passed including installed-wheel smoke. The parser example checks a UTF-8/CRLF citation, writes sections and chunks to LMDB and supplies a section to extraction. The docs cleanup shipped in PR #91 without API, persisted format or index changes of its own. API simplification remains #92.
 
 Shared restart must preserve spending and avoid duplicate results (#73). Multi-collection approval needs explicit isolation tests before extending the composer. Repository capture and consumer migration: #19/#20.
 
