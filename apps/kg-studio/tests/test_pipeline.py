@@ -122,3 +122,12 @@ def test_manual_mentions_and_relations_are_applied_on_the_next_run() -> None:
     assert works_for["subject_name"] == "Alice Johnson"
     assert works_for["object_name"] == "Acme Corporation"
     assert "manual" in works_for["source"]
+
+
+def test_ollama_relation_span_rejects_ambiguous_repeated_text() -> None:
+    from kg_studio.strategies.ollama import _relation_span
+
+    repeated = "Ada works for Harbor. Later, Ada works for Harbor."
+    assert _relation_span(repeated, "Ada", "Harbor", "Ada works for Harbor") is None
+    unique = "Ada works for Harbor."
+    assert _relation_span(unique, "Ada", "Harbor", "Ada works for Harbor") == (0, 20)

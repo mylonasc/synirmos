@@ -21,6 +21,7 @@ from synirmos.core.extraction import (
     RelationCandidate,
 )
 from synirmos.extraction.schema import ExtractionSchema
+from synirmos.integrations.llm_providers.ollama import list_installed_models
 
 from ..config import OLLAMA_DEFAULT_BASE_URL
 from ..models import ClassSpec, PredicateSpec
@@ -133,19 +134,11 @@ def descriptor_for(base_url: str = OLLAMA_DEFAULT_BASE_URL) -> dict[str, Any]:
 
 
 def list_models(base_url: str, *, timeout: float = 4.0) -> tuple[list[str], str | None]:
-    base_url = base_url.rstrip("/")
     try:
-        with urllib.request.urlopen(f"{base_url}/api/tags", timeout=timeout) as response:
-            payload = json.loads(response.read().decode("utf-8"))
-    except (urllib.error.URLError, TimeoutError, ValueError, OSError) as exc:
+        installed = list_installed_models(base_url=base_url, timeout=timeout)
+    except Exception as exc:
         return [], str(exc)
-    names = sorted(
-        {
-            str(item.get("name", "")).strip()
-            for item in payload.get("models", [])
-            if str(item.get("name", "")).strip()
-        }
-    )
+    names = sorted({item.name.strip() for item in installed if item.name.strip()})
     return names, None
 
 
@@ -490,14 +483,22 @@ def _match_group(
     return None
 
 
+def _unique_find(text: str, needle: str) -> int:
+    """Return index only when ``needle`` occurs uniquely in ``text``; else -1."""
+    first = text.find(needle)
+    if first < 0 or text.find(needle, first + 1) >= 0:
+        return -1
+    return first
+
+
 def _relation_span(text: str, subject: str, obj: str, quote: str) -> tuple[int, int] | None:
     quote = quote.strip()
     if quote:
-        found = text.find(quote)
+        found = _unique_find(text, quote)
         if found >= 0:
             return found, found + len(quote)
-    first = text.find(subject)
-    second = text.find(obj)
+    first = _unique_find(text, subject)
+    second = _unique_find(text, obj)
     if first < 0 or second < 0:
         return None
     start = min(first, second)
