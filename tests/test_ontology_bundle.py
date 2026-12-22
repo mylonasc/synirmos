@@ -449,3 +449,36 @@ def test_provider_selects_bundles_with_fresh_compilation(store):
     assert selected.activation_id == mapper.release_id("v1")
     assert selected.context.status is ResultStatus.COMPLETE
     assert selected.compilation == NativeOntologyCompiler().compile(release).binding
+
+
+def test_bundle_chunking_preserves_multibyte_utf8_boundaries(store):
+    from synirmos.processing.ontology.models import OntologyClass
+
+    with pytest.raises(ValueError, match="at least 4"):
+        OntologyBundleMapper(max_chunk_bytes=3)
+
+    registry = OntologyRegistry(updated_at=T1)
+    registry, _ = registry.register_class(
+        OntologyClass(
+            class_id="onto:person",
+            name="Person",
+            definition="Πρόσωπο café 🚀 " + ("αβγδεζηθ🚀" * 10),
+        ),
+        at=T1,
+    )
+    release = registry.release("v1-utf8", at=T1, created_by="test")
+    # Sweep consecutive chunk sizes so multi-byte codepoints straddle boundaries.
+    for size in (37, 38, 39, 40, 64):
+        mapper = OntologyBundleMapper(max_chunk_bytes=size)
+        items = list(mapper.project(release))
+        chunk_items = [item for item in items if "OntologyBundleChunk" in item.labels]
+        assert len(chunk_items) > 1
+        for chunk in chunk_items:
+            assert len(chunk.properties.to_dict()["text"].encode("utf-8")) <= size
+
+    mapper = OntologyBundleMapper(max_chunk_bytes=40)
+    publish(store, release, mapper)
+    assert (
+        load_active_release(store, bundle_scope_at(store, mapper, T1, T1, max_results=500))
+        == release
+    )

@@ -38,6 +38,9 @@ def positive_edge(record: RelationshipRecord) -> bool:
     return is_positive_world_claim(record.properties.to_dict())
 
 
+_ALLOWED_ENCODINGS = frozenset({"utf-8", "utf-8-sig", "ascii", "latin-1"})
+
+
 def citations(selected, evidence):
     by_id, resolved, missing = {e.evidence_id: e for e in evidence}, {}, set()
     for record in selected:
@@ -45,13 +48,32 @@ def citations(selected, evidence):
         if not record.evidence_ids:
             missing.add(identity)
         for evidence_id in record.evidence_ids:
-            item = by_id[evidence_id]
-            quote = item.properties.to_dict().get("quote")
+            item = by_id.get(evidence_id)
+            if item is None:
+                missing.add(identity)
+                continue
+            props = item.properties.to_dict()
+            quote = props.get("quote")
+            encoding = props.get("encoding", "utf-8")
             if (
                 item.span is None
                 or not isinstance(quote, str)
-                or len(quote.encode("utf-8")) != item.span.end - item.span.start
+                or not isinstance(encoding, str)
+                or encoding.lower() not in _ALLOWED_ENCODINGS
             ):
+                missing.add(identity)
+                continue
+            byte_encoding = "utf-8" if encoding.lower() == "utf-8-sig" else encoding
+            try:
+                quote_len = len(quote.encode(byte_encoding))
+            except UnicodeEncodeError:
+                missing.add(identity)
+                continue
+            span_len = item.span.end - item.span.start
+            valid_len = quote_len == span_len or (
+                encoding.lower() == "utf-8-sig" and span_len == quote_len + 3
+            )
+            if not valid_len:
                 missing.add(identity)
                 continue
             resolved[evidence_id] = {

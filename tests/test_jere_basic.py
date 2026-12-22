@@ -720,3 +720,53 @@ def test_provider_has_no_agent_storage_or_model_imports(tmp_path):
         env=dict(os.environ, PYTHONPATH=str(root / "src")),
         check=True,
     )
+
+
+@pytest.mark.parametrize(
+    ("encoding", "text", "raw", "quote"),
+    [
+        (
+            "latin-1",
+            "Café Ada works at Acme",
+            "Café Ada works at Acme".encode("latin-1"),
+            "Café Ada",
+        ),
+        ("utf-8-sig", "Ada works at Acme", b"\xef\xbb\xbfAda works at Acme", "Ada"),
+    ],
+)
+def test_jere_extractor_preserves_subject_encoding(tmp_path, encoding, text, raw, quote):
+    from synirmos.core.documents import DocumentRevision, SourceSpan
+    from synirmos.core.extraction import ExtractionSubject
+
+    base_op, _ = operation_for(source="extract:enc")
+    revision = DocumentRevision(
+        document=TextDocument(key=SourceKey(source_instance="extract:enc", native_key=encoding)),
+        content=ContentReference.from_bytes(raw),
+        timing=TIMING,
+        media_type="text/plain",
+        encoding=encoding,
+    )
+    span = SourceSpan(
+        revision_id=revision.revision_id, content=revision.content, start=0, end=len(raw)
+    )
+    subject = ExtractionSubject(
+        revision=revision, span=span, text=text, visibility=visibility("extract:enc")
+    )
+    subject.verify(raw)
+    operation = ExtractionOperation(
+        subject=subject, profile=base_op.profile, exposure=base_op.exposure
+    )
+    payload = json.dumps(
+        {
+            "entities": [
+                {"key": "e1", "name": quote, "class_id": "Person", "evidence_quotes": [quote]}
+            ],
+            "relations": [],
+        }
+    )
+    extractor = provider(fake_model(payload), tmp_path)
+    candidates = extractor.propose(operation, run_id="run:enc")
+    assert len(candidates.entities) == 1
+    ev = candidates.entities[0].evidence[0]
+    assert ev.encoding == encoding
+    ev.verify(raw)

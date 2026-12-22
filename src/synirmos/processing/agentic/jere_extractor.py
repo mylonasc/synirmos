@@ -467,7 +467,7 @@ class JereExtractor:
             raise ValueError(f"candidate {key!r} evidence is not grounded: {exc}") from exc
         except ContentMismatchError as exc:
             raise ValueError(f"candidate {key!r} evidence mismatch: {exc}") from exc
-        return EvidenceSpan(span=span, quote=quote)
+        return EvidenceSpan(span=span, quote=quote, encoding=operation.subject.revision.encoding)
 
 
 # ---------------------------------------------------------------------------
