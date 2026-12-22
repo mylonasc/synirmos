@@ -31,6 +31,7 @@ def main() -> None:
         ],
         ["pytest", "examples/tf_gnns/tests"],
         ["pytest", "examples/onto_kg/tests"],
+        ["pytest", "examples/drammar_sherlock/tests"],
         [sys.executable, "scripts/metrics.py"],
         ["uv", "build"],
         [sys.executable, "scripts/check_package.py"],

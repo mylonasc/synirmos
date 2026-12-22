@@ -5,6 +5,18 @@ available on PyPI.
 
 ## [Unreleased]
 
+### Added
+
+- Flagship offline reasoning example `examples/drammar_sherlock/` (#113):
+  ingests Arthur Conan Doyle's complete 15-chapter public-domain novel
+  *The Hound of the Baskervilles* into a single LMDB store using the public
+  `0.6.1` API (zero direct `gestaltdb` imports), demonstrating native Drammar
+  ontology axioms + typed attributes, versioned `RulePack`s, single-store
+  bitemporal `SameAs` detective deduction, graph-backed `evaluate_range` alibi
+  reasoning, native `evaluate_epistemic` dramatic irony, cross-chapter
+  `record_synthesis`, and `include_inferred=True` cited retrieval, wired into
+  `scripts/check.py`.
+
 ## [0.6.1] - 2026-12-22
 
 ### Fixed
