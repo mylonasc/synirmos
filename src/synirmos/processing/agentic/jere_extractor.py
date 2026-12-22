@@ -53,19 +53,16 @@ from .common import (
 )
 from .discourse import DiscourseWindow
 from .evidence_spans import evidence_span_for
-from .limits import JereLimits
+from .limits import JERE_METHOD, JERE_METHOD_VERSION, JereLimits
 from .parsing_context import ExposureParsingContext
 from .prompts import (
     JERE_PROMPT_VERSION,
     feedback_message,
     subject_message,
     system_message,
-    tool_specs,
 )
 from .vocabulary import ProposerVocabulary
 
-JERE_METHOD = "jere-basic"
-JERE_METHOD_VERSION = "3"
 JERE_CACHE_NAMESPACE = "jere-neutral-v5"
 
 
@@ -127,11 +124,53 @@ def _merge_discourse(rolling: tuple, explicit: Sequence, identity: str) -> tuple
     return tuple(merged)
 
 
+_TOOL_SIGNATURES: tuple[tuple[str, str, type[BaseModel]], ...] = (
+    (
+        "search_entities",
+        "Search exposed entities by name, description, or ID substring.",
+        _SearchArgs,
+    ),
+    (
+        "get_entity",
+        "Fetch one exposed entity by exact ID.",
+        _GetArgs,
+    ),
+    (
+        "list_relations",
+        "List exposed relationships, optionally filtered by endpoint ID.",
+        _ListRelationsArgs,
+    ),
+    (
+        "neighbors",
+        "List IDs adjacent to an entity, optionally filtered by predicate.",
+        _NeighborsArgs,
+    ),
+    (
+        "get_subject_excerpt",
+        "Read an exact subject-text window by character offset and length.",
+        _ExcerptArgs,
+    ),
+    (
+        "search_subject_text",
+        (
+            "Search the subject text for an exact quote and return offsets with "
+            "adjacent context for grounding."
+        ),
+        _SearchTextArgs,
+    ),
+    (
+        "find_relations",
+        "List exposed relationships matching optional source, target, or predicate filters.",
+        _FindRelationsArgs,
+    ),
+)
+
+
 class JereExtractor:
     """Run a bounded, cached, grounded JERE proposal for one neutral operation."""
 
-    name = "jere-basic"
-    version = "3"
+    name = JERE_METHOD
+    version = JERE_METHOD_VERSION
 
     def __init__(
         self,
@@ -144,6 +183,7 @@ class JereExtractor:
         known_relationships: Sequence[RelationshipRecord] = (),
         discourse: DiscourseWindow | None = None,
         limits: JereLimits | None = None,
+        schema_fingerprint: str | None = None,
     ) -> None:
         self.model_id = (
             f"{settings.provider}:{check_model(model)}" if settings.provider else check_model(model)
@@ -162,6 +202,7 @@ class JereExtractor:
             discourse.relationships if discourse else (), known_relationships, "relationship_id"
         )
         self._limits = limits or JereLimits()
+        self._schema_fingerprint = schema_fingerprint
         self._report = ProposalReport()
         self._invocations = 0
 
@@ -180,6 +221,22 @@ class JereExtractor:
     @property
     def limits(self) -> JereLimits:
         return self._limits
+
+    @property
+    def known_entities(self) -> tuple[EntityRecord, ...]:
+        return self._known_entities
+
+    @property
+    def known_relationships(self) -> tuple[RelationshipRecord, ...]:
+        return self._known_relationships
+
+    @property
+    def discourse(self) -> DiscourseWindow | None:
+        return self._discourse
+
+    @property
+    def schema_fingerprint(self) -> str | None:
+        return self._schema_fingerprint
 
     @property
     def prompt_version(self) -> str:
@@ -229,7 +286,16 @@ class JereExtractor:
             implementation="synirmos.processing.agentic.prompts:tool_specs",
             implementation_version=self.prompt_version,
             config_fingerprint=json_fingerprint(
-                {"tools": [spec.model_dump(mode="json") for spec in tool_specs()]}
+                {
+                    "tools": [
+                        {
+                            "name": name,
+                            "description": description,
+                            "params": sorted(schema.model_json_schema().get("properties", {})),
+                        }
+                        for name, description, schema in _TOOL_SIGNATURES
+                    ]
+                }
             ),
         )
 
@@ -239,6 +305,19 @@ class JereExtractor:
         """Propose grounded candidates for ``operation``; empty means abstained."""
         if not isinstance(run_id, str) or not run_id.strip():
             raise ValueError("propose requires a nonblank run_id")
+        if (
+            self._schema_fingerprint is not None
+            and operation.profile.schema_fingerprint != self._schema_fingerprint
+        ):
+            raise ValueError("Extraction schema fingerprint mismatch; rebuild the operation")
+        if (
+            operation.profile.task.implementation == self.task_spec.implementation
+            and operation.profile.task.config_fingerprint != self.task_spec.config_fingerprint
+        ):
+            raise ValueError(
+                "Extraction profile task config differs from JereExtractor configuration; "
+                "rebuild the operation"
+            )
         subject = operation.subject
         if self._discourse is not None:
             self._discourse.verify_for(operation)
@@ -248,6 +327,13 @@ class JereExtractor:
             return ExtractionCandidates(operation=operation, run_id=run_id)
         if len(subject.text) > self._limits.max_context_chars:
             self._report = ProposalReport(abstained=True, reason="subject exceeds context limit")
+            return ExtractionCandidates(operation=operation, run_id=run_id)
+        profile_limits = operation.profile.limits
+        max_entities = min(self._limits.max_entities, profile_limits.max_entities)
+        max_relations = min(self._limits.max_relations, profile_limits.max_relations)
+        max_evidence = profile_limits.max_evidence_spans
+        if max_entities == 0 or profile_limits.max_model_calls == 0 or max_evidence == 0:
+            self._report = ProposalReport(abstained=True, reason="operation limits forbid output")
             return ExtractionCandidates(operation=operation, run_id=run_id)
         context = ExposureParsingContext(
             subject, operation.exposure, self._known_entities, self._known_relationships
@@ -261,10 +347,16 @@ class JereExtractor:
             context_hash=json_fingerprint(
                 {
                     "operation": operation.operation_id,
+                    "schema_fingerprint": operation.profile.schema_fingerprint,
                     "entities": [item.entity_id for item in self._known_entities],
                     "relationships": [item.relationship_id for item in self._known_relationships],
                     "discourse": None if self._discourse is None else self._discourse.context_id,
                     "limits": self._limits.model_dump(mode="json"),
+                    "effective_limits": {
+                        "max_entities": max_entities,
+                        "max_relations": max_relations,
+                        "max_evidence_spans": max_evidence,
+                    },
                     "max_attempts": self._settings.max_attempts,
                 }
             ),
@@ -273,7 +365,15 @@ class JereExtractor:
         if candidates is not None:
             self._report = ProposalReport(cached=True)
             return candidates
-        return self._run_proposal(operation, run_id, key, context)
+        return self._run_proposal(
+            operation,
+            run_id,
+            key,
+            context,
+            max_entities=max_entities,
+            max_relations=max_relations,
+            max_evidence=max_evidence,
+        )
 
     def _cached_proposal(
         self, key: str, operation: ExtractionOperation, run_id: str
@@ -300,8 +400,16 @@ class JereExtractor:
         run_id: str,
         key: str,
         context: ExposureParsingContext,
+        *,
+        max_entities: int,
+        max_relations: int,
+        max_evidence: int,
     ) -> ExtractionCandidates:
-        agent = self._build_agent(_tools_for(context, self._limits))
+        agent = self._build_agent(
+            _tools_for(context, self._limits),
+            max_entities=max_entities,
+            max_relations=max_relations,
+        )
         subject = operation.subject
         history: list = [_initial_human(subject, self._limits.max_context_chars)]
         reason: str | None = None
@@ -327,7 +435,14 @@ class JereExtractor:
                 history.append(feedback_message(f"Invalid proposal: {reason}."))
                 continue
             try:
-                candidates = self._candidates_from_payload(answer, operation, run_id)
+                candidates = self._candidates_from_payload(
+                    answer,
+                    operation,
+                    run_id,
+                    max_entities=max_entities,
+                    max_relations=max_relations,
+                    max_evidence=max_evidence,
+                )
             except ValueError as exc:
                 reason = str(exc)
                 history.append(feedback_message(f"Invalid proposal: {reason}."))
@@ -346,24 +461,42 @@ class JereExtractor:
         )
         return ExtractionCandidates(operation=operation, run_id=run_id)
 
-    def _build_agent(self, tools: Sequence[StructuredTool]):
+    def _build_agent(
+        self,
+        tools: Sequence[StructuredTool],
+        *,
+        max_entities: int,
+        max_relations: int,
+    ):
         return create_agent(
             self._model,
             list(tools),
             system_prompt=system_message(
                 self._vocabulary,
                 tools,
-                max_entities=self._limits.max_entities,
-                max_relations=self._limits.max_relations,
+                max_entities=max_entities,
+                max_relations=max_relations,
             ),
         )
 
     # -- proposal translation -------------------------------------------------
 
     def _candidates_from_payload(
-        self, payload: dict[str, Any], operation: ExtractionOperation, run_id: str
+        self,
+        payload: dict[str, Any],
+        operation: ExtractionOperation,
+        run_id: str,
+        *,
+        max_entities: int | None = None,
+        max_relations: int | None = None,
+        max_evidence: int | None = None,
     ) -> ExtractionCandidates:
         """Translate one model object into neutral candidates; fail closed."""
+        entity_limit = self._limits.max_entities if max_entities is None else max_entities
+        relation_limit = self._limits.max_relations if max_relations is None else max_relations
+        evidence_limit = (
+            operation.profile.limits.max_evidence_spans if max_evidence is None else max_evidence
+        )
         if not isinstance(payload, dict):
             raise ValueError("proposal must be a JSON object")
         if payload.get("abstained"):
@@ -372,15 +505,13 @@ class JereExtractor:
         raw_relations = payload.get("relations", [])
         if not isinstance(raw_entities, list) or not isinstance(raw_relations, list):
             raise ValueError("proposal entities and relations must be lists")
-        if len(raw_entities) > self._limits.max_entities:
+        if len(raw_entities) > entity_limit:
             raise ValueError(
-                f"proposal has {len(raw_entities)} entities; "
-                f"at most {self._limits.max_entities} allowed"
+                f"proposal has {len(raw_entities)} entities; at most {entity_limit} allowed"
             )
-        if len(raw_relations) > self._limits.max_relations:
+        if len(raw_relations) > relation_limit:
             raise ValueError(
-                f"proposal has {len(raw_relations)} relations; "
-                f"at most {self._limits.max_relations} allowed"
+                f"proposal has {len(raw_relations)} relations; at most {relation_limit} allowed"
             )
         entities: list[EntityCandidate] = []
         keys: set[str] = set()
@@ -453,6 +584,11 @@ class JereExtractor:
                     valid_interval=item.get("valid_interval"),
                     evidence=spans,
                 )
+            )
+        total_evidence = sum(len(item.evidence) for item in (*entities, *relations))
+        if total_evidence > evidence_limit:
+            raise ValueError(
+                f"proposal has {total_evidence} evidence spans; at most {evidence_limit} allowed"
             )
         return ExtractionCandidates(
             operation=operation, run_id=run_id, entities=tuple(entities), relations=tuple(relations)

@@ -14,7 +14,6 @@ IDs and approves nothing.
 
 from __future__ import annotations
 
-import json
 from collections import OrderedDict
 from datetime import datetime
 from typing import Self
@@ -22,7 +21,7 @@ from typing import Self
 from pydantic import Field, field_validator, model_validator
 
 from ...core.context import EvidenceRecord
-from ...core.contracts import ContractModel, NonBlank, contract_id, json_fingerprint
+from ...core.contracts import ContractModel, NonBlank, canonical_json, contract_id, json_fingerprint
 from ...core.extraction import ExtractionOperation
 from ...core.graph import ApprovalStatus, EntityRecord, RelationshipRecord
 from ...core.models import ensure_utc
@@ -37,8 +36,8 @@ class DiscourseLimits(ContractModel, revalidate_instances="always"):
 
 
 def _payload_bytes(item) -> int:
-    """Actual serialized size, not a fixed-length digest."""
-    return len(json.dumps(item.model_dump(mode="json"), sort_keys=True).encode("utf-8"))
+    """Actual canonical serialized size, not a fixed-length digest."""
+    return len(canonical_json(item.model_dump(mode="json")))
 
 
 def _check_record(record, kind: str, horizon: datetime) -> None:
@@ -175,7 +174,7 @@ class RollingDiscourse:
         return self._info_horizon
 
     def add_entity(self, record: EntityRecord) -> None:
-        self._entity_bytes = self._admit(
+        self._entity_bytes, evicted = self._admit(
             self._entities,
             self._entity_bytes,
             self._relationship_bytes,
@@ -183,9 +182,19 @@ class RollingDiscourse:
             self._limits.max_entities,
             "entity",
         )
+        if evicted:
+            evicted_ids = set(evicted)
+            orphans = [
+                rel_id
+                for rel_id, (rel, _) in self._relationships.items()
+                if rel.source_id in evicted_ids or rel.target_id in evicted_ids
+            ]
+            for rel_id in orphans:
+                _, removed_size = self._relationships.pop(rel_id)
+                self._relationship_bytes -= removed_size
 
     def add_relationship(self, record: RelationshipRecord) -> None:
-        self._relationship_bytes = self._admit(
+        self._relationship_bytes, _ = self._admit(
             self._relationships,
             self._relationship_bytes,
             self._entity_bytes,
@@ -195,31 +204,78 @@ class RollingDiscourse:
         )
 
     def window(self, *, evidence: tuple[EvidenceRecord, ...] = ()) -> DiscourseWindow:
+        entities = OrderedDict(self._entities)
+        relationships = OrderedDict(self._relationships)
+        entity_bytes = self._entity_bytes
+        relationship_bytes = self._relationship_bytes
+        ev_items: list[tuple[EvidenceRecord, int]] = []
+        seen_ev: set[str] = set()
+        for item in evidence:
+            _check_record(item, "evidence", self._info_horizon)
+            if item.evidence_id in seen_ev:
+                raise ValueError("duplicate discourse evidence ID")
+            seen_ev.add(item.evidence_id)
+            ev_items.append((item, _payload_bytes(item)))
+        evidence_bytes = sum(size for _, size in ev_items)
+        dropped_cited: set[str] = set()
+        while (
+            entity_bytes + relationship_bytes + evidence_bytes > self._limits.max_context_bytes
+            and (relationships or entities)
+        ):
+            if relationships:
+                _, (rel, rel_size) = relationships.popitem(last=False)
+                relationship_bytes -= rel_size
+                dropped_cited.update(rel.evidence_ids)
+            else:
+                evicted_id, (ent, ent_size) = entities.popitem(last=False)
+                entity_bytes -= ent_size
+                dropped_cited.update(ent.evidence_ids)
+                orphans = [
+                    rel_id
+                    for rel_id, (rel, _) in relationships.items()
+                    if rel.source_id == evicted_id or rel.target_id == evicted_id
+                ]
+                for rel_id in orphans:
+                    rel, rel_size = relationships.pop(rel_id)
+                    relationship_bytes -= rel_size
+                    dropped_cited.update(rel.evidence_ids)
+            if dropped_cited and ev_items:
+                still_cited = {
+                    ev_id
+                    for rec, _ in (*entities.values(), *relationships.values())
+                    for ev_id in rec.evidence_ids
+                }
+                prunable = dropped_cited - still_cited
+                if prunable:
+                    ev_items = [(it, sz) for it, sz in ev_items if it.evidence_id not in prunable]
+                    evidence_bytes = sum(sz for _, sz in ev_items)
         return DiscourseWindow(
             capture_id=self._capture_id,
             info_horizon=self._info_horizon,
-            entities=tuple(item for item, _ in self._entities.values()),
-            relationships=tuple(item for item, _ in self._relationships.values()),
+            entities=tuple(item for item, _ in entities.values()),
+            relationships=tuple(item for item, _ in relationships.values()),
             limits=self._limits,
-            evidence=evidence,
+            evidence=tuple(item for item, _ in ev_items),
         )
 
     def _admit(
         self, slot: OrderedDict, used: int, reserved: int, record, cap: int, kind: str
-    ) -> int:
+    ) -> tuple[int, list[str]]:
         """Evict only within the incoming slot, after ruling out failed admission."""
         _check_record(record, kind, self._info_horizon)
         key = getattr(record, f"{kind}_id")
         if key in slot:
-            return used
+            return used, []
         if not cap:
             raise ValueError(f"discourse {kind} cap cannot admit any record")
         size = _payload_bytes(record)
         available = self._limits.max_context_bytes - reserved
         if size > available:
             raise ValueError(f"discourse {kind} does not fit the context byte budget")
+        evicted: list[str] = []
         while len(slot) >= cap or used + size > available:
-            _, (_, removed) = slot.popitem(last=False)
+            evicted_key, (_, removed) = slot.popitem(last=False)
             used -= removed
+            evicted.append(evicted_key)
         slot[key] = record, size
-        return used + size
+        return used + size, evicted

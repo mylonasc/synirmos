@@ -41,6 +41,7 @@ from __future__ import annotations
 
 import json
 import os
+from collections.abc import Sequence
 from datetime import UTC, datetime
 from pathlib import Path
 from typing import Literal
@@ -48,7 +49,7 @@ from typing import Literal
 from ...core.contracts import json_fingerprint
 from ...core.extraction import ExtractionOperation
 from ...core.models import FrozenModel, ensure_utc
-from .limits import JereLimits
+from .limits import JERE_METHOD, JERE_METHOD_VERSION, JereLimits
 
 __all__ = [
     "ATTEMPT_RECORD_VERSION",
@@ -79,8 +80,8 @@ class JereAttemptRecord(FrozenModel):
     operation_id: str
     operation_fingerprint: str
     run_id: str
-    method: str = "jere-basic"
-    method_version: str = "2"
+    method: str = JERE_METHOD
+    method_version: str = JERE_METHOD_VERSION
     prompt_version: str
     model_id: str
     vocabulary_fingerprint: str
@@ -103,27 +104,34 @@ def attempt_fingerprint(
     vocabulary_fingerprint: str,
     limits: JereLimits,
     max_attempts: int,
+    known_entities: Sequence[str] = (),
+    known_relationships: Sequence[str] = (),
+    discourse_context_id: str | None = None,
 ) -> str:
     """Identify one attempt's lineage with the provider's cache identity.
 
     The inputs mirror exactly what ``JereExtractor.propose`` binds
     into its ``AgentCache`` key (model, prompt version, vocabulary
-    fingerprint, operation, effective limits, retry allowance): two
-    attempts share a fingerprint only if a cache hit would serve identical
-    candidates. Any release, vocabulary, prompt, limit, or subject change
-    is a different fingerprint and can never resume from — or be confused
-    with — another attempt's record.
+    fingerprint, operation, known entities/relationships, discourse
+    window, effective limits, retry allowance): two attempts share a
+    fingerprint only if a cache hit would serve identical candidates.
+    Any release, vocabulary, prompt, discourse, context, limit, or
+    subject change is a different fingerprint and can never resume from
+    — or be confused with — another attempt's record.
     """
 
     return json_fingerprint(
         {
-            "method": "jere-basic",
+            "method": JERE_METHOD,
             "model_id": model_id,
             "prompt_version": prompt_version,
             "vocabulary_fingerprint": vocabulary_fingerprint,
             "operation_id": operation.operation_id,
             "subject_text": operation.subject.text,
             "schema_fingerprint": operation.profile.schema_fingerprint,
+            "known_entities": list(known_entities),
+            "known_relationships": list(known_relationships),
+            "discourse": discourse_context_id,
             "limits": limits.model_dump(mode="json"),
             "max_attempts": max_attempts,
         }
@@ -242,6 +250,7 @@ def record_from_run(
     gap_codes: tuple[str, ...],
     started_at: datetime,
     finished_at: datetime,
+    method_version: str = JERE_METHOD_VERSION,
 ) -> JereAttemptRecord:
     """Assemble one attempt record so identity fields stay in one place."""
 
@@ -249,6 +258,7 @@ def record_from_run(
         operation_id=operation.operation_id,
         operation_fingerprint=operation_fingerprint,
         run_id=run_id,
+        method_version=method_version,
         prompt_version=prompt_version,
         model_id=model_id,
         vocabulary_fingerprint=vocabulary_fingerprint,

@@ -192,7 +192,7 @@ def test_byte_budget_evicts_then_refuses():
 
 def test_byte_budget_is_shared_across_slots():
     limits = DiscourseLimits(max_entities=4, max_relationships=4).model_copy(
-        update={"max_context_bytes": 1_000}
+        update={"max_context_bytes": 900}
     )
     held = RollingDiscourse(capture_id="capture:chapter-1", info_horizon=NOW, limits=limits)
     held.add_entity(entity("entity:a", "a"))
@@ -384,3 +384,59 @@ def test_windowed_and_unwindowed_attempts_never_share_a_cache_entry(tmp_path):
     # discourse identity makes this a distinct attempt, never a stale hit.
     assert windowed.invocations == 1
     assert windowed.report.cached is False
+
+
+def test_entity_eviction_prunes_orphaned_relationships():
+    rolling = RollingDiscourse(
+        capture_id="capture:chapter-1",
+        info_horizon=NOW,
+        limits=DiscourseLimits(max_entities=2, max_relationships=4),
+    )
+    rolling.add_entity(entity("entity:1", "one"))
+    rolling.add_entity(entity("entity:2", "two"))
+    rolling.add_relationship(relationship("rel:12", "entity:1", "entity:2"))
+    rolling.add_relationship(relationship("rel:23", "entity:2", "entity:3"))
+    assert [r.relationship_id for r in rolling.window().relationships] == ["rel:12", "rel:23"]
+
+    # Adding a third entity evicts entity:1 and must prune rel:12 while keeping rel:23.
+    rolling.add_entity(entity("entity:3", "three"))
+    final = rolling.window()
+    assert [e.entity_id for e in final.entities] == ["entity:2", "entity:3"]
+    assert [r.relationship_id for r in final.relationships] == ["rel:23"]
+
+
+def test_window_trims_records_to_fit_evidence_within_byte_budget():
+    from synirmos.core.documents import ContentReference, SourceSpan
+
+    ref = ContentReference.from_bytes(b"first second")
+    ev1 = EvidenceRecord(
+        evidence_id="ev:1",
+        version_id="v1",
+        visibility=visibility(),
+        span=SourceSpan(revision_id="rev:1", content=ref, start=0, end=5),
+        properties=Properties({"quote": "first"}),
+    )
+    ev2 = EvidenceRecord(
+        evidence_id="ev:2",
+        version_id="v1",
+        visibility=visibility(),
+        span=SourceSpan(revision_id="rev:1", content=ref, start=6, end=12),
+        properties=Properties({"quote": "second"}),
+    )
+    e1 = entity("entity:1", "first").model_copy(update={"evidence_ids": ("ev:1",)})
+    e2 = entity("entity:2", "second").model_copy(update={"evidence_ids": ("ev:2",)})
+    # Budget holds both entities alone (~930 B), or one entity + its evidence (~1100 B),
+    # but NOT both entities + both evidence records (~2200 B).
+    rolling = RollingDiscourse(
+        capture_id="capture:chapter-1",
+        info_horizon=NOW,
+        limits=DiscourseLimits(max_entities=4, max_relationships=4, max_context_bytes=1_400),
+    )
+    rolling.add_entity(e1)
+    rolling.add_entity(e2)
+    assert len(rolling.window().entities) == 2
+
+    trimmed = rolling.window(evidence=(ev1, ev2))
+    assert trimmed.context_bytes() <= 1_400
+    assert [e.entity_id for e in trimmed.entities] == ["entity:2"]
+    assert [ev.evidence_id for ev in trimmed.evidence] == ["ev:2"]

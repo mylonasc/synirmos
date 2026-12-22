@@ -770,3 +770,66 @@ def test_jere_extractor_preserves_subject_encoding(tmp_path, encoding, text, raw
     ev = candidates.entities[0].evidence[0]
     assert ev.encoding == encoding
     ev.verify(raw)
+
+
+def test_jere_enforces_schema_fingerprint_profile_limits_and_tools_spec(tmp_path):
+    from synirmos.core.extraction import ExtractionLimits
+    from synirmos.extraction.profiles import profile_for_extractor
+    from synirmos.extraction.schema import ExtractionSchema
+
+    schema = ExtractionSchema(
+        allowed_classes=("Person", "Organization"),
+        allowed_predicates=("worksFor", "relatedTo"),
+    )
+    operation, _ = operation_for()
+    extractor = JereExtractor(
+        fake_model(valid_proposal()),
+        LLMSettings(enabled=True, privacy_consent=True),
+        cache=AgentCache(tmp_path / "jere-cache.json"),
+        vocabulary=vocabulary(),
+        schema_fingerprint=schema.fingerprint,
+    )
+    # profile_for_extractor must succeed (exercises tools_spec without raising).
+    derived_profile = profile_for_extractor(extractor, schema, ontology_release="release:one")
+    assert derived_profile.schema_fingerprint == schema.fingerprint
+
+    # Mismatched schema_fingerprint fails closed.
+    with pytest.raises(ValueError, match="schema fingerprint mismatch"):
+        extractor.propose(operation, run_id="run:bad-schema")
+
+    # Zero max_entities or max_model_calls in operation profile abstains before calling the model.
+    zero_profile = profile_for_extractor(
+        extractor,
+        schema,
+        ontology_release="release:one",
+        limits=ExtractionLimits(max_entities=0),
+    )
+    zero_op = operation.model_copy(update={"profile": zero_profile})
+    empty = extractor.propose(zero_op, run_id="run:zero")
+    assert not empty.entities and extractor.report.abstained and extractor.invocations == 0
+
+    # Tighter profile.limits.max_entities rejects oversized model output and abstains.
+    tight_profile = profile_for_extractor(
+        extractor,
+        schema,
+        ontology_release="release:one",
+        limits=ExtractionLimits(max_entities=1),
+    )
+    tight_op = operation.model_copy(update={"profile": tight_profile})
+    tight_extractor = JereExtractor(
+        cycling_model(valid_proposal()),
+        LLMSettings(enabled=True, privacy_consent=True, max_attempts=1),
+        cache=AgentCache(tmp_path / "jere-tight.json"),
+        vocabulary=vocabulary(),
+        schema_fingerprint=schema.fingerprint,
+    )
+    tight_profile = profile_for_extractor(
+        tight_extractor,
+        schema,
+        ontology_release="release:one",
+        limits=ExtractionLimits(max_entities=1),
+    )
+    tight_op = operation.model_copy(update={"profile": tight_profile})
+    abstained = tight_extractor.propose(tight_op, run_id="run:tight")
+    assert not abstained.entities and tight_extractor.report.abstained
+    assert "at most 1 allowed" in (tight_extractor.report.reason or "")
