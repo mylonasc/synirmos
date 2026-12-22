@@ -10,6 +10,8 @@ from ..core.documents import DocumentLimitError, DocumentRevision, SourceSpan
 from ..core.parsing import ParsedDocument, TextCodeBlock, TextLink, TextSection
 from .markdown import MarkdownParser
 
+_MARKDOWN_IT_VERSION = version("markdown-it-py")
+
 
 @dataclass(frozen=True, slots=True)
 class DecodedText:
@@ -38,7 +40,10 @@ def decode_utf8(revision: DocumentRevision, data: bytes, *, max_bytes: int) -> D
     if revision.encoding.lower() not in {"utf-8", "utf-8-sig"}:
         raise ValueError("This parser supports UTF-8 captures only")
     text = data.decode("utf-8-sig", errors="strict")
-    offsets = [3 if data.startswith(b"\xef\xbb\xbf") else 0]
+    bom = 3 if data.startswith(b"\xef\xbb\xbf") else 0
+    if text.isascii():
+        return DecodedText(text, tuple(range(bom, bom + len(text) + 1)), revision)
+    offsets = [bom]
     for character in text:
         offsets.append(offsets[-1] + len(character.encode("utf-8")))
     return DecodedText(text, tuple(offsets), revision)
@@ -56,6 +61,32 @@ class TextParser:
     def __init__(self, settings: ParsingSettings | None = None) -> None:
         self.settings = settings or ParsingSettings()
         self._markdown = MarkdownParser(max_sections=self.settings.max_sections)
+        self._settings_dump = self.settings.model_dump(mode="json")
+        self._artifacts: dict[tuple[str, str], ArtifactSpec] = {}
+
+    def _artifact_for(self, media_type: str, encoding: str) -> ArtifactSpec:
+        key = (media_type, encoding)
+        artifact = self._artifacts.get(key)
+        if artifact is None:
+            artifact = ArtifactSpec(
+                implementation="synirmos.parsing.text:TextParser",
+                implementation_version="1",
+                config_fingerprint=json_fingerprint(
+                    {
+                        "settings": self._settings_dump,
+                        "library": "markdown-it-py",
+                        "library_version": _MARKDOWN_IT_VERSION,
+                        "grammar": "commonmark",
+                        "media_type": media_type,
+                        "encoding": encoding,
+                        "source_map": "utf8-original-bytes-v1",
+                        "link_locations": "enclosing-block",
+                        "code_text": "commonmark-normalized",
+                    }
+                ),
+            )
+            self._artifacts[key] = artifact
+        return artifact
 
     def parse(self, revision: DocumentRevision, data: bytes) -> ParsedDocument:
         if revision.media_type not in {"text/plain", "text/markdown"}:
@@ -63,23 +94,7 @@ class TextParser:
                 "TextParser supports explicit text/plain and text/markdown media types"
             )
         decoded = decode_utf8(revision, data, max_bytes=self.settings.max_input_bytes)
-        artifact = ArtifactSpec(
-            implementation="synirmos.parsing.text:TextParser",
-            implementation_version="1",
-            config_fingerprint=json_fingerprint(
-                {
-                    "settings": self.settings.model_dump(mode="json"),
-                    "library": "markdown-it-py",
-                    "library_version": version("markdown-it-py"),
-                    "grammar": "commonmark",
-                    "media_type": revision.media_type,
-                    "encoding": revision.encoding,
-                    "source_map": "utf8-original-bytes-v1",
-                    "link_locations": "enclosing-block",
-                    "code_text": "commonmark-normalized",
-                }
-            ),
-        )
+        artifact = self._artifact_for(revision.media_type, revision.encoding)
         whole = decoded.span(0, len(decoded.text))
         if revision.media_type == "text/plain":
             return ParsedDocument(

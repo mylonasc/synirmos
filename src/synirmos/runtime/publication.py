@@ -163,14 +163,15 @@ def publish_approved(
                     review=review,
                 )
             )
+    entities_by_key = {e.local_key: e for e in valid.entities}
     for relation in valid.relations:
         try:
             subject_id = local_to_canonical[relation.subject_key]
             object_id = local_to_canonical[relation.object_key]
         except KeyError as exc:
             raise PublicationError(f"relation endpoint is not a resolved entity: {exc}") from exc
-        subject_candidate = next(e for e in valid.entities if e.local_key == relation.subject_key)
-        object_candidate = next(e for e in valid.entities if e.local_key == relation.object_key)
+        subject_candidate = entities_by_key[relation.subject_key]
+        object_candidate = entities_by_key[relation.object_key]
         statement_id = relation.frame.statement_id(
             subject_id,
             relation.predicate_id,

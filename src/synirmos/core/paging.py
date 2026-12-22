@@ -170,18 +170,24 @@ def _fit_groups(request, groups, candidates, read_bytes, payloads):
     section_of = {"entity": "entities", "evidence": "evidence", "relationship": "relationships"}
     limits = request.scope.limits
     for group in groups:
-        trial = dict(kept)
+        added: dict[tuple[str, str], tuple[str, object]] = {}
+        deltas = {"entities": [0, 0], "evidence": [0, 0], "relationships": [0, 0]}
         for kind, item in group:
-            trial[kind, getattr(item, _ID_FIELDS[kind])] = kind, item
-        for dedup_key, (kind, _) in trial.items():
-            if dedup_key not in kept:
-                section = sections[section_of[kind]]
-                section[0] += 1
-                section[1] += len(payloads[dedup_key])
+            dedup_key = (kind, getattr(item, _ID_FIELDS[kind]))
+            if dedup_key in kept or dedup_key in added:
+                continue
+            added[dedup_key] = (kind, item)
+            delta = deltas[section_of[kind]]
+            delta[0] += 1
+            delta[1] += len(payloads[dedup_key])
+        trial_sections = {
+            name: (sections[name][0] + deltas[name][0], sections[name][1] + deltas[name][1])
+            for name in sections
+        }
         try:
             ReadUsage(
-                results=len(trial),
-                output_bytes=payload_bytes_from({k: tuple(v) for k, v in sections.items()}),
+                results=len(kept) + len(added),
+                output_bytes=payload_bytes_from(trial_sections),
                 candidates=candidates,
                 read_bytes=read_bytes,
             ).check(limits)
@@ -192,7 +198,10 @@ def _fit_groups(request, groups, candidates, read_bytes, payloads):
                     usage=ReadUsage(candidates=candidates, read_bytes=read_bytes),
                 ) from exc
             break
-        kept, count = trial, count + 1
+        kept.update(added)
+        for name, pair in trial_sections.items():
+            sections[name][0], sections[name][1] = pair
+        count += 1
     return list(kept.values()), count
 
 

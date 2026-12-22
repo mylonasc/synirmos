@@ -100,6 +100,7 @@ class StagingStore:
                             **record,
                             "run_ids": (*record["run_ids"], candidates.run_id),
                         },
+                        records=records,
                     )
                 return staged_id
         row = {
@@ -154,8 +155,7 @@ class StagingStore:
         if decision.status not in allowed:
             raise StagingError(f"review transition {current} -> {decision.status} is not allowed")
         updated = {**target, "reviews": (*target["reviews"], decision)}
-        self._rewrite(staged_id, updated)
-        return self.get(staged_id)
+        return self._rewrite(staged_id, updated, records=records)
 
     def _read_all(self) -> list[dict]:
         try:
@@ -182,38 +182,36 @@ class StagingStore:
             raise StagingError("staging file contains duplicate staged IDs")
         return records
 
-    def _rewrite(self, staged_id: str, updated: dict) -> None:
-        records = self._read_all()
+    def _rewrite(self, staged_id: str, updated: dict, *, records: list[dict] | None = None) -> dict:
+        records = self._read_all() if records is None else records
         found = False
         rows = []
+        validated_target: dict | None = None
         for record in records:
             if record["staged_id"] == staged_id:
                 found = True
-                rows.append(
-                    {
-                        "format": FORMAT,
-                        "staged_id": staged_id,
-                        "candidates": record["candidates"].model_dump(mode="json"),
-                        "gaps": [g.model_dump(mode="json") for g in record["gaps"]],
-                        "run_ids": list(updated["run_ids"]),
-                        "reviews": [r.model_dump(mode="json") for r in updated["reviews"]],
-                    }
-                )
+                row = {
+                    "format": FORMAT,
+                    "staged_id": staged_id,
+                    "candidates": record["candidates"].model_dump(mode="json"),
+                    "gaps": [g.model_dump(mode="json") for g in record["gaps"]],
+                    "run_ids": list(updated["run_ids"]),
+                    "reviews": [r.model_dump(mode="json") for r in updated["reviews"]],
+                }
+                validated_target = _check_record(row)
+                rows.append(row)
             else:
-                rows.append(
-                    {
-                        "format": FORMAT,
-                        "staged_id": record["staged_id"],
-                        "candidates": record["candidates"].model_dump(mode="json"),
-                        "gaps": [g.model_dump(mode="json") for g in record["gaps"]],
-                        "run_ids": list(record["run_ids"]),
-                        "reviews": [r.model_dump(mode="json") for r in record["reviews"]],
-                    }
-                )
-        if not found:
+                row = {
+                    "format": FORMAT,
+                    "staged_id": record["staged_id"],
+                    "candidates": record["candidates"].model_dump(mode="json"),
+                    "gaps": [g.model_dump(mode="json") for g in record["gaps"]],
+                    "run_ids": list(record["run_ids"]),
+                    "reviews": [r.model_dump(mode="json") for r in record["reviews"]],
+                }
+                rows.append(row)
+        if not found or validated_target is None:
             raise StagingError("unknown staged ID")
-        for row in rows:
-            _check_record(row)
         temporary = self._path.with_name(f".{self._path.name}.{os.getpid()}.tmp")
         with temporary.open("w", encoding="utf-8") as handle:
             for row in rows:
@@ -226,3 +224,4 @@ class StagingStore:
             os.fsync(directory)
         finally:
             os.close(directory)
+        return validated_target
