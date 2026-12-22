@@ -7,6 +7,7 @@ relation choices (including negation) as extraction/validation acceptance.
 from __future__ import annotations
 
 import re
+from typing import Any
 
 from ..core.documents import SourceSpan
 from ..core.extraction import (
@@ -17,6 +18,7 @@ from ..core.extraction import (
     ExtractionSubject,
     RelationCandidate,
 )
+from ..core.primitives import FrozenModel
 from .schema import ExtractionSchema
 
 _CAPITAL = re.compile(r"\b[A-Z][\w\-]*\b")
@@ -109,3 +111,46 @@ def _compatible_predicate(
         except ValueError:
             continue
     return None
+
+
+class FakeToolCall(FrozenModel):
+    """One scripted tool call inside a worker-safe fake model reply."""
+
+    name: str
+    args: dict[str, Any] = {}
+    call_id: str = "call-1"
+
+
+class FakeChatMessage(FrozenModel):
+    """One scripted chat-model reply: optional tool calls plus text content."""
+
+    content: str = ""
+    tool_calls: tuple[FakeToolCall, ...] = ()
+
+
+def scripted_chat_model(script: tuple[FakeChatMessage, ...]):
+    """Rebuild a scripted tool-calling LangChain chat model for offline tests/workers."""
+
+    from langchain_core.language_models.fake_chat_models import GenericFakeChatModel
+    from langchain_core.messages import AIMessage
+
+    class _ScriptedToolModel(GenericFakeChatModel):
+        def bind_tools(self, tools: Any, **kwargs: Any):  # type: ignore[override]
+            return self
+
+    messages = [
+        AIMessage(
+            content=item.content,
+            tool_calls=[
+                {
+                    "name": call.name,
+                    "args": dict(call.args),
+                    "id": call.call_id,
+                    "type": "tool_call",
+                }
+                for call in item.tool_calls
+            ],
+        )
+        for item in script
+    ]
+    return _ScriptedToolModel(messages=iter(messages))

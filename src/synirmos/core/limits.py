@@ -8,7 +8,7 @@ from typing import Self
 from pydantic import Field, StrictInt, field_validator
 
 from .contracts import ContractModel
-from .models import ensure_utc
+from .primitives import ensure_utc
 
 
 class UnsupportedReadError(RuntimeError):

@@ -20,7 +20,7 @@ def test_checks_are_reported_per_capability_without_raising():
     names = {item.name for item in checks}
     assert {"pygit2", "httpx", "pydantic", "markdown_it", "langchain_core", "gestaltdb"} <= names
     assert "gestaltdb-temporal-api" in names
-    assert "gestaltdb-sampling" in names
+    assert "gestaltdb-reasoning" in names
     assert all(isinstance(item, Capability) for item in checks)
     assert all(item.detail for item in checks)
 
@@ -73,10 +73,10 @@ def test_unknown_backend_is_reported(monkeypatch):
 def test_missing_temporal_service_method_is_explicit(monkeypatch):
     from gestaltdb.temporal_engine import TemporalEngine
 
-    monkeypatch.delattr(TemporalEngine, "get_edge_as_of")
+    monkeypatch.delattr(TemporalEngine, "commit_versions")
     checks = {item.name: item for item in check_capabilities()}
     assert checks["gestaltdb-temporal-api"].available is False
-    assert "TemporalEngine.get_edge_as_of" in checks["gestaltdb-temporal-api"].detail
+    assert "TemporalEngine.commit_versions" in checks["gestaltdb-temporal-api"].detail
 
 
 def test_temporal_wrappers_are_not_required_on_graphdb():

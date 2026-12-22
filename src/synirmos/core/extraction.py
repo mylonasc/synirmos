@@ -13,7 +13,7 @@ from .context import ExposureSet
 from .contracts import SHA256, ArtifactSpec, ContractModel, NonBlank, contract_id, json_fingerprint
 from .documents import ContentMismatchError, DocumentRevision, SourceSpan
 from .graph import ApprovalStatus, Properties, Visibility
-from .models import ensure_utc
+from .primitives import ensure_utc
 from .temporal import RevisionTiming, ValidInterval
 
 

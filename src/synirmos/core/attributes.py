@@ -6,7 +6,7 @@ from typing import Literal, Self
 from pydantic import field_validator, model_validator
 
 from .contracts import ContractModel, NonBlank
-from .models import ensure_utc
+from .primitives import ensure_utc
 
 DatatypeKind = Literal["string", "integer", "float", "boolean", "datetime"]
 

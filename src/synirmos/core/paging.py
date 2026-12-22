@@ -12,7 +12,7 @@ from .context import (
 )
 from .contracts import ArtifactSpec, canonical_json, json_fingerprint
 from .limits import ReadLimitError, ReadUsage
-from .models import CoverageGap, CoverageStatus
+from .primitives import CoverageGap, CoverageStatus
 
 __all__ = ["page_records", "visible_winners", "with_visible_evidence"]
 

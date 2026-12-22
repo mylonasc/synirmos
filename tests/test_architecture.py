@@ -23,6 +23,7 @@ MODULES = {
     "models": "core",
     "paging": "core",
     "parsing": "core",
+    "primitives": "core",
     "protocols": "core",
     "temporal": "core",
     "context": "core",
@@ -341,3 +342,34 @@ def test_runtime_and_retrieval_avoid_cross_module_private_imports_and_reader_sto
     for node in ast.walk(facade_tree):
         if isinstance(node, ast.Attribute) and node.attr == "_store":
             assert not (isinstance(node.value, ast.Name) and node.value.id == "reader")
+
+
+def test_neutral_core_contracts_do_not_import_legacy_repository_models():
+    neutral_modules = (
+        "attributes.py",
+        "context.py",
+        "contracts.py",
+        "documents.py",
+        "extraction.py",
+        "graph.py",
+        "limits.py",
+        "paging.py",
+        "parsing.py",
+        "primitives.py",
+        "reasoning.py",
+        "supports.py",
+        "synthesis.py",
+        "temporal.py",
+    )
+    for filename in neutral_modules:
+        path = ROOT / "src/synirmos/core" / filename
+        tree = ast.parse(path.read_text(encoding="utf-8"))
+        for node in ast.walk(tree):
+            if isinstance(node, ast.ImportFrom):
+                module = node.module or ""
+                resolved = (
+                    resolve_name("." * node.level + module, "synirmos.core")
+                    if node.level
+                    else module
+                )
+                assert resolved != "synirmos.core.models", path

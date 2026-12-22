@@ -1,4 +1,9 @@
-"""Small extension interfaces; plugins return data and never own the graph writer."""
+"""Legacy v1 repository extension interfaces.
+
+Plugins return data and never own the graph writer. For the source-neutral
+document, graph, context, and extraction ports (including the canonical
+``DocumentParser``), use :mod:`synirmos.core.ports`.
+"""
 
 from __future__ import annotations
 

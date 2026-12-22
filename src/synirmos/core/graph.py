@@ -28,7 +28,7 @@ from .contracts import (
     json_fingerprint,
 )
 from .limits import ReadLimits
-from .models import ensure_utc
+from .primitives import ensure_utc
 from .temporal import ReadPoint, RevisionTiming, ValidInterval
 
 _PropertyJSON = Annotated[str, WithJsonSchema({"type": "object", "additionalProperties": True})]
