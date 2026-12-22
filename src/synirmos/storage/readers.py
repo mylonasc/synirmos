@@ -195,14 +195,13 @@ class GestaltScopedReader:
         else:
             entities = self._collect_entities(sorted(request.query.entity_ids), request)
         if request.query.relationship_ids is None:
-            winners = self._edge_winner_map()
-            raw_relationships = [_materialize(*winners[lid]) for lid in sorted(winners)]
+            entities, relationships = self._admit_relationships(
+                self._edge_winner_map(), request, entities
+            )
         else:
-            raw_relationships = [
-                self._edge_winner(edge_id, includes=request.includes)[0]
-                for edge_id in sorted(request.query.relationship_ids)
-            ]
-        entities, relationships = self._select_relationships(raw_relationships, request, entities)
+            entities, relationships = self._collect_relationships(
+                sorted(request.query.relationship_ids), request, entities
+            )
         needed = {i for item in (*entities, *relationships) for i in item.evidence_ids}
         evidence = []
         for evidence_id in sorted(needed):
@@ -324,6 +323,20 @@ class GestaltScopedReader:
             if record is not None and self._keep_entity(record, request):
                 kept.append(record)
         return kept
+
+    def _admit_relationships(
+        self, winners: dict, request: ContextRequest, entities
+    ) -> tuple[list, list]:
+        raw_relationships = [_materialize(*winners[lid]) for lid in sorted(winners)]
+        return self._select_relationships(raw_relationships, request, entities)
+
+    def _collect_relationships(
+        self, edge_ids, request: ContextRequest, entities
+    ) -> tuple[list, list]:
+        raw_relationships = [
+            self._edge_winner(edge_id, includes=request.includes)[0] for edge_id in edge_ids
+        ]
+        return self._select_relationships(raw_relationships, request, entities)
 
     def _select_relationships(
         self, raw_relationships, request: ContextRequest, entities

@@ -5,6 +5,43 @@ available on PyPI.
 
 ## [Unreleased]
 
+### Fixed
+
+- Multi-byte UTF-8 and encoding provenance (#95): split oversized ontology
+  bundles on UTF-8 codepoint boundaries (`max_chunk_bytes >= 4`), propagate
+  `subject.revision.encoding` with BOM awareness to `EvidenceSpan` in
+  `JereExtractor`, `evidence_span_for`, and `CapitalizedMentionFake`, and
+  validate quote byte lengths under recorded encodings while handling missing
+  evidence IDs without raising `KeyError` in `retrieval.common.citations`.
+- JERE attempt lineage, limits, prompts, and rolling discourse (#96): aligned
+  `JereAttemptRecord.method_version` with `JERE_METHOD_VERSION` (`"3"`), bound
+  `known_entities`, `known_relationships`, and `discourse` context ID into
+  `attempt_fingerprint()` so changed context never replays stale abstentions,
+  enforced `operation.profile.limits` and optional `schema_fingerprint` in
+  `JereExtractor` (and fixed `JereExtractor.tools_spec`), documented optional
+  claim fields in `prompts.py` (`JERE_PROMPT_VERSION = "v2"`), switched
+  `RollingDiscourse` to canonical tight JSON sizing, pruned orphaned
+  relationships on entity eviction, and trimmed records/evidence within
+  `max_context_bytes` in `RollingDiscourse.window(evidence=...)`.
+- Scoped query direction, induction blocks, and validation/read guards (#97):
+  enforced `KnowledgeQuery.direction` (`"out"`, `"in"`, `"any"`) consistently
+  across `InMemoryContextProvider` and `GestaltScopedReader`, extracted text
+  from multimodal list-block `AIMessage.content` payloads in
+  `induction_chat_backend`, validated `"onto:"` prefixes on
+  `AttributeRule.property_id`, added `check_ready()` to
+  `GestaltGraphStore.current_node()`, enforced `_check_scopes()` on HTTP 304
+  responses in `GitHubClient.get()`, and short-circuited `GlinerExtractor` when
+  `max_entities == 0` while assigning contiguous `r0..rN` relation local keys
+  after filtering and sorting.
+- Read-only Git ODB safety, worktree cleanup, and atomic persistence (#98):
+  replaced `TreeBuilder().write()` root-commit diffing with non-mutating
+  `commit.tree.diff_to_tree(swap=True)`, closed linked-worktree `pygit2`
+  handles in `try/finally` and added `__enter__`/`__exit__` to `GitHistory`,
+  rejected path-traversal/separator `job_id`s in `JobQueue`, and hardened
+  atomic writes with unique PID+UUID temp filenames, `os.fsync()`, and
+  `os.replace()` across `JobQueue`, `CheckpointStore`, `AgentCache`, and
+  `EvidenceCache`.
+
 ## [0.6.0] - 2026-12-22
 
 ### Added
