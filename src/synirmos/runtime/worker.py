@@ -22,6 +22,7 @@ import base64
 import json
 import multiprocessing as multiprocessing_module
 import os
+import uuid
 from datetime import datetime
 from pathlib import Path
 from typing import Any, Literal
@@ -187,20 +188,42 @@ class JobQueue:
     def directory(self) -> Path:
         return self._root
 
+    @staticmethod
+    def _validate_job_id(job_id: str) -> str:
+        if (
+            not isinstance(job_id, str)
+            or not job_id
+            or not job_id.strip()
+            or "\x00" in job_id
+            or "/" in job_id
+            or "\\" in job_id
+            or ".." in job_id
+            or job_id in {".", ".."}
+            or Path(job_id).name != job_id
+        ):
+            raise ValueError(f"invalid job_id: {job_id!r}")
+        return job_id
+
     def _job_path(self, job_id: str) -> Path:
-        return self._jobs / f"{job_id}.json"
+        return self._jobs / f"{self._validate_job_id(job_id)}.json"
 
     def _result_path(self, job_id: str) -> Path:
-        return self._results / f"{job_id}.json"
+        return self._results / f"{self._validate_job_id(job_id)}.json"
 
     @staticmethod
     def _write_atomic(path: Path, payload: dict[str, Any]) -> None:
-        temporary = path.with_suffix(".tmp")
-        temporary.write_text(
-            json.dumps(payload, sort_keys=True, separators=(",", ":")),
-            encoding="utf-8",
-        )
-        temporary.replace(path)
+        path.parent.mkdir(parents=True, exist_ok=True)
+        temporary = path.parent / f".{path.name}.{os.getpid()}.{uuid.uuid4().hex}.tmp"
+        text = json.dumps(payload, sort_keys=True, separators=(",", ":"))
+        try:
+            with temporary.open("w", encoding="utf-8") as handle:
+                handle.write(text)
+                handle.flush()
+                os.fsync(handle.fileno())
+            os.replace(temporary, path)
+        except BaseException:
+            temporary.unlink(missing_ok=True)
+            raise
 
     def submit(self, job: WorkJob) -> str:
         """Store a job; resubmitting the same ID returns it unchanged."""
@@ -246,7 +269,7 @@ class JobQueue:
         self._store(job.model_copy(update={"status": "completed"}))
 
     def _jere_result_path(self, job_id: str) -> Path:
-        return self._results / f"{job_id}.jere.json"
+        return self._results / f"{self._validate_job_id(job_id)}.jere.json"
 
     def complete_jere(self, job_id: str, result: JereWorkResult) -> None:
         """Store a JERE proposal result; horizons echo the job, as for analysis."""

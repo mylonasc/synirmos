@@ -31,6 +31,7 @@ import hashlib
 import json
 import os
 import stat
+import uuid
 from collections.abc import Callable, Iterable
 from datetime import datetime
 from importlib.metadata import PackageNotFoundError, version
@@ -410,9 +411,17 @@ class CheckpointStore:
 
     def save(self, checkpoint: Checkpoint) -> None:
         self._path.parent.mkdir(parents=True, exist_ok=True)
-        temporary = self._path.with_suffix(".tmp")
-        temporary.write_text(_canonical(checkpoint.model_dump(mode="json")), encoding="utf-8")
-        temporary.replace(self._path)
+        temporary = self._path.parent / f".{self._path.name}.{os.getpid()}.{uuid.uuid4().hex}.tmp"
+        text = _canonical(checkpoint.model_dump(mode="json"))
+        try:
+            with temporary.open("w", encoding="utf-8") as handle:
+                handle.write(text)
+                handle.flush()
+                os.fsync(handle.fileno())
+            os.replace(temporary, self._path)
+        except BaseException:
+            temporary.unlink(missing_ok=True)
+            raise
 
     def record(
         self,

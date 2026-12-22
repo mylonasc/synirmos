@@ -215,6 +215,12 @@ class GitHistory:
             free()
         self.repository = None  # type: ignore[assignment]
 
+    def __enter__(self) -> GitHistory:
+        return self
+
+    def __exit__(self, *args: object) -> None:
+        self.close()
+
     # ------------------------------------------------------------------ fetching
     def has_commit(self, revision: str) -> bool:
         try:
@@ -506,16 +512,19 @@ class GitHistory:
         if parent_sha is None and commit.parent_ids:
             parent_sha = str(commit.parent_ids[0])
         if parent_sha is None:
-            old_tree = self.repository[self._empty_tree_oid()]
             comparison = "root-empty-tree"
+            diff = commit.tree.diff_to_tree(
+                swap=True, flags=pygit2.enums.DiffOption.INCLUDE_TYPECHANGE
+            )
         else:
             try:
                 old_tree = self.repository[parent_sha].peel(pygit2.Commit).tree
             except (KeyError, pygit2.GitError) as error:
                 raise MissingParentObject(parent_sha) from error
             comparison = "first-parent"
-
-        diff = old_tree.diff_to_tree(commit.tree, flags=pygit2.enums.DiffOption.INCLUDE_TYPECHANGE)
+            diff = old_tree.diff_to_tree(
+                commit.tree, flags=pygit2.enums.DiffOption.INCLUDE_TYPECHANGE
+            )
         diff.find_similar(
             flags=pygit2.enums.DiffFind.FIND_RENAMES | pygit2.enums.DiffFind.FIND_COPIES,
             rename_threshold=rename_threshold,
@@ -612,12 +621,17 @@ class GitHistory:
                 path = str(worktree.path)
             except (AttributeError, KeyError, pygit2.GitError):
                 continue
+            handle: pygit2.Repository | None = None
             try:
                 handle = pygit2.Repository(path)
                 head_sha, branch, detached = self._head(handle)
                 bare = handle.is_bare
             except (KeyError, pygit2.GitError):
                 head_sha, branch, detached, bare = None, None, False, False
+            finally:
+                free = getattr(handle, "free", None)
+                if callable(free):
+                    free()
             observations.append(
                 WorktreeObservation(
                     identifier=worktree_name,
@@ -729,9 +743,6 @@ class GitHistory:
         if path is None:
             return f"{self.repository_url}/commit/{commit_sha}"
         return f"{self.repository_url}/blob/{commit_sha}/{path}"
-
-    def _empty_tree_oid(self) -> pygit2.Oid:
-        return self.repository.TreeBuilder().write()
 
     def _commit_record(self, commit: pygit2.Commit) -> CommitRecord:
         sha = str(commit.id)
