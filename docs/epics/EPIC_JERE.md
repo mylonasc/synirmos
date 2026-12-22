@@ -1,9 +1,6 @@
 # EPIC: Joint entity-and-relation extraction (JERE)
 
-Tracker **#9**, open. The opt-in provider (PR #39) and the shared ONTO-KG
-contracts and publication pipeline (PR #23) are on `main`; #9 remains open for
-evaluation, richer tools, prompts and production runtime wiring. See
-[the decoupling epic](EPIC_DECOUPLING.md) for shared follow-ups.
+Tracker **#9 closed**. The provider is opt-in. See the [extraction guide](../EXTRACTION_BOUNDARY.md) for usage and the [temporal epic](../../EPIC_TEMPORAL_REASONING-v2.md) for cross-chunk context.
 
 ## Goal and boundary
 
@@ -124,9 +121,9 @@ See the [JERE-to-KG notebook](../../examples/onto_kg/notebooks/07_jere_to_kg.ipy
 for a standalone walkthrough that publishes a fictional fact and reads back its
 exact source quote from a temporary graph. It runs offline without credentials.
 
-## Open stages and acceptance
+## Delivered stages and acceptance
 
-| Stage | Remaining work | Acceptance |
+| Stage | Scope | Acceptance |
 | --- | --- | --- |
 | 1 — Prompts/settings (delivered) | Pure versioned prompt builders and explicit `JereLimits` constructor configuration | Prompt goldens; limit bounds; prompt version and limit identity invalidate cached proposals |
 | 2 — Richer tools (delivered) | Source excerpts, adjacent subject-text search and endpoint/predicate relation lookup | Fake-model cases per tool; malformed args become feedback; outputs bounded by the observation limit; tool specs derive from `StructuredTool`, not a second registry |
@@ -135,18 +132,4 @@ exact source quote from a temporary graph. It runs offline without credentials.
 | 5 — Evaluation (delivered) | `score_jere`, labeled entity/relation fixtures and a committed golden | Deterministic precision/recall/F1 and CI regression goldens; structural acceptance is reported separately from semantic quality |
 | 6 — Runtime wiring (delivered, simplified) | Recorded attempts with resume, worker JERE envelope, durable diagnostics | Attempt journal + provider-cache resume (model-free for completed/abstained), crash-resumable worker jobs; no ledgers, no charge-back — cost/privacy live with the deploying layer |
 
-Prompt/model evaluation can proceed independently of shared runtime work. D4/#15
-is closed for the neutral adaptation; it does not close #9 or all six stages.
-The wider ONTO-KG epic is not blocked on completion of the entire JERE tracker.
-A second provider/reviewer agent is not an agreed delivery requirement.
-
-## Next acceptance
-
-Stage 6 is delivered and closes #75 (child of parent tech-debt tracker
-#73); #9 stays open until the `jere-feature` work on `main` is reviewed
-and merged. Production runtime wiring also requires the composed
-recovery guarantees in #16. The provider is explicit and
-does not run automatically. The focused offline tests cover prompt goldens,
-dispatch limits, context-tool dispatch, cross-context parity, cache lineage,
-reviewed publication, model-factory ownership and deterministic scoring; they do
-not measure real-model quality.
+The offline checks cover prompt and tool contracts, scoring and reviewed publication. They do not establish live-model quality. Shared recovery is tracked separately under #73.

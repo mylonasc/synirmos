@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import json
+from datetime import datetime
 from enum import StrEnum
 from typing import Annotated, Self
 
@@ -27,7 +28,8 @@ from .contracts import (
     json_fingerprint,
 )
 from .limits import ReadLimits
-from .temporal import ReadPoint, RevisionTiming
+from .models import ensure_utc
+from .temporal import ReadPoint, RevisionTiming, ValidInterval
 
 _PropertyJSON = Annotated[str, WithJsonSchema({"type": "object", "additionalProperties": True})]
 
@@ -71,6 +73,36 @@ class SnapshotPin(ContractModel):
     commit_horizon: StrictInt | None = Field(default=None, ge=0)
     ontology_release: NonBlank | None = None
     graph_profile_fingerprint: SHA256
+    rule_pack_id: NonBlank | None = None
+    event_end: datetime | None = None
+
+    @field_validator("event_end")
+    @classmethod
+    def event_end_utc(cls, value: datetime | None) -> datetime | None:
+        return None if value is None else ensure_utc(value)
+
+    @model_validator(mode="after")
+    def pack_requires_ontology(self) -> Self:
+        if self.rule_pack_id is not None and self.ontology_release is None:
+            raise ValueError("a RulePack pin requires an exact ontology activation")
+        if self.event_end is not None and self.event_end <= self.point.valid_time:
+            raise ValueError("pinned event end must be later than the event start")
+        return self
+
+    @model_serializer(mode="wrap")
+    def preserve_point_identity(self, handler):
+        fields = handler(self)
+        if self.rule_pack_id is None:
+            fields.pop("rule_pack_id", None)
+        if self.event_end is None:
+            fields.pop("event_end", None)
+        return fields
+
+    @property
+    def event_window(self) -> ValidInterval | None:
+        if self.event_end is None:
+            return None
+        return ValidInterval(start=self.point.valid_time, end=self.event_end)
 
 
 class ScopeRequest(ContractModel):
@@ -138,11 +170,29 @@ class Visibility(ContractModel):
     collection_ids: tuple[NonBlank, ...]
     approval: ApprovalStatus = ApprovalStatus.PROPOSED
     timing: RevisionTiming
+    reviewed_at: datetime | None = None
 
     @field_validator("collection_ids")
     @classmethod
     def canonical_membership(cls, values: tuple[str, ...]) -> tuple[str, ...]:
         return tuple(sorted(set(values)))
+
+    @field_validator("reviewed_at")
+    @classmethod
+    def review_utc(cls, value: datetime | None) -> datetime | None:
+        return None if value is None else ensure_utc(value)
+
+    @property
+    def available_at(self) -> datetime:
+        """Later of source availability and review, without changing either clock."""
+        return max(self.timing.info_horizon, self.reviewed_at or self.timing.info_horizon)
+
+    @model_serializer(mode="wrap")
+    def preserve_unreviewed_payload(self, handler):
+        fields = handler(self)
+        if self.reviewed_at is None:
+            fields.pop("reviewed_at", None)
+        return fields
 
 
 class GraphScope(ScopeGrant):
@@ -157,11 +207,37 @@ class GraphScope(ScopeGrant):
         return not (self.collection_ids and self.source_instances and self.approvals)
 
     def includes(self, visibility: Visibility) -> bool:
+        return self._admits(visibility) and visibility.timing.valid.contains(
+            self.snapshot.point.valid_time
+        )
+
+    def admits_during(self, visibility: Visibility, window: ValidInterval) -> bool:
+        """Check membership and eligibility before an overlapping event row can schedule cuts."""
+        self.require_event_window(window)
+        return self._admits(visibility) and visibility.timing.valid.overlaps(window)
+
+    def require_event_window(self, window: ValidInterval) -> None:
+        authorized_end = self.snapshot.event_end
+        if (
+            authorized_end is None
+            or window.end is None
+            or window.start < self.snapshot.point.valid_time
+            or window.end > authorized_end
+        ):
+            raise ValueError("event window exceeds the trusted snapshot pin")
+
+    def includes_evidence(self, visibility: Visibility) -> bool:
+        """Citation visibility is determined at the information cutoff, not story time."""
+        return self._admits(visibility) and visibility.timing.valid.contains(
+            self.snapshot.point.info_horizon
+        )
+
+    def _admits(self, visibility: Visibility) -> bool:
         return (
             visibility.source_instance in self.source_instances
             and bool(set(visibility.collection_ids).intersection(self.collection_ids))
             and visibility.approval in self.approvals
-            and self.snapshot.point.includes(visibility.timing)
+            and visibility.available_at <= self.snapshot.point.info_horizon
         )
 
 
@@ -207,18 +283,48 @@ class WriteOperation(StrEnum):
     RETRACT = "retract"
 
 
+class ApprovedVersionReview(ContractModel):
+    """Trusted host's decision audit; constructing it does not grant write access."""
+
+    decision_id: NonBlank
+    actor_id: NonBlank
+    rationale: NonBlank
+    decided_at: datetime
+
+    @field_validator("decided_at")
+    @classmethod
+    def utc(cls, value: datetime) -> datetime:
+        return ensure_utc(value)
+
+
 class VersionIntent(ContractModel):
     """Mapper-issued retry key, independent of incidental run IDs."""
 
     version_key: NonBlank
     operation: WriteOperation = WriteOperation.ASSERT
     supersedes_version_id: NonBlank | None = None
+    review: ApprovedVersionReview | None = None
 
     @model_validator(mode="after")
     def correction_target(self) -> Self:
-        if (self.operation == WriteOperation.CORRECT) != (self.supersedes_version_id is not None):
+        if self.review is not None:
+            if (
+                self.operation not in (WriteOperation.CORRECT, WriteOperation.RETRACT)
+                or self.supersedes_version_id is None
+            ):
+                raise ValueError(
+                    "reviewed changes require correction/retraction of an exact version"
+                )
+        elif (self.operation == WriteOperation.CORRECT) != (self.supersedes_version_id is not None):
             raise ValueError("only corrections require a supersedes_version_id")
         return self
+
+    @model_serializer(mode="wrap")
+    def preserve_legacy_identity(self, handler):
+        fields = handler(self)
+        if self.review is None:
+            fields.pop("review", None)
+        return fields
 
 
 class EntityWrite(EntityValue):

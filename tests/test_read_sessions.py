@@ -1,6 +1,7 @@
 """Native snapshot pins, historical discovery and neutral-audit conformance."""
 
 from contextlib import contextmanager
+from dataclasses import replace
 
 import pytest
 
@@ -19,6 +20,7 @@ from synirmos.core.ports.knowledge import ReadSessionClosedError
 from synirmos.core.temporal import ReadPoint
 from synirmos.storage.backends.gestaltdb import GestaltGraphStore
 from synirmos.storage.document import document_profile
+from synirmos.storage.errors import ReadIntegrityError
 from synirmos.storage.readers import GestaltReadSessionFactory
 from synirmos.storage.write_policy import WritePolicy
 from tests.test_context import (
@@ -98,6 +100,68 @@ def test_explicit_historical_prefix_does_not_become_latest(graph):
     assert old.snapshot == grant(store=store, through_commit=1).snapshot
     assert [e.entity_id for e in read(store, old).entities] == ["a"]
     assert [e.entity_id for e in read(store, grant(store=store)).entities] == ["a", "b"]
+
+
+def test_audit_cache_is_session_local_and_verifies_each_version(graph, monkeypatch):
+    store, publish = graph
+    publish(write_for(record("a", visibility())), write_for(record("b", visibility())))
+    scope = grant(store=store)
+    request = ContextRequest(subject_id="q", scope=scope)
+    calls = []
+
+    def instrument(reader):
+        native = reader._snapshot.temporal
+        original = native.get_temporal_commit
+
+        def counted(commit_id):
+            calls.append(commit_id)
+            return original(commit_id)
+
+        monkeypatch.setattr(native, "get_temporal_commit", counted)
+
+    with GestaltReadSessionFactory(store).open(scope) as session:
+        reader = session.reader
+        instrument(reader)
+        assert [e.entity_id for e in reader.read(request).entities] == ["a", "b"]
+        publish(write_for(record("c", visibility())))
+        assert [e.entity_id for e in reader.read(request).entities] == ["a", "b"]
+        (version,) = reader._view.iter_node_versions("a")
+        with pytest.raises(ReadIntegrityError, match="audit disagree"):
+            reader._audit(replace(version, logical_id="not-a"))
+        assert calls == [1]
+        stats = reader.audit_cache_stats
+        # One cold commit load; every later same-commit version reuses it.
+        assert stats["misses"] == 1 and stats["hits"] >= 3
+        assert stats["commits"] == 1 and stats["retained_bytes"] > 0
+    assert not reader._audit_cache and reader._audit_cache_bytes == 0
+    closed = reader.audit_cache_stats
+    assert closed["commits"] == 0 and closed["retained_bytes"] == 0
+    assert closed["hits"] == stats["hits"] and closed["misses"] == stats["misses"]
+
+    with GestaltReadSessionFactory(store).open(scope) as session:
+        instrument(session.reader)
+        session.reader.read(request)
+        assert calls == [1, 1]
+        fresh = session.reader.audit_cache_stats
+        assert fresh["misses"] == 1 and fresh["hits"] >= 1  # counters are session-local
+
+
+@pytest.mark.parametrize("small_byte_budget", [False, True])
+def test_audit_cache_skips_oversize_tables_and_evicts_lru(graph, monkeypatch, small_byte_budget):
+    from synirmos.storage import readers
+
+    store, publish = graph
+    for entity_id in ("a", "b", "c"):
+        publish(write_for(record(entity_id, visibility())))
+    monkeypatch.setattr(readers, "_AUDIT_CACHE_MAX_COMMITS", 2)
+    if small_byte_budget:
+        monkeypatch.setattr(readers, "_AUDIT_CACHE_MAX_BYTES", 1)
+    with GestaltReadSessionFactory(store).open(grant(store=store)) as session:
+        reader = session.reader
+        for logical_id in ("a", "b", "a", "c"):
+            assert reader._node_winner(logical_id)[0].entity_id == logical_id
+        assert tuple(reader._audit_cache) == (() if small_byte_budget else (1, 3))
+        assert reader._audit_cache_bytes <= readers._AUDIT_CACHE_MAX_BYTES
 
 
 @pytest.mark.parametrize(

@@ -19,10 +19,74 @@ is a structural requirement, not authentication of the caller.
   observed while merged cannot leak into the survivor on unmerge. Independent
   merges reverse independently; chained merges require outer-first reversal.
 - `to_state()`/`from_state()` preserves restart state; unknown formats fail.
+- `ResolutionMap` stays an in-process mention map. Durable graph identity
+  decisions are separate audited records (next section); merges never rewrite
+  this map or the observed entity/mention versions.
 
 Breaking migration: `canonical_key(class, name)` and name-derived canonical IDs
 are removed. Reconstruct trusted mention/resolution state explicitly; do not
 reinterpret old IDs or convert existing graph data in place.
+
+## Reviewed identity merge/unmerge on graph storage
+
+`store.merge_entities(session, ReviewedEqualityMerge(...), policy=...)` publishes
+one approved decision as an audited `ReviewedSameAs` **node record** in the
+`resolution:reviewed-identity` collection — not as an edge and not as a rewrite
+of the endpoints. Each record pins actor, rationale, decision ID, decision clock
+(`decided_at`), the event-valid interval and evidence. Identity is per endpoint
+pair: resubmitting an identical approved decision replays with no new commit,
+while a changed decision must supply `revision=PublishedEqualityRef(entity_id,
+version_id)` targeting the current version. `store.unmerge_entities` retracts
+that exact version; the retraction retains the original payload as audit and may
+only narrow validity.
+
+Review is fail-closed: endpoints must be visible published individuals of the
+pinned ontology's active classes, the decision cannot be backdated before the
+review pin, and review must run at the current commit head so a stale pin
+cannot hide a decision someone else already recorded.
+
+Reasoning applies decisions only on opt-in: `store` reasoning sessions canonicalize
+scope-admitted facts with native scoped equality and report justifications apart
+from facts. `evaluate(..., equality=EqualityPolicy(max_links=..., max_classes=...))`
+returns an `EqualityReport` (decision supports, equivalence classes, digest and
+gaps); `evaluate_range(...)` returns a `RangeEqualityReport` whose per-segment
+entries bind exactly the decisions admitted over that segment's event window.
+Observed and derived facts never carry a synthetic `same_as`; proof leaves stay
+tied to their original record/version IDs, and unadmitted endpoints surface as
+`equality-endpoints-unadmitted` gaps instead of silent merges. Equality is
+restricted to the shared world frame; epistemic queries are never canonicalized.
+`valid_time` and `info_horizon` pins decide which decisions are eligible: a pin
+before the decision clock keeps people apart, the decision clock joins them, and
+an unmerge restores separation at later pins without touching observed supports.
+Range equality also honors `max_links`/`max_classes` per segment.
+
+## Ontology identity declarations and candidates
+
+A release can declare identity *signals*: `PropertyIdentity(functional=...,
+inverse_functional=...)` on object properties and `ClassKey(properties=...)`
+(1..64 distinct property IDs) key groups on classes. Datatype properties cannot
+carry them. In the canonical pair, FP/IFP travel as
+`owl:FunctionalProperty`/`owl:InverseFunctionalProperty` typing triples; key
+groups live only in the policy manifest because `owl:hasKey` needs an RDF list
+and blank nodes are not an exchange form — strict import rejects `owl:hasKey`
+instead of dropping it, and manifest identity claims must match the document.
+Undeclared releases keep their previous fingerprints and native programs:
+declarations add no native axioms and are recorded as extraction-only signals
+(`identity:functional:...`, `identity:inverse-functional:...`, `key:<class>:...`)
+in the compilation binding.
+
+`resolve_identity(IdentityPolicy(max_work=..., max_matches=...))` on a pinned
+reasoning session runs native `resolve` with `infer=False` over the same
+scope-admitted projection used by point reasoning and returns an
+`IdentityResolutionReport`: the pinned snapshot/scope/activation, the
+declarations in effect, and cited candidates (each pair names its declaration
+plus the asserting records/versions). It applies nothing — candidates never
+rewrite stored records or enter equality reports. A join still requires the
+reviewed merge above; scans are bounded and exceeding `max_work`/`max_matches`
+raises `ReasoningLimitExceeded` rather than truncating silently.
+
+Tests: `tests/test_ontology_identity.py` (round-trips, guards, compilation
+neutrality) and the `signals_world` cases in `tests/test_reviewed_equality.py`.
 
 ## Approved publication
 
@@ -42,7 +106,8 @@ the mapper; evidence retains the subject's observation scope.
 Replaying the same reviewed relation after a merge changes the endpoints and
 statement ID but reuses the edge and retry key. The writer raises
 `WriteConflictError` instead of appending another fact, even without documents
-or `MENTIONS`. To apply the merge, replay approved staging into a fresh store.
+or `MENTIONS`. Review-approved graph identity no longer needs that replay: the
+decision record above applies at read time under `EqualityPolicy`.
 
 **Breaking migration from v2:** domain assertion, edge and retry IDs and the
 resolved profile fingerprint change. Reproject into a new store and repin reads;
@@ -54,13 +119,42 @@ Publication uses existing bounded native batches, not a cross-file/database
 transaction. Read scope, deserialized review values and schema conformity alone
 do not grant write authority.
 
-## Open work and evidence
+## Reviewed support revisions
 
-Replaying a merge does not retract already-published facts. Multi-collection approval
-partitioning needs an explicit policy before broader use; the current composer
-is not a general authorization service.
+`store.revise_support(session, change, policy=write_policy)` withdraws one
+published domain **relationship support**, not every assertion of the same
+statement. The host supplies an `ApprovedVersionReview` (decision ID, actor,
+rationale and time), a `PublishedSupportRef.from_record(edge)` from the
+approved read session, and the event-valid interval to change. The write
+policy must authorize the exact ontology activation and affected records.
 
-Tests: `tests/test_resolution.py`, `tests/test_publication.py`.
+Omit `correction` on `ReviewedSupportChange` to retract the support. For a
+correction, supply `SupportCorrection` with a new polarity and/or replacement
+typed attributes, and `frozen_reads=` with the cited original bytes. The
+correction keeps endpoints, predicate, holder, assertion ID and evidence;
+the schema and source bytes are rechecked. It does not reinterpret a mention
+or rewrite the original review. The new decision is retained in version audit.
+
+The change can only narrow the target's validity and cannot backdate review
+or change the original source availability. The target must still be the
+latest active support version in the write transaction, and must win over the
+requested interval. Reuse the original pin to replay an identical decision;
+it adds no commits. A different payload under the same decision ID or a fresh
+decision against a stale target fails. New pins see eligible corrections or
+retractions, while historical pins and corroborating supports remain intact.
+
+Run `uv run --locked pytest -q tests/test_reviewed_supports.py` for the
+offline LMDB example. No migration is required for existing unreviewed intents.
+
+## Choosing the right change
+
+Replaying a resolution map changes future publication. To withdraw a published support, use `revise_support`. To interpret several passages together, use [cross-chunk synthesis](CROSS_CHUNK_SYNTHESIS.md). Applications must enforce approval boundaries between collections.
+
+Tests: `tests/test_resolution.py`, `tests/test_publication.py`,
+`tests/test_reviewed_equality.py` (offline LMDB merge/unmerge, pin eligibility
+and the separate `EqualityReport`).
 Examples: `examples/onto_kg/notebooks/04_resolution.ipynb` for resolution/replay;
-`06_final_demo.ipynb` for reviewed publication and cited retrieval.
+`10_reviewed_identity.ipynb` for declared signals, candidate-only `resolve_identity`
+and the reviewed merge; `06_final_demo.ipynb` for reviewed publication and cited
+retrieval.
 See [staging](GUIDED_EXTRACTION.md) and [storage](STORAGE_PROFILES.md).

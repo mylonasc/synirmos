@@ -1,24 +1,21 @@
 # EPIC: Source-neutral documents, storage and context
 
 Architectural prerequisite **#10** of [ONTO-KG #1](EPIC_ONTO_KG.md).
-Shared implementation and the opt-in agent implementation (#9) are on `main`.
-Backend: GestaltDB **0.17.0**, verified on LMDB.
+The baseline used GestaltDB 0.17.0 on LMDB.
 
 ## Execution status — update during delivery
 
-This section records the current capabilities and acceptance gaps. Use Git,
-linked issues and PRs for delivery history, and the technical guides for operating
-instructions.
+The [temporal epic](../../EPIC_TEMPORAL_REASONING-v2.md) owns PR #91 on GestaltDB 0.18.1, including support changes, equality, synthesis and performance evidence. The table below covers the original shared infrastructure.
 
 | Track | Current capability | Remaining acceptance |
 | --- | --- | --- |
 | D0–D2 / #11–#13, closed | Neutral contracts; transactional writer; explicit capture and byte-mapped Markdown/plain-text chunking | Preserve provenance, capability parity and format boundaries in consumers |
 | D3 / #14, closed | Pinned, scoped reads and source evidence; empty, in-memory and graph contexts | #7 owns selective reads; #17 verifies integration. A result limit is not a physical-work limit |
-| D4 / #15 and #5, closed | Neutral extraction, verified evidence, and durable staging/review | Agent evaluation and runtime wiring: #9 |
+| D4 / #15 and #5, closed | Neutral extraction, verified evidence, and durable staging/review | Opt-in agent delivered under #9 |
 | #2/#3, closed | Versioned ontology artifacts, v4 bundle publication, exact scoped reads, native compilation; frozen v3 reads | Full OWL/SHACL is out of scope |
 | #48, closed | Completed ontology simplification track ([REFACTOR-ONTO](../../EPIC_REFACTOR_ONTO.md)): Stages 0–6 in #49–#55, hardening in #61/#64, superseding the earlier A–E simplification plan | Old Phase B2 (hierarchical retrieval expansion) was rejected in Stage 4; merged-class logical equivalence (old Phase C) remains optional and unimplemented |
 | #4, closed | Scoped lexical/vector/hybrid candidates carry pinned record and generation IDs without reprojecting the graph | Performance testing is deferred separately to #71 |
-| #6, closed | Reviewed reversible resolution and idempotent publication of independent supports | Published-fact retraction is tracked as technical debt in #81; #43 replay fix is merged |
+| #6, closed | Reviewed reversible resolution and idempotent publication of independent supports | Published-fact retraction implemented on PR #91 (#81); #43 replay fix is merged |
 | #7, closed | Opt-in candidate-first retrieval, exact ontology verification, selective graph reads and citations; lexical reference remains available | Cross-feature verification passed under #17 |
 | #8, closed | Offline public-document walkthrough with citations, identity review, historical replay and policy changes | Fixtures are not real-model evaluation; live-model reruns require consent/cost limits |
 | #9, closed | Explicitly configured chat-based JERE; optional local GLiNER also implements the neutral extractor interface | Agent evaluation remains opt-in; no live-model requirement |
@@ -27,85 +24,22 @@ instructions.
 | #71, deferred | Non-functional testing backlog for scoped search and cited retrieval | Opt-in benchmark harness and workload targets only when requested; not a gate for #4, #7, or #17 |
 | #46, closed / [PR #68](https://github.com/mylonasc/synirmos/pull/68) | Bounded reference induction in 0.3.0: byte-grounded corpus proposals, optional same-pin graph context, explicit review and a new ontology release | No automatic indexed induction integration; external bulk onboarding and recurring scheduling are separate |
 
-**Product scope.** The [project specification](../../PROJECT_SPEC.md) defines
-Synirmos as a source-neutral layer for knowledge graph construction, hybrid
-retrieval for agents and other applications, and reviewed ontology growth.
-This epic covers the document and Git/GitHub specializations of that design.
+## Documentation and API review — PR #91
 
-**Entry points.** The [quickstart](../../examples/onto_kg/notebooks/00_quickstart.ipynb)
-connects capture, extraction, review, identity, and cited retrieval. The
-[documentation index](../README.md) links the contracts and current usage;
-[KG Studio](../../apps/kg-studio/README.md) provides a local, review-only UI,
-not canonical publication. The [induction guide](../ONTOLOGY_INDUCTION.md)
-explains the proposal-to-release workflow. The
-[benchmark review](../GESTALTDB_SCALE_REVIEW.md) states the limits of the LMDB
-measurements; it does not certify production scale.
+The [learning path](../../examples/onto_kg/README.md) follows one graph from source to maintenance. Keep public guides about supported usage, constraints, measurements and migration. Put issue ownership, proposals and acceptance here or in the [owning epic](README.md). Historical [PR #23 findings](PR23_CORRECTNESS_REVIEW.md) refer to the original review only.
 
-**Documentation acceptance.** Current guides describe supported behavior and
-limitations. Changelogs, review findings, recorded benchmarks and completed
-design records retain their historical scope. The documentation pass verified
-local links, lint and formatting, and the offline notebook and repository
-example suites (26 tests passed). Remaining implementation acceptance is
-unchanged.
+**API friction ([#92](https://github.com/mylonasc/synirmos/issues/92), design follow-up).** The following are proposals, not available options:
 
-**Release 0.3.0.** The [PyPI release](https://pypi.org/project/synirmos/0.3.0/)
-includes reviewed induction. The release gate passed (1,041 library tests,
-one skipped, and installed-wheel smoke); the tracker audit also ran the 17
-focused induction cases successfully.
+| Friction observed | Simplification to evaluate | Acceptance |
+| --- | --- | --- |
+| `KnowledgeStore.ingest_text` constructs `TextParser` and `LangChainChunker`, collects chunks and evidence lists and returns only the document ID. Custom structure forces callers down to `DocumentMapper`. | Inject the existing parser/chunker ports and expose a reusable capture result. | Same Unicode spans and retries, bounded batches and measured peak memory for a large document. |
+| The quickstart needs a profile with four artifact roles even for a deterministic fixture, separate evidence and claim writers, IDs, contexts and pins. | Configure once per run; derive routine lineage from actual components. Keep a direct mapper route for authoritative structured records. | Same rejected proposals, citations and replay as explicit composition. No dummy model or prompt for a parser. |
+| `simplified_lifecycle.py` repeats principal, fingerprint, sources and collections in read and write objects. Review decisions, staging IDs and publication receipts are visible plumbing for one link. | Let the host provide separate grants and one explicit publication decision. Carry the decision through internally; expose the trace on demand. | Never infer read authority from writes, auto-approve or auto-join; test denial, independent supports, withdrawal and stale decisions. |
+| Rebuilding a reader or index for each query hides the cost of verification. | Make scoped session reuse obvious; separate index construction from queries. | Compare equal grants and data, cold/warm time, scans, commits and RSS; no unbounded cache. |
 
-**#43, merged in [PR #78](https://github.com/mylonasc/synirmos/pull/78):**
-[Resolved mapping v3](../RESOLUTION.md)
-keys domain edges by reviewed support. The resolved-only regression failed before
-the fix and all six publication tests now pass, including unchanged history on
-conflict and fresh-store replay. The full local gate passed: 1,086 library tests,
-one opt-in skip, 93.67% coverage, 29 example tests and installed-wheel smoke.
-**Milestone audit (#1):** #10 closed after 73 focused tests passed on `56235f8`.
-The [final demo](../FINAL_DEMO.md) now compares a populated collection with
-empty and graph contexts at one pin (0/2/15 nodes). Both fixture relations
-survive the merge; the fake misclassifies Ada. See `D5_standalone_and_composed.ipynb`
-for repository composition. The test and notebook passed locally (`c9779b8`).
+Documentation gate passed: 23 notebooks executed in fresh processes, local Markdown and notebook links checked, and `uv run --locked --extra rag python scripts/check.py` passed including installed-wheel smoke. The parser example checks a UTF-8/CRLF citation, writes sections and chunks to LMDB and supplies a section to extraction. No API, persisted format or index migration. Next: independent integration review on PR #91.
 
-**Release candidate:** [draft PR #79](https://github.com/mylonasc/synirmos/pull/79)
-passed the locked local gate, artifact validation and Python 3.11–3.13 CI. Merging the version bump
-to main triggers PyPI publication. Release review is separate from #36.
-
-**#36, source projection implemented:** the repository preview cleans and
-truncates docstrings at 1,000 characters. Parser v3 records AST byte coordinates
-over verified frozen blobs instead. The 35 focused tests passed, including
-Unicode, CRLF, BOM, repeated text and capture limits. Adjacent string literals
-are refused because their interiors do not have a single byte range.
-Combined-run and publication tests passed (10 cases). Three different horizons
-survive for commit, PR and docstring. Scoped evidence quotes match the original
-Python bytes after extraction, review and publication. The full local gate
-passed: 1,090 library tests, one opt-in skip, 93.70% coverage, 29 example tests
-including D5 and the final demo, build and installed-wheel smoke.
-
-**Next review:** 0.4.0 is released; [PR #79](https://github.com/mylonasc/synirmos/pull/79)
-and [PR #80](https://github.com/mylonasc/synirmos/pull/80) are merged, and
-`onto-kg-feature` is synced with `main`. Published-fact retraction is deferred
-under technical debt #81; shared crash recovery (#16) is deferred under
-technical debt #73. Do not start [#71](https://github.com/mylonasc/synirmos/issues/71),
-tuning, or new configuration until explicitly requested.
-
-**#4/#7 implementation:** the [system map](../ISSUE_4_SCOPE.md) separates
-candidate ranking from selective graph reads and cited traversal. Functional
-checks cover no whole-graph reprojection or read on the query path, changed
-grants and retired generations, legacy and bundled policy, historical replay,
-an approved policy flip, original quotes, and explicit version mismatch.
-The full local gate passed: 1,046 library tests, one skipped, 29 example tests,
-93.19% coverage, and installed-wheel smoke. The offline indexed example
-produces a cited quote without a live model.
-The [quickstart](../../examples/onto_kg/notebooks/00_quickstart.ipynb) also
-demonstrates #4/#7 on its reviewed example: rank passages, follow the approved
-relationship, and verify the original quote. All 19 notebook execution checks
-pass with `rag`; a separate core-only run confirms that the optional section
-skips cleanly without LanceDB. [PR #70](https://github.com/mylonasc/synirmos/pull/70)
-is merged and its Python 3.11–3.13 quality checks passed.
-
-**Tracked debt:** #19 remote-authoritative Git capture; #20 provider-neutral
-repository consumers; #81 published-fact retraction. See the
-[correctness review register](../reviews/PR23_CORRECTNESS_REVIEW.md) for remaining
-review issues. Debt does not waive slice acceptance.
+Shared restart must preserve spending and avoid duplicate results (#73). Multi-collection approval needs explicit isolation tests before extending the composer. Repository capture and consumer migration: #19/#20.
 
 ## 1. Purpose and scope
 
@@ -116,7 +50,7 @@ Context providers are independently usable without an agent or real model.
 
 Deliver documents and Git/GitHub composition, not new hosting providers, full
 OWL/SHACL, autonomous publication, a second graph engine or every item in the
-[repository refactoring roadmap](../REFACTORING_PLAN.md). Untracked
+[repository refactoring roadmap](EPIC_REPOSITORY.md). Untracked
 `ref_ontokg_files/` is reference material, not a runtime/package dependency.
 
 ## 2. Architecture and ownership
@@ -251,7 +185,7 @@ isolation, evidence, corrections/replay and resource-lifetime failures explicit.
 | #3 | Exact immutable persistence, selected native compilation, linked bindings and horizon-safe release reads |
 | #4 | Lexical content/occurrence graph and scoped, generation-qualified ranked candidates without a full graph read |
 | #5 | Dynamic schema IDs, evidence/endpoint validation, persisted candidates/gaps/reviews; mapper owns writes |
-| #6 | Qualified conservative resolution, reviewed reversible merges, distinct supports and idempotent publication; published-fact retraction is deferred to #81 |
+| #6 | Qualified conservative resolution, reviewed reversible merges, distinct supports and idempotent publication; published-fact retraction belongs to #81 |
 | #7 | Approved same-pin ontology policy, selective graph hydration and scoped retrieval/citations |
 | #8 | Sole final public-document demonstration; licensing, context comparisons, cited answers and measured findings |
 | #9 | JERE prompts, tools, model plumbing, exposure adapter, evaluation and agent runtime wiring |

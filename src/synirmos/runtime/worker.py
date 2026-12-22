@@ -26,6 +26,8 @@ from datetime import datetime
 from pathlib import Path
 from typing import Any, Literal
 
+from pydantic import model_validator
+
 from ..core.analysis import AnalysisResult, DecisionStatus
 from ..core.budgets import BudgetLedger
 from ..core.extraction import ExtractionCandidates, ExtractionOperation
@@ -36,6 +38,7 @@ from ..extraction.schema import ExtractionSchema
 from ..processing.agentic import (
     AgentCache,
     AttemptJournal,
+    DiscourseWindow,
     JereAttemptRecord,
     JereLimits,
     ProposerVocabulary,
@@ -93,8 +96,9 @@ class JereJobSpec(FrozenModel):
     operation and compiled schema (JSON-serializable contracts), the
     exact captured bytes as base64 (evidence spans are verified against
     these, never re-fetched), the provider limits and model settings, an
-    optional scripted reply sequence for offline runs, and an optional
-    attempt-journal path for durable per-attempt diagnostics.
+    optional scripted reply sequence for offline runs, an optional
+    attempt-journal path for durable per-attempt diagnostics, and an optional
+    bounded discourse window fixed to one capture and information horizon.
     """
 
     operation: ExtractionOperation
@@ -104,6 +108,13 @@ class JereJobSpec(FrozenModel):
     llm: LLMSettings
     fake_script: tuple[FakeChatMessage, ...] | None = None
     attempt_journal: str | None = None
+    discourse: DiscourseWindow | None = None
+
+    @model_validator(mode="after")
+    def verify_discourse(self):
+        if self.discourse is not None:
+            self.discourse.verify_for(self.operation)
+        return self
 
 
 class WorkJob(FrozenModel):
@@ -509,6 +520,7 @@ def _run_jere(queue: JobQueue, job: WorkJob, pid: int, cache_dir: str | None) ->
         spec.llm,
         cache=AgentCache(cache_root / f"jere-{job.job_id}.json"),
         vocabulary=vocabulary,
+        discourse=spec.discourse,
         limits=spec.limits,
     )
     journal = AttemptJournal(spec.attempt_journal) if spec.attempt_journal else None

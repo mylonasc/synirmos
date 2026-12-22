@@ -2,8 +2,11 @@
 
 from __future__ import annotations
 
+from collections import OrderedDict
 from collections.abc import Mapping
 from contextlib import ExitStack, contextmanager
+from datetime import datetime
+from sys import getsizeof
 
 from ..core.context import ContextRequest, ContextResult
 from ..core.contracts import ArtifactSpec, json_fingerprint
@@ -15,6 +18,7 @@ from ..core.graph import (
     WriteOperation,
 )
 from ..core.limits import ReadCapabilities, UnsupportedReadError
+from ..core.models import ensure_utc
 from ..core.ports.knowledge import ReadSessionClosedError
 from ..core.temporal import ReadPoint
 from .backends.gestaltdb_writes import FORMAT, StoredWrite, _verify_version
@@ -23,14 +27,39 @@ from .mappings.evidence import evidence_from_entity
 
 READER_ARTIFACT = ArtifactSpec(
     implementation="synirmos.storage.readers:GestaltScopedReader",
-    implementation_version="3",
+    # v5: full-scope reads select winners in the single discovery pass and the
+    # continuation selection digest binds length-prefixed canonical record bytes;
+    # delivered records are unchanged, but continuation tokens from v4 do not carry over.
+    implementation_version="5",
     config_fingerprint=json_fingerprint(
-        {"history": "native-mvcc-authenticated-audit-v2", "evidence": "evidence-record-v1"}
+        {
+            "history": "native-mvcc-authenticated-audit-v2",
+            "evidence": "evidence-at-information-cutoff",
+        }
     ),
 )
 # Native snapshot opening authenticates history; native iteration materializes
 # commits/candidates. Do not claim physical work/byte/RSS/deadline guarantees.
 READ_CAPABILITIES = ReadCapabilities()
+_AUDIT_CACHE_MAX_COMMITS = 256
+_AUDIT_CACHE_MAX_BYTES = 32 * 1024 * 1024
+
+
+def _winner_key(timing, version) -> tuple:
+    return (
+        timing.valid.start,
+        timing.info_horizon,
+        timing.observed_at,
+        version.commit_id,
+        version.commit_ordinal,
+    )
+
+
+def _materialize(audit: StoredWrite, version_id: str):
+    if audit.write.intent.operation == WriteOperation.RETRACT:
+        return None
+    model = EntityRecord if audit.kind == "node" else RelationshipRecord
+    return model(**audit.write.model_dump(exclude={"intent"}), version_id=version_id)
 
 
 @contextmanager
@@ -58,7 +87,9 @@ def _native_view(store, point: ReadPoint, through_commit: int | None):
         yield snapshot, view
 
 
-def _pin(view, point, profile_fingerprint, ontology_release) -> SnapshotPin:
+def _pin(
+    view, point, profile_fingerprint, ontology_release, rule_pack_id=None, event_end=None
+) -> SnapshotPin:
     provenance = view.provenance
     fields = {
         "database_id": provenance.database_id,
@@ -68,10 +99,20 @@ def _pin(view, point, profile_fingerprint, ontology_release) -> SnapshotPin:
         "ontology_release": ontology_release,
         "graph_profile_fingerprint": profile_fingerprint,
     }
+    if rule_pack_id is not None:
+        fields["rule_pack_id"] = rule_pack_id
+    if event_end is not None:
+        fields["event_end"] = ensure_utc(event_end).isoformat()
     return SnapshotPin(
         snapshot_id="synirmos:temporal-v2:" + json_fingerprint(fields).removeprefix("sha256:"),
         **fields,
     )
+
+
+def current_commit(store, point: ReadPoint, graph_profile_fingerprint: str) -> int:
+    """Newest commit prefix a fresh view sees; lets review detect a stale pin."""
+    with _native_view(store, point, None) as (_, view):
+        return view.provenance.commit_horizon
 
 
 class GestaltScopedReader:
@@ -81,6 +122,15 @@ class GestaltScopedReader:
         self._store, self._scope = store, scope
         self._snapshot, self._view = snapshot, view
         self._closed = False
+        self._horizon_filter = False
+        self._audit_cache: OrderedDict[int, tuple[Mapping, int]] = OrderedDict()
+        self._audit_cache_bytes = 0
+        self._audit_hits = 0
+        self._audit_misses = 0
+        # Exact pinned-ontology policies verified against this session's fixed
+        # pin. The reader owns the MVCC snapshot, so this memo cannot cross a
+        # scope, pin or session; it dies (or is cleared) when the session ends.
+        self.ontology_policy_memo: dict[str, object] = {}
 
     @property
     def scope(self) -> GraphScope:
@@ -92,6 +142,20 @@ class GestaltScopedReader:
 
     def close(self) -> None:
         self._closed = True
+        self._audit_cache.clear()
+        self._audit_cache_bytes = 0
+        self.ontology_policy_memo.clear()
+
+    @property
+    def audit_cache_stats(self) -> dict:
+        """Session-local audit-table cache occupancy and hit/miss counts."""
+
+        return {
+            "hits": self._audit_hits,
+            "misses": self._audit_misses,
+            "commits": len(self._audit_cache),
+            "retained_bytes": self._audit_cache_bytes,
+        }
 
     def _ensure(self, request: ContextRequest) -> None:
         if self._closed:
@@ -109,15 +173,32 @@ class GestaltScopedReader:
             if request.continuation is not None:
                 raise ValueError("Continuation offset outside empty selection")
             return ContextResult.from_records(request=request, provider=READER_ARTIFACT)
-        node_ids, edge_ids = self._discover_ids(request)
-        entities = self._collect_entities(node_ids, request)
-        relationships = self._collect_relationships(edge_ids, request, entities)
+        evidence_winners = None
+        if request.query.entity_ids is None:
+            # A full-scope discovery pass selects every node winner in that same
+            # pass; the per-id history lookups this replaces re-decoded the same
+            # versions and re-entered the native index-freshness gate per id.
+            node_winners, evidence_winners = self._node_winner_maps(request)
+            entities = self._admit_entities(node_winners, request)
+        else:
+            entities = self._collect_entities(sorted(request.query.entity_ids), request)
+        if request.query.relationship_ids is None:
+            relationships = self._admit_relationships(self._edge_winner_map(), request, entities)
+        else:
+            relationships = self._collect_relationships(
+                sorted(request.query.relationship_ids), request, entities
+            )
         needed = {i for item in (*entities, *relationships) for i in item.evidence_ids}
         evidence = []
         for evidence_id in sorted(needed):
-            record, _ = self._node_winner(evidence_id)
-            if record is not None:
-                evidence.append(evidence_from_entity(record))
+            if evidence_winners is None:
+                item = self._evidence_at_cutoff(evidence_id)
+            else:
+                winner = evidence_winners.get(evidence_id)
+                record = None if winner is None else _materialize(*winner)
+                item = None if record is None else evidence_from_entity(record)
+            if item is not None:
+                evidence.append(item)
         entities, relationships, evidence, gaps = with_visible_evidence(
             entities, relationships, evidence, self._scope
         )
@@ -132,39 +213,108 @@ class GestaltScopedReader:
             gaps=gaps,
         )
 
-    def _discover_ids(self, request: ContextRequest) -> tuple[list[str], list[str]]:
-        nodes = (
-            request.query.entity_ids
-            if request.query.entity_ids is not None
-            else {v.logical_id for v in self._view.iter_node_versions()}
-        )
-        edges = (
-            request.query.relationship_ids
-            if request.query.relationship_ids is not None
-            else {v.logical_id for v in self._view.iter_edge_versions()}
-        )
-        return sorted(nodes), sorted(edges)
+    def _winner_maps(self, versions, *inclusions) -> tuple[dict, ...]:
+        """One native pass selecting the winner per logical id under each policy.
 
-    def _collect_entities(self, node_ids, request) -> list:
+        Winner state holds only the validated audit envelope and version id — the
+        neutral record materializes from the envelope alone — so native payload
+        objects are never retained, state stays linear in logical ids and dies
+        with the call. Every iterated version still pays the full audit decode
+        and cross-check; nothing about authentication is skipped or memoized.
+        """
+
+        best: list[dict] = [{} for _ in inclusions]
+        for version in versions:
+            audit = self._audit(version)
+            visibility = audit.write.visibility
+            key = _winner_key(visibility.timing, version)
+            for admits, slot in zip(inclusions, best, strict=True):
+                current = slot.get(version.logical_id)
+                if admits(visibility) and (current is None or key > current[0]):
+                    slot[version.logical_id] = (key, audit, version.version_id)
+        return tuple(
+            {logical_id: (audit, version_id) for logical_id, (_, audit, version_id) in slot.items()}
+            for slot in best
+        )
+
+    def prepare_horizon_filter(self) -> bool:
+        """Verify the native filter once for repeated scans of this exact snapshot.
+
+        A missing legacy stamp leaves discovery unfiltered. No index is built
+        here. Native result order never determines a logical record winner.
+        """
+        if self._closed:
+            raise ReadSessionClosedError("borrowed reader is closed")
+        self._store._ensure_open("prepare pinned horizon filter")
+        if not self._horizon_filter:
+            self._horizon_filter = self._verify_filter(
+                self._view.iter_node_versions
+            ) and self._verify_filter(self._view.iter_edge_versions)
+        return self._horizon_filter
+
+    def _verify_filter(self, versions) -> bool:
+        cutoff = self._scope.snapshot.point.info_horizon
+        selected = iter(versions(knowledge_horizon=cutoff))
+        # Both iterators enumerate commit/ordinal order. Compare incrementally,
+        # including backfills and tombstones; keep no per-version allow-list.
+        for version in versions():
+            audit = self._audit(version)
+            if not audit.knowledge_stamped:
+                return False
+            if audit.write.visibility.available_at <= cutoff:
+                hit = next(selected, None)
+                if hit is None or (hit.commit_id, hit.version_id) != (
+                    version.commit_id,
+                    version.version_id,
+                ):
+                    raise ReadIntegrityError("native horizon index differs from audited history")
+        if next(selected, None) is not None:
+            raise ReadIntegrityError("native horizon index includes unexpected versions")
+        return True
+
+    def _discovery(self, versions):
+        if self._horizon_filter:
+            return versions(knowledge_horizon=self._scope.snapshot.point.info_horizon)
+        return versions()
+
+    def _node_winner_maps(self, request: ContextRequest) -> tuple[dict, dict]:
+        """Node winners for the request policy and for evidence-cutoff reads."""
+
+        return self._winner_maps(
+            self._discovery(self._view.iter_node_versions),
+            request.includes,
+            self._scope.includes_evidence,
+        )
+
+    def _edge_winner_map(self) -> dict:
+        (winners,) = self._winner_maps(
+            self._discovery(self._view.iter_edge_versions), self._scope.includes
+        )
+        return winners
+
+    def _keep_entity(self, record: EntityRecord, request: ContextRequest) -> bool:
+        return (
+            "Evidence" not in record.labels
+            and request.admits_entity(record)
+            and (
+                not request.query.text
+                or request.query.text.lower() in record.model_dump_json().lower()
+            )
+        )
+
+    def _admit_entities(self, winners: dict, request: ContextRequest) -> list:
         kept = []
-        for logical_id in node_ids:
-            record, _ = self._node_winner(logical_id)
-            if (
-                record is not None
-                and "Evidence" not in record.labels
-                and (
-                    not request.query.text
-                    or request.query.text.lower() in record.model_dump_json().lower()
-                )
-            ):
+        for logical_id in sorted(winners):
+            record = _materialize(*winners[logical_id])
+            if record is not None and self._keep_entity(record, request):
                 kept.append(record)
         return kept
 
-    def _collect_relationships(self, edge_ids, request, entities) -> list:
+    def _admit_relationships(self, winners: dict, request: ContextRequest, entities) -> list:
         kept, entity_ids = [], {e.entity_id for e in entities}
-        for edge_id in edge_ids:
-            record, _ = self._edge_winner(edge_id)
-            if record is None:
+        for logical_id in sorted(winners):
+            record = _materialize(*winners[logical_id])
+            if record is None or not request.admits_relationship(record):
                 continue
             if (
                 request.query.predicate_ids is not None
@@ -175,14 +325,64 @@ class GestaltScopedReader:
                 kept.append(record)
         return kept
 
-    def _audit(self, version) -> StoredWrite:
-        # Use the same authenticated native snapshot for audit and payloads.
-        commit = self._snapshot.temporal.get_temporal_commit(version.commit_id)
+    def _collect_entities(self, node_ids, request) -> list:
+        kept = []
+        for logical_id in node_ids:
+            record, _ = self._node_winner(logical_id, includes=request.includes)
+            if record is not None and self._keep_entity(record, request):
+                kept.append(record)
+        return kept
+
+    def _collect_relationships(self, edge_ids, request, entities) -> list:
+        kept, entity_ids = [], {e.entity_id for e in entities}
+        for edge_id in edge_ids:
+            record, _ = self._edge_winner(edge_id, includes=request.includes)
+            if record is None or not request.admits_relationship(record):
+                continue
+            if (
+                request.query.predicate_ids is not None
+                and record.predicate_id not in request.query.predicate_ids
+            ):
+                continue
+            if record.source_id in entity_ids and record.target_id in entity_ids:
+                kept.append(record)
+        return kept
+
+    def _audit_intents(self, commit_id: int) -> Mapping:
+        if cached := self._audit_cache.get(commit_id):
+            self._audit_hits += 1
+            self._audit_cache.move_to_end(commit_id)
+            return cached[0]
+        self._audit_misses += 1
+        # Keep only the neutral audit table, detached by the native accessor.
+        commit = self._snapshot.temporal.get_temporal_commit(commit_id)
         section = None if commit is None else commit.metadata.get("synirmos_graph")
         if not isinstance(section, Mapping) or section.get("format") != FORMAT:
             raise ReadIntegrityError("unsupported/missing neutral graph audit format")
         intents = section.get("intents")
-        raw = intents.get(version.version_id) if isinstance(intents, Mapping) else None
+        if not isinstance(intents, Mapping):
+            raise ReadIntegrityError("missing neutral audit payload")
+        # Bound retained table/string size, not temporary native decoding or RSS.
+        # Unexpected unrelated items do not prevent per-version verification,
+        # but a table with such items is never retained.
+        if all(type(k) is str and type(v) is str for k, v in intents.items()):
+            table = dict(intents)
+            size = getsizeof(table) + sum(
+                getsizeof(key) + getsizeof(raw) for key, raw in table.items()
+            )
+            if size <= _AUDIT_CACHE_MAX_BYTES:
+                while (
+                    len(self._audit_cache) >= _AUDIT_CACHE_MAX_COMMITS
+                    or self._audit_cache_bytes + size > _AUDIT_CACHE_MAX_BYTES
+                ):
+                    _, (_, dropped) = self._audit_cache.popitem(last=False)
+                    self._audit_cache_bytes -= dropped
+                self._audit_cache[commit_id] = (table, size)
+                self._audit_cache_bytes += size
+        return intents
+
+    def _audit(self, version) -> StoredWrite:
+        raw = self._audit_intents(version.commit_id).get(version.version_id)
         if not isinstance(raw, str):
             raise ReadIntegrityError("missing neutral audit payload")
         try:
@@ -192,35 +392,46 @@ class GestaltScopedReader:
             raise ReadIntegrityError("native version and neutral audit disagree") from exc
         return audit
 
-    def _winner(self, versions):
+    def _winner(self, versions, *, includes=None):
+        includes = self._scope.includes if includes is None else includes
         winner, key, count = None, None, 0
         for version in versions:
             count += 1
             audit = self._audit(version)
             write = audit.write
-            if not self._scope.includes(write.visibility):
+            if not includes(write.visibility):
                 continue
-            timing = write.visibility.timing
-            candidate = (
-                timing.valid.start,
-                timing.info_horizon,
-                timing.observed_at,
-                version.commit_id,
-                version.commit_ordinal,
-            )
+            candidate = _winner_key(write.visibility.timing, version)
             if key is None or candidate > key:
                 winner, key = (audit, version.version_id), candidate
-        if winner is None or winner[0].write.intent.operation == WriteOperation.RETRACT:
-            return None, count
-        audit, version_id = winner
-        model = EntityRecord if audit.kind == "node" else RelationshipRecord
-        return model(**audit.write.model_dump(exclude={"intent"}), version_id=version_id), count
+        return (None if winner is None else _materialize(*winner)), count
 
-    def _node_winner(self, logical_id: str) -> tuple[EntityRecord | None, int]:
-        return self._winner(self._view.iter_node_versions(logical_id))
+    def _node_winner(self, logical_id: str, *, includes=None) -> tuple[EntityRecord | None, int]:
+        return self._winner(self._view.iter_node_versions(logical_id), includes=includes)
 
-    def _edge_winner(self, edge_id: str) -> tuple[RelationshipRecord | None, int]:
-        return self._winner(self._view.iter_edge_versions(edge_id))
+    def _edge_winner(self, edge_id: str, *, includes=None) -> tuple[RelationshipRecord | None, int]:
+        return self._winner(self._view.iter_edge_versions(edge_id), includes=includes)
+
+    def _evidence_at_cutoff(self, evidence_id: str):
+        record, _ = self._node_winner(evidence_id, includes=self._scope.includes_evidence)
+        return None if record is None else evidence_from_entity(record)
+
+    def _reasoning_version(self, record):
+        """Audit native metadata only for an already admitted neutral event record."""
+        self._ensure(ContextRequest(subject_id="reasoning:version", scope=self._scope))
+        if not self._scope.includes(record.visibility):
+            raise ReadIntegrityError("reasoning record is outside the pinned event scope")
+        lookup = (
+            self._view.get_edge_version
+            if isinstance(record, RelationshipRecord)
+            else self._view.get_node_version
+        )
+        version = lookup(record.version_id)
+        if version is None or self._audit(version).write.model_dump(
+            exclude={"intent"}
+        ) != record.model_dump(exclude={"version_id"}):
+            raise ReadIntegrityError("reasoning record differs from the audited pinned version")
+        return version
 
 
 class PinnedReadSession:
@@ -243,6 +454,8 @@ class PinnedReadSession:
                 scope.snapshot.point,
                 scope.snapshot.graph_profile_fingerprint,
                 scope.snapshot.ontology_release,
+                scope.snapshot.rule_pack_id,
+                scope.snapshot.event_end,
             )
             if expected != scope.snapshot:
                 raise ValueError("snapshot pin does not match database/history/profile/point")
@@ -288,6 +501,8 @@ class GestaltReadSessionFactory:
         graph_profile_fingerprint: str,
         through_commit: int | None = None,
         ontology_release: str | None = None,
+        rule_pack_id: str | None = None,
+        event_end: datetime | None = None,
     ) -> SnapshotPin:
         """Capture exact native temporal provenance for the trusted grant issuer.
 
@@ -296,7 +511,9 @@ class GestaltReadSessionFactory:
         The pin is reproducible after append/reopen; it grants no authorization.
         """
         with _native_view(self._store, point, through_commit) as (_, view):
-            return _pin(view, point, graph_profile_fingerprint, ontology_release)
+            return _pin(
+                view, point, graph_profile_fingerprint, ontology_release, rule_pack_id, event_end
+            )
 
     def open(self, scope: GraphScope) -> PinnedReadSession:
         return PinnedReadSession(self._store, scope)

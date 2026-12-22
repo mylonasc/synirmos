@@ -6,14 +6,14 @@ from datetime import datetime
 from enum import StrEnum
 from typing import Literal, Self
 
-from pydantic import Field, StrictInt, field_validator, model_validator
+from pydantic import Field, StrictInt, field_validator, model_serializer, model_validator
 
 from .context import ExposureSet
 from .contracts import SHA256, ArtifactSpec, ContractModel, NonBlank, contract_id, json_fingerprint
 from .documents import ContentMismatchError, DocumentRevision, SourceSpan
-from .graph import ApprovalStatus, Visibility
+from .graph import ApprovalStatus, Properties, Visibility
 from .models import ensure_utc
-from .temporal import RevisionTiming
+from .temporal import RevisionTiming, ValidInterval
 
 
 class EvidenceSpan(ContractModel):
@@ -123,7 +123,21 @@ class ExtractionOperation(ContractModel):
         )
 
 
-class EntityCandidate(ContractModel):
+class _TemporalCandidate(ContractModel):
+    valid_interval: ValidInterval | None = None
+    attributes: Properties = Field(default_factory=lambda: Properties({}))
+
+    @model_serializer(mode="wrap")
+    def preserve_default_candidate_identity(self, handler):
+        fields = handler(self)
+        if self.valid_interval is None:
+            fields.pop("valid_interval", None)
+        if not self.attributes.to_dict():
+            fields.pop("attributes", None)
+        return fields
+
+
+class EntityCandidate(_TemporalCandidate):
     operation_id: NonBlank
     local_key: NonBlank
     name: NonBlank
@@ -150,7 +164,38 @@ class ClaimPolarity(StrEnum):
     NEGATIVE = "negative"
 
 
-class RelationCandidate(ContractModel):
+class ClaimFrame(ContractModel):
+    epistemic_world: NonBlank = "world"
+    holder_agent_id: NonBlank | None = None
+
+    @model_validator(mode="after")
+    def keep_holder_separate(self) -> Self:
+        if self.epistemic_world == "world" and self.holder_agent_id is not None:
+            raise ValueError("a belief holder requires a distinct epistemic world")
+        return self
+
+    def qualifiers(self) -> dict[str, str]:
+        fields = {}
+        if self.epistemic_world != "world":
+            fields["epistemic_world"] = self.epistemic_world
+        if self.holder_agent_id is not None:
+            fields["holder_agent_id"] = self.holder_agent_id
+        return fields
+
+    def statement_id(
+        self, subject: str, predicate: str, object_id: str, polarity: ClaimPolarity
+    ) -> str:
+        parts = (subject, predicate, object_id, polarity.value)
+        return (
+            contract_id("statement", *parts)
+            if not self.qualifiers()
+            else contract_id(
+                "framed-statement", *parts, self.epistemic_world, self.holder_agent_id or ""
+            )
+        )
+
+
+class RelationCandidate(_TemporalCandidate):
     operation_id: NonBlank
     local_key: NonBlank
     subject_key: NonBlank
@@ -158,6 +203,28 @@ class RelationCandidate(ContractModel):
     object_key: NonBlank
     evidence: tuple[EvidenceSpan, ...] = Field(min_length=1)
     polarity: ClaimPolarity = ClaimPolarity.POSITIVE
+    epistemic_world: NonBlank = "world"
+    holder_agent_id: NonBlank | None = None
+
+    @property
+    def frame(self) -> ClaimFrame:
+        return ClaimFrame(
+            epistemic_world=self.epistemic_world, holder_agent_id=self.holder_agent_id
+        )
+
+    @model_validator(mode="after")
+    def check_frame(self) -> Self:
+        _ = self.frame
+        return self
+
+    @model_serializer(mode="wrap")
+    def preserve_default_candidate_identity(self, handler):
+        fields = super().preserve_default_candidate_identity(handler)
+        if self.epistemic_world == "world":
+            fields.pop("epistemic_world", None)
+        if self.holder_agent_id is None:
+            fields.pop("holder_agent_id", None)
+        return fields
 
     @property
     def candidate_id(self) -> str:
@@ -246,6 +313,9 @@ class AssertionSupport(ContractModel):
     predicate_id: NonBlank
     object_id: NonBlank
     polarity: ClaimPolarity = ClaimPolarity.POSITIVE
+    epistemic_world: NonBlank = "world"
+    holder_agent_id: NonBlank | None = None
+    attributes: Properties = Field(default_factory=lambda: Properties({}))
     evidence: tuple[EvidenceSpan, ...] = Field(min_length=1)
     timing: RevisionTiming
     run_ids: tuple[NonBlank, ...] = ()
@@ -264,6 +334,7 @@ class AssertionSupport(ContractModel):
 
     @model_validator(mode="after")
     def no_backdated_review(self) -> Self:
+        _ = self.frame
         if self.review is not None and self.review.decided_at > self.timing.info_horizon:
             raise ValueError("reviewed support cannot be known before its decision")
         return self
@@ -274,8 +345,14 @@ class AssertionSupport(ContractModel):
 
     @property
     def statement_id(self) -> str:
-        return contract_id(
-            "statement", self.subject_id, self.predicate_id, self.object_id, self.polarity
+        return self.frame.statement_id(
+            self.subject_id, self.predicate_id, self.object_id, self.polarity
+        )
+
+    @property
+    def frame(self) -> ClaimFrame:
+        return ClaimFrame(
+            epistemic_world=self.epistemic_world, holder_agent_id=self.holder_agent_id
         )
 
     @property

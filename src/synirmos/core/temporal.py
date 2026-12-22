@@ -32,6 +32,16 @@ class ValidInterval(ContractModel):
         instant = ensure_utc(instant)
         return self.start <= instant and (self.end is None or instant < self.end)
 
+    def overlaps(self, other: ValidInterval) -> bool:
+        return (other.end is None or self.start < other.end) and (
+            self.end is None or other.start < self.end
+        )
+
+    def covers(self, other: ValidInterval) -> bool:
+        return self.start <= other.start and (
+            self.end is None or (other.end is not None and other.end <= self.end)
+        )
+
 
 class RevisionTiming(ContractModel):
     """Validity, capture time, and earliest *justified* application knowledge.

@@ -2,7 +2,9 @@
 
 from __future__ import annotations
 
+from collections.abc import Mapping
 from enum import StrEnum
+from functools import cached_property
 from typing import Literal, Self
 
 from pydantic import Field, field_validator, model_serializer, model_validator
@@ -48,10 +50,66 @@ class ContextRequest(ContractModel):
     scope: GraphScope
     query: KnowledgeQuery = Field(default_factory=KnowledgeQuery)
     continuation: NonBlank | None = None
+    ontology_policy: bool = False
+
+    @model_validator(mode="after")
+    def exact_ontology_query(self) -> Self:
+        if self.ontology_policy and (
+            self.scope.snapshot.ontology_release is None
+            or self.query.entity_ids is None
+            or self.query.relationship_ids is None
+            or self.query.text
+        ):
+            raise ValueError(
+                "information-clock policy reads require a pinned ontology and exact IDs"
+            )
+        return self
+
+    @model_serializer(mode="wrap")
+    def preserve_event_request_identity(self, handler):
+        fields = handler(self)
+        if not self.ontology_policy:
+            fields.pop("ontology_policy", None)
+        return fields
+
+    def includes(self, visibility: Visibility) -> bool:
+        return (
+            self.scope.includes_evidence(visibility)
+            if self.ontology_policy
+            else self.scope.includes(visibility)
+        )
+
+    def admits_entity(self, entity: EntityRecord) -> bool:
+        return not self.ontology_policy or (
+            entity.entity_id in (self.query.entity_ids or ())
+            and (
+                entity.labels in _POLICY_NODE_LABELS
+                or (
+                    entity.labels == ("RulePack",)
+                    and entity.entity_id == self.scope.snapshot.rule_pack_id
+                )
+            )
+        )
+
+    def admits_relationship(self, edge: RelationshipRecord) -> bool:
+        return not self.ontology_policy or (
+            edge.relationship_id in (self.query.relationship_ids or ())
+            and edge.predicate_id in {"SUBCLASS_OF", "SUBPROPERTY_OF"}
+        )
 
     @property
     def fingerprint(self) -> str:
         return json_fingerprint(self.model_dump(mode="json"))
+
+
+_POLICY_NODE_LABELS = {
+    ("OntologyArtifact",),
+    ("OntologyRelease",),
+    ("OntologyClass",),
+    ("OntologyProperty",),
+    ("OntologyBundle",),
+    ("OntologyBundleChunk",),
+}
 
 
 class EvidenceRecord(ContractModel):
@@ -62,17 +120,57 @@ class EvidenceRecord(ContractModel):
     span: SourceSpan | None = None
 
 
+_PAYLOAD_SECTION_KEYS = ("entities", "evidence", "relationships")  # canonical sort order
+
+
+def record_canonical_bytes(item: EntityRecord | RelationshipRecord | EvidenceRecord) -> bytes:
+    """One record's canonical JSON form as UTF-8 bytes.
+
+    Selection digests and usage accounting both consume this single serialization,
+    so one read path never dumps the same delivered record more than once.
+    """
+
+    return canonical_json(item.model_dump(mode="json")).encode("utf-8")
+
+
+def record_payload_bytes(item: EntityRecord | RelationshipRecord | EvidenceRecord) -> int:
+    """UTF-8 length of one record's canonical JSON form (additive under lists)."""
+
+    return len(record_canonical_bytes(item))
+
+
+def payload_bytes_from(sections: Mapping[str, tuple[int, int]]) -> int:
+    """Exact ``_payload_bytes`` result from (count, item-byte-total) per section.
+
+    ``json.dumps`` with sorted keys and tight separators renders each list as
+    ``"[" + ",".join(items) + "]"``, so per-record byte lengths compose exactly;
+    this lets bounded accumulation reuse one serialization per delivered record.
+    """
+
+    if not any(count for count, _ in sections.values()):
+        return 0
+    total = 2  # enclosing braces
+    for index, key in enumerate(_PAYLOAD_SECTION_KEYS):
+        count, item_bytes = sections.get(key, (0, 0))
+        total += len(key) + 3  # "key":
+        total += 2 if count == 0 else item_bytes + count + 1  # brackets + commas
+        if index:
+            total += 1  # separator between sections
+    return total
+
+
 def _payload_bytes(entities, relationships, evidence) -> int:
     if not (entities or relationships or evidence):
         return 0
-    return len(
-        canonical_json(
-            {
-                "entities": [item.model_dump(mode="json") for item in entities],
-                "relationships": [item.model_dump(mode="json") for item in relationships],
-                "evidence": [item.model_dump(mode="json") for item in evidence],
-            }
-        ).encode("utf-8")
+    return payload_bytes_from(
+        {
+            "entities": (len(entities), sum(map(record_payload_bytes, entities))),
+            "evidence": (len(evidence), sum(map(record_payload_bytes, evidence))),
+            "relationships": (
+                len(relationships),
+                sum(map(record_payload_bytes, relationships)),
+            ),
+        }
     )
 
 
@@ -129,8 +227,9 @@ class ContextResult(ContractModel):
     gaps: tuple[CoverageGap, ...] = ()
     usage: ReadUsage
 
-    @property
+    @cached_property
     def payload_bytes(self) -> int:
+        # Exact once per result: the usage validator and every reader share this.
         return _payload_bytes(self.entities, self.relationships, self.evidence)
 
     @model_validator(mode="after")
@@ -157,7 +256,6 @@ class ContextResult(ContractModel):
 
     @model_validator(mode="after")
     def visible_dependencies(self) -> Self:
-        records = (*self.entities, *self.relationships, *self.evidence)
         for items, field in (
             (self.entities, "entity_id"),
             (self.relationships, "relationship_id"),
@@ -166,7 +264,16 @@ class ContextResult(ContractModel):
             ids = [getattr(item, field) for item in items]
             if len(set(ids)) != len(ids):
                 raise ValueError(f"context contains duplicate {field} values")
-        if any(not self.request.scope.includes(item.visibility) for item in records):
+        scope = self.request.scope
+        if (
+            any(
+                not self.request.includes(item.visibility)
+                for item in (*self.entities, *self.relationships)
+            )
+            or any(not scope.includes_evidence(item.visibility) for item in self.evidence)
+            or any(not self.request.admits_entity(item) for item in self.entities)
+            or any(not self.request.admits_relationship(item) for item in self.relationships)
+        ):
             raise ValueError("context contains a record outside the effective scope")
         entity_ids = {item.entity_id for item in self.entities}
         if any(

@@ -38,6 +38,7 @@ class ScopedGraphCandidates:
         self._index, self._generation_id, self._check = index, generation_id, check
         self._closed = False
         self._links: dict[str, list[GraphLink]] | None = None
+        self._inlinks: dict[str, list[GraphLink]] | None = None
 
     def _ensure(self):
         if self._closed:
@@ -77,6 +78,36 @@ class ScopedGraphCandidates:
             for hit in hits
         )
 
+    def _ensure_adjacency(self) -> None:
+        if self._links is not None and self._inlinks is not None:
+            return
+        links: dict[str, list[GraphLink]] = {}
+        inlinks: dict[str, list[GraphLink]] = {}
+        for row in self._index.relation_metadata():
+            if (
+                row.get("polarity", "positive") != "positive"
+                or row.get("epistemic_world", "world") != "world"
+                or row.get("holder_agent_id") is not None
+            ):
+                continue
+            link = GraphLink(
+                row["graph_id"],
+                row["graph_version"],
+                row["source_id"],
+                row["target_id"],
+                row["predicate_id"],
+            )
+            links.setdefault(link.source_id, []).append(link)
+            inlinks.setdefault(link.target_id, []).append(link)
+        self._links = {
+            source: sorted(items, key=lambda link: link.relationship_id)
+            for source, items in links.items()
+        }
+        self._inlinks = {
+            target: sorted(items, key=lambda link: link.relationship_id)
+            for target, items in inlinks.items()
+        }
+
     def outgoing(
         self, source_ids: tuple[str, ...], predicates: tuple[str, ...], *, fanout: int
     ) -> tuple[GraphLink, ...]:
@@ -85,26 +116,36 @@ class ScopedGraphCandidates:
             raise ValueError("fanout must be a positive integer")
         if not source_ids or not predicates:
             return ()
-        if self._links is None:
-            links: dict[str, list[GraphLink]] = {}
-            for row in self._index.relation_metadata():
-                link = GraphLink(
-                    row["graph_id"],
-                    row["graph_version"],
-                    row["source_id"],
-                    row["target_id"],
-                    row["predicate_id"],
-                )
-                links.setdefault(link.source_id, []).append(link)
-            self._links = {
-                source: sorted(items, key=lambda link: link.relationship_id)
-                for source, items in links.items()
-            }
+        self._ensure_adjacency()
         selected = tuple(
             link
             for source in sorted(set(source_ids))
             for link in [
-                link for link in self._links.get(source, ()) if link.predicate_id in predicates
+                link
+                for link in (self._links or {}).get(source, ())
+                if link.predicate_id in predicates
+            ][:fanout]
+        )
+        self._ensure()
+        return selected
+
+    def incoming(
+        self, target_ids: tuple[str, ...], predicates: tuple[str, ...], *, fanout: int
+    ) -> tuple[GraphLink, ...]:
+        """Reverse fanout over the same positive world-state adjacency."""
+        self._ensure()
+        if type(fanout) is not int or fanout < 1:
+            raise ValueError("fanout must be a positive integer")
+        if not target_ids or not predicates:
+            return ()
+        self._ensure_adjacency()
+        selected = tuple(
+            link
+            for target in sorted(set(target_ids))
+            for link in [
+                link
+                for link in (self._inlinks or {}).get(target, ())
+                if link.predicate_id in predicates
             ][:fanout]
         )
         self._ensure()

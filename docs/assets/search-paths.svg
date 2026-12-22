@@ -1,5 +1,5 @@
 <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 792 478" width="792" height="478" role="img" aria-labelledby="title desc">
-  <title id="title">Issue #4: scoped candidate search in Synirmos</title>
+  <title id="title">Scoped candidate search in Synirmos</title>
   <desc id="desc">Three flows. Build: read approved graph records, project and embed text, then build a LanceDB generation. Full-context bridge: load the full scoped graph selection, rank candidates, then match hits to records already loaded. Indexed cited retrieval: rank candidate IDs, load matching graph records and allowed neighbors, then assemble citations.</desc>
   <defs>
     <marker id="arrow" viewBox="0 0 10 10" refX="8" refY="5" markerWidth="7" markerHeight="7" orient="auto">
@@ -55,11 +55,11 @@
   </g>
 
   <g transform="translate(20 306)">
-    <text class="label" x="0" y="12">03 / INDEXED CITED RETRIEVAL · OPT-IN #4 + #7</text>
+    <text class="label" x="0" y="12">03 / INDEXED CITED RETRIEVAL · OPT-IN</text>
     <rect class="scope" x="0" y="27" width="228" height="82" rx="8"/>
     <text class="heading" x="12" y="51">Rank candidate IDs first</text>
     <text class="detail" x="12" y="74">Use an authorized generation</text>
-    <text class="detail" x="12" y="92">#4 supplies ranked references</text>
+    <text class="detail" x="12" y="92">Index supplies ranked references</text>
     <path class="edge" d="M 232 68 H 256"/>
     <rect class="future" x="262" y="27" width="228" height="82" rx="8"/>
     <text class="heading" x="274" y="51">Load matching records</text>
@@ -73,7 +73,7 @@
   </g>
 
   <rect class="scope" x="20" y="441" width="14" height="14" rx="3"/>
-  <text class="detail" x="42" y="453">#4: index and rank candidates</text>
+  <text class="detail" x="42" y="453">Index and rank candidates</text>
   <rect class="future" x="270" y="441" width="14" height="14" rx="3"/>
-  <text class="detail" x="292" y="453">#7: selective graph reads and citations</text>
+  <text class="detail" x="292" y="453">Selective graph reads and citations</text>
 </svg>

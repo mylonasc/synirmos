@@ -7,7 +7,9 @@ from typing import Annotated, Literal
 
 from pydantic import ConfigDict, Field, RootModel, WithJsonSchema, field_validator, model_serializer
 
+from ..core.attributes import DatatypeProperty
 from ..core.contracts import ContractModel, NonBlank, canonical_json, json_fingerprint
+from ..core.graph import Properties
 
 _ConstraintJSON = Annotated[
     str,
@@ -54,6 +56,12 @@ class ClassAlternatives(RootModel[_ConstraintJSON]):
         return tuple(self.to_dict().get(key, ()))
 
 
+class AttributeRule(ContractModel):
+    property_id: NonBlank
+    datatype: DatatypeProperty
+    entity_classes: tuple[NonBlank, ...] = ()
+
+
 class ExtractionSchema(ContractModel):
     """Allowed classes/predicates with optional domain/range alternatives.
 
@@ -67,6 +75,34 @@ class ExtractionSchema(ContractModel):
     allowed_predicates: tuple[NonBlank, ...] = ()
     domains: ClassAlternatives = Field(default_factory=lambda: ClassAlternatives({}))
     ranges: ClassAlternatives = Field(default_factory=lambda: ClassAlternatives({}))
+    attribute_rules: tuple[AttributeRule, ...] = ()
+
+    @field_validator("attribute_rules")
+    @classmethod
+    def unique_attribute_rules(cls, rules):
+        if len({rule.property_id for rule in rules}) != len(rules):
+            raise ValueError("duplicate attribute declarations")
+        return tuple(sorted(rules, key=lambda rule: rule.property_id))
+
+    @model_serializer(mode="wrap")
+    def preserve_default_identity(self, handler):
+        fields = handler(self)
+        if not self.attribute_rules:
+            fields.pop("attribute_rules", None)
+        return fields
+
+    def check_attributes(
+        self, attributes: Properties, *, owner: str, relation: bool = False
+    ) -> None:
+        allowed = {
+            r.property_id: r.datatype
+            for r in self.attribute_rules
+            if owner in (r.datatype.relation_predicates if relation else r.entity_classes)
+        }
+        for key, value in attributes.to_dict().items():
+            if key not in allowed or not key.startswith("onto:"):
+                raise ValueError(f"attribute {key!r} is not declared for {owner!r}")
+            allowed[key].check_value(value)
 
     @property
     def fingerprint(self) -> str:

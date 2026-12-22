@@ -39,7 +39,7 @@ store = store_fixture
 BODY = b"Ada works Acme"
 
 
-def curated_graph(store, mapper=None):
+def curated_graph(store, mapper=None, *, with_denials=False):
     release, _ = versions()
     mapper = mapper or OntologyMapper()
     write(store, release, mapper)
@@ -79,22 +79,33 @@ def curated_graph(store, mapper=None):
             evidence_ids=("ev",),
             intent=VersionIntent(version_key=key),
         )
-        for key in ("chunk", "ada", "acme")
+        for key in (
+            ("chunk", "ada", "acme", "hidden") if with_denials else ("chunk", "ada", "acme")
+        )
     )
+    links = (
+        ("mention", "MENTIONS", "chunk", "ada", "positive"),
+        ("works", "onto:works_for", "ada", "acme", "positive"),
+    )
+    if with_denials:
+        links += (
+            ("a:denied:mention", "MENTIONS", "chunk", "hidden", "negative"),
+            ("a:denied:works", "onto:works_for", "ada", "hidden", "negative"),
+        )
     relationships = tuple(
         RelationshipWrite(
             relationship_id=key,
             predicate_id=predicate,
             source_id=source,
             target_id=target,
+            properties=Properties({"polarity": polarity})
+            if polarity == "negative"
+            else Properties({}),
             visibility=visibility(),
             evidence_ids=("ev",),
             intent=VersionIntent(version_key=key),
         )
-        for key, predicate, source, target in (
-            ("mention", "MENTIONS", "chunk", "ada"),
-            ("works", "onto:works_for", "ada", "acme"),
-        )
+        for key, predicate, source, target, polarity in links
     )
     writer.write(
         GraphWriteBatch(
@@ -163,6 +174,40 @@ def test_exact_native_binding_is_persisted_and_checked_on_same_borrowed_pin(stor
         )
         assert policy.context.request.scope.snapshot == scope.snapshot
         assert policy.activation_id == mapper.release_id(release.version)
+
+
+def test_pinned_reference_loads_exact_policy_and_excludes_denials(store, monkeypatch):
+    release, mapper, initial = curated_graph(store, with_denials=True)
+    factory = GestaltReadSessionFactory(store)
+    scope = initial.model_copy(
+        update={
+            "snapshot": factory.pin(
+                point=initial.snapshot.point,
+                graph_profile_fingerprint=initial.snapshot.graph_profile_fingerprint,
+                ontology_release=mapper.release_id(release.version),
+            )
+        }
+    )
+    with factory.open(scope) as session:
+        calls = []
+        original = session.reader.read
+
+        def counted(request):
+            calls.append(request)
+            return original(request)
+
+        monkeypatch.setattr(session.reader, "read", counted)
+        result = retrieve(
+            "Ada",
+            scope,
+            reader=session.reader,
+            ontology=GraphOntologyContextProvider(),
+            max_fanout=1,
+        )
+    assert result["entity_ids"] == ["ada"]
+    assert result["traversed"] == [("ada", "onto:works_for", "acme")]
+    assert calls[:-1] and all(call.query.entity_ids is not None for call in calls[:-1])
+    assert calls[-1].subject_id == "retrieval:reference" and calls[-1].query.entity_ids is None
 
 
 def test_arbitrary_release_objects_are_no_longer_a_policy_input(store):

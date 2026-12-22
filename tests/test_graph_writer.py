@@ -7,6 +7,7 @@ from datetime import UTC, datetime, timedelta
 
 import pytest
 from gestaltdb.graphdb import GraphDB, Node
+from gestaltdb.temporal import as_temporal_instant
 from gestaltdb.versioning import NodeVersionWrite
 from pydantic import ValidationError
 
@@ -215,6 +216,16 @@ def test_one_native_commit_contains_mixed_batch_and_exact_source_times(world):
     (commit,) = world.commits()
     assert len(commit.versions) == 3
     assert commit.metadata["principal_id"] == "application:test"
+    assert all(
+        version.horizons["knowledge_time"] == as_temporal_instant(OBSERVED)
+        for version in commit.versions
+    )
+    assert (
+        world.store._db.temporal.get_node_as_of(
+            "document:a", valid_time=VALID, knowledge_horizon=OBSERVED - timedelta(seconds=1)
+        )
+        is None
+    )
     found = world.store.node_as_of("document:a", VALID)
     assert found["name"] == "a"
     assert found["prov_info_horizon"] == OBSERVED.isoformat()
@@ -556,6 +567,54 @@ def test_native_payload_and_audit_must_agree_even_with_valid_native_commit(world
     )
     with pytest.raises(WriteConflictError, match="audit payload disagree"):
         world.writer().write(world.batch((entity(),)))
+
+
+@pytest.mark.parametrize("knowledge_time", [None, LATER])
+def test_stamped_audit_requires_the_exact_native_horizon(world, knowledge_time):
+    audit = StoredWrite(context=world.context(), write=entity(), knowledge_stamped=True)
+    world.store._db.temporal.commit_versions(
+        [
+            NodeVersionWrite.assertion(
+                audit.entity(),
+                (VALID, None),
+                version_id=audit.version_id,
+                knowledge_time=knowledge_time,
+            )
+        ],
+        metadata={
+            "synirmos_graph": {
+                "format": FORMAT,
+                "intents": {audit.version_id: audit.model_dump_json()},
+            }
+        },
+    )
+    with pytest.raises(WriteConflictError, match="audit payload disagree"):
+        world.writer().write(world.batch((entity(),)))
+
+
+def test_legacy_unstamped_write_retries_without_rewriting_history(world):
+    legacy = StoredWrite(context=world.context(), write=entity())
+    with world.store._db.transaction() as transaction:
+        transaction.temporal.commit_versions(
+            [legacy.native()],
+            metadata={
+                "synirmos_graph": {
+                    "format": FORMAT,
+                    "intents": {
+                        legacy.version_id: legacy.model_dump_json(exclude={"knowledge_stamped"}),
+                    },
+                }
+            },
+        )
+        transaction.put_node(legacy.entity())
+    world.writer().write(world.batch((entity(),)))
+    (commit,) = world.commits()
+    assert not commit.versions[0].horizons
+    world.writer().write(correction(world))
+    assert len(world.commits()) == 2
+    assert world.commits()[1].versions[0].horizons["knowledge_time"] == as_temporal_instant(
+        OBSERVED
+    )
 
 
 @pytest.mark.parametrize("raw", [None, "not valid JSON"])

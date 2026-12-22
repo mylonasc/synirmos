@@ -69,7 +69,7 @@ def test_temporal_write_read_reopen_and_index(tmp_path):
 
 
 def test_native_temporal_batch_and_pinned_commit_view(tmp_path):
-    """0.17 can publish a batch and read old edges after later correction."""
+    """A native batch keeps old edges visible through the original prefix."""
 
     database = GraphDB.create(tmp_path / "graph", backend="lmdb")
     try:
@@ -101,6 +101,40 @@ def test_native_temporal_batch_and_pinned_commit_view(tmp_path):
         assert database.get_edge("edge:1") is None  # history does not project itself
     finally:
         database.close()
+
+
+def test_native_view_keeps_valid_knowledge_and_commit_horizons_separate(tmp_path):
+    knowledge_time = VALID_FROM + timedelta(days=5)
+    with GraphDB.create(tmp_path / "graph", backend="lmdb") as database:
+        baseline = database.temporal.put_node_version(Node("old"), valid=(VALID_FROM, None))
+        observed = database.temporal.commit_versions(
+            [
+                NodeVersionWrite.assertion(
+                    Node("flashback"), (VALID_FROM, None), knowledge_time=knowledge_time
+                )
+            ]
+        )
+
+        def visible(*, at=VALID_FROM, horizon=knowledge_time, through=observed.commit_id):
+            with database.temporal.open_read_view(
+                database,
+                manifest=database.manifest,
+                database_id=database.database_id,
+                valid_time=at,
+                through_commit=through,
+                knowledge_horizon=horizon,
+            ) as view:
+                found = view.get_node_as_of("flashback")
+                return None if found is None else found.version_id
+
+        assert visible() == observed.versions[0].version_id
+        assert visible(at=VALID_FROM - timedelta(seconds=1)) is None
+        assert visible(horizon=knowledge_time - timedelta(seconds=1)) is None
+        assert visible(through=baseline.commit_id) is None
+        assert (
+            database.temporal.get_node_as_of("old", valid_time=VALID_FROM).version_id
+            == baseline.version_id
+        )
 
 
 def test_native_transaction_rolls_back_history_and_current_records(tmp_path):

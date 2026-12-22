@@ -1,4 +1,4 @@
-# Final demonstration (Slice 6, #8)
+# A cited answer from a public document
 
 The offline question is **which connections to Ada can the graph cite?**
 On `actors.md` (79 bytes), two chunks yielded two validated fixture relations:
@@ -33,5 +33,6 @@ identity merge) and `tests/test_final_demo.py`.
 
 Recorded findings: cited answers carry byte-verified chunk/entity quotes with
 source spans; policy flips are data-driven; exact replays add no commits;
-serialization caps are not RSS/time guarantees; ANN/vector scale (#71),
-retraction of published facts (#81) and governance UI remain future work.
+serialization caps are not RSS/time guarantees. The separate offline
+[reviewed support workflow](RESOLUTION.md#reviewed-support-revisions)
+demonstrates published support retraction and correction.

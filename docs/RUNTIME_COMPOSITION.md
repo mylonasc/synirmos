@@ -1,9 +1,7 @@
 # Standalone and composed document runs
 
 Document `DOCUMENT_OBSERVED` events and standalone/combined composition reuse
-the capture/parse/chunk/mapping/writer/reader pieces. Shared recovery for composed
-runs is deferred in [#16](https://github.com/mylonasc/synirmos/issues/16), under
-Technical debt #73. Run
+the capture/parse/chunk/mapping/writer/reader pieces. Run
 `examples/onto_kg/notebooks/D5_standalone_and_composed.ipynb` offline
 (disposable stores only; no agent, model or network).
 
@@ -38,11 +36,7 @@ run format. Changed source data, selection, settings or limits are rejected;
 exact frozen restart/retry produces the same page/artifacts. `config_fingerprint`
 is retained on the result. Empty explicit selections are COMPLETE.
 
-This repairs page omission, not cumulative job execution/budget persistence.
-Each invocation still uses its declared page allowance. Runtime must persist a
-shared ledger/continuation before resuming and own graph/journal replay; that
-work is deferred in #16. Mapping and result tuples remain bounded by page settings, not
-streaming/RSS/time guarantees or general D2/D5 acceptance.
+Each invocation uses its own page allowance. Hosts must track cumulative spending across retries. Page limits do not bound RSS or latency.
 
 ## Pure repository document-view projections
 
@@ -53,7 +47,7 @@ pure — no I/O, network, fetch or clock reads. Content bytes and observation
 timing travel through the explicit capture path (`TextDocumentSource`), never
 through those identity helpers.
 
-### Python docstrings (#36)
+### Python docstrings
 
 `docstrings_from_content(snapshot, content, data=blob, source_instance=instance,
 timing=timing, limits=limits)` takes one trusted `SnapshotContent` and matching
@@ -118,5 +112,3 @@ provide atomicity with the graph. Reopen validates the complete JSONL log once.
 Tests: `tests/test_document_run.py`, `tests/test_document_run_paging.py`,
 `tests/test_document_jobs.py`, `tests/test_journal_failures.py`,
 `tests/test_source_projections.py` and `tests/test_orchestration.py`.
-Next: persist shared ledger/continuation across composed runs and failures;
-prove restart and duplicate delivery cannot reset spending or duplicate results.

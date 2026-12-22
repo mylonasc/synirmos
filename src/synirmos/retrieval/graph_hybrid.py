@@ -7,6 +7,7 @@ from pathlib import Path
 from ..core.budgets import BudgetLedger
 from ..core.context import ContextRequest, ContextResult, EvidenceRecord, ResultStatus
 from ..core.contracts import ArtifactSpec, contract_id, json_fingerprint
+from ..core.extraction import ClaimPolarity
 from ..core.graph import ApprovalStatus, EntityRecord, RelationshipRecord
 from ..core.models import CoverageGap, CoverageStatus
 from ..core.ports.knowledge import KnowledgeReader
@@ -24,10 +25,10 @@ from ..embeddings.hybrid import (
 )
 
 GraphRecord = EntityRecord | RelationshipRecord
-_PROJECTION = "graph-hybrid-v2"
+_PROJECTION = "graph-hybrid-v4"
 DEFAULT_PROJECTION = ArtifactSpec(
     implementation="synirmos.retrieval.graph_hybrid:default",
-    implementation_version="2",
+    implementation_version="4",
     config_fingerprint=json_fingerprint({}),
 )
 
@@ -143,6 +144,9 @@ def _project(context: ContextResult) -> dict[str, tuple[IndexItem, GraphRecord]]
             "predicate_id": edge.predicate_id,
             "source_id": edge.source_id,
             "target_id": edge.target_id,
+            "polarity": edge.properties.to_dict().get("polarity", ClaimPolarity.POSITIVE.value),
+            "epistemic_world": edge.properties.to_dict().get("epistemic_world", "world"),
+            "holder_agent_id": edge.properties.to_dict().get("holder_agent_id"),
             "evidence_ids": list(edge.evidence_ids),
         }
         text = "\n".join(

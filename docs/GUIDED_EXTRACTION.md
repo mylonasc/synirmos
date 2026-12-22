@@ -33,8 +33,8 @@ are necessary, not proof of factual support.
 The full operation retains ontology release/profile/exposure identity.
 `publish_approved` rechecks approved review, schema and bytes before mapping
 evidence/supports to the graph; see [resolution/publication](RESOLUTION.md).
-Published-fact retraction is tracked as technical debt in
-[#81](https://github.com/mylonasc/synirmos/issues/81).
+To withdraw an already published relationship support, use the separate
+[reviewed support revision workflow](RESOLUTION.md#reviewed-support-revisions).
 
 ## Verification
 
@@ -48,6 +48,4 @@ The opt-in `JereExtractor` on `main` implements the same port with a flat,
 schema-derived vocabulary. `examples/onto_kg/notebooks/07_jere_to_kg.ipynb` and
 `tests/test_jere_publication.py` execute provider → validation → review →
 publication offline. That is fixture evidence: it does not establish real-model
-extraction quality or default runtime wiring, both of which remain #9. See the
-[extraction boundary](EXTRACTION_BOUNDARY.md) and the epic's
-[current status](epics/EPIC_DECOUPLING.md#execution-status--update-during-delivery).
+extraction quality. See the [extraction boundary](EXTRACTION_BOUNDARY.md) for provider selection.

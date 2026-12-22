@@ -1,13 +1,26 @@
 """Reviewed support-preserving publication: staged approval to cited graph writes."""
 
-from datetime import UTC, datetime
+from datetime import UTC, datetime, timedelta
 
 import pytest
 
+from synirmos.core.attributes import DatatypeProperty
 from synirmos.core.contracts import SourceKey, contract_id, json_fingerprint
 from synirmos.core.documents import TextDocument
-from synirmos.core.extraction import ExtractionOperation, ExtractionProfile, ReviewDecision
-from synirmos.core.graph import ApprovalStatus, ScopeGrant, ScopeRequest, SnapshotPin, Visibility
+from synirmos.core.extraction import (
+    ClaimPolarity,
+    ExtractionOperation,
+    ExtractionProfile,
+    ReviewDecision,
+)
+from synirmos.core.graph import (
+    ApprovalStatus,
+    Properties,
+    ScopeGrant,
+    ScopeRequest,
+    SnapshotPin,
+    Visibility,
+)
 from synirmos.core.models import GraphSettings
 from synirmos.core.temporal import ReadPoint, RevisionTiming, ValidInterval
 from synirmos.extraction.fakes import CapitalizedMentionFake
@@ -15,7 +28,13 @@ from synirmos.extraction.subjects import subject_for_span
 from synirmos.extraction.validation import validate_proposal
 from synirmos.parsing.chunking import ChunkingSettings, LangChainChunker
 from synirmos.parsing.text import TextParser
-from synirmos.processing.ontology.models import OntologyClass, OntologyProperty
+from synirmos.processing.ontology.models import (
+    ClassKey,
+    OntologyClass,
+    OntologyProperty,
+    PropertyEntailment,
+    PropertyIdentity,
+)
 from synirmos.processing.ontology.registry import OntologyRegistry
 from synirmos.resolution import ResolutionMap
 from synirmos.runtime.publication import PublicationError, publish_approved
@@ -36,6 +55,10 @@ TIMING = RevisionTiming(valid=ValidInterval(start=NOW), observed_at=NOW, info_ho
 PERSON = "onto:person"
 ORG = "onto:organization"
 WORKS = "onto:works_for"
+PRIORITY = "onto:priority"
+REPRESENTS = "onto:represents"
+BADGE = "onto:badge"
+BADGE_CLASS = "onto:badge_tag"
 
 
 def _spec(name):
@@ -48,7 +71,7 @@ def _spec(name):
     )
 
 
-def build(captured=None):
+def build(captured=None, *, with_inverse=False, with_attributes=False, with_identity=False):
     from synirmos.processing.ontology.compiler import compile_schema
 
     registry = OntologyRegistry(updated_at=NOW)
@@ -61,9 +84,55 @@ def build(captured=None):
             domains=(PERSON,),
             ranges=(ORG,),
             contextualizing=True,
+            entailment=PropertyEntailment(inverse_of="onto:employs") if with_inverse else None,
         ),
         at=NOW,
     )
+    if with_inverse:
+        registry, _ = registry.register_property(
+            OntologyProperty(property_id="onto:employs", name="Employs"), at=NOW
+        )
+    if with_attributes:
+        registry, _ = registry.register_property(
+            OntologyProperty(
+                property_id=PRIORITY,
+                name="Priority",
+                domains=(PERSON,),
+                datatype=DatatypeProperty(kind="integer", relation_predicates=(WORKS,)),
+            ),
+            at=NOW,
+        )
+    if with_identity:
+        registry, _ = registry.register_class(
+            OntologyClass(class_id=BADGE_CLASS, name="Badge Tag"), at=NOW
+        )
+        registry, _ = registry.register_property(
+            OntologyProperty(
+                property_id=REPRESENTS,
+                name="represents",
+                domains=(PERSON,),
+                ranges=(ORG,),
+                identity=PropertyIdentity(inverse_functional=True),
+            ),
+            at=NOW,
+        )
+        registry, _ = registry.register_property(
+            OntologyProperty(
+                property_id=BADGE, name="badge", domains=(PERSON,), ranges=(BADGE_CLASS,)
+            ),
+            at=NOW,
+        )
+        registry = registry.model_copy(
+            update={
+                "version": registry.version + 1,
+                "classes": tuple(
+                    item.model_copy(update={"keys": (ClassKey(properties=(BADGE,)),)})
+                    if item.class_id == PERSON
+                    else item
+                    for item in registry.classes
+                ),
+            }
+        )
     release = registry.release("v1", at=NOW, created_by="test")
     schema = compile_schema(release)
     captured = captured or capture_text(
@@ -138,14 +207,62 @@ def _writers(store, mappers, policy):
     return {id(mapper): store.writer(profile=mapper.profile, policy=policy) for mapper in mappers}
 
 
-def publish_corpus(tmp_path, *, run_id="t", captured=None):
-    release, schema, captured, parsed, chunks, operation = build(captured)
+def publish_corpus(
+    tmp_path,
+    *,
+    run_id="t",
+    captured=None,
+    valid_interval=None,
+    review_at=NOW,
+    with_inverse=False,
+    with_claim_fields=False,
+    with_identity=False,
+):
+    release, schema, captured, parsed, chunks, operation = build(
+        captured,
+        with_inverse=with_inverse,
+        with_attributes=with_claim_fields,
+        with_identity=with_identity,
+    )
     got = CapitalizedMentionFake(schema).propose(operation, run_id="run:1")
+    if with_claim_fields:
+        got = got.model_copy(
+            update={
+                "entities": tuple(
+                    e.model_copy(update={"attributes": Properties({PRIORITY: 2})})
+                    if e.class_id == PERSON
+                    else e
+                    for e in got.entities
+                ),
+                "relations": tuple(
+                    r.model_copy(
+                        update={
+                            "attributes": Properties({PRIORITY: 7}),
+                            "epistemic_world": "alice:belief",
+                            "holder_agent_id": "alice",
+                            "polarity": ClaimPolarity.NEGATIVE,
+                        }
+                    )
+                    for r in got.relations
+                ),
+            }
+        )
+    if valid_interval is not None:
+        got = got.model_copy(
+            update={
+                "entities": tuple(
+                    e.model_copy(update={"valid_interval": valid_interval}) for e in got.entities
+                ),
+                "relations": tuple(
+                    r.model_copy(update={"valid_interval": valid_interval}) for r in got.relations
+                ),
+            }
+        )
     valid, gaps = validate_proposal(got, schema, captured.data)
     assert gaps == ()
     staging = StagingStore(tmp_path / "staging.jsonl")
     staged_id = staging.stage(valid)
-    staging.review(staged_id, _review("d1"))
+    staging.review(staged_id, _review("d1").model_copy(update={"decided_at": review_at}))
     document_mapper = DocumentMapper("pub:test", approval=ApprovalStatus.APPROVED)
     ontology_mapper = OntologyMapper()
     resolved_mapper = ResolvedMapper(domain_predicates=(WORKS,))
@@ -273,7 +390,49 @@ def test_approved_publication_preserves_evidence_review_and_supports(tmp_path):
             assert "onto:works_for" in predicates
             works = next(r for r in result.relationships if r.predicate_id == "onto:works_for")
             assert works.properties.to_dict()["polarity"] == "positive"
-            assert works.properties.to_dict()["review_decision_id"] == "d1"
+        assert works.properties.to_dict()["review_decision_id"] == "d1"
+
+
+def test_flashback_claim_uses_event_source_review_and_commit_clocks(tmp_path):
+    from synirmos.core.context import ContextRequest
+
+    story_time = NOW - timedelta(days=20)
+    interval = ValidInterval(start=story_time, end=story_time + timedelta(days=1))
+    reviewed = NOW + timedelta(days=1)
+    for store, _, staging, staged, _, _, captured, _, mappers in publish_corpus(
+        tmp_path, valid_interval=interval, review_at=reviewed
+    ):
+        assert staging.get(staged)["candidates"].relations[0].valid_interval == interval
+
+        def read(valid, known, *, through=None, skip_source=False, store=store, mappers=mappers):
+            point = ReadPoint(valid_time=valid, info_horizon=known)
+            scope = _scope(store, mappers, point=point, through_commit=through)
+            if skip_source:
+                scope = scope.model_copy(
+                    update={"source_instances": (mappers[-1].source_instance,)}
+                )
+            with GestaltReadSessionFactory(store).open(scope) as session:
+                return session.reader.read(ContextRequest(subject_id="flashback", scope=scope))
+
+        assert not read(story_time, NOW - timedelta(seconds=1)).relationships
+        assert not read(story_time, NOW).relationships  # source captured; review not yet issued
+        assert not read(interval.end, reviewed).relationships  # half-open event interval
+        assert not read(story_time, reviewed, through=0).relationships
+        denied = read(story_time, reviewed, skip_source=True)
+        assert not denied.relationships and not denied.evidence and denied.gaps
+        first = read(story_time, reviewed)
+        (fact,) = first.relationships
+        assert fact.predicate_id == WORKS and fact.visibility.timing.valid == interval
+        assert fact.visibility.timing.info_horizon == NOW
+        assert fact.visibility.reviewed_at == reviewed
+        evidence = next(item for item in first.evidence if item.evidence_id in fact.evidence_ids)
+        assert evidence.visibility.timing.valid.start == NOW
+        assert (
+            evidence.span.extract(captured.data).decode() == evidence.properties.to_dict()["quote"]
+        )
+        assert (
+            read(story_time, reviewed, through=first.request.scope.snapshot.commit_horizon) == first
+        )
 
 
 def test_publication_replay_is_idempotent_and_unapproved_never_publishes(tmp_path):
@@ -394,14 +553,17 @@ def test_rejected_staging_never_publishes(tmp_path):
         assert store.label_counts(("Entity",)) == {"Entity": 0}
 
 
-def _scope(store, mappers):
+def _scope(store, mappers, *, point=None, through_commit=None, ontology_release=None):
     from synirmos.core.graph import ScopeGrant, ScopeRequest
     from synirmos.core.temporal import ReadPoint
 
     document_mapper, ontology_mapper, resolved_mapper = mappers
-    point = ReadPoint(valid_time=NOW, info_horizon=NOW)
+    point = point or ReadPoint(valid_time=NOW, info_horizon=NOW)
     pin = GestaltReadSessionFactory(store).pin(
-        graph_profile_fingerprint=resolved_mapper.profile.fingerprint, point=point
+        graph_profile_fingerprint=resolved_mapper.profile.fingerprint,
+        point=point,
+        through_commit=through_commit,
+        ontology_release=ontology_release,
     )
     grant = ScopeGrant(
         principal_id="u",

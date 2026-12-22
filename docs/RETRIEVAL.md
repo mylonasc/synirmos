@@ -97,7 +97,7 @@ selected graph records, version-checked links, and evidence by ID. Both `MENTION
 and policy traversal are bounded. Logical graph read usage is cumulative across
 policy and hydration calls. Some metadata filtering and neighborhood discovery
 scan the bounded sidecar; native pin authentication still does work. No physical
-work or performance guarantee is implied. Benchmarking and tuning are deferred.
+work or performance guarantee is implied.
 
 Run `uv run --extra rag python -m examples.onto_kg.indexed_retrieval` without
 credentials, a network model, or user data.
@@ -105,8 +105,47 @@ For the same workflow in the context of capture, extraction, review, and
 publication, see section 7 of the
 [quickstart notebook](../examples/onto_kg/notebooks/00_quickstart.ipynb).
 
+## Opt-in inferred traversal
+
+Traversal is **observed-only by default**. Passing `include_inferred=True` (to
+`retrieve()` or `retrieve_indexed()`) additionally follows *single declaration
+steps* from the pinned release's own `SubPropertyOf`, `InverseOf` and `Symmetric`
+declarations. Run `examples/onto_kg/notebooks/11_inferred_retrieval.ipynb`.
+
+What that means contractually:
+
+- Derived edges are returned only under a separate `derived` key, each labeled
+  with its `derivation` (`subproperty`/`inverse`/`symmetric`) and the
+  `base_relationship_ids` of the **observed** relationships that ground it.
+  `traversed` stays observed-only and includes those bases; a derived edge is
+  never presented as a stored record, and an already-observed pair is never
+  re-reported as derived.
+- The gate is retrieval policy, not entailment: a step fires only when its base
+  or derived predicate is contextualizing-and-active in the pinned release.
+  What this admits is therefore always a subset of what the native program
+  entails at the same pin; the notebook checks that containment against point
+  reasoning and shows the same leaf evidence on both sides.
+- Rule composition and transitive closure are **not** synthesized here. They
+  stay native entailment, reported with proofs by point reasoning
+  (`storage.point_reasoning`). The output's `inference.note` says so explicitly,
+  and `inference.declarations` counts what the pin declared.
+- Only positive, approved, world-state edges ground a derivation. Negative
+  claims, belief worlds and staged/unapproved history never traverse and never
+  derive; nothing is auto-merged or silently rewritten.
+
+Breaking/version note: this is additive for callers and stored snapshots —
+`retrieve()` and `retrieve_indexed()` only *gain* the `derived`/`inference`
+keys and the `derived_edges` metric, and default-off output is byte-identical.
+The `CandidateSession` port (`retrieval.indexed`) gains a required
+`incoming(target_ids, predicates, *, fanout)` method, so **host-implemented
+candidate sessions must supply it**; `storage.hybrid.ScopedGraphCandidates`
+does, mirroring the same positive world-state adjacency.
+
 ## Verification
 
-Tests: `tests/test_retrieval.py`, `tests/test_retrieval_policy.py`.
+Tests: `tests/test_retrieval.py`, `tests/test_retrieval_policy.py`,
+`tests/test_inferred_retrieval.py` (opt-in inverse/subproperty/symmetric steps,
+negative/unapproved non-grounding, observed-duplicate suppression, native
+point-reasoning conformance and indexed `incoming` parity).
 The approved extraction-to-citation vertical is exercised in
 `tests/test_publication.py` and `tests/test_final_demo.py`.

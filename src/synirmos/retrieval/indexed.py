@@ -9,7 +9,8 @@ from ..core.ports.knowledge import KnowledgeReader
 from ..embeddings.hybrid import ItemKind, MetadataFilter, SearchMode
 from ..processing.ontology.context import ApprovedOntologyContext
 from .graph_hybrid import GraphCandidate, GraphLink
-from .retriever import _citations, _require_arguments, contextual_predicates
+from .retriever import _citations, _positive_edge, _require_arguments, contextual_predicates
+from .rules import InferenceRules, derived_facts, rule_declarations, traversal_rules
 
 
 class CandidateSession(Protocol):
@@ -30,6 +31,10 @@ class CandidateSession(Protocol):
 
     def outgoing(
         self, source_ids: tuple[str, ...], predicates: tuple[str, ...], *, fanout: int
+    ) -> tuple[GraphLink, ...]: ...
+
+    def incoming(
+        self, target_ids: tuple[str, ...], predicates: tuple[str, ...], *, fanout: int
     ) -> tuple[GraphLink, ...]: ...
 
 
@@ -99,6 +104,63 @@ class _SelectedReads:
                 raise IndexedRetrievalError("candidate edge differs from the pinned graph record")
 
 
+def _expand_one_hop(
+    candidates: CandidateSession,
+    reads: _SelectedReads,
+    sources: tuple[str, ...],
+    allowed: tuple[str, ...],
+    rules: InferenceRules | None,
+    max_fanout: int,
+    traversed: dict[str, GraphLink],
+    derived: dict[tuple[str, str, str, str], set[str]],
+    observed_pairs: set[tuple[str, str, str]],
+) -> set[str]:
+    """One bounded fanout step: forward links plus, when opted in, reverse links.
+
+    ``traversed`` records only hydrated observed edges (including the bases of
+    derived steps); ``derived`` records labeled steps with their base IDs.
+    Source-anchored steps (subproperty) come from forward adjacency, flipped
+    steps (inverse/symmetric) only from links whose target is in-frontier.
+    """
+    allowed_set = set(allowed)
+    next_frontier: set[str] = set()
+    links = candidates.outgoing(
+        sources, sorted(rules.forward_predicates) if rules else allowed, fanout=max_fanout
+    )
+    reads.hydrate(links=links)
+    for link in links:
+        if not _positive_edge(reads.edges[link.relationship_id]):
+            continue
+        pair = (link.source_id, link.predicate_id, link.target_id)
+        if link.predicate_id in allowed_set:
+            observed_pairs.add(pair)
+            traversed[link.relationship_id] = link
+            next_frontier.add(link.target_id)
+        if rules is None:
+            continue
+        for fact in derived_facts(rules, *pair):
+            if fact[1] != link.source_id or fact[1:] in observed_pairs:
+                continue
+            derived.setdefault(fact, set()).add(link.relationship_id)
+            traversed[link.relationship_id] = link
+            next_frontier.add(link.target_id)
+    if rules is None or not rules.reverse_predicates:
+        return next_frontier
+    reverse = candidates.incoming(sources, sorted(rules.reverse_predicates), fanout=max_fanout)
+    reads.hydrate(links=reverse)
+    for link in reverse:
+        if not _positive_edge(reads.edges[link.relationship_id]):
+            continue
+        pair = (link.source_id, link.predicate_id, link.target_id)
+        for fact in derived_facts(rules, *pair):
+            if fact[1] != link.target_id or fact[1:] in observed_pairs:
+                continue
+            derived.setdefault(fact, set()).add(link.relationship_id)
+            traversed[link.relationship_id] = link
+            next_frontier.add(link.source_id)
+    return next_frontier
+
+
 def retrieve_indexed(
     query_text: str,
     *,
@@ -109,6 +171,7 @@ def retrieve_indexed(
     max_fanout: int = 10,
     mode: SearchMode = "hybrid",
     metadata_filter: MetadataFilter | None = None,
+    include_inferred: bool = False,
 ) -> dict:
     """Rank chunk seeds, then hydrate and cite approved evidence at the exact pin.
 
@@ -116,6 +179,11 @@ def retrieve_indexed(
     on MENTIONS as well. No full graph read or fallback. The host supplies both
     trusted ports; neither can be selected by a model reply. Logical bounds and
     cumulative returned bytes are not physical backend work guarantees.
+
+    With ``include_inferred`` the traversal also follows the pinned release's
+    declared inverse/symmetric/subproperty steps via the candidate session's
+    incoming fanout. Derived edges appear only under ``derived``, each citing
+    the hydrated observed base edge; ``traversed`` stays observed-only.
     """
     reader = candidates.reader
     scope = reader.scope
@@ -128,6 +196,7 @@ def retrieve_indexed(
     if policy.context.request.scope != scope or policy.activation_id != activation:
         raise IndexedRetrievalError("ontology provider returned a different scope or activation")
     allowed = contextual_predicates(policy.release)
+    rules = traversal_rules(policy.release, allowed) if include_inferred else None
     hits = candidates.search(
         query_text, top_k=top_k, mode=mode, kind="chunk", metadata_filter=metadata_filter
     )
@@ -140,21 +209,39 @@ def retrieve_indexed(
 
     mentions = candidates.outgoing(chunk_ids, ("MENTIONS",), fanout=max_fanout)
     reads.hydrate(links=mentions)
+    mentions = tuple(link for link in mentions if _positive_edge(reads.edges[link.relationship_id]))
     seeds = {link.target_id for link in mentions}
     visited, frontier, traversed = set(seeds), seeds, {}
+    derived: dict[tuple[str, str, str, str], set[str]] = {}
+    observed_pairs: set[tuple[str, str, str]] = set()
     for _ in range(max_hops):
         if not frontier or not allowed:
             break
-        links = candidates.outgoing(
-            tuple(sorted(frontier)[:max_fanout]), allowed, fanout=max_fanout
+        frontier = (
+            _expand_one_hop(
+                candidates,
+                reads,
+                tuple(sorted(frontier)[:max_fanout]),
+                allowed,
+                rules,
+                max_fanout,
+                traversed,
+                derived,
+                observed_pairs,
+            )
+            - visited
         )
-        reads.hydrate(links=links)
-        traversed.update((link.relationship_id, link) for link in links)
-        frontier = {link.target_id for link in links} - visited
         visited.update(frontier)
 
+    # Hydrated denials are not part of the positive result or its citations.
+    selected_nodes = (*chunk_ids, *sorted(visited))
+    selected_edges = (*mentions, *traversed.values())
     citations, missing = _citations(
-        (*reads.entities.values(), *reads.edges.values()), tuple(reads.evidence.values())
+        (
+            *(reads.entities[key] for key in selected_nodes),
+            *(reads.edges[link.relationship_id] for link in selected_edges),
+        ),
+        tuple(reads.evidence.values()),
     )
     return {
         "query": query_text,
@@ -162,6 +249,28 @@ def retrieve_indexed(
         "chunk_ids": list(chunk_ids),
         "entity_ids": sorted(seeds),
         "traversed": [(r.source_id, r.predicate_id, r.target_id) for r in traversed.values()],
+        "derived": [
+            {
+                "derivation": fact[0],
+                "source_id": fact[1],
+                "predicate_id": fact[2],
+                "target_id": fact[3],
+                "base_relationship_ids": sorted(bases),
+            }
+            for fact, bases in sorted(derived.items(), key=lambda item: item[0])
+        ],
+        "inference": {
+            "enabled": include_inferred,
+            "mode": "declared-single-step" if include_inferred else "off",
+            "declarations": rule_declarations(policy.release) if include_inferred else {},
+            "note": (
+                "expansions mirror single declaration steps of the pinned release; "
+                "rule composition and transitive closure remain native entailment "
+                "reported with proofs by point reasoning"
+                if include_inferred
+                else "traversal is observed-only"
+            ),
+        },
         "citations": citations,
         "gaps": ["selected records lack complete cited source evidence"] if missing else [],
         "uncited_record_ids": sorted(missing),
@@ -176,6 +285,7 @@ def retrieve_indexed(
             "chunks": len(chunk_ids),
             "entities": len(seeds),
             "traversed_edges": len(traversed),
+            "derived_edges": len(derived),
             **reads.usage.model_dump(exclude={"schema_version"}),
         },
     }

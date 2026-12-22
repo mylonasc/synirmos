@@ -16,6 +16,7 @@ from ..core.contracts import contract_id, json_fingerprint
 from ..core.documents import ContentMismatchError
 from ..core.extraction import ExtractionCandidates, ReviewDecision
 from ..core.graph import ApprovalStatus, Properties, Visibility
+from ..core.temporal import ValidInterval
 from ..extraction.schema import ExtractionSchema
 from ..extraction.validation import validate_proposal
 from ..resolution import ResolutionMap
@@ -36,6 +37,21 @@ class PublicationReceipt:
     entity_ids: tuple[str, ...]
     assertion_ids: tuple[str, ...]
     evidence_ids: tuple[str, ...]
+
+
+def _validity(visibility: Visibility, interval: ValidInterval | None) -> Visibility:
+    if interval is None:
+        return visibility
+    return visibility.model_copy(
+        update={"timing": visibility.timing.model_copy(update={"valid": interval})}
+    )
+
+
+def _quote_properties(span) -> Properties:
+    fields = {"quote": span.quote}
+    if span.encoding != "utf-8":
+        fields["encoding"] = span.encoding
+    return Properties(fields)
 
 
 def publish_approved(
@@ -81,6 +97,7 @@ def publish_approved(
         collection_ids=(mapper.collection_id,),
         approval=mapper.approval,
         timing=subject.visibility.timing,
+        reviewed_at=review.decided_at,
     )
     ontology_version = operation.profile.ontology_release or "unbound"
     local_to_canonical: dict[str, str] = {}
@@ -106,7 +123,7 @@ def publish_approved(
                         evidence_id=evidence_id,
                         version_id=contract_id("evidence-version", evidence_id),
                         visibility=subject.visibility,
-                        properties=Properties({"quote": span.quote}),
+                        properties=_quote_properties(span),
                         span=span.span,
                     )
                 )
@@ -122,10 +139,11 @@ def publish_approved(
                 candidate.name,
                 ontology_version=ontology_version,
                 operation_id=operation.operation_id,
-                visibility=published_visibility,
+                visibility=_validity(published_visibility, candidate.valid_interval),
                 assertion_id=assertion_id,
                 evidence_ids=tuple(candidate_evidence),
                 review=review,
+                attributes=candidate.attributes,
             )
         )
         if subject.chunk_occurrence_id is not None:
@@ -153,12 +171,11 @@ def publish_approved(
             raise PublicationError(f"relation endpoint is not a resolved entity: {exc}") from exc
         subject_candidate = next(e for e in valid.entities if e.local_key == relation.subject_key)
         object_candidate = next(e for e in valid.entities if e.local_key == relation.object_key)
-        statement_id = contract_id(
-            "statement",
+        statement_id = relation.frame.statement_id(
             subject_id,
             relation.predicate_id,
             object_id,
-            relation.polarity.value,
+            relation.polarity,
         )
         assertion_id = contract_id(
             "assertion",
@@ -176,7 +193,7 @@ def publish_approved(
                         evidence_id=evidence_id,
                         version_id=contract_id("evidence-version", evidence_id),
                         visibility=subject.visibility,
-                        properties=Properties({"quote": span.quote}),
+                        properties=_quote_properties(span),
                         span=span.span,
                     )
                 )
@@ -192,9 +209,11 @@ def publish_approved(
                 relation.predicate_id,
                 object_id,
                 polarity=relation.polarity,
+                frame=relation.frame,
+                attributes=relation.attributes,
                 ontology_version=ontology_version,
                 operation_id=operation.operation_id,
-                visibility=published_visibility,
+                visibility=_validity(published_visibility, relation.valid_interval),
                 assertion_id=assertion_id,
                 statement_id=statement_id,
                 evidence_ids=tuple(relation_evidence),

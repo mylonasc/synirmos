@@ -1,24 +1,25 @@
 # Documentation
 
-## Start here
+## Build a graph
 
-- [Quickstart notebook](../examples/onto_kg/notebooks/00_quickstart.ipynb):
-  a feature map, plain-language definitions, and an offline walkthrough from a
-  source sentence to a reviewed graph claim and its citation.
-- [Project specification](../PROJECT_SPEC.md): package boundaries, safety and
-  temporal guarantees.
-- [ONTO-KG epic](epics/EPIC_ONTO_KG.md): feature shape and open slices.
-- [Decoupling epic](epics/EPIC_DECOUPLING.md): **live execution status**, shared
-  architecture, acceptance, ownership and dependencies.
-- [Repository extensibility roadmap](REFACTORING_PLAN.md): separately scoped
-  provider/Git/language work, with current implementation distinguished from targets.
-- [Worked notebooks](../examples/onto_kg/README.md): runnable offline examples.
+Start with [Ada’s staff note](../examples/onto_kg/notebooks/00_quickstart.ipynb): **Who employs Ada, and which line says so?** The [notebook paths](../examples/onto_kg/README.md) explain each step with independent examples.
 
-Synirmos builds and indexes knowledge graphs from specialized source adapters,
-provides scoped graph context and citations to agents and other applications,
-and supports versioned ontology use and reviewed growth. Text documents and
-Git/GitHub are examples of supported sources. See the execution plan for open
-work and the technical guides for the boundaries of each integration.
+1. **Decide what to store.** For searchable passages use [`ingest_text`](../examples/onto_kg/simplified_lifecycle.py). It defaults to proposed visibility and does not extract domain facts. For relationships, define a [versioned ontology](ONTOLOGY_COMPILATION.md) with classes, predicates and allowed endpoints.
+2. **Describe the input.** Capture once. Use [plain text or Markdown](TEXT_PIPELINE.md), or [implement `DocumentParser`](../examples/onto_kg/notebooks/custom_parser.ipynb). Sections describe structure; chunks set the passages a model or search index sees. Both refer to original bytes.
+3. **Populate the graph.** Map trusted structured records with a [writer and policy](STORAGE_PROFILES.md). For prose, [propose and validate](GUIDED_EXTRACTION.md) against the release, inspect the source, then [resolve mentions and publish](RESOLUTION.md). A correct quote can still support a mistaken interpretation.
+4. **Ask a question.** [Choose a read path](SEARCH_PATHS.md). For a small graph, `retrieve` scans the authorized context. For repeated searches, build a generation once per approved snapshot and use `retrieve_indexed` for selected records and citations. [Measure read costs](READ_PATH_PERFORMANCE.md) before choosing limits.
+
+## Maintain a graph
+
+| What changed? | Action | What stays stable? |
+| --- | --- | --- |
+| A source was corrected | [Revise or withdraw a support](RESOLUTION.md#reviewed-support-revisions) | Other sources for the same statement and earlier snapshots |
+| Two records denote one person | [Compare identity signals and apply a reversible decision](../examples/onto_kg/notebooks/10_reviewed_identity.ipynb) | The original mentions and asserted relationships |
+| A type or predicate is missing | [Review vocabulary additions](ONTOLOGY_INDUCTION.md), publish a release and reprocess affected inputs explicitly | Old releases and their interpretation |
+| Search should follow different links | [Change retrieval policy](../examples/onto_kg/notebooks/05_dynamic_retrieval.ipynb) and build a matching index for indexed queries | The source facts and historical queries |
+| Later evidence changes an earlier answer | [Compare information horizons](CONTEXT_READERS.md) at the same valid time | The date being asked about |
+
+Run `uv run --locked pytest -qs tests/test_temporal_story.py` to follow one belief through denial, conflicting evidence, withdrawal and replay on disk.
 
 ## Technical guides
 
@@ -28,20 +29,9 @@ work and the technical guides for the boundaries of each integration.
 | Capture and storage | [Text pipeline](TEXT_PIPELINE.md), [storage/profiles/migration](STORAGE_PROFILES.md), [scoped readers](CONTEXT_READERS.md) |
 | Ontology and lexical graph | [Compilation](ONTOLOGY_COMPILATION.md), [exact persistence](ONTOLOGY_PERSISTENCE.md), [reviewed induction](ONTOLOGY_INDUCTION.md), [embeddings/search](LEXICAL_EMBEDDINGS.md) |
 | Proposals to facts | [Extraction boundary](EXTRACTION_BOUNDARY.md), [GLiNER backend](EXTRACTION_GLINER.md), [validation/staging](GUIDED_EXTRACTION.md), [resolution/publication](RESOLUTION.md) |
-| Runtime and answers | [Run composition/recovery](RUNTIME_COMPOSITION.md), [retrieval/citations](RETRIEVAL.md), [synthetic integration](INTEGRATION_GATE.md), [final demo](FINAL_DEMO.md) |
+| Runtime and answers | [Run composition/recovery](RUNTIME_COMPOSITION.md), [retrieval/citations](RETRIEVAL.md), [cross-chunk synthesis](CROSS_CHUNK_SYNTHESIS.md), [synthetic integration](INTEGRATION_GATE.md), [final demo](FINAL_DEMO.md) |
 | Model providers and search | [OpenAI/Ollama and LanceDB hybrid retrieval](LLM_HYBRID_RAG.md) |
 | Repository analysis and visual review | [Git and GitHub analysis](REPOSITORY_ANALYSIS.md), [KG Studio](../apps/kg-studio/README.md) |
-| Backend and release | [GestaltDB capabilities/measurements](GESTALTDB_SCALE_REVIEW.md), [PyPI publishing](PUBLISHING.md) |
+| Backend and release | [GestaltDB capabilities/measurements](GESTALTDB_SCALE_REVIEW.md), [read costs and profiling](READ_PATH_PERFORMANCE.md), [PyPI publishing](PUBLISHING.md) |
 
-## Status and history conventions
-
-Technical guides describe behavior, guarantees, limitations and test/example
-entry points. Epics own acceptance and open work; the decoupling execution status
-is the shared progress record. Keep a short current snapshot, not an append-only
-checkpoint diary. Avoid copying test counts and issue states into every guide.
-
-Use Git history and issue/PR discussions for chronology,
-[CHANGELOG.md](../CHANGELOG.md) for release/breaking changes, and the
-[PR #23 review register](reviews/PR23_CORRECTNESS_REVIEW.md) for finding IDs and
-repair evidence. Preserve measured methodology and migration instructions.
-Replace obsolete guidance instead of appending corrections to it.
+[Project specification](../PROJECT_SPEC.md) · [Release notes](../CHANGELOG.md) · [Epic trackers](epics/README.md)

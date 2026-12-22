@@ -51,6 +51,7 @@ from .common import (
     check_model,
     parse_json_object,
 )
+from .discourse import DiscourseWindow
 from .evidence_spans import evidence_span_for
 from .limits import JereLimits
 from .parsing_context import ExposureParsingContext
@@ -63,8 +64,8 @@ from .prompts import (
 from .vocabulary import ProposerVocabulary
 
 JERE_METHOD = "jere-basic"
-JERE_METHOD_VERSION = "2"
-JERE_CACHE_NAMESPACE = "jere-neutral-v4"
+JERE_METHOD_VERSION = "3"
+JERE_CACHE_NAMESPACE = "jere-neutral-v5"
 
 
 @dataclass(frozen=True)
@@ -114,11 +115,22 @@ class _FindRelationsArgs(BaseModel):
     limit: int = Field(default=50, ge=1, le=50)
 
 
+def _merge_discourse(rolling: tuple, explicit: Sequence, identity: str) -> tuple:
+    """Rolling state first; explicit known records never duplicate an admitted ID."""
+    seen, merged = set(), []
+    for record in (*rolling, *explicit):
+        key = getattr(record, identity)
+        if key not in seen:
+            seen.add(key)
+            merged.append(record)
+    return tuple(merged)
+
+
 class JereExtractor:
     """Run a bounded, cached, grounded JERE proposal for one neutral operation."""
 
     name = "jere-basic"
-    version = "2"
+    version = "3"
 
     def __init__(
         self,
@@ -129,6 +141,7 @@ class JereExtractor:
         vocabulary: ProposerVocabulary,
         known_entities: Sequence[EntityRecord] = (),
         known_relationships: Sequence[RelationshipRecord] = (),
+        discourse: DiscourseWindow | None = None,
         limits: JereLimits | None = None,
     ) -> None:
         self.model_id = (
@@ -138,8 +151,15 @@ class JereExtractor:
         self._settings = settings
         self._cache = cache
         self._vocabulary = vocabulary
-        self._known_entities = tuple(known_entities)
-        self._known_relationships = tuple(known_relationships)
+        if discourse is not None:
+            discourse = DiscourseWindow.model_validate(discourse)
+        self._discourse = discourse
+        self._known_entities = _merge_discourse(
+            discourse.entities if discourse else (), known_entities, "entity_id"
+        )
+        self._known_relationships = _merge_discourse(
+            discourse.relationships if discourse else (), known_relationships, "relationship_id"
+        )
         self._limits = limits or JereLimits()
         self._report = ProposalReport()
         self._invocations = 0
@@ -179,6 +199,8 @@ class JereExtractor:
         if not isinstance(run_id, str) or not run_id.strip():
             raise ValueError("propose requires a nonblank run_id")
         subject = operation.subject
+        if self._discourse is not None:
+            self._discourse.verify_for(operation)
         self._report = ProposalReport()
         if not subject.text.strip():
             self._report = ProposalReport(abstained=True, reason="empty subject text")
@@ -200,6 +222,7 @@ class JereExtractor:
                     "operation": operation.operation_id,
                     "entities": [item.entity_id for item in self._known_entities],
                     "relationships": [item.relationship_id for item in self._known_relationships],
+                    "discourse": None if self._discourse is None else self._discourse.context_id,
                     "limits": self._limits.model_dump(mode="json"),
                     "max_attempts": self._settings.max_attempts,
                 }
@@ -350,6 +373,8 @@ class JereExtractor:
                     class_id=class_id,
                     evidence=spans,
                     reuse_entity_id=reuse,
+                    attributes=item.get("attributes", {}),
+                    valid_interval=item.get("valid_interval"),
                 )
             )
         relations: list[RelationCandidate] = []
@@ -381,6 +406,10 @@ class JereExtractor:
                     predicate_id=predicate_id,
                     object_key=object_key,
                     polarity=ClaimPolarity(polarity),
+                    epistemic_world=item.get("epistemic_world", "world"),
+                    holder_agent_id=item.get("holder_agent_id"),
+                    attributes=item.get("attributes", {}),
+                    valid_interval=item.get("valid_interval"),
                     evidence=spans,
                 )
             )

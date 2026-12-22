@@ -74,11 +74,14 @@ silent stringification or a parallel compatibility-only write path.
 `GraphProfile` describes vocabulary, identity/mapping versions, required/reserved
 properties, indexes and capabilities. Set-valued declarations have deterministic
 fingerprints; the descriptor does not compose conflicting profiles or perform
-index DDL. D1 owns that validation, explicit migration plans and native reuse.
+index DDL. The storage layer owns that validation, explicit migration plans and native reuse.
 
 Neutral write values carry `VersionIntent` with mapper-issued stable version keys.
-Corrections require a superseded version; assertions/retractions do not accept a
-correction target. Native history still validates existence and publication.
+Corrections require a superseded version. A reviewed correction or retraction
+also carries the exact target version and `ApprovedVersionReview`; unreviewed
+retraction intents retain their original form. Native history still validates
+existence and publication, and the LMDB writer checks the reviewed target
+inside the same transaction that appends its replacement or tombstone.
 Retractions retain an explicit audit payload; writers must not project them as
 current assertions. Per-record source/time/evidence metadata is explicit, rather
 than silently overridden by duplicate batch defaults.
@@ -86,7 +89,7 @@ than silently overridden by duplicate batch defaults.
 `WriteContext` separates stable operation identity from incidental run lineage and
 pins the mapping/profile/release. `GraphWriteBatch` rejects duplicate version keys
 and bounds count and serialized batch bytes (including context/limit metadata).
-This is not a hard bound on decoded memory or backend I/O. D1 checks trusted
+This is not a hard bound on decoded memory or backend I/O. The writer checks trusted
 write policy, reserved keys, profile compatibility and same-key/different-payload
 conflicts; a read scope grants no write authority. The borrowed `GraphWriter`
 port does not own resource lifetime or an external journal. LMDB adapters use
@@ -106,13 +109,13 @@ evidence is also delivered and visible. Empty, truncated, denied, unsupported
 and failed outcomes are distinct. Truncation requires continuation or a gap;
 negative outcomes require explicit gaps and no records/cursor. These structural
 checks do not select historical winners, authenticate provenance or sanitize
-free-form messages. D3 must scope metadata/gaps/cursors as well as records before
+free-form messages. Readers must scope metadata/gaps/cursors as well as records before
 model delivery; do not leak unauthorized IDs or values via diagnostics.
 
 Logical accounting covers all returned entities/relationships/evidence, including
 dependency records. Output bytes mean the canonical JSON record payload, zero
 when no records exist; envelope/tool formatting and real token output need their
-own caps in D4. Counts and payload bytes are calculated and checked, not accepted
+own caps during extraction. Counts and payload bytes are calculated and checked, not accepted
 as arbitrary provider estimates. `ReadLimitError` retains actual `ReadUsage` for
 runtime failure/resume accounting; it is a runtime error so Pydantic validation
 does not wrap it and discard those counters. Do not return a fresh allowance
@@ -150,4 +153,4 @@ providers borrow a matching live reader. None owns authorization or an agent.
 Tests in `test_graph_contracts.py` and `test_knowledge_contracts.py` exercise
 scope, budget, complete-result/exposure, serialization and session conformance
 without storage/LLMs. See `EXTRACTION_CONTRACTS.md` for proposal/assertion values.
-Actual providers/readers/writers belong to D1/D3, not this pure model layer.
+Actual providers/readers/writers live in storage and context modules, not this pure model layer.

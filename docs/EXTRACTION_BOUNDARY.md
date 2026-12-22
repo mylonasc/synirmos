@@ -33,7 +33,7 @@ checks do not prove the claim is true.
   compatible relations; capitalization, a compatible predicate and matching quote
   bytes are not semantic grounding. Saved match coordinates preserve evidence
   offsets even with repeated/overlapping names, Unicode, BOM and CRLF.
-- **Opt-in agent (#9):** `JereExtractor` implements the same port using
+- **Opt-in agent:** `JereExtractor` implements the same port using
   LangChain `create_agent` and `StructuredTool`, supplied vocabulary and
   exposure-backed context. It mints no canonical IDs and folds no predicates. It
   is constructed explicitly; the default pipeline does not invoke it.
@@ -52,6 +52,56 @@ Use `extraction.subjects` for subject composition. For existing v1 policies,
 recompile the ontology explicitly to schema v2 rather than reinterpreting
 persisted policy.
 
+## Rolling discourse context
+
+Extraction stays **single-subject**: one `ExtractionOperation` per chunk, and
+every candidate evidence span verifies inside that chunk's own
+`ExtractionSubject`. Earlier results may only steer a later proposal through an
+explicit bounded window (`processing/agentic/discourse.py`):
+
+- `DiscourseWindow` is one immutable snapshot fixed by `capture_id`,
+  `info_horizon`, ordered records and `DiscourseLimits`
+  (`max_entities`/`max_relationships`/`max_context_bytes`). Its `context_id`
+  binds capture, horizon and order, so equal content in a different capture or
+  at a different horizon is a different window.
+- `RollingDiscourse` is the host-side selector. It refuses non-approved records
+  and records whose `Visibility.available_at` (including review) exceeds the
+  window horizon. It dedupes by ID, rolls oldest-first within the incoming
+  record kind, accounts each admission once, and shares one
+  byte budget across records and evidence (budgets count serialized payload bytes, not
+  fixed-length digests); a record that cannot fit even after rolling older ones
+  out is refused without eviction. Direct construction, worker replay and JERE
+  also check the assembled snapshot.
+- **Migration:** use the frozen `DocumentRevision.revision_id` as
+  `capture_id`. Pass exactly the cited, delivered `EvidenceRecord` values via
+  `rolling.window(evidence=...)`; leave space for these in the byte budget.
+  JERE and queued jobs require each record to cite evidence from this revision
+  with matching source, content and trusted receipt. Every cited span must end
+  before or at the next subject's start. Overlapping supports are ineligible.
+  The window cutoff cannot exceed the operation's information horizon.
+  Rebuild old windowed jobs from the approved pinned context. `discourse-window-v2`
+  covers the evidence payload and invalidates windowed cache entries only.
+- `JereExtractor(discourse=...)` merges the window into its existing
+  `known_entities`/`known_relationships` (window first, no duplicate IDs) and
+  puts `discourse.context_id` in the cache identity, so a windowed attempt can
+  never hit an unwindowed cache entry or vice versa. `JereJobSpec.discourse`
+  carries the same snapshot through the worker queue file.
+- The window holds read records only: it mints no canonical IDs, approves
+  nothing and never widens scope or exposure. Reusing a published canonical ID
+  still requires that the record was actually exposed to the operation
+  (`ExtractionCandidates.grounded_references`).
+
+**Breaking (one-time JERE cache invalidation):** the discourse identity joined
+the cache key, so `JERE_CACHE_NAMESPACE` moves `jere-neutral-v4` → `v5`,
+`JERE_METHOD_VERSION` `2` → `3` and `JereExtractor.version` `2` → `3`.
+Existing JERE caches stop hitting exactly once; `discourse=` is an optional
+keyword and no public call signature changed. Cross-chunk *claims* are not
+extraction output — they stay the reviewed synthesis path
+([cross-chunk synthesis](CROSS_CHUNK_SYNTHESIS.md)).
+
+Evidence: `tests/test_discourse_context.py` and
+`examples/onto_kg/notebooks/13_discourse_context.ipynb`.
+
 ## Evidence and related guides
 
 Tests: `tests/test_extraction.py`, `tests/test_extraction_seam.py`,
@@ -61,5 +111,4 @@ Offline example: `examples/onto_kg/notebooks/D4_extraction_profiles.ipynb`.
 
 See [contracts](EXTRACTION_CONTRACTS.md), [compilation](ONTOLOGY_COMPILATION.md),
 [validation/staging](GUIDED_EXTRACTION.md) and [publication](RESOLUTION.md).
-Live-model quality, agent evaluation and runtime wiring remain #9 work;
-composed budget recovery remains #16.
+For replay and recovery limits see [runtime composition](RUNTIME_COMPOSITION.md).

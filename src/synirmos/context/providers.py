@@ -2,8 +2,16 @@
 
 from __future__ import annotations
 
-from ..core.context import ContextRequest, ContextResult, EvidenceRecord
-from ..core.contracts import ArtifactSpec, json_fingerprint
+from hashlib import sha256
+
+from ..core.context import (
+    ContextRequest,
+    ContextResult,
+    EvidenceRecord,
+    payload_bytes_from,
+    record_canonical_bytes,
+)
+from ..core.contracts import ArtifactSpec, canonical_json, json_fingerprint
 from ..core.graph import EntityRecord, RelationshipRecord
 from ..core.limits import ReadCapabilities, ReadLimitError, ReadUsage
 from ..core.models import CoverageGap, CoverageStatus
@@ -89,8 +97,8 @@ class InMemoryContextProvider:
         # Admit the entire frozen corpus before selection. This bounds candidate
         # records, not repeated serialization, Python heap, CPU time or RSS.
         _admit_corpus(request, candidates)
-        entities = _matching_entities(self._entities, scope, request)
-        relationships = _matching_relationships(self._relationships, scope, request, entities)
+        entities = _matching_entities(self._entities, request)
+        relationships = _matching_relationships(self._relationships, request, entities)
         entities, relationships, evidence, gaps = with_visible_evidence(
             entities, relationships, self._evidence, scope
         )
@@ -105,10 +113,10 @@ class InMemoryContextProvider:
         )
 
 
-def _visible_winners(records, scope, id_field):
+def _visible_winners(records, includes, id_field):
     winners = {}
     for item in records:
-        if not scope.includes(item.visibility):
+        if not includes(item.visibility):
             continue
         timing = item.visibility.timing
         key = (timing.valid.start, timing.info_horizon, timing.observed_at)
@@ -121,24 +129,26 @@ def _visible_winners(records, scope, id_field):
     return [winners[k][1] for k in sorted(winners)]
 
 
-def _matching_entities(entities, scope, request) -> list:
+def _matching_entities(entities, request) -> list:
     query = request.query
     kept = [
         e
-        for e in _visible_winners(entities, scope, "entity_id")
+        for e in _visible_winners(entities, request.includes, "entity_id")
         if (query.entity_ids is None or e.entity_id in query.entity_ids)
+        and request.admits_entity(e)
         and (not query.text or query.text.lower() in e.model_dump_json().lower())
     ]
     return sorted(kept, key=lambda e: e.entity_id)
 
 
-def _matching_relationships(relationships, scope, request, entities) -> list:
+def _matching_relationships(relationships, request, entities) -> list:
     query = request.query
     entity_ids = {e.entity_id for e in entities}
     kept = [
         r
-        for r in _visible_winners(relationships, scope, "relationship_id")
+        for r in _visible_winners(relationships, request.includes, "relationship_id")
         if (query.predicate_ids is None or r.predicate_id in query.predicate_ids)
+        and request.admits_relationship(r)
         and (query.relationship_ids is None or r.relationship_id in query.relationship_ids)
         and (
             query.entity_ids is None
@@ -154,7 +164,9 @@ def _matching_relationships(relationships, scope, request, entities) -> list:
 def with_visible_evidence(entities, relationships, evidence, scope):
     """Remove unavailable dependency closures with an explicit incomplete outcome."""
     before = len(entities) + len(relationships)
-    by_id = {e.evidence_id: e for e in _visible_winners(evidence, scope, "evidence_id")}
+    by_id = {
+        e.evidence_id: e for e in _visible_winners(evidence, scope.includes_evidence, "evidence_id")
+    }
     entities = [e for e in entities if set(e.evidence_ids) <= set(by_id)]
     entity_ids = {e.entity_id for e in entities}
     relationships = [
@@ -240,17 +252,16 @@ def page_records(
     gaps: tuple[CoverageGap, ...] = (),
 ):
     groups = _dependency_groups(entities, relationships, evidence)
-    selection = json_fingerprint(
-        {
-            "groups": [
-                [[kind, item.model_dump(mode="json")] for kind, item in group] for group in groups
-            ],
-            "gaps": [g.model_dump(mode="json") for g in gaps],
-        }
-    )
+    payloads: dict[tuple[str, str], bytes] = {}
+    for group in groups:
+        for kind, item in group:
+            key = (kind, getattr(item, _ID_FIELDS[kind]))
+            if key not in payloads:
+                payloads[key] = record_canonical_bytes(item)
+    selection = _selection_digest(groups, payloads, gaps)
     base = _base_fingerprint(request, provider, selection)
     offset = _offset(request, base, len(groups))
-    kept, consumed = _fit_groups(request, provider, groups[offset:], candidates, read_bytes)
+    kept, consumed = _fit_groups(request, groups[offset:], candidates, read_bytes, payloads)
     continuation = f"{base}:{offset + consumed}" if offset + consumed < len(groups) else None
     return ContextResult.from_records(
         request=request,
@@ -302,23 +313,65 @@ def _dependency_groups(entities, relationships, evidence):
     return groups
 
 
-def _fit_groups(request, provider, groups, candidates, read_bytes):
+_ID_FIELDS = {"entity": "entity_id", "relationship": "relationship_id", "evidence": "evidence_id"}
+
+
+def _selection_digest(groups, payloads: dict[tuple[str, str], bytes], gaps) -> str:
+    """Identity of the ordered dependency-closed selection.
+
+    Length-prefixed kind, id and canonical record bytes per group entry, a group
+    separator, then the canonical gaps list: any change to record content, order,
+    grouping or gaps changes the digest, exactly as the previous whole-structure
+    canonicalization did, but a record shared by several groups contributes its
+    already-computed bytes instead of being re-serialized per occurrence.
+    """
+
+    digest = sha256()
+    digest.update(b"synirmos:selection:v2\n")
+    for group in groups:
+        for kind, item in group:
+            identifier = getattr(item, _ID_FIELDS[kind])
+            for part in (
+                kind.encode("utf-8"),
+                identifier.encode("utf-8"),
+                payloads[(kind, identifier)],
+            ):
+                digest.update(f"{len(part)}\n".encode("ascii"))
+                digest.update(part)
+        digest.update(b"#\n")
+    gaps_json = canonical_json([g.model_dump(mode="json") for g in gaps]).encode("utf-8")
+    digest.update(f"{len(gaps_json)}\n".encode("ascii"))
+    digest.update(gaps_json)
+    return "sha256:" + digest.hexdigest()
+
+
+def _fit_groups(request, groups, candidates, read_bytes, payloads):
+    # Accumulate usage incrementally: the delivered set only grows and every
+    # limit in ReadUsage.check is monotone, so the first group whose addition
+    # breaches a ceiling is exactly where full-result accounting would raise.
+    # Per-record canonical bytes compose exactly (see payload_bytes_from), and
+    # page_records already serialized each record once for the selection
+    # digest, so accounting reuses those bytes instead of re-serializing.
     kept, count = {}, 0
-    fields = {"entity": "entity_id", "relationship": "relationship_id", "evidence": "evidence_id"}
+    sections = {"entities": [0, 0], "evidence": [0, 0], "relationships": [0, 0]}
+    section_of = {"entity": "entities", "evidence": "evidence", "relationship": "relationships"}
+    limits = request.scope.limits
     for group in groups:
         trial = dict(kept)
         for kind, item in group:
-            trial[kind, getattr(item, fields[kind])] = kind, item
+            trial[kind, getattr(item, _ID_FIELDS[kind])] = kind, item
+        for dedup_key, (kind, _) in trial.items():
+            if dedup_key not in kept:
+                section = sections[section_of[kind]]
+                section[0] += 1
+                section[1] += len(payloads[dedup_key])
         try:
-            ContextResult.from_records(
-                request=request,
-                provider=provider,
-                entities=tuple(e for k, e in trial.values() if k == "entity"),
-                relationships=tuple(r for k, r in trial.values() if k == "relationship"),
-                evidence=tuple(e for k, e in trial.values() if k == "evidence"),
+            ReadUsage(
+                results=len(trial),
+                output_bytes=payload_bytes_from({k: tuple(v) for k, v in sections.items()}),
                 candidates=candidates,
                 read_bytes=read_bytes,
-            )
+            ).check(limits)
         except ReadLimitError as exc:
             if not kept:
                 raise ReadLimitError(

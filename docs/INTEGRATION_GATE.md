@@ -19,7 +19,7 @@ Notebook 05 covers policy-tag change and old-pin replay; notebook 06 covers
 the public CC0 vertical. Native/scoped backend verification is **LMDB-only**;
 other backends require conformance and workload measurements.
 
-## Functional evidence (#17)
+## Functional evidence
 
 The integration tests run both lexical and indexed retrieval against a native
 graph. One case exercises resolution and exact replay, and verifies an explicit
@@ -29,10 +29,4 @@ passages match the same query but must be excluded: one is proposed and the
 other was not yet known at the selected horizon. A control read verifies that
 both exist in the same commit prefix. A separate pending claim exists only in
 staging. The full gate also runs repository regressions, notebooks, and an
-installed-wheel import check. The gate passes 1,047 library tests (one skipped,
-93.19% coverage), 22 ontology example and notebook tests, and 7 TensorFlow
-example tests. No API, storage-format, or configuration change is introduced,
-so existing stores and callers need no migration.
-
-Shared crash recovery is deferred to #16 under technical debt #73. Performance
-testing is separate (#71); output limits are not physical-work guarantees.
+installed-wheel import check. This fixture tests correctness. It does not measure capacity or exercise shared crash recovery.

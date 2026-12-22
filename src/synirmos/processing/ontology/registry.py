@@ -200,6 +200,19 @@ class OntologyRegistry(FrozenModel):
         if self.lookup_class(survivor_id) is not None:
             raise ValueError(f"Ontology class ID {survivor_id!r} already exists")
         absorbed = {m.class_id for m in members}
+        if any(
+            c.horn and (c.class_id in absorbed or absorbed.intersection(c.horn.class_refs()))
+            for c in self.active_classes()
+        ) or any(
+            p.horn and absorbed.intersection(p.horn.reflexive_on) for p in self.active_properties()
+        ):
+            raise ValueError("review affected named Horn declarations before merging classes")
+        if any(
+            c.validation
+            and (c.class_id in absorbed or absorbed.intersection(c.validation.disjoint_with))
+            for c in self.active_classes()
+        ):
+            raise ValueError("review affected validation constraints before merging classes")
 
         def rewritten(ids):
             return tuple(sorted({survivor_id if i in absorbed else i for i in ids}))
@@ -269,7 +282,7 @@ class OntologyRegistry(FrozenModel):
         """
 
         prop = next((p for p in self.properties if p.property_id == property_id), None)
-        if prop is None or prop.status is not OntologyStatus.ACTIVE:
+        if prop is None or prop.status is not OntologyStatus.ACTIVE or prop.datatype is not None:
             return False
         subject = next((c for c in self.classes if c.class_id == subject_class_id), None)
         obj = next((c for c in self.classes if c.class_id == object_class_id), None)

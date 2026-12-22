@@ -9,7 +9,7 @@ advanced use.
 
 from __future__ import annotations
 
-from collections.abc import Iterator
+from collections.abc import Iterator, Mapping
 from contextlib import contextmanager
 from dataclasses import dataclass
 from datetime import datetime
@@ -27,6 +27,13 @@ from .core.graph import (
     Visibility,
 )
 from .core.models import ensure_utc
+from .core.reasoning import PointReasoningLimits, ReasoningSession, RulePack, WorldAccessibility
+from .core.supports import (
+    ReviewedEqualityMerge,
+    ReviewedEqualityUnmerge,
+    ReviewedSupportChange,
+)
+from .core.synthesis import SynthesisDecision, SynthesisRetraction
 from .core.temporal import ReadPoint, RevisionTiming, ValidInterval
 from .parsing.chunking import ChunkingSettings, LangChainChunker
 from .parsing.text import TextParser
@@ -156,6 +163,20 @@ class Session:
             **bounds,
         )
 
+    def reasoning(
+        self, *, frozen_reads: Mapping[str, bytes], limits: PointReasoningLimits | None = None
+    ) -> ReasoningSession:
+        """Borrow bounded point entailment at this pin, with host-supplied frozen bytes."""
+        from .storage.mappings.ontology import GraphOntologyContextProvider
+        from .storage.point_reasoning import GestaltPointReasoningSession
+
+        return GestaltPointReasoningSession(
+            self.reader,
+            GraphOntologyContextProvider(expected_release=self._ontology.release),
+            frozen_reads=frozen_reads,
+            limits=limits,
+        )
+
 
 class KnowledgeStore:
     """An open knowledge store; owns the native lifetime, nothing else."""
@@ -167,6 +188,167 @@ class KnowledgeStore:
 
     def close(self) -> None:
         self._store.close()
+
+    def revise_support(
+        self,
+        session: Session,
+        change: ReviewedSupportChange,
+        *,
+        policy: WritePolicy,
+        frozen_reads: Mapping[str, bytes] | None = None,
+        source_instance: str = "resolution:canonical",
+    ):
+        """Record a trusted reviewed correction or retraction of one published support."""
+        from .runtime.supports import revise_published_support
+        from .storage.mappings.ontology import GraphOntologyContextProvider
+        from .storage.mappings.resolved import ResolvedMapper
+
+        reader = self._review_reader(session)
+        ontology = GraphOntologyContextProvider(
+            expected_release=session._ontology.release
+        ).select_pinned(reader=reader)
+        mapper = ResolvedMapper(
+            source_instance=source_instance,
+            domain_predicates=tuple(
+                p.property_id
+                for p in ontology.release.properties
+                if p.datatype is None and p.status.value == "active"
+            ),
+        )
+        writer = self._store.writer(profile=mapper.profile, policy=policy)
+        return revise_published_support(
+            change,
+            reader=reader,
+            ontology=ontology,
+            mapper=mapper,
+            writer=writer,
+            run_id=self._run_id,
+            frozen_reads=frozen_reads,
+        )
+
+    def merge_entities(
+        self,
+        session: Session,
+        decision: ReviewedEqualityMerge,
+        *,
+        policy: WritePolicy,
+        source_instance: str = "resolution:reviewed-identity",
+    ):
+        """Publish one host-approved identity decision as an audited temporal record."""
+        from .runtime.equality import merge_reviewed_equality
+        from .storage.mappings.equality import EqualityMapper
+        from .storage.mappings.ontology import GraphOntologyContextProvider
+
+        reader = self._review_reader(session)
+        ontology = GraphOntologyContextProvider(
+            expected_release=session._ontology.release
+        ).select_pinned(reader=reader)
+        mapper = EqualityMapper(source_instance=source_instance)
+        writer = self._store.writer(profile=mapper.profile, policy=policy)
+        return merge_reviewed_equality(
+            decision,
+            reader=reader,
+            ontology=ontology,
+            mapper=mapper,
+            writer=writer,
+            run_id=self._run_id,
+        )
+
+    def unmerge_entities(
+        self,
+        session: Session,
+        decision: ReviewedEqualityUnmerge,
+        *,
+        policy: WritePolicy,
+        source_instance: str = "resolution:reviewed-identity",
+    ):
+        """Retract one exact approved identity decision; separation is restored on read."""
+        from .runtime.equality import unmerge_reviewed_equality
+        from .storage.mappings.equality import EqualityMapper
+        from .storage.mappings.ontology import GraphOntologyContextProvider
+
+        reader = self._review_reader(session)
+        ontology = GraphOntologyContextProvider(
+            expected_release=session._ontology.release
+        ).select_pinned(reader=reader)
+        mapper = EqualityMapper(source_instance=source_instance)
+        writer = self._store.writer(profile=mapper.profile, policy=policy)
+        return unmerge_reviewed_equality(
+            decision,
+            reader=reader,
+            ontology=ontology,
+            mapper=mapper,
+            writer=writer,
+            run_id=self._run_id,
+        )
+
+    def record_synthesis(
+        self,
+        session: Session,
+        decision: SynthesisDecision,
+        revisions: Mapping[str, bytes],
+        *,
+        policy: WritePolicy,
+        source_instance: str = "synthesis:reviewed",
+    ):
+        """Publish one host-approved cross-chunk synthesis as an audited temporal record.
+
+        ``revisions`` must carry the frozen bytes of every cited source revision;
+        each span is re-verified against its own revision before anything is written.
+        """
+        from .runtime.synthesis import record_reviewed_synthesis
+        from .storage.mappings.ontology import GraphOntologyContextProvider
+        from .storage.mappings.synthesis import SynthesisMapper
+
+        reader = self._review_reader(session)
+        ontology = GraphOntologyContextProvider(
+            expected_release=session._ontology.release
+        ).select_pinned(reader=reader)
+        mapper = SynthesisMapper(source_instance=source_instance)
+        writer = self._store.writer(profile=mapper.profile, policy=policy)
+        return record_reviewed_synthesis(
+            decision,
+            reader=reader,
+            ontology=ontology,
+            revisions=dict(revisions),
+            mapper=mapper,
+            writer=writer,
+            run_id=self._run_id,
+        )
+
+    def retract_synthesis(
+        self,
+        session: Session,
+        retraction: SynthesisRetraction,
+        *,
+        policy: WritePolicy,
+        source_instance: str = "synthesis:reviewed",
+    ):
+        """Retract one exact approved synthesis version; nothing observed is rewritten."""
+        from .runtime.synthesis import retract_reviewed_synthesis
+        from .storage.mappings.ontology import GraphOntologyContextProvider
+        from .storage.mappings.synthesis import SynthesisMapper
+
+        reader = self._review_reader(session)
+        ontology = GraphOntologyContextProvider(
+            expected_release=session._ontology.release
+        ).select_pinned(reader=reader)
+        mapper = SynthesisMapper(source_instance=source_instance)
+        writer = self._store.writer(profile=mapper.profile, policy=policy)
+        return retract_reviewed_synthesis(
+            retraction,
+            reader=reader,
+            ontology=ontology,
+            mapper=mapper,
+            writer=writer,
+            run_id=self._run_id,
+        )
+
+    def _review_reader(self, session: Session):
+        reader = session.reader
+        if reader._store is not self._store:
+            raise ValueError("review session belongs to a different knowledge store")
+        return reader
 
     def __enter__(self) -> KnowledgeStore:
         return self
@@ -267,6 +449,8 @@ class KnowledgeStore:
         access: TrustedAccess,
         known_at: ReadPoint,
         ontology_profile=None,
+        rule_pack_id: str | None = None,
+        event_end: datetime | None = None,
     ) -> Iterator[Session]:
         """Capture the current native pin; retrieval verifies the full release there."""
 
@@ -275,6 +459,8 @@ class KnowledgeStore:
             access=access,
             known_at=known_at,
             ontology_profile=ontology_profile,
+            rule_pack_id=rule_pack_id,
+            event_end=event_end,
         ) as inner:
             yield Session(inner, ontology=ontology)
 
@@ -296,11 +482,22 @@ class KnowledgeStore:
             known_at=known_at,
             ontology_profile=ontology_profile,
         ) as inner:
-            selected = GraphOntologyContextProvider().select(reader=inner.reader)
+            provider = GraphOntologyContextProvider()
+            select = provider.select if activation_id is None else provider.select_pinned
+            selected = select(reader=inner.reader)
             return PublishedRelease(release=selected.release, activation_id=selected.activation_id)
 
     @contextmanager
-    def _scoped_read(self, *, activation_id, access, known_at, ontology_profile):
+    def _scoped_read(
+        self,
+        *,
+        activation_id,
+        access,
+        known_at,
+        ontology_profile,
+        rule_pack_id=None,
+        event_end=None,
+    ):
         from .storage.mappings.ontology_bundle import OntologyBundleMapper
         from .storage.readers import GestaltReadSessionFactory
 
@@ -310,6 +507,8 @@ class KnowledgeStore:
             point=known_at,
             graph_profile_fingerprint=profile.fingerprint,
             ontology_release=activation_id,
+            rule_pack_id=rule_pack_id,
+            event_end=event_end,
         )
         grant = ScopeGrant(
             principal_id=access.principal_id,
@@ -327,6 +526,47 @@ class KnowledgeStore:
             ),
         ) as inner:
             yield inner
+
+    def publish_rule_pack(
+        self, pack: RulePack, *, policy: WritePolicy, source_instance: str = "reasoning:rule-packs"
+    ) -> str:
+        """Explicit trusted publication of an immutable, approved rule artifact."""
+        from .core.graph import GraphWriteBatch
+        from .storage.mappings.rule_pack import RulePackMapper
+
+        mapper = RulePackMapper(source_instance=source_instance)
+        record = mapper.project(pack)
+        writer = self._store.writer(profile=mapper.profile, policy=policy)
+        writer.write(
+            GraphWriteBatch(
+                context=mapper.context(run_id=self._run_id, record_id=record.entity_id),
+                entities=(record,),
+            )
+        )
+        return record.entity_id
+
+    def publish_world_accessibility(
+        self,
+        link: WorldAccessibility,
+        *,
+        timing: RevisionTiming,
+        policy: WritePolicy,
+        source_instance: str = "reasoning:world-access",
+    ) -> str:
+        """Explicitly approve an accessibility link; holder fields never create one."""
+        from .core.graph import GraphWriteBatch
+        from .storage.mappings.accessibility import WorldAccessMapper
+
+        mapper = WorldAccessMapper(source_instance)
+        record = mapper.project(link, timing)
+        writer = self._store.writer(profile=mapper.profile, policy=policy)
+        writer.write(
+            GraphWriteBatch(
+                context=mapper.context(run_id=self._run_id, record_id=record.entity_id),
+                entities=(record,),
+            )
+        )
+        return record.entity_id
 
 
 class Synirmos:

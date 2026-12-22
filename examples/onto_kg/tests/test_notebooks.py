@@ -21,8 +21,13 @@ def test_expected_notebooks_exist():
     assert {
         "00_ontology_registry.ipynb",
         "00_quickstart.ipynb",
+        "custom_parser.ipynb",
         "07_jere_to_kg.ipynb",
         "09_ontology_induction.ipynb",
+        "10_reviewed_identity.ipynb",
+        "11_inferred_retrieval.ipynb",
+        "12_reviewed_synthesis.ipynb",
+        "13_discourse_context.ipynb",
         "D0_contracts.ipynb",
         "D1_graph_profiles.ipynb",
         "D2_text_sources.ipynb",

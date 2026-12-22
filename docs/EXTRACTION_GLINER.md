@@ -123,4 +123,4 @@ order.
 
 [Extraction boundary](EXTRACTION_BOUNDARY.md),
 [contracts](EXTRACTION_CONTRACTS.md), [validation/staging](GUIDED_EXTRACTION.md),
-[JERE epic](epics/EPIC_JERE.md).
+[chat extractor example](../examples/onto_kg/notebooks/07_jere_to_kg.ipynb).
