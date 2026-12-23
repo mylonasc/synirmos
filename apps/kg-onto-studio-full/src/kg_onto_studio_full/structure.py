@@ -89,10 +89,18 @@ def approved_structure(result, individuals):
         node["kind"] = kind
         projected_nodes.append(node)
 
+    mention_evidence: dict[str, list[str]] = defaultdict(list)
+    for edge in mentions:
+        key = f"{edge.source_id}|{edge.target_id}"
+        for eid in edge.evidence_ids:
+            if eid not in mention_evidence[key]:
+                mention_evidence[key].append(eid)
+
     return {
         "nodes": projected_nodes,
         "edges": edges,
         "mentions": [[edge.source_id, edge.target_id] for edge in mentions],
+        "mention_evidence": dict(mention_evidence),
         "cross_chapter": [
             {
                 "entity_id": entity,

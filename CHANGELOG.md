@@ -103,6 +103,15 @@ available on PyPI.
 
 ### Fixed
 
+- KG Onto Studio Full Source Evidence Reader entity & relation annotations:
+  `graph_view()` now unions all visible `MENTIONS` edge `evidence_ids` onto
+  each resolved entity and includes them in `graph["evidence"]` (plus
+  `structure.mention_evidence`), restoring cross-chapter highlights for linked
+  entities; `graph-viz.js` now narrows sentence-level entity evidence spans to
+  exact surface mentions, renders passive clickable relation underlines and
+  predicate pills (`Show relations` toggle) for every `graph.supports` edge,
+  emits pills for all co-spanning entities without dropping overlaps, and
+  routes clicks through `repOf(entity_id)` in Resolved view.
 - KG Onto Studio Full LanceDB indexing UX, embedding dimensions, & search UI (#123):
   **Index settings** now allows 1-click snapshot + index builds directly from
   the current graph when no snapshot exists (and preserves an actionable target

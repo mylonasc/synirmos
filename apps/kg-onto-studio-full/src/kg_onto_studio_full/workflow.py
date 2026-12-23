@@ -181,15 +181,10 @@ def _script(sample, schema, known, text):
         ):
             raise ValueError("Load and publish the bundled ontology template for the field report")
         keys = {item: f"e{i}" for i, item in enumerate(entities)}
-        records = []
-        for (name, class_id), key in keys.items():
-            record = _entity(key, name, class_id, known, reuse=True)
-            if text.count(name) > 1:
-                # JERE needs a unique source quote; repeated bare names are ambiguous.
-                record["evidence_quotes"] = [
-                    next(quote for _, _, _, quote in claims if name in quote)
-                ]
-            records.append(record)
+        records = [
+            _entity(key, name, class_id, known, reuse=True)
+            for (name, class_id), key in keys.items()
+        ]
         edges = [
             {
                 "source": keys[left],
@@ -834,13 +829,36 @@ def publish(w, staged_id) -> dict:
 
 def graph_view(session, ontology) -> dict:
     result = context(session)
-    entities = [item for item in result.entities if item.visibility.source_instance == RESOLVED]
+    raw_entities = [item for item in result.entities if item.visibility.source_instance == RESOLVED]
+    mentions = [
+        item
+        for item in result.relationships
+        if item.visibility.source_instance == RESOLVED and item.predicate_id == "MENTIONS"
+    ]
     supports = [
         item
         for item in result.relationships
         if item.visibility.source_instance == RESOLVED and item.predicate_id != "MENTIONS"
     ]
-    evidence_ids = {eid for item in [*entities, *supports] for eid in item.evidence_ids}
+    # Reused entities carry only their latest publication's evidence_ids on the
+    # node itself, while per-chapter spans are preserved on MENTIONS edges.
+    mention_eids: dict[str, list[str]] = {}
+    for edge in mentions:
+        bucket = mention_eids.setdefault(edge.target_id, [])
+        for eid in edge.evidence_ids:
+            if eid not in bucket:
+                bucket.append(eid)
+    entities = [
+        item.model_copy(
+            update={
+                "evidence_ids": tuple(
+                    dict.fromkeys((*item.evidence_ids, *mention_eids.get(item.entity_id, ())))
+                )
+            }
+        )
+        for item in raw_entities
+    ]
+    evidence_ids = {eid for item in [*entities, *supports, *mentions] for eid in item.evidence_ids}
     return {
         "snapshot": session.scope.snapshot,
         "release": ontology.release.version,

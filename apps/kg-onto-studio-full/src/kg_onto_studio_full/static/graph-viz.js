@@ -127,6 +127,37 @@ function byteSpanToCharRange(byteMap, startByte, endByte) {
   };
 }
 
+function isWordChar(ch) {
+  return Boolean(ch && /[A-Za-z0-9_]/.test(ch));
+}
+
+/**
+ * When a verified entity evidence span covers a full sentence containing the
+ * entity's surface name, narrow the visual highlight to each exact token-bounded
+ * occurrence of the name inside that verified range. Falls back to the full
+ * verified range when the name does not appear literally (e.g., aliases/pronouns).
+ */
+function refineEntityRanges(text, range, entityName) {
+  const name = (entityName || "").trim();
+  if (!name || range.end - range.start <= name.length) return [range];
+  const slice = text.slice(range.start, range.end);
+  const needle = name.toLowerCase();
+  const hay = slice.toLowerCase();
+  const hits = [];
+  let cursor = 0;
+  while (cursor <= hay.length - needle.length) {
+    const idx = hay.indexOf(needle, cursor);
+    if (idx < 0) break;
+    const before = idx > 0 ? slice[idx - 1] : "";
+    const after = idx + needle.length < slice.length ? slice[idx + needle.length] : "";
+    if (!isWordChar(before) && !isWordChar(after)) {
+      hits.push({ start: range.start + idx, end: range.start + idx + name.length });
+    }
+    cursor = idx + Math.max(1, needle.length);
+  }
+  return hits.length ? hits : [range];
+}
+
 /** Deterministic initial + flexible force-directed layout in unconstrained 2D space. */
 function layoutGraph(nodes, links, { width = WIDTH, height = HEIGHT, spacing = 1 } = {}) {
   const positions = new Map();
@@ -319,6 +350,7 @@ export function mountGraphSourcesViz({ graph, sources, fetchSource }) {
   let showSourcesInGraph = true;
   let showTypeLabels = true;
   let showEdgeLabels = false;
+  let showRelationMarks = true;
   let spacing = 1.15;
   let selection = null; // { kind: "node" | "edge", id: string }
   let activeSourceId = availableSources[0]?.id ?? null;
@@ -570,24 +602,33 @@ export function mountGraphSourcesViz({ graph, sources, fetchSource }) {
         });
       }
 
-      const mentionSeen = new Set();
+      const mentionBuckets = new Map();
+      const mentionEvidenceMap = graph.structure?.mention_evidence ?? {};
       for (const [chunkId, entityId] of graph.structure?.mentions ?? []) {
         const mappedEntity = memberToVisibleRep.get(entityId);
         if (!structIds.has(chunkId) || !mappedEntity) continue;
         const mKey = `${chunkId}|${mappedEntity}`;
-        if (mentionSeen.has(mKey)) continue;
-        mentionSeen.add(mKey);
-        links.push({
-          id: `mentions:${chunkId}:${mappedEntity}`,
-          source: chunkId,
-          target: mappedEntity,
-          kind: "mentions",
-          label: "MENTIONS",
-          predicateId: "MENTIONS",
-          color: "#5eead4",
-          evidenceCount: 1,
-          evidenceIds: [],
-        });
+        if (!mentionBuckets.has(mKey)) {
+          mentionBuckets.set(mKey, {
+            id: `mentions:${chunkId}:${mappedEntity}`,
+            source: chunkId,
+            target: mappedEntity,
+            kind: "mentions",
+            label: "MENTIONS",
+            predicateId: "MENTIONS",
+            color: "#5eead4",
+            evidenceCount: 0,
+            evidenceIds: new Set(),
+          });
+        }
+        const bucket = mentionBuckets.get(mKey);
+        for (const eid of mentionEvidenceMap[`${chunkId}|${entityId}`] ?? []) {
+          bucket.evidenceIds.add(eid);
+        }
+        bucket.evidenceCount = Math.max(1, bucket.evidenceIds.size);
+      }
+      for (const bucket of mentionBuckets.values()) {
+        links.push({ ...bucket, evidenceIds: [...bucket.evidenceIds] });
       }
     }
 
@@ -630,6 +671,7 @@ export function mountGraphSourcesViz({ graph, sources, fetchSource }) {
     (checked) => {
       collapseMerged = checked;
       rebuildGraph(true);
+      renderSourceReader();
     },
   );
   resolvedToggle.title =
@@ -748,6 +790,7 @@ export function mountGraphSourcesViz({ graph, sources, fetchSource }) {
 
   const sourcePane = h("div", null, "viz-source-pane");
   const sourceHead = h("div", null, "viz-source-head");
+  const sourceHeadRow = h("div", null, "viz-source-head-row");
   const sourceSelectLabel = h("label", "Linked source");
   const sourceSelect = document.createElement("select");
   sourceSelect.setAttribute("aria-label", "Linked source document");
@@ -755,8 +798,20 @@ export function mountGraphSourcesViz({ graph, sources, fetchSource }) {
     sourceSelect.add(new Option(src.title, src.id));
   }
   sourceSelectLabel.append(sourceSelect);
+  const relToggleLabel = h("label", null, "check viz-toggle viz-source-rel-toggle");
+  const relToggleBox = document.createElement("input");
+  relToggleBox.type = "checkbox";
+  relToggleBox.checked = showRelationMarks;
+  relToggleBox.addEventListener("change", () => {
+    showRelationMarks = relToggleBox.checked;
+    renderSourceReader();
+  });
+  relToggleLabel.dataset.tip =
+    "Toggle inline relation evidence underlines and clickable predicate pills in the source text.";
+  relToggleLabel.append(relToggleBox, h("span", "Show relations"));
+  sourceHeadRow.append(sourceSelectLabel, relToggleLabel);
   const sourceMeta = h("small", "", "viz-source-meta");
-  sourceHead.append(sourceSelectLabel, sourceMeta);
+  sourceHead.append(sourceHeadRow, sourceMeta);
 
   const minimapWrap = h("div", null, "viz-minimap-wrap");
   const minimapSvg = svgEl("svg", {
@@ -848,7 +903,14 @@ export function mountGraphSourcesViz({ graph, sources, fetchSource }) {
         const spans = [];
         for (const eid of node.entity.evidence_ids ?? []) {
           const ev = evidenceById.get(eid);
-          if (ev?.span) spans.push({ span: ev.span, quote: ev.properties?.quote, color: node.color });
+          if (ev?.span) {
+            spans.push({
+              span: ev.span,
+              quote: ev.properties?.quote,
+              color: node.color,
+              entityNames: node.aliases?.length ? node.aliases : [node.entity.properties?.name],
+            });
+          }
         }
         return spans;
       }
@@ -1393,47 +1455,102 @@ export function mountGraphSourcesViz({ graph, sources, fetchSource }) {
   });
 
   // ---- Synchronized Source Reader & Minimap -------------------------------
-  function entityMarksForSource(revisionId, byteMap) {
+  function entityMarksForSource(revisionId, byteMap, text) {
     const marks = [];
     const seen = new Set();
     for (const entity of graph.entities ?? []) {
       const classId = entity.properties?.class_id || "untyped";
       if (hiddenClasses.has(classId)) continue;
+      const repId = repOf(entity.entity_id);
       const cls = palette.byId.get(classId);
       const color = cls?.color ?? "#7dd3fc";
       const typeName = cls?.name ?? classId;
+      const entityName = entity.properties?.name || entity.entity_id;
       for (const eid of entity.evidence_ids ?? []) {
+        const ev = evidenceById.get(eid);
+        if (!ev?.span || ev.span.revision_id !== revisionId) continue;
+        const baseRange = byteSpanToCharRange(byteMap, ev.span.start, ev.span.end);
+        if (baseRange.end <= baseRange.start) continue;
+        for (const range of refineEntityRanges(text, baseRange, entityName)) {
+          if (range.end <= range.start) continue;
+          const dedupeKey = `${range.start}:${range.end}:${repId}`;
+          if (seen.has(dedupeKey)) continue;
+          seen.add(dedupeKey);
+          marks.push({
+            start: range.start,
+            end: range.end,
+            entityId: entity.entity_id,
+            repId,
+            entityName,
+            typeName,
+            classId,
+            color,
+          });
+        }
+      }
+    }
+    return marks.sort((a, b) => a.start - b.start || a.end - b.end || a.repId.localeCompare(b.repId));
+  }
+
+  function relationMarksForSource(revisionId, byteMap) {
+    const marks = [];
+    const seen = new Set();
+    for (const sup of graph.supports ?? []) {
+      const srcEntity = entityById.get(sup.source_id);
+      const tgtEntity = entityById.get(sup.target_id);
+      const srcClass = srcEntity?.properties?.class_id || "untyped";
+      const tgtClass = tgtEntity?.properties?.class_id || "untyped";
+      if (hiddenClasses.has(srcClass) || hiddenClasses.has(tgtClass)) continue;
+      const srcRep = repOf(sup.source_id);
+      const tgtRep = repOf(sup.target_id);
+      const edgeId = `rel:${srcRep}|${sup.predicate_id}|${tgtRep}`;
+      const label = predicateNames.get(sup.predicate_id) || sup.predicate_id;
+      const srcName =
+        entityById.get(srcRep)?.properties?.name || srcEntity?.properties?.name || srcRep;
+      const tgtName =
+        entityById.get(tgtRep)?.properties?.name || tgtEntity?.properties?.name || tgtRep;
+      for (const eid of sup.evidence_ids ?? []) {
         const ev = evidenceById.get(eid);
         if (!ev?.span || ev.span.revision_id !== revisionId) continue;
         const range = byteSpanToCharRange(byteMap, ev.span.start, ev.span.end);
         if (range.end <= range.start) continue;
-        const dedupeKey = `${range.start}:${range.end}:${entity.entity_id}`;
+        const dedupeKey = `${range.start}:${range.end}:${edgeId}`;
         if (seen.has(dedupeKey)) continue;
         seen.add(dedupeKey);
         marks.push({
           start: range.start,
           end: range.end,
-          entityId: entity.entity_id,
-          entityName: entity.properties?.name || entity.entity_id,
-          typeName,
-          classId,
-          color,
+          edgeId,
+          predicateId: sup.predicate_id,
+          label,
+          srcName,
+          tgtName,
+          color: "#85dbff",
         });
       }
     }
-    return marks.sort((a, b) => a.start - b.start || b.end - a.end);
+    return marks.sort(
+      (a, b) => a.start - b.start || a.end - b.end || a.edgeId.localeCompare(b.edgeId),
+    );
   }
 
-  function renderMinimap(textLength, marks, activeRanges) {
+  function renderMinimap(textLength, entityMarks, relationMarks, activeRanges) {
     minimapSvg.replaceChildren();
     if (!textLength) return;
     const scale = (pos) => (pos / Math.max(1, textLength)) * 400;
     minimapSvg.append(svgEl("rect", { x: 0, y: 0, width: 400, height: 18, fill: "#101820", rx: 3 }));
-    for (const m of marks) {
+    for (const r of relationMarks) {
+      const x = scale(r.start);
+      const w = Math.max(2, scale(r.end) - x);
+      minimapSvg.append(
+        svgEl("rect", { x, y: 12, width: w, height: 4, fill: r.color, opacity: "0.5", rx: 1 }),
+      );
+    }
+    for (const m of entityMarks) {
       const x = scale(m.start);
       const w = Math.max(2, scale(m.end) - x);
       minimapSvg.append(
-        svgEl("rect", { x, y: 3, width: w, height: 12, fill: m.color, opacity: "0.55", rx: 1 }),
+        svgEl("rect", { x, y: 3, width: w, height: 8, fill: m.color, opacity: "0.75", rx: 1 }),
       );
     }
     for (const r of activeRanges) {
@@ -1442,6 +1559,16 @@ export function mountGraphSourcesViz({ graph, sources, fetchSource }) {
       minimapSvg.append(
         svgEl("rect", { x, y: 1, width: w, height: 16, fill: "#ffffff", opacity: "0.9", rx: 1 }),
       );
+    }
+  }
+
+  function focusGraphNode(nodeId) {
+    selectItem({ kind: "node", id: nodeId }, { scrollSource: false });
+    const p = positions.get(nodeId);
+    if (p) {
+      const nextK = clamp(Math.max(view.k, 1.25), MIN_ZOOM, MAX_ZOOM);
+      view = { k: nextK, x: WIDTH / 2 - p.x * nextK, y: HEIGHT / 2 - p.y * nextK };
+      renderSvg();
     }
   }
 
@@ -1460,29 +1587,47 @@ export function mountGraphSourcesViz({ graph, sources, fetchSource }) {
 
     const text = activeSourceDoc.text || "";
     const byteMap = utf8ByteToCharMap(text);
-    const marks = entityMarksForSource(activeSourceId, byteMap);
-    const activeSpans = selectedEvidenceSpans()
-      .filter((item) => item.span?.revision_id === activeSourceId && item.span.end > item.span.start)
-      .map((item) => byteSpanToCharRange(byteMap, item.span.start, item.span.end));
+    const entityMarks = entityMarksForSource(activeSourceId, byteMap, text);
+    const relationMarks = showRelationMarks ? relationMarksForSource(activeSourceId, byteMap) : [];
+    const activeSpans = [];
+    for (const item of selectedEvidenceSpans()) {
+      if (item.span?.revision_id !== activeSourceId || item.span.end <= item.span.start) continue;
+      const baseRange = byteSpanToCharRange(byteMap, item.span.start, item.span.end);
+      if (item.entityNames?.length) {
+        const refined = item.entityNames.flatMap((n) => refineEntityRanges(text, baseRange, n));
+        activeSpans.push(...(refined.length ? refined : [baseRange]));
+      } else {
+        activeSpans.push(baseRange);
+      }
+    }
 
+    const relSummary = showRelationMarks ? ` · ${relationMarks.length} relation support(s)` : "";
     sourceMeta.textContent = activeSpans.length
-      ? `${activeSpans.length} highlighted span(s) for selection · ${marks.length} entity mention(s)`
-      : `${marks.length} grounded entity mention(s) in this source`;
+      ? `${activeSpans.length} highlighted span(s) for selection · ${entityMarks.length} entity mention(s)${relSummary}`
+      : `${entityMarks.length} entity mention(s)${relSummary} in this source`;
 
-    renderMinimap(text.length, marks, activeSpans);
+    renderMinimap(text.length, entityMarks, relationMarks, activeSpans);
 
-    // Cut text cleanly at all mark and active-range boundaries (no nested spans).
+    // Cut text cleanly at all entity, relation, and active-range boundaries (no nested spans).
     const boundaries = new Set([0, text.length]);
-    for (const m of marks) {
+    for (const m of entityMarks) {
       boundaries.add(m.start);
       boundaries.add(m.end);
+    }
+    for (const r of relationMarks) {
+      boundaries.add(r.start);
+      boundaries.add(r.end);
     }
     for (const r of activeSpans) {
       boundaries.add(r.start);
       boundaries.add(r.end);
     }
     const cuts = [...boundaries].sort((a, b) => a - b);
-    const selectedEntityId = selection?.kind === "node" && entityById.has(selection.id) ? selection.id : null;
+    const selectedEntityId =
+      selection?.kind === "node" && model.byId.get(selection.id)?.kind === "entity"
+        ? selection.id
+        : null;
+    const selectedEdgeId = selection?.kind === "edge" ? selection.id : null;
 
     const pre = h("div", null, "viz-doc-text");
     let firstActiveNode = null;
@@ -1492,48 +1637,83 @@ export function mountGraphSourcesViz({ graph, sources, fetchSource }) {
       if (end <= start) continue;
       const slice = text.slice(start, end);
       const isSelectedRange = activeSpans.some((r) => start < r.end && end > r.start);
-      const covering = marks.filter((m) => m.start <= start && m.end >= end);
-      let best = null;
-      for (const m of covering) {
-        if (!best) best = m;
-        else if (m.entityId === selectedEntityId) best = m;
-        else if (best.entityId !== selectedEntityId && m.end - m.start < best.end - best.start) {
-          best = m;
+      const coveringEntities = entityMarks.filter((m) => m.start <= start && m.end >= end);
+      const coveringRelations = relationMarks.filter((r) => r.start <= start && r.end >= end);
+
+      let bestEntity = null;
+      for (const m of coveringEntities) {
+        if (!bestEntity) bestEntity = m;
+        else if (m.repId === selectedEntityId) bestEntity = m;
+        else if (
+          bestEntity.repId !== selectedEntityId &&
+          m.end - m.start < bestEntity.end - bestEntity.start
+        ) {
+          bestEntity = m;
         }
       }
+      const bestRelation =
+        coveringRelations.find((r) => r.edgeId === selectedEdgeId) ?? coveringRelations[0] ?? null;
 
-      if (!best && !isSelectedRange) {
+      if (!bestEntity && !bestRelation && !isSelectedRange) {
         pre.append(document.createTextNode(slice));
-        continue;
+      } else {
+        const classes = ["viz-mark"];
+        if (bestEntity) classes.push("viz-mark-entity");
+        if (bestRelation) classes.push(bestEntity ? "viz-mark-rel-under" : "viz-mark-relation");
+        if (isSelectedRange) classes.push("viz-mark-active");
+
+        const span = h("mark", null, classes.join(" "));
+        if (bestEntity) {
+          span.style.setProperty("--mark-color", bestEntity.color);
+          const relNote = bestRelation
+            ? ` · In relation: ${bestRelation.srcName} → ${bestRelation.label} → ${bestRelation.tgtName}`
+            : "";
+          span.title = `${bestEntity.entityName} · ${bestEntity.typeName} (${bestEntity.classId})${relNote} — click to select in graph`;
+          span.addEventListener("click", () => focusGraphNode(bestEntity.repId));
+        } else if (bestRelation) {
+          span.style.setProperty("--mark-color", bestRelation.color);
+          span.title = `${bestRelation.srcName} → ${bestRelation.label} → ${bestRelation.tgtName} — click to select relation in graph`;
+          span.addEventListener("click", () => {
+            selectItem({ kind: "edge", id: bestRelation.edgeId }, { scrollSource: false });
+          });
+        }
+        span.append(document.createTextNode(slice));
+        if (isSelectedRange && !firstActiveNode) firstActiveNode = span;
+        pre.append(span);
       }
 
-      const span = h(
-        "mark",
-        null,
-        `viz-mark${isSelectedRange ? " viz-mark-active" : ""}${best ? " viz-mark-entity" : ""}`,
-      );
-      if (best) {
-        span.style.setProperty("--mark-color", best.color);
-        span.title = `${best.entityName} · ${best.typeName} (${best.classId}) — click to select in graph`;
-        span.addEventListener("click", () => {
-          selectItem({ kind: "node", id: best.entityId }, { scrollSource: false });
-          const p = positions.get(best.entityId);
-          if (p) {
-            const nextK = clamp(Math.max(view.k, 1.25), MIN_ZOOM, MAX_ZOOM);
-            view = { k: nextK, x: WIDTH / 2 - p.x * nextK, y: HEIGHT / 2 - p.y * nextK };
-            renderSvg();
-          }
+      // Emit inline type pills for EVERY entity ending at this boundary (never drop co-spanning entities).
+      const endingEntities = entityMarks.filter((m) => m.end === end);
+      const seenEntityPills = new Set();
+      for (const em of endingEntities) {
+        if (seenEntityPills.has(em.repId)) continue;
+        seenEntityPills.add(em.repId);
+        const tag = h("span", em.typeName, "viz-inline-type");
+        tag.style.color = em.color;
+        tag.style.borderColor = em.color;
+        tag.title = `${em.entityName} · ${em.typeName} (${em.classId}) — click to select in graph`;
+        tag.addEventListener("click", () => focusGraphNode(em.repId));
+        pre.append(tag);
+      }
+
+      // Emit clickable relation pills at the end of each relation support span.
+      const endingRelations = relationMarks.filter((r) => r.end === end);
+      const seenRelPills = new Set();
+      for (const rm of endingRelations) {
+        if (seenRelPills.has(rm.edgeId)) continue;
+        seenRelPills.add(rm.edgeId);
+        const isActiveRel = rm.edgeId === selectedEdgeId;
+        const pill = h(
+          "span",
+          `\u2197 ${rm.label}`,
+          `viz-inline-rel${isActiveRel ? " viz-inline-rel-active" : ""}`,
+        );
+        pill.title = `${rm.srcName} → ${rm.label} → ${rm.tgtName} — click to select relation in graph`;
+        pill.addEventListener("click", () => {
+          selectItem({ kind: "edge", id: rm.edgeId }, { scrollSource: false });
         });
+        pre.append(pill);
       }
-      span.append(document.createTextNode(slice));
-      // Show a compact inline entity-type pill at the end of each entity mention.
-      if (best && end === best.end) {
-        const tag = h("span", best.typeName, "viz-inline-type");
-        tag.style.color = best.color;
-        span.append(tag);
-      }
-      if (isSelectedRange && !firstActiveNode) firstActiveNode = span;
-      pre.append(span);
     }
 
     readerBox.append(pre);

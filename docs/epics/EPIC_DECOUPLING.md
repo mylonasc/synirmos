@@ -5,6 +5,23 @@ The baseline used GestaltDB 0.17.0 on LMDB.
 
 ## Execution status — update during delivery
 
+**KG Onto Studio Full source-text entity & relation annotation sync (`fix/studio-source-annotations`).**
+- Fixed `workflow.py:graph_view()` & `structure.py:approved_structure()` to union
+  all visible `MENTIONS` edge `evidence_ids` onto each resolved entity, include
+  them in `graph["evidence"]`, and expose `mention_evidence` per `MENTIONS` edge;
+  simplified `_script()` to emit bare entity quotes under JERE v4 multi-occurrence
+  grounding.
+- Upgraded `graph-viz.js` & `studio.css` with exact mention span refinement for
+  sentence-level entity quotes, passive clickable relation annotations &
+  predicate pills (`Show relations` toggle) synced with `graph.supports`,
+  non-dropping co-spanning entity pills, `repOf(...)` click resolution in
+  Resolved view, and dual-track entity/relation minimap ticks.
+- Verified with `ruff`, `node --check`, Studio pytest (`21 passed` including
+  cross-chapter mention/support evidence assertions), and real Chromium
+  Playwright checks on both fresh 4-chapter Aurora (`24` entity marks + `12`
+  relation pills) and legacy sentence-span (`14` entity marks + `9` relation
+  pills) workspaces.
+
 **Ontology-guided GLiNER/Relex calibration, neuro-symbolic post-extraction
 correction, and JERE inline progressive KG context (consolidated onto
 `fix/lancedb-hybrid-search-ui` / [PR #125](https://github.com/mylonasc/synirmos/pull/125),
