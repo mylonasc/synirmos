@@ -361,6 +361,21 @@ export function useStudio() {
     );
   }
 
+  function applyExtractorConfig(strategy: string, values: Record<string, unknown>) {
+    const descriptor = catalog?.strategies.find((item) => item.id === strategy);
+    if (!descriptor) return;
+    setConfig((current) =>
+      current
+        ? {
+            ...current,
+            ner: strategy,
+            // Saved presets can predate new fields; merge over defaults.
+            nerConfig: { ...fieldDefaults(descriptor.fields), ...values },
+          }
+        : current,
+    );
+  }
+
   function setResolutionStrategy(id: string) {
     const descriptor = catalog?.resolutions.find((item) => item.id === id);
     if (!descriptor) return;
@@ -628,6 +643,7 @@ export function useStudio() {
     upload,
     deleteDocument,
     setNerStrategy,
+    applyExtractorConfig,
     setResolutionStrategy,
     setNerField,
     setResolutionField,

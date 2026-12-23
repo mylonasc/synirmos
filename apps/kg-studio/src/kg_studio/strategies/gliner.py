@@ -118,6 +118,8 @@ def descriptor_for() -> dict[str, Any]:
         details=[
             "Runs the library's GlinerExtractor through the neutral validation boundary.",
             "Candidate confidence and drop counts are reported per chunk.",
+            "Class and predicate descriptions condition the gliner2 schema as soft hints; "
+            "they shift score distributions, so retune the threshold when enabling them.",
             "The checkpoint downloads on first use and stays on this machine.",
         ],
         fields=_FIELDS,
@@ -158,6 +160,12 @@ class StudioGlinerExtractor:
             long_chunk_overlap=int(config["long_chunk_overlap"]),
             class_labels={item.id: item.name or item.id for item in classes},
             predicate_labels={item.id: item.name or item.id for item in predicates},
+            label_descriptions={
+                item.id: item.description.strip() for item in classes if item.description.strip()
+            },
+            predicate_descriptions={
+                item.id: item.description.strip() for item in predicates if item.description.strip()
+            },
         )
 
     @property
@@ -179,9 +187,14 @@ class StudioGlinerExtractor:
     def propose(self, operation: ExtractionOperation, *, run_id: str) -> ExtractionCandidates:
         candidates = self._extractor.propose(operation, run_id=run_id)
         report = dataclasses.asdict(self._extractor.report)
+        confidences = report.pop("confidences", None) or {}
         self.outcome = ProposalOutcome(
             diagnostics={"backend": "gliner2", "device": self._config["device"], **report},
             warnings=[report["reason"]] if report.get("reason") else [],
+            confidence={
+                f"{'relation' if key.startswith('r') else 'entity'}:{key}": float(value)
+                for key, value in confidences.items()
+            },
         )
         return candidates
 

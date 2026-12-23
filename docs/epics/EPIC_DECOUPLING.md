@@ -6,8 +6,8 @@ The baseline used GestaltDB 0.17.0 on LMDB.
 ## Execution status — update during delivery
 
 **Full ontology/KG studio ([#116](https://github.com/mylonasc/synirmos/issues/116)).**
-The existing extraction workbench changes are separately under review in
-[PR #115](https://github.com/mylonasc/synirmos/pull/115). The new app owns
+The existing extraction workbench changes merged separately in
+[PR #115](https://github.com/mylonasc/synirmos/pull/115) (`237c748`). The new app owns
 `apps/kg-onto-studio-full/` and its local data, and does not depend on that PR.
 The app uses Synirmos for ontology bundles, source capture, proposal staging,
 approved supports, same-pin cited reads, reviewed induction, and temporal
@@ -128,6 +128,120 @@ Post-0.5.0 audit trackers (created from `main` at `df624e7`):
   packaging & repo-hygiene debt ([#107](https://github.com/mylonasc/synirmos/issues/107)–[#109](https://github.com/mylonasc/synirmos/issues/109))
   plus CI deduplication and `0.6.0` release bump: squash-merged to `main` in
   [PR #111](https://github.com/mylonasc/synirmos/pull/111) (`cc30284`).
+
+Flagship narrative example (branch `example-drammar-sherlock`):
+`examples/drammar_sherlock` now also carries the offline interactive HTML
+explorer and a **default** CPU-pinned real-model extraction flow (library
+`GlinerExtractor` with the 74M GLiNER 2.5 pin) publishing under a separate
+`resolution:gliner-cpu` source through the same
+propose→validate→review→publish→retrieve seam. The curated fixture walkthrough
+(reasoning showcase + explorer) is now the `--fixture` override; the offline
+suite pins both flows (model flow via injected stub backend, fixture flow via
+the deterministic flagship numbers) and the real-checkpoint test stays
+`SYNIRMOS_MODEL_TESTS=1`-gated CPU-only, consistent with the #8/#9 live-model
+policy. No core API changes; breaking example-CLI change: `--gliner` removed,
+model flow is the default, `--fixture` overrides it and `--html` now requires
+`--fixture`. The default flow now builds its extractor via
+`gliner_for_release(published.release, ...)`, so release class/property names
+and definitions condition the checkpoint's open-vocabulary schema; the adapter
+gained `predicate_descriptions` (predicate-definition conditioning, included in
+the task fingerprint) and `gliner_for_release` now projects predicate
+definitions next to class definitions. Observed 74M-checkpoint effect on the
+14 scene chunks (CPU, threshold 0.3): more specific typing (e.g.
+`onto:physical_clue` 2→16, `onto:action` 5→15, `onto:drama_object` 34→3) with
+zero validation gaps; relations at 0.1 threshold publish through the same seam.
+
+A second grounded proposer implementation,
+`synirmos.extraction.gliner_relex.GlinerRelexExtractor` (branch commit
+`55aedd8`), runs Knowledgator GLiNER-relex checkpoints (joint entity+relation
+scoring, arXiv 2605.10108) on the original `gliner` v1 package via a lazy
+import behind a new bounded `gliner-relex` extra; the example's default flow
+is unchanged (GLiNER 2.5 small, CPU-pinned). Measured A/B on the same 14 scene
+chunks against the 42 curated gold relations (CPU, identical label/definition
+conditioning): GLiNER 2.5-small proposes 0/8 raw relations at thresholds
+0.3/0.1 (2 published, all conf ≤0.13), while `gliner-relex-base-v1.0`
+proposes 25/815 raw (8/102 published) and activates the schema's full
+narrative vocabulary at 0.1 (`siblingOf` 0.59–0.68 on the real sibling pair,
+plus `protects`, `deceives`, `boundTo`, `hasGoal`, `motivatesPlan`). Exact
+gold-pair recall stays 0 for both models: 31/42 gold endpoints are curated
+abstract names that exist as no surface text, and concrete pairs ground the
+right relation onto alias/coreferent spans (e.g. `locatedAt 'black-bearded
+spy'→'Hall'` for Barrymore→Hall). Span selection and mention resolution, not
+relation capability, are now the binding constraint. Offline conformance runs
+against stub v1 models; the real 225M checkpoint test is
+`SYNIRMOS_MODEL_TESTS=1`-gated and CPU-pinned.
+
+Wrapper verification outside the example (2026-12-22, CPU): both adapters were
+driven over a brand-new maritime mini-ontology (Person/Organization/Location +
+bornIn/worksFor/locatedIn) and four non-sherlock texts (fact-dense English,
+Greek/accented Unicode, a 1395-word text exceeding `long_above_chars`, and a
+blank input), plus a fresh-store facade cycle (publish → ingest → per-chunk
+propose → review → publish → prepare_reads → cited retrieval) per model. All
+invariants passed for both checkpoints: deterministic re-propose, every
+admitted evidence span re-verifies byte-exactly (118 and 309 spans), relation
+endpoints bind to same-proposal candidates, ids stay inside the closed schema,
+blank input abstains with zero backend calls, and retrieval citation quotes
+ground in the ingested bodies. This exercised the real long-document paths for
+the first time: the gliner2 `AutoExtractor` provides `extract_long` natively
+(single adapter-level call, tail fact still found), and the relex adapter's
+own 1024-word windowing produced no truncation and kept the tail fact. On the
+long text relex proposed 244 raw relations across windows (188 after dedup,
+184 admitted); the validation boundary honestly excluded exactly 4
+endpoint-class mismatches (`locatedIn` location→location/person→location) as
+`extraction-schema-violation` gaps — closed-world domain/range enforcement
+working as designed, no wrapper change required.
+
+KG Studio extractor work (branch `kg-studio-extractor-configs`, 2026-12-22,
+all runs CPU-pinned): the studio's GLiNER selection was broken by
+`neutral.limits_for(max_model_calls=0)` — present since the app's first commit,
+untested for model strategies — so every GLiNER chunk abstained with "no model
+calls allowed"; model-backed operations now get the library default call
+budget, pinned by a new app regression test that drives `run_pipeline` with an
+injected gliner2 stub backend (20 entities with real confidences where the old
+behavior produced 0). Library `GlinerProposalReport` gained per-candidate
+`confidences` keyed to final local keys (entity max across mentions, relation
+scores remapped after truncation), surfaced through both GLiNER adapters into
+the studio's previously-always-0.0 confidence display. The studio registers a
+new `gliner-relex` strategy behind an app-level `gliner-relex` extra. A new
+Extractors tab persists named extractor configurations (JSON under
+`KG_STUDIO_DATA`): seeded built-in presets per strategy (CPU-pinned), editable
+and resettable built-ins, freely copyable/deletable user copies, validated
+through the same field descriptors the forms render, applicable from the Studio
+tab's strategy panel. `POST /api/extractor-configs/{id}/test` probes each
+backend without a document: Ollama reachability + installed-model presence
+(metadata only, never loads a model) and one real probe extraction through the
+neutral boundary for GLiNER/GLiNER-Relex (first use may download weights).
+Verified live: heuristic 8 entities; GLiNER2.5-small 6 entities/2 relations in
+3.8s; GLiNER-Relex-base 6 entities/4 relations in 4.3s (relation-first margin
+reproduced in-app); Ollama 5 models listed. App suite 24 tests; repo suite
+1292 tests green.
+
+KG Studio label descriptions (same branch, 2026-12-23): the GLiNER backends do
+support short label descriptions — gliner2 conditions both entity and
+relation schema entries (`entities({label: description})` /
+`relations({label: description})`), while gliner-relex v1 conditions only
+entity labels (relation descriptions are recorded in the task fingerprint as
+soft guidance, never round-tripped). The studio now exposes this where it
+exists: `PredicateSpec` gained a `description` field (classes already had one),
+the Schema editor shows a "Short description (GLiNER hint)" input for classes
+and predicates, and both GLiNER adapters forward non-blank descriptions as
+`label_descriptions`/`predicate_descriptions` to the library extractors, which
+fold them into the task fingerprint and backend conditioning. Strategy
+descriptor details state the per-backend support level, and the extractor-config
+probe schema carries example hints. App suite 26 tests (new: stub-gliner schema
+assertions pin the exact description maps reaching the gliner2 backend, plus a
+relex adapter forwarding test); live CPU probe with hints extracted 6
+entities/2 relations in 4.2s; repo suite and gates green.
+
+The four starter presets now carry one-line descriptions for every class and
+predicate so GLiNER conditioning is exercised out of the box (guard test: no
+preset label ships blank). Measured on the research sample with the cached
+small checkpoints (CPU): class descriptions raise resolved entities
+24→27; predicate descriptions condition gliner2.5-small toward true relations
+but shift relation scores down (a correct `affiliated_with` scores 0.155 with
+hints vs 0.305 without), so the descriptor tells users to retune the threshold
+when enabling hints (0.15 recovers 4 true relations). Relex relations are
+unaffected by predicate hints by design (v1 bare relation labels).
 
 The table below covers the original shared infrastructure.
 

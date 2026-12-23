@@ -18,6 +18,7 @@ from fastapi.responses import HTMLResponse
 from fastapi.staticfiles import StaticFiles
 
 from .config import APP_NAME, APP_VERSION
+from .extractor_configs import ExtractorConfigStore
 from .pipeline import DISCLAIMER
 from .routes import register_routes
 from .store import StudioStore
@@ -55,11 +56,13 @@ def create_app(
     *,
     store: StudioStore | None = None,
     frontend_dist: Path | None = None,
+    extractor_configs: ExtractorConfigStore | None = None,
 ) -> FastAPI:
     """Build the FastAPI app; tests may inject an isolated store and dist path."""
 
     owned_store = store is None
     studio_store = store or StudioStore()
+    config_store = extractor_configs or ExtractorConfigStore()
     dist = frontend_dist if frontend_dist is not None else FRONTEND_DIST
 
     @asynccontextmanager
@@ -77,6 +80,7 @@ def create_app(
         lifespan=lifespan,
     )
     app.state.store = studio_store
+    app.state.extractor_configs = config_store
     app.add_middleware(
         CORSMiddleware,
         allow_origin_regex=r"http://(localhost|127\.0\.0\.1)(:\d+)?",
@@ -84,7 +88,7 @@ def create_app(
         allow_headers=["*"],
     )
 
-    register_routes(app, studio_store)
+    register_routes(app, studio_store, config_store)
 
     if dist.is_dir():
         app.mount("/", StaticFiles(directory=dist, html=True), name="frontend")

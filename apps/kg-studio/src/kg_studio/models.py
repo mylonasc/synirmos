@@ -41,6 +41,7 @@ class PredicateSpec(ApiModel):
     id: str = Field(min_length=1, max_length=200)
     name: str = Field(default="", max_length=200)
     color: str = Field(default="#a78bfa", pattern=r"^#[0-9a-fA-F]{6}$")
+    description: str = Field(default="", max_length=500)
     subject_classes: list[str] = Field(default_factory=list)
     object_classes: list[str] = Field(default_factory=list)
 
@@ -152,6 +153,18 @@ AnnotationRequest = Annotated[
 class CreateRunRequest(ApiModel):
     document_id: str = Field(min_length=1)
     config: RunConfig
+
+
+class ExtractorConfigCreate(ApiModel):
+    name: str = Field(min_length=1, max_length=120)
+    strategy: str = Field(min_length=1, max_length=80)
+    config: dict = Field(default_factory=dict)
+
+
+class ExtractorConfigUpdate(ApiModel):
+    name: str | None = Field(default=None, min_length=1, max_length=120)
+    strategy: str | None = Field(default=None, min_length=1, max_length=80)
+    config: dict | None = None
 
 
 def local_name(identifier: str) -> str:

@@ -32,7 +32,7 @@ from __future__ import annotations
 
 import re
 from collections.abc import Callable, Mapping
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from importlib import metadata
 from typing import Any
 
@@ -146,6 +146,15 @@ def _build_labels(
     return forward, reverse
 
 
+def _confidence_value(item: Any) -> float | None:
+    """Numeric backend confidence for display, or None when unreported."""
+
+    value = item.get("confidence") if isinstance(item, dict) else None
+    if isinstance(value, bool) or not isinstance(value, (int, float)):
+        return None
+    return float(value)
+
+
 @dataclass
 class GlinerProposalReport:
     """Diagnostics for the last proposal; candidates stay the only authority."""
@@ -161,6 +170,11 @@ class GlinerProposalReport:
     dropped_low_confidence: int = 0
     dropped_dangling: int = 0
     truncated: int = 0
+    #: Model-reported confidence for emitted candidates, keyed by the neutral
+    #: local key (``e0``, ``r1``). Present only when the backend reported a
+    #: numeric score; entities carry the maximum across their mentions. This is
+    #: display/diagnostic metadata — candidates stay the only authority.
+    confidences: dict[str, float] = field(default_factory=dict)
 
 
 class GlinerExtractor:
@@ -470,6 +484,7 @@ class GlinerExtractor:
         raw_relations = raw.get("relation_extraction") or {}
 
         mentions: list[tuple[str, str, int, int]] = []
+        mention_confidence: dict[tuple[str, str], float] = {}
         for label, items in raw_entities.items():
             class_id = self._label_to_class.get(str(label).casefold())
             if class_id is None:
@@ -480,6 +495,12 @@ class GlinerExtractor:
                 grounded = self._grounded_span(item, subject.text, report)
                 if grounded is not None:
                     mentions.append((class_id, str(item["text"]), grounded[0], grounded[1]))
+                    confidence = _confidence_value(item)
+                    if confidence is not None:
+                        key = (class_id, str(item["text"]))
+                        mention_confidence[key] = max(
+                            mention_confidence.get(key, confidence), confidence
+                        )
 
         mentions.sort(key=lambda row: (row[0], row[2], row[3], row[1]))
         groups: dict[tuple[str, str], list[tuple[int, int]]] = {}
@@ -506,6 +527,9 @@ class GlinerExtractor:
                 continue
             evidence_budget -= len(usable)
             local_key[group_key] = f"e{index}"
+            confidence = mention_confidence.get(group_key)
+            if confidence is not None:
+                report.confidences[f"e{index}"] = confidence
             entities.append(
                 EntityCandidate(
                     operation_id=operation.operation_id,
@@ -517,6 +541,7 @@ class GlinerExtractor:
             )
 
         relations: list[RelationCandidate] = []
+        relation_confidence: dict[str, float] = {}
         relation_index = 0
         for predicate_label, items in raw_relations.items():
             predicate_id = self._label_to_pred.get(str(predicate_label).casefold())
@@ -525,10 +550,11 @@ class GlinerExtractor:
                 continue
             for item in items or ():
                 report.relations_seen += 1
+                relation_key = f"r{relation_index}"
                 relation = self._relation(
                     item,
                     predicate_id,
-                    f"r{relation_index}",
+                    relation_key,
                     operation,
                     subject,
                     groups,
@@ -537,6 +563,9 @@ class GlinerExtractor:
                 )
                 relation_index += 1
                 if relation is not None:
+                    confidence = _confidence_value(item)
+                    if confidence is not None:
+                        relation_confidence[relation_key] = confidence
                     relations.append(relation)
 
         relations.sort(
@@ -555,7 +584,11 @@ class GlinerExtractor:
                 report.truncated += 1
                 continue
             evidence_budget -= 1
-            kept.append(relation.model_copy(update={"local_key": f"r{len(kept)}"}))
+            new_key = f"r{len(kept)}"
+            confidence = relation_confidence.get(relation.local_key)
+            if confidence is not None:
+                report.confidences[new_key] = confidence
+            kept.append(relation.model_copy(update={"local_key": new_key}))
         return tuple(entities), tuple(kept)
 
     def _grounded_span(
