@@ -3,15 +3,24 @@
 from typing import Any
 
 from ...extraction.gliner import GlinerExtractor
+from ...extraction.gliner_relex import GlinerRelexExtractor
 from .compiler import compile_schema
 from .models import OntologyRelease
 
 
 def gliner_for_release(release: OntologyRelease, **options: Any) -> GlinerExtractor:
+    return _for_release(GlinerExtractor, release, options)
+
+
+def relex_for_release(release: OntologyRelease, **options: Any) -> GlinerRelexExtractor:
+    return _for_release(GlinerRelexExtractor, release, options)
+
+
+def _for_release(extractor, release, options):
     schema = compile_schema(release)
     classes = set(schema.allowed_classes)
     predicates = set(schema.allowed_predicates)
-    return GlinerExtractor(
+    return extractor(
         schema,
         class_labels={
             item.class_id: item.name for item in release.classes if item.class_id in classes

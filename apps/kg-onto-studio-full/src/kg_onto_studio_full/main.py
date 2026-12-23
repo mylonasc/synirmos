@@ -1,0 +1,366 @@
+"""Loopback-only application and its small JSON API."""
+
+import argparse
+import os
+from collections.abc import Iterator
+from pathlib import Path
+from typing import Annotated, Literal
+
+from fastapi import Depends, FastAPI, Request
+from fastapi.responses import FileResponse, JSONResponse
+from fastapi.staticfiles import StaticFiles
+from pydantic import BaseModel, ConfigDict, Field, StringConstraints
+from starlette.middleware.trustedhost import TrustedHostMiddleware
+
+from synirmos.core.limits import ReadLimitError
+from synirmos.processing.ontology.compiler import compile_schema
+from synirmos.processing.ontology.induction_review import TermDecision
+from synirmos.processing.ontology.models import OntologyClass, OntologyProperty
+from synirmos.storage.errors import GraphError
+
+from . import demo, indexed, maintenance, models, turtle, workflow
+from .workspace import Missing, Workbench, Workspace, point
+
+STATIC = Path(__file__).with_name("static")
+Short = Annotated[str, StringConstraints(strip_whitespace=True, min_length=1, max_length=240)]
+Rationale = Annotated[str, StringConstraints(strip_whitespace=True, min_length=1, max_length=1000)]
+Version = Annotated[str, StringConstraints(pattern=r"^[A-Za-z0-9][A-Za-z0-9._-]{0,39}$")]
+
+
+class Command(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+
+class Author(Command):
+    version: Version
+    classes: list[OntologyClass] = Field(min_length=1, max_length=20)
+    properties: list[OntologyProperty] = Field(max_length=30)
+    supersedes: Short | None = None
+
+
+class TurtleDraft(Command):
+    version: Version
+    text: str = Field(min_length=1, max_length=256_000)
+    base_iri: Short
+    supersedes: Short | None = None
+    manifest: dict | None = None
+    traversal: list[Short] | None = Field(default=None, max_length=512)
+
+
+class Capture(Command):
+    title: Short
+    text: str = Field(min_length=1, max_length=24_000)
+    media_type: Literal["text/plain", "text/markdown"] = "text/plain"
+
+
+class Propose(Command):
+    source_id: Short
+    chunk: int = Field(default=0, ge=0, le=64)
+    activation: Short | None = None
+    engine: Literal["jere", "lexical", "ollama", "gliner", "gliner-relex"] = "jere"
+    consent: bool = False
+    share_context: bool = False
+
+
+class Induce(Command):
+    engine: Literal["fixture", "ollama"] = "fixture"
+    consent: bool = False
+    brief: Annotated[str, StringConstraints(strip_whitespace=True, max_length=1000)] = ""
+    chunks: list[Annotated[int, Field(ge=0, le=64)]] = Field(
+        default_factory=lambda: [0], min_length=1, max_length=8
+    )
+
+
+class Review(Command):
+    status: Literal["approved", "rejected"]
+    rationale: Rationale
+
+
+class Selection(Command):
+    entity_keys: list[Short] = Field(min_length=1, max_length=32)
+    relation_keys: list[Short] = Field(max_length=48)
+
+
+class SavePin(Command):
+    label: Short
+    activation: Short | None = None
+
+
+class Search(Command):
+    query: Rationale
+    activation: Short | None = None
+    pin: Short | None = None
+    include_inferred: bool = False
+    mode: Literal["reference", "lexical", "vector", "hybrid"] = "reference"
+    generation: Short | None = None
+    consent: bool = False
+    top_k: int = Field(3, ge=1, le=25)
+    max_hops: int = Field(2, ge=0, le=4)
+    max_fanout: int = Field(10, ge=1, le=25)
+    candidate_k: int | None = Field(None, ge=1, le=100)
+
+
+class Evolve(Command):
+    version: Version
+    decisions: list[TermDecision] = Field(min_length=1, max_length=20)
+
+
+class Merge(Command):
+    left: Short
+    right: Short
+    rationale: Rationale
+
+
+class Revise(Command):
+    version_id: Short
+    rationale: Rationale
+
+
+def create_app(root: Path) -> FastAPI:
+    app = FastAPI(title="KG Onto Studio Full")
+    app.add_middleware(TrustedHostMiddleware, allowed_hosts=["localhost", "127.0.0.1"])
+    workspace = Workspace(root)
+
+    @app.middleware("http")
+    async def local_json(request: Request, call_next):
+        if request.method == "POST":
+            content_type = request.headers.get("content-type", "").split(";", 1)[0]
+            if content_type != "application/json":
+                return JSONResponse({"detail": "Use application/json"}, status_code=415)
+            origin = request.headers.get("origin")
+            if origin is not None and origin != f"{request.url.scheme}://{request.url.netloc}":
+                return JSONResponse({"detail": "Cross-origin writes are disabled"}, status_code=403)
+        response = await call_next(request)
+        response.headers["X-Content-Type-Options"] = "nosniff"
+        response.headers["Content-Security-Policy"] = "default-src 'self'; frame-ancestors 'none'"
+        if request.url.path == "/" or request.url.path.startswith("/static/"):
+            # Revalidate the UI so a page can never initialize with a previous editor.
+            response.headers["Cache-Control"] = "no-cache"
+        return response
+
+    def workbench() -> Iterator[Workbench]:
+        with workspace.transaction() as work:
+            yield work
+
+    def problem(_request, exc):
+        code = 404 if isinstance(exc, Missing) else 409 if isinstance(exc, GraphError) else 400
+        return JSONResponse({"detail": str(exc)}, status_code=code)
+
+    for error in (ValueError, Missing, GraphError, ReadLimitError):
+        app.add_exception_handler(error, problem)
+
+    register_build_routes(app, workbench)
+    register_read_and_maintenance_routes(app, workbench)
+    register_model_routes(app, workbench)
+
+    @app.get("/", include_in_schema=False)
+    def index():
+        return FileResponse(STATIC / "index.html")
+
+    app.mount("/static", StaticFiles(directory=STATIC), name="static")
+    return app
+
+
+def register_build_routes(app, workbench):
+    W = Annotated[Workbench, Depends(workbench)]
+
+    @app.get("/api/state")
+    def state(w: W):
+        return {
+            "template": demo.ONTOLOGY,
+            "turtle_template": turtle.template(),
+            "models": {
+                "settings": models.get(w),
+                "capabilities": models.capabilities(),
+                "fields": models.configuration_schema(),
+            },
+            "samples": {key: title for key, (title, _) in demo.SAMPLES.items()},
+            "releases": w.rows("release"),
+            "sources": [
+                {
+                    "id": row["id"],
+                    "title": row["title"],
+                    "sample": row["sample"],
+                    "chunks": len(row["chunks"]),
+                }
+                for row in w.rows("source")
+            ],
+            "pins": w.rows("pin"),
+            "index_available": indexed.available(),
+            "indexes": w.rows("index"),
+            "induction": w.rows("induction"),
+            "proposals": [
+                workflow.proposal_view(w, row) for row in workflow.staging(w).list(limit=64)[0]
+            ],
+        }
+
+    @app.post("/api/ontology", status_code=201)
+    def author(data: Author, w: W):
+        return w.author(**data.model_dump())
+
+    @app.post("/api/ontology/turtle/preview")
+    def preview_turtle(data: TurtleDraft, w: W):
+        return turtle.draft(w, data)
+
+    @app.post("/api/ontology/turtle", status_code=201)
+    def publish_turtle(data: TurtleDraft, w: W):
+        return turtle.draft(w, data, publish=True)
+
+    @app.get("/api/ontology/{activation}")
+    def ontology(activation: str, w: W):
+        release = w.release(activation, at=point())
+        return {
+            "activation": release.activation_id,
+            "release": release.release,
+            "schema": compile_schema(release.release),
+            "base_iri": w.get("release", activation).get("base_iri", turtle.DEFAULT_BASE_IRI),
+        }
+
+    @app.get("/api/ontology/{activation}/artifact/{kind}")
+    def artifact(activation: str, kind: Literal["ttl", "policy", "review"], w: W):
+        folder = w.root / "artifacts" / w.get("release", activation)["artifact"]
+        file = (
+            folder
+            / {"ttl": "ontology.ttl", "policy": "ontology.policy.json", "review": "review.json"}[
+                kind
+            ]
+        )
+        if not file.is_file():
+            raise Missing("This release has no such artifact")
+        return FileResponse(file, filename=file.name)
+
+    @app.post("/api/sources", status_code=201)
+    def capture(data: Capture, w: W):
+        return w.capture(**data.model_dump())
+
+    @app.post("/api/samples/{sample}", status_code=201)
+    def sample_source(sample: str, w: W):
+        if sample not in demo.SAMPLES:
+            raise Missing("Unknown sample")
+        for row in w.rows("source"):
+            if row["sample"] == sample:
+                return row
+        title, text = demo.SAMPLES[sample]
+        return w.capture(title=title, text=text, media_type="text/plain", sample=sample)
+
+    @app.get("/api/sources/{source_id}")
+    def source(source_id: str, w: W):
+        return w.get("source", source_id)
+
+    @app.post("/api/proposals", status_code=201)
+    def propose(data: Propose, w: W):
+        return workflow.propose(w, **data.model_dump())
+
+    @app.post("/api/proposals/{handle}/review")
+    def review(handle: str, data: Review, w: W):
+        return workflow.review(w, handle, **data.model_dump())
+
+    @app.post("/api/proposals/{handle}/selection", status_code=201)
+    def select_candidates(handle: str, data: Selection, w: W):
+        return workflow.select_candidates(w, handle, **data.model_dump())
+
+    @app.post("/api/proposals/{handle}/publish")
+    def publish(handle: str, w: W):
+        return workflow.publish(w, handle)
+
+
+def register_model_routes(app, workbench):
+    W = Annotated[Workbench, Depends(workbench)]
+
+    @app.post("/api/models")
+    def save_models(data: models.Settings, w: W):
+        return w.put("settings", "models", data.model_dump())
+
+    @app.post("/api/models/ollama/catalog")
+    def model_catalog(w: W):
+        return {"models": models.installed_models(models.get(w))}
+
+
+def register_read_and_maintenance_routes(app, workbench):
+    W = Annotated[Workbench, Depends(workbench)]
+
+    @app.post("/api/pins", status_code=201)
+    def save_pin(data: SavePin, w: W):
+        return w.save_pin(**data.model_dump())
+
+    @app.post("/api/pins/{pin}/index", status_code=201)
+    def build_index(pin: str, data: indexed.BuildRecipe, w: W):
+        return indexed.build(w, pin, data)
+
+    @app.get("/api/graph")
+    def graph(w: W, pin: str | None = None, activation: str | None = None):
+        with w.replay(pin) if pin else w.session(activation) as (session, release):
+            return workflow.graph_view(session, release)
+
+    @app.post("/api/retrieve")
+    def search(data: Search, w: W):
+        if data.mode != "reference" and not data.pin:
+            raise ValueError("Indexed retrieval requires a saved snapshot and its index")
+        if data.candidate_k is not None and (
+            data.mode != "hybrid" or data.candidate_k < data.top_k
+        ):
+            raise ValueError("Hybrid candidates per leg must be at least the result count")
+        bounds = data.model_dump(include={"top_k", "max_hops", "max_fanout"})
+        with w.replay(data.pin) if data.pin else w.session(data.activation) as (session, release):
+            if data.mode == "reference":
+                result = session.retrieve(
+                    data.query, include_inferred=data.include_inferred, **bounds
+                )
+            else:
+                result = indexed.search(
+                    w,
+                    session,
+                    release,
+                    pin=data.pin,
+                    query=data.query,
+                    mode=data.mode,
+                    include_inferred=data.include_inferred,
+                    generation=data.generation,
+                    consent=data.consent,
+                    candidate_k=data.candidate_k,
+                    **bounds,
+                )
+            return {
+                "snapshot": session.scope.snapshot,
+                "release": release.release.version,
+                **result,
+            }
+
+    @app.get("/api/reason")
+    def reason(
+        w: W, pin: str | None = None, activation: str | None = None, predicate: str | None = None
+    ):
+        with w.replay(pin) if pin else w.session(activation) as (session, _):
+            return maintenance.reason(w, session, predicate)
+
+    @app.post("/api/induction/{source_id}", status_code=201)
+    def induce(source_id: str, data: Induce, w: W):
+        return maintenance.induce(w, source_id, **data.model_dump())
+
+    @app.post("/api/induction/{handle}/release", status_code=201)
+    def evolve(handle: str, data: Evolve, w: W):
+        return maintenance.evolve(w, handle, version=data.version, decisions=data.decisions)
+
+    @app.post("/api/identity/merge")
+    def merge(data: Merge, w: W):
+        return maintenance.decide_identity(w, **data.model_dump())
+
+    @app.post("/api/identity/{record_id}/unmerge")
+    def unmerge(record_id: str, data: Revise, w: W):
+        return maintenance.undo_identity(w, record_id=record_id, **data.model_dump())
+
+    @app.post("/api/supports/{relationship_id}/retract")
+    def retract(relationship_id: str, data: Revise, w: W):
+        return maintenance.retract_support(w, relationship_id, **data.model_dump())
+
+
+def main() -> None:
+    import uvicorn
+
+    parser = argparse.ArgumentParser(description="Run the loopback-only KG Onto Studio")
+    parser.add_argument(
+        "--data", type=Path, default=Path(os.getenv("KG_ONTO_STUDIO_DATA", ".workspace"))
+    )
+    parser.add_argument("--port", type=int, default=8776)
+    args = parser.parse_args()
+    uvicorn.run(create_app(args.data.resolve()), host="127.0.0.1", port=args.port)

@@ -1,0 +1,266 @@
+"""Reviewed ontology evolution, identity decisions and support amendments."""
+
+import json
+from uuid import uuid4
+
+from langsmith import tracing_context
+
+from synirmos.core.context import KnowledgeQuery
+from synirmos.core.contracts import ArtifactSpec, json_fingerprint
+from synirmos.core.graph import ApprovedVersionReview, ScopeGrant, ScopeRequest
+from synirmos.core.reasoning import EqualityPolicy
+from synirmos.core.supports import (
+    PublishedEqualityRef,
+    PublishedSupportRef,
+    ReviewedEqualityMerge,
+    ReviewedEqualityUnmerge,
+    ReviewedSupportChange,
+)
+from synirmos.core.temporal import ValidInterval
+from synirmos.processing.ontology.document import OntologyDocument
+from synirmos.processing.ontology.induction import CorpusPassage, InductionLimits, run_induction
+from synirmos.processing.ontology.induction_review import (
+    InductionReview,
+    StagedInduction,
+    TermDecision,
+    stage_induction,
+)
+from synirmos.processing.ontology.rdf import DEFAULT_BASE_IRI
+from synirmos.processing.ontology.registry import OntologyRegistry
+from synirmos.storage.mappings.induced_release import publish_induced_release
+from synirmos.storage.mappings.ontology_bundle import OntologyBundleMapper
+from synirmos.storage.readers import GestaltReadSessionFactory
+
+from . import models
+from .demo import METHOD, SAMPLES
+from .workflow import context
+from .workspace import ACTOR, APPROVED, POLICY, RUN, Workbench, now, point
+
+
+def _induction_reply(_request, _limit):
+    terms = [
+        {
+            "kind": "class",
+            "name": "Date",
+            "definition": "A calendar date or year.",
+            "citations": [{"passage": 0, "quote": "2020"}],
+        },
+        {
+            "kind": "property",
+            "name": "proposed in",
+            "definition": "The year a method was first proposed.",
+            "domains": [METHOD],
+            "ranges": ["Date"],
+            "citations": [{"passage": 0, "quote": SAMPLES["method"][1]}],
+        },
+    ]
+    return json.dumps({"proposals": terms}).encode()
+
+
+def induce(w: Workbench, source_id: str, *, engine, consent, brief, chunks) -> dict:
+    source = w.get("source", source_id)
+    live = engine == "ollama"
+    if live and not consent:
+        raise ValueError("Confirm sharing the selected passages with the local Ollama server")
+    if not live and (source["sample"] != "method" or chunks != [0]):
+        raise ValueError("The offline induction fixture uses the bundled Research note")
+    if len(set(chunks)) != len(chunks):
+        raise ValueError("Choose distinct chunks for the induction sample")
+    w.require_room("induction")
+    sample = tuple(CorpusPassage(*w.subject(source, chunk)) for chunk in chunks)
+    spec = ArtifactSpec(
+        implementation="onto-studio:offline-induction",
+        implementation_version="1",
+        config_fingerprint=json_fingerprint("v1"),
+    )
+    backend = _induction_reply
+    model_spec = spec
+    if live:
+        config = models.get(w)
+        tag, backend = models.induction(config)
+        model_spec = ArtifactSpec(
+            implementation=f"ollama:{tag.name}",
+            implementation_version="1",
+            config_fingerprint=json_fingerprint(
+                {"digest": tag.digest, "device": "cpu", "decoding": config.ollama.model_dump()}
+            ),
+        )
+        spec = ArtifactSpec(
+            implementation="onto-studio:local-induction",
+            implementation_version="1",
+            config_fingerprint=json_fingerprint("induction-chat-backend-v1"),
+        )
+    with w.session(None) as (session, selected), tracing_context(enabled=False):
+        run = run_induction(
+            sample,
+            scope=session.scope,
+            release=selected.release,
+            release_id=selected.activation_id,
+            model=model_spec,
+            prompt=spec,
+            propose=backend,
+            brief=brief,
+            limits=InductionLimits(max_passages=8, max_request_bytes=20_000),
+        )
+        if run.abstention or not run.proposals:
+            return {"id": None, "reason": run.abstention or "No grounded new terms were suggested"}
+        stage = stage_induction(run, base=selected.release, activation_id=selected.activation_id)
+    return w.put(
+        "induction",
+        stage.fingerprint,
+        {"id": stage.fingerprint, "stage": stage.model_dump(mode="json"), "engine": engine},
+    )
+
+
+def evolve(w: Workbench, handle: str, *, version: str, decisions: list[TermDecision]) -> dict:
+    row = w.get("induction", handle)
+    stage = StagedInduction.model_validate(row["stage"])
+    w.require_room("release")
+    if row.get("release_id") or any(r["version"] == version for r in w.rows("release")):
+        raise ValueError("Use a fresh stage and a new immutable version")
+    at = now()
+    mapper = OntologyBundleMapper()
+    pin = GestaltReadSessionFactory(w.store).pin(
+        point=point(at), graph_profile_fingerprint=mapper.profile.fingerprint
+    )
+    scope = ScopeGrant(
+        principal_id=ACTOR,
+        authorization_fingerprint=POLICY.authorization_fingerprint,
+        source_instances=(mapper.source_instance,),
+        collection_ids=(mapper.collection_id,),
+        approvals=(APPROVED,),
+        snapshot=pin,
+    ).restrict(ScopeRequest(point=point(at)))
+    review = InductionReview(
+        stage_fingerprint=handle, reviewer=ACTOR, reviewed_at=at, decisions=tuple(decisions)
+    )
+    artifact_id = uuid4().hex
+    target = w.root / "artifacts" / artifact_id
+    target.mkdir(parents=True)
+    base_iri = w.get("release", stage.run.snapshot.ontology_release).get(
+        "base_iri", DEFAULT_BASE_IRI
+    )
+    result = publish_induced_release(
+        w.store,
+        stage,
+        review,
+        current_scope=scope,
+        mapper=mapper,
+        policy=POLICY,
+        version=version,
+        at=at,
+        audit_path=target / "review.json",
+        run_id=RUN,
+        base_iri=base_iri,
+    )
+    release = result.release
+    registry = OntologyRegistry(
+        classes=release.classes, properties=release.properties, updated_at=at
+    )
+    document = OntologyDocument.from_registry(
+        registry,
+        version=version,
+        supersedes=release.supersedes,
+        base_iri=base_iri,
+    )
+    w.kg.ontologies.export(document, target, "ontology")
+    release_id = mapper.release_id(version)
+    record = w.put(
+        "release",
+        release_id,
+        {
+            "id": release_id,
+            "version": version,
+            "fingerprint": release.fingerprint,
+            "artifact": artifact_id,
+            "base_iri": base_iri,
+            "published_at": at.isoformat(),
+            "supersedes": release.supersedes,
+        },
+    )
+    w.put(
+        "induction",
+        handle,
+        {**row, "release_id": release_id, "review": review.model_dump(mode="json")},
+    )
+    return record
+
+
+def _review(rationale):
+    return ApprovedVersionReview(
+        decision_id=f"review:{uuid4().hex}", actor_id=ACTOR, rationale=rationale, decided_at=now()
+    )
+
+
+def retract_support(w, relationship_id, version_id, rationale):
+    with w.session(None) as (session, release):
+        result = context(session, KnowledgeQuery(relationship_ids=(relationship_id,)))
+        edge = next((r for r in result.relationships if r.relationship_id == relationship_id), None)
+        if edge is None or edge.version_id != version_id:
+            raise ValueError("Support is no longer visible at this version; refresh the graph")
+        change = ReviewedSupportChange(
+            target=PublishedSupportRef.from_record(edge),
+            review=_review(rationale),
+            valid=edge.visibility.timing.valid,
+        )
+        w.kg.revise_support(
+            session,
+            change,
+            policy=POLICY.model_copy(update={"ontology_release": release.activation_id}),
+        )
+    w.store.prepare_reads()
+    return {"decision": change.review, "target": change.target}
+
+
+def decide_identity(w, *, left, right, rationale):
+    with w.session(None) as (session, release):
+        review = _review(rationale)
+        decision = ReviewedEqualityMerge(
+            left_id=left,
+            right_id=right,
+            review=review,
+            valid=ValidInterval(start=session.scope.snapshot.point.valid_time),
+        )
+        w.kg.merge_entities(
+            session,
+            decision,
+            policy=POLICY.model_copy(update={"ontology_release": release.activation_id}),
+        )
+    w.store.prepare_reads()
+    return {"decision": decision.decision}
+
+
+def undo_identity(w, *, record_id, version_id, rationale):
+    with w.session(None) as (session, release):
+        result = context(session, KnowledgeQuery(entity_ids=(record_id,)))
+        record = next(
+            (
+                e
+                for e in result.entities
+                if e.entity_id == record_id and e.labels == ("ReviewedSameAs",)
+            ),
+            None,
+        )
+        if record is None or record.version_id != version_id:
+            raise ValueError(
+                "Identity decision is no longer visible at this version; refresh the graph"
+            )
+        change = ReviewedEqualityUnmerge(
+            target=PublishedEqualityRef(entity_id=record_id, version_id=version_id),
+            review=_review(rationale),
+            valid=record.visibility.timing.valid,
+        )
+        w.kg.unmerge_entities(
+            session,
+            change,
+            policy=POLICY.model_copy(update={"ontology_release": release.activation_id}),
+        )
+    w.store.prepare_reads()
+    return {"decision": change.review, "target": change.target}
+
+
+def reason(w, session, predicate):
+    frozen = {r["id"]: r["text"].encode("utf-8") for r in w.rows("source")}
+    return session.reasoning(frozen_reads=frozen).evaluate(
+        predicate=predicate, equality=EqualityPolicy()
+    )

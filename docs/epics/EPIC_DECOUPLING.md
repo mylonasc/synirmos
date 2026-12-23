@@ -5,6 +5,84 @@ The baseline used GestaltDB 0.17.0 on LMDB.
 
 ## Execution status — update during delivery
 
+**Full ontology/KG studio ([#116](https://github.com/mylonasc/synirmos/issues/116)).**
+The existing extraction workbench changes merged separately in
+[PR #115](https://github.com/mylonasc/synirmos/pull/115) (`237c748`). The new app owns
+`apps/kg-onto-studio-full/` and its local data, and does not depend on that PR.
+The app uses Synirmos for ontology bundles, source capture, proposal staging,
+approved supports, same-pin cited reads, reviewed induction, and temporal
+identity/support maintenance. The optional `indexed` extra builds a scoped
+LanceDB generation from a saved pin with labeled hash-embedding fixtures.
+Verified offline/CPU: four API integration tests (publication gating,
+independent supports, restart/old-pin replay, release growth, and index
+generation binding), Chromium walkthrough of all six stages plus the indexed
+path, app wheel static assets, and the library's full quality gate (1281
+passed, one opt-in checkpoint test skipped; 92.89% coverage; all examples and
+installed-wheel checks passed). Live providers, synthesis and resumable batch
+jobs are outside this release (shared-budget recovery remains under #73).
+PR #117 follow-up: Turtle is now the primary authoring format. Strict import,
+JSON/schema preview, verified companion policy and syntax highlighting passed
+focused API and Chromium checks. The Sources tab displays the exact sample it
+just captured and can open UTF-8 text files without normalizing unedited line
+endings. The fixture workflow remains, but custom sources can now use GLiNER2.5
+or JERE over an explicitly configured local Ollama server, and select a subset
+before approving. Ontology induction accepts chosen source chunks with local
+Ollama and carries the Turtle namespace to the new release. Evidence: cached
+GLiNER2.5-small on CPU staged four entities and two relations from a custom
+source; the Ollama transport test checks consent, `num_gpu=0`, review gating,
+and grounded induction preserving a custom namespace. Hosted providers,
+synthesis and resumable job UI remain out of scope. Next: review PR #117;
+the original KG Studio continues independently.
+
+Turtle editor follow-up (#116 / PR #117): reproduced a browser loading the
+previous JSON editor script at the same URL into the new Turtle page. Versioned
+the entry assets, separated the Turtle input identity from the old JSON field,
+and made UI responses revalidate. All eight app integration tests passed, and
+Chromium populated the Turtle draft and completed the walkthrough with the
+stale script still available at its old URL. No workspace data changes or
+server restart are required for the static fix when running from this checkout;
+reload the page to pick it up.
+
+Workflow map follow-up (#116 / PR #117): the six stages are now clickable
+nodes with workspace status, processing arrows, reviewed feedback loops and
+dashed connections from Model settings to extraction and ontology evolution.
+Reproduced the Sources bug in Chromium: switching saved samples updated the
+preview but left the previous sample in the editor. The demo buttons and
+captured-source picker now both load the text and select it downstream;
+reopening a saved source does not recapture it. Verified all eight app API
+tests, the full offline Chromium walkthrough (including 360 px and desktop
+connector layout, review status, keyboard navigation and sample switching),
+and wheel asset inclusion. No backend or workspace migration is required.
+Next: review PR #117.
+
+Extractor/index configuration follow-up (#116 / PR #117): adopted the shared
+GLiNER description support and Relex adapter from #115 without taking the
+original KG Studio UI. The full app adds validated CPU model controls, including
+Ollama decoding and JERE limits. A separate LanceDB configuration node feeds
+Graph & search; each immutable recipe binds to an approved pin. Exact/IVF_FLAT
+generations coexist, with BM25, vector and fused search and bounded traversal.
+Ollama embeddings use loopback with explicit document/query sharing consent;
+BM25 makes no embedding calls. Existing hash generations still open without a
+migration. Fresh all-extras testing found PyTorch 2.16 dropped the DeBERTa
+dependency `torch.jit.script`; the GLiNER extras now constrain PyTorch to <2.16.
+Verification: 1291 core tests passed, two opt-in model tests passed separately
+on locked CPU dependencies, coverage 92.83%, examples/build/installed-wheel
+smoke green. Nine app API tests and the Chromium walkthrough passed, including
+both LanceDB strategies, exact-pin isolation and local Ollama test transport
+(not real Ollama inference). Live demo on 8776 was restarted on its existing
+workspace with the extras; original KG Studio was not restarted. Next: review
+PR #117, noting the shared adapter code also present in #115.
+
+Feedback arrows follow-up (#116 / PR #117): make the existing loops explicit
+in the workflow map. Separate opt-in graph context for JERE from manual
+selection of cited source passages for extraction or ontology evolution.
+Reviewed releases feed the compiled extraction schema. No search-result
+transfer, automatic rerun, or backend behavior changed. The Chromium walkthrough
+verified the three new arrows, accessible labels, and unobstructed routes at
+desktop and 360 px; all nine app API tests passed. Refresh the existing app to
+load the versioned assets; no service restart or migration is needed. Next:
+review PR #117.
+
 [PR #91](https://github.com/mylonasc/synirmos/pull/91) squash-merged at `a08b122`,
 raising the backend floor to GestaltDB 0.18.1 and adding cited temporal reasoning,
 support revision, opt-in equality and inferred retrieval, and reviewed synthesis.

@@ -1,11 +1,13 @@
 """Compose explicit induction review with the existing ontology bundle writer."""
 
+from ...processing.ontology.document import OntologyDocument
 from ...processing.ontology.induction_review import (
     InductionReview,
     StagedInduction,
     prepare_induced_release,
     write_induction_artifact,
 )
+from ...processing.ontology.registry import OntologyRegistry
 from ..readers import GestaltReadSessionFactory
 from .ontology import load_active_release
 from .ontology_bundle import publish_bundle_release
@@ -23,6 +25,7 @@ def publish_induced_release(
     at,
     audit_path,
     run_id,
+    base_iri=None,
 ):
     """Publish under the host's serialized ontology writer and fresh head scope.
 
@@ -59,5 +62,24 @@ def publish_induced_release(
         at=at,
     )
     write_induction_artifact(reviewed, audit_path)
-    publish_bundle_release(store, reviewed.release, mapper=mapper, policy=policy, run_id=run_id)
+    document = None
+    if base_iri is not None:
+        release = reviewed.release
+        registry = OntologyRegistry(
+            classes=release.classes, properties=release.properties, updated_at=at
+        )
+        document = OntologyDocument.from_registry(
+            registry,
+            version=version,
+            supersedes=release.supersedes,
+            base_iri=base_iri,
+        )
+    publish_bundle_release(
+        store,
+        reviewed.release,
+        mapper=mapper,
+        policy=policy,
+        run_id=run_id,
+        document=document,
+    )
     return reviewed

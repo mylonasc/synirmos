@@ -34,13 +34,14 @@ openai = ["langchain-openai>=0.2,<2"]
 # Local GLiNER2.5 NER/JERE proposer backend. Heavy (PyTorch); kept optional so
 # the core package and tests stay lean. PyPI torch defaults to CUDA on Linux;
 # CPU-only wheels: see docs/EXTRACTION_GLINER.md.
-gliner = ["gliner2[local]>=2.2,<3"]
+# The DeBERTa encoder used by both GLiNER adapters still imports torch.jit.script.
+gliner = ["gliner2[local]>=2.2,<3", "torch<2.16"]
 ollama = ["langchain-ollama>=1,<2"]
 rag = ["lancedb>=0.29,<0.30", "pyarrow>=16,<27"]
 test = ["pytest>=8,<10"]
 # Knowledgator GLiNER-relex joint entity+relation checkpoints run on the
 # original 'gliner' package (v1 API), separate from the gliner2 extra above.
-gliner-relex = ["gliner>=0.2.30,<0.3"]
+gliner-relex = ["gliner>=0.2.30,<0.3", "torch<2.16"]
 
 [dependency-groups]
 dev = [

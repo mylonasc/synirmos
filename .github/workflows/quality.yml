@@ -44,3 +44,20 @@ jobs:
         with:
           name: python-quality-${{ matrix.python }}
           path: reports/
+
+  kg-onto-studio-full:
+    runs-on: ubuntu-latest
+    env:
+      CUDA_VISIBLE_DEVICES: ""
+    defaults:
+      run:
+        working-directory: apps/kg-onto-studio-full
+    steps:
+      - uses: actions/checkout@v4
+      - uses: astral-sh/setup-uv@v6
+        with:
+          version: "0.12.21"
+          enable-cache: true
+          python-version: "3.13"
+      - name: Verify the durable graph lifecycle and scoped index
+        run: uv run --locked --extra indexed --extra ollama pytest -q

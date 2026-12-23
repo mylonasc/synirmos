@@ -34,6 +34,7 @@ class CandidateSession(Protocol):
         mode: SearchMode,
         kind: ItemKind | None,
         metadata_filter: MetadataFilter | None,
+        candidate_k: int | None = None,
     ) -> tuple[GraphCandidate, ...]: ...
 
     def outgoing(
@@ -179,6 +180,7 @@ def retrieve_indexed(
     mode: SearchMode = "hybrid",
     metadata_filter: MetadataFilter | None = None,
     include_inferred: bool = False,
+    candidate_k: int | None = None,
 ) -> dict:
     """Rank chunk seeds, then hydrate and cite approved evidence at the exact pin.
 
@@ -204,8 +206,9 @@ def retrieve_indexed(
         raise IndexedRetrievalError("ontology provider returned a different scope or activation")
     allowed = contextual_predicates(policy.release)
     rules = traversal_rules(policy.release, allowed) if include_inferred else None
+    ranking = {} if candidate_k is None else {"candidate_k": candidate_k}
     hits = candidates.search(
-        query_text, top_k=top_k, mode=mode, kind="chunk", metadata_filter=metadata_filter
+        query_text, top_k=top_k, mode=mode, kind="chunk", metadata_filter=metadata_filter, **ranking
     )
     chunk_ids = tuple(hit.record_id for hit in hits)
     reads.hydrate(chunk_ids)

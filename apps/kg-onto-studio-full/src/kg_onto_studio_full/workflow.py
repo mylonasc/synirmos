@@ -1,0 +1,324 @@
+"""Extraction, explicit review, and approved same-pin graph projections."""
+
+import json
+from dataclasses import asdict
+from uuid import uuid4
+
+from langsmith import tracing_context
+
+from synirmos.context.providers import GraphContextProvider
+from synirmos.core.context import ContextRequest, ExposureSet, KnowledgeQuery
+from synirmos.core.contracts import json_fingerprint
+from synirmos.core.extraction import ExtractionCandidates, ExtractionLimits, ReviewDecision
+from synirmos.core.graph import ApprovalStatus
+from synirmos.core.models import LLMSettings
+from synirmos.extraction.fakes import (
+    CapitalizedMentionFake,
+    FakeChatMessage,
+    FakeToolCall,
+    scripted_chat_model,
+)
+from synirmos.extraction.profiles import allowlist_for_schema
+from synirmos.processing.agentic import JereExtractor, ProposerVocabulary
+from synirmos.processing.agentic.common import AgentCache
+from synirmos.processing.agentic.limits import JereLimits
+from synirmos.staging.store import StagingStore
+
+from . import models
+from .demo import METHOD, ORG, PERSON, WORKS
+from .workspace import ACTOR, APPROVED, POLICY, RESOLVED, Missing, Workbench, now, point
+
+
+def staging(w: Workbench) -> StagingStore:
+    return StagingStore(w.root / "staging.jsonl")
+
+
+def context(session, query: KnowledgeQuery | None = None):
+    return GraphContextProvider().select(
+        ContextRequest(subject_id="studio", scope=session.scope, query=query or KnowledgeQuery()),
+        reader=session.reader,
+    )
+
+
+def _entity(key, name, class_id, known, *, reuse=False):
+    out = {"key": key, "name": name, "class_id": class_id, "evidence_quotes": [name]}
+    matches = []
+    for item in known:
+        fields = item.properties.to_dict()
+        if fields.get("name") == name and fields.get("class_id") == class_id:
+            matches.append(item)
+    if reuse and len(matches) == 1:
+        out["reuse"] = matches[0].entity_id
+    return out
+
+
+def _script(sample, schema, known, text):
+    """An explicitly fictional model reply; the real JERE runner handles tools."""
+    if sample == "method":
+        records = [_entity("method", "Aurora method", METHOD, known)]
+        if (
+            "onto:date" in schema.allowed_classes
+            and "onto:proposed_in" in schema.allowed_predicates
+        ):
+            records.append(_entity("date", "2020", "onto:date", known))
+            edges = [
+                {
+                    "source": "method",
+                    "target": "date",
+                    "predicate_id": "onto:proposed_in",
+                    "evidence_quotes": [text],
+                }
+            ]
+        else:
+            edges = []
+        tool = FakeToolCall(name="get_subject_excerpt", args={"start": 0, "length": 100})
+    else:
+        name = "A. Vale" if sample == "alias" else "Ada Vale"
+        records = [
+            _entity("person", name, PERSON, known, reuse=sample == "bulletin"),
+            _entity("org", "North Observatory", ORG, known, reuse=sample in {"bulletin", "alias"}),
+        ]
+        left, right = ("org", "person") if sample == "gap" else ("person", "org")
+        edges = [
+            {"source": left, "target": right, "predicate_id": WORKS, "evidence_quotes": [text]}
+        ]
+        tool = FakeToolCall(name="search_entities", args={"query": "Observatory", "limit": 5})
+    return (
+        FakeChatMessage(tool_calls=(tool,)),
+        FakeChatMessage(content=json.dumps({"entities": records, "relations": edges})),
+    )
+
+
+def _jere(w, publisher, session, source, subject, *, live, share_context, config):
+    known = None
+    if not live or share_context:
+        available = context(session)
+        ids = tuple(
+            e.entity_id for e in available.entities if e.visibility.source_instance == RESOLVED
+        )[:16]
+        known = context(session, KnowledgeQuery(entity_ids=ids, relationship_ids=()))
+    exposed = known.entities if known else ()
+    report = {
+        "context_status": known.status if known else "not shared",
+        "exposed_entities": [e.properties.to_dict().get("name") for e in exposed],
+    }
+    if live:
+        model, chat = models.chat(config)
+        options = config.ollama.model_dump()
+        fingerprint = json_fingerprint(options)
+        settings = LLMSettings(
+            provider=f"ollama:{model.digest}:{fingerprint}",
+            model=model.name,
+            max_attempts=config.jere.max_attempts,
+        )
+        limits = JereLimits(**config.jere.model_dump(exclude={"max_attempts"}))
+        report.update(
+            model=model.name,
+            digest=model.digest,
+            device="cpu",
+            decoding=options,
+            jere=config.jere.model_dump(),
+        )
+    else:
+        if not source["sample"]:
+            raise ValueError("The scripted JERE model only understands the bundled sources")
+        script = _script(source["sample"], publisher.schema, exposed, subject.text)
+        chat = scripted_chat_model(script)
+        settings = LLMSettings(provider="offline-fixture", model="studio-script", max_attempts=1)
+        limits = JereLimits()
+        report["scripted_tool"] = script[0].tool_calls[0].name
+    classes, predicates = allowlist_for_schema(publisher.schema)
+    extractor = JereExtractor(
+        chat,
+        settings,
+        cache=AgentCache(w.root / "agent-cache.json"),
+        vocabulary=ProposerVocabulary(allowed_classes=classes, allowed_predicates=predicates),
+        known_entities=exposed,
+        limits=limits,
+        schema_fingerprint=publisher.schema.fingerprint,
+    )
+    return (
+        extractor,
+        ExposureSet(scope=session.scope, contexts=(known.exposure(),) if known else ()),
+        report,
+    )
+
+
+def propose(
+    w: Workbench, *, source_id, chunk, activation, engine, consent=False, share_context=False
+) -> dict:
+    if engine == "ollama" and not consent:
+        raise ValueError("Confirm sharing the selected passage with the local Ollama server")
+    w.require_room("proposal")
+    source = w.get("source", source_id)
+    subject, raw = w.subject(source, chunk)
+    report = {}
+    config = models.get(w)
+    with w.session(activation) as (session, ontology):
+        publisher = w.kg.publisher(ontology=ontology, policy=POLICY, staging_path=staging(w).path)
+        exposure = ExposureSet(scope=session.scope)
+        if engine in {"jere", "ollama"}:
+            extractor, exposure, report = _jere(
+                w,
+                publisher,
+                session,
+                source,
+                subject,
+                live=engine == "ollama",
+                share_context=share_context,
+                config=config,
+            )
+        elif engine in {"gliner", "gliner-relex"}:
+            extractor = models.local_gliner(config, ontology.release, engine)
+            report = {
+                "model": extractor.model_id,
+                "device": "cpu",
+                "threshold": extractor.threshold,
+                "decoding": config.relex.model_dump()
+                if engine == "gliner-relex"
+                else config.gliner.model_dump(),
+            }
+        else:
+            extractor = CapitalizedMentionFake(publisher.schema)
+        # Global LangChain tracing must not send source text or graph context elsewhere.
+        with tracing_context(enabled=False):
+            result = publisher.propose(
+                subject,
+                extractor,
+                original=raw,
+                session=session,
+                exposure=exposure,
+                limits=ExtractionLimits(**config.candidates.model_dump()),
+                run_id=f"proposal:{uuid4().hex}",
+            )
+        if engine != "lexical":
+            report.update(asdict(extractor.report))
+            if extractor.report.abstained:
+                return {"id": None, "engine": engine, "report": report}
+        if not (result.candidates.entities or result.candidates.relations or result.gaps):
+            return {"id": None, "engine": engine, "report": {**report, "reason": "No candidates"}}
+        staged_id = publisher.stage(result)
+    w.put("proposal", staged_id, {"id": staged_id, "engine": engine, "report": report})
+    return proposal_view(w, staging(w).get(staged_id))
+
+
+def proposal_view(w, record) -> dict:
+    candidates = record["candidates"]
+    handle = record["staged_id"]
+    subject = candidates.operation.subject
+    try:
+        metadata = w.get("proposal", handle)
+    except Missing:
+        # The staging journal is authoritative even if a crash interrupted
+        # writing optional UI diagnostics to the catalog.
+        metadata = {
+            "id": handle,
+            "engine": candidates.operation.profile.model.implementation,
+            "report": {},
+        }
+    return {
+        **metadata,
+        "source_id": subject.revision.revision_id,
+        "release_id": candidates.operation.profile.ontology_release,
+        "subject_text": subject.text,
+        "snapshot": candidates.operation.exposure.scope.snapshot,
+        "entities": candidates.entities,
+        "relations": candidates.relations,
+        "gaps": record["gaps"],
+        "reviews": record["reviews"],
+        "published": any(row["id"] == handle for row in w.rows("receipt")),
+    }
+
+
+def review(w, staged_id, *, status, rationale):
+    record = staging(w).get(staged_id)
+    records = record["reviews"]
+    if records and records[-1].status.value == status and records[-1].rationale == rationale:
+        return proposal_view(w, record)
+    if records and records[-1].status == APPROVED:
+        raise ValueError("Use published support maintenance for approved work")
+    decision = ReviewDecision(
+        decision_id=f"review:{uuid4().hex}",
+        actor_id=ACTOR,
+        decided_at=now(),
+        status=ApprovalStatus(status),
+        rationale=rationale,
+    )
+    return proposal_view(w, staging(w).review(staged_id, decision))
+
+
+def select_candidates(w, staged_id, *, entity_keys, relation_keys):
+    ledger = staging(w)
+    record = ledger.get(staged_id)
+    if record["reviews"] and record["reviews"][-1].status == APPROVED:
+        raise ValueError("Choose candidates before approval")
+    proposed = record["candidates"]
+    entities = tuple(e for e in proposed.entities if e.local_key in entity_keys)
+    relations = tuple(r for r in proposed.relations if r.local_key in relation_keys)
+    if not entities:
+        raise ValueError("Keep at least one entity candidate")
+    if len(entities) != len(entity_keys) or len(relations) != len(relation_keys):
+        raise ValueError("Candidate selections must be unique keys from this proposal")
+    if (entities, relations) == (proposed.entities, proposed.relations):
+        return proposal_view(w, record)
+    selected = ExtractionCandidates(
+        operation=proposed.operation,
+        run_id=f"selection:{uuid4().hex}",
+        entities=entities,
+        relations=relations,
+    )
+    w.require_room("proposal")
+    identifier = ledger.stage(selected, record["gaps"])
+    if not any(row["id"] == identifier for row in w.rows("proposal")):
+        parent = proposal_view(w, record)
+        w.put(
+            "proposal",
+            identifier,
+            {
+                "id": identifier,
+                "engine": parent["engine"],
+                "report": {**parent["report"], "selected_from": staged_id},
+            },
+        )
+    return proposal_view(w, ledger.get(identifier))
+
+
+def publish(w, staged_id) -> dict:
+    record = staging(w).get(staged_id)
+    reviews = record["reviews"]
+    if not reviews or reviews[-1].status != APPROVED:
+        raise ValueError("Publication requires a recorded approved review")
+    candidates = record["candidates"]
+    if not (candidates.entities or candidates.relations):
+        raise ValueError("There are no validated candidates to publish")
+    activation = candidates.operation.profile.ontology_release
+    ontology = w.release(activation, at=point())
+    source = w.get("source", candidates.operation.subject.revision.revision_id)
+    publisher = w.kg.publisher(ontology=ontology, policy=POLICY, staging_path=staging(w).path)
+    trace = publisher.publish(
+        staged_id, decision=reviews[-1], original=source["text"].encode("utf-8")
+    )
+    return w.put("receipt", staged_id, {"id": staged_id, **asdict(trace)})
+
+
+def graph_view(session, ontology) -> dict:
+    result = context(session)
+    entities = [item for item in result.entities if item.visibility.source_instance == RESOLVED]
+    supports = [
+        item
+        for item in result.relationships
+        if item.visibility.source_instance == RESOLVED and item.predicate_id != "MENTIONS"
+    ]
+    evidence_ids = {eid for item in [*entities, *supports] for eid in item.evidence_ids}
+    return {
+        "snapshot": session.scope.snapshot,
+        "release": ontology.release.version,
+        "status": result.status,
+        "gaps": result.gaps,
+        "entities": entities,
+        "supports": supports,
+        "evidence": [item for item in result.evidence if item.evidence_id in evidence_ids],
+        "identity_decisions": [
+            item for item in result.entities if item.labels == ("ReviewedSameAs",)
+        ],
+    }

@@ -2240,9 +2240,11 @@ dependencies = [
 [package.optional-dependencies]
 gliner = [
     { name = "gliner2", extra = ["local"] },
+    { name = "torch" },
 ]
 gliner-relex = [
     { name = "gliner" },
+    { name = "torch" },
 ]
 ollama = [
     { name = "langchain-ollama" },
@@ -2290,6 +2292,8 @@ requires-dist = [
     { name = "rdflib", specifier = ">=7,<8" },
     { name = "scikit-learn", specifier = ">=1.4,<2" },
     { name = "tomli-w", specifier = ">=1,<2" },
+    { name = "torch", marker = "extra == 'gliner'", specifier = "<2.16" },
+    { name = "torch", marker = "extra == 'gliner-relex'", specifier = "<2.16" },
 ]
 provides-extras = ["openai", "gliner", "ollama", "rag", "test", "gliner-relex"]
 
