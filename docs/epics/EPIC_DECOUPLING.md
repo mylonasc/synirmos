@@ -126,7 +126,8 @@ supporting decision version, undoes, re-merges freshly, retracts a support, and
 stages a two-passage custom capture via **Stage every chapter** without graph
 change. Core suite unchanged at 1,293 passed, two opt-in skips, 93% coverage;
 full `scripts/check.py` gate passed. Assets are `studio.css?v=6`/`studio.js?v=7`;
-running demos need a restart for the new routes. Next: review the PR.
+running demos need a restart for the new routes. Delivered as
+[PR #120](https://github.com/mylonasc/synirmos/pull/120); next: review it.
 
 [PR #91](https://github.com/mylonasc/synirmos/pull/91) squash-merged at `a08b122`,
 raising the backend floor to GestaltDB 0.18.1 and adding cited temporal reasoning,
