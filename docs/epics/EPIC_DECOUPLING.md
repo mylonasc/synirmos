@@ -98,6 +98,37 @@ examples/build/wheel smoke). No migration or retagging of old captures. Next:
 review the stacked follow-up after the base PR. Automatic adjacency expansion,
 name-based merging, and cross-chapter synthesis are not enabled by this demo.
 
+Identity-revision and batch-staging follow-up (#116, stacked on PR #118, branch
+`kg-onto-studio-identity-batch`): fix two review frictions found in the chapter
+demo. A second identity decision for a pair that already had one failed with the
+runtime's stale-version rejection. `POST /api/identity/merge` now accepts an
+optional exact `revision` target (`entity_id`/`version_id`); Maintain labels
+individuals by full entity id, groups them under approved equality decisions,
+shows the current record/version for the selected pair, and relabels submit to
+"Revise approved identity decision" so a reviewed update replaces that exact
+version instead of a stale one. The backend still rejects mismatched pairs,
+absent-current and older-version targets, same-individual pairs, and never
+treats a fresh decision as a replay; retracted pairs can be decided freshly
+again, and history/undo semantics are unchanged. New bounded
+`POST /api/proposals/batch` stages up to 8 distinct in-range chunks as one
+independent proposal per chunk inside a single read session; Ollama consent,
+chunk validation and whole-batch catalog room are checked before any model
+call, per-chunk staged/empty/failed results keep earlier durable proposals
+when one passage fails, and nothing is approved, published, graph-written or
+cross-chapter reused inside the run. Reasoning and Maintain views now show
+equality classes with the exact record/version each evaluation used. Verified:
+thirteen app API tests (new: current/stale/mismatched revision targets, revised
+decision exposes one active record with a changed version, undo-then-fresh
+merge, batch consent enforced with zero model requests, batch validation and
+partial failure, retained `chunk_index`/spans and separate reviews), and the
+Chromium walkthrough now merges A. Vale/Ada Vale, revises once, evaluates the
+supporting decision version, undoes, re-merges freshly, retracts a support, and
+stages a two-passage custom capture via **Stage every chapter** without graph
+change. Core suite unchanged at 1,293 passed, two opt-in skips, 93% coverage;
+full `scripts/check.py` gate passed. Assets are `studio.css?v=6`/`studio.js?v=7`;
+running demos need a restart for the new routes. Delivered as
+[PR #120](https://github.com/mylonasc/synirmos/pull/120); next: review it.
+
 [PR #91](https://github.com/mylonasc/synirmos/pull/91) squash-merged at `a08b122`,
 raising the backend floor to GestaltDB 0.18.1 and adding cited temporal reasoning,
 support revision, opt-in equality and inferred retrieval, and reviewed synthesis.

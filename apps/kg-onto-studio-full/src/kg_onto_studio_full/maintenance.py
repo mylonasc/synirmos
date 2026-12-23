@@ -27,6 +27,7 @@ from synirmos.processing.ontology.induction_review import (
 )
 from synirmos.processing.ontology.rdf import DEFAULT_BASE_IRI
 from synirmos.processing.ontology.registry import OntologyRegistry
+from synirmos.storage.mappings.equality import EqualityMapper
 from synirmos.storage.mappings.induced_release import publish_induced_release
 from synirmos.storage.mappings.ontology_bundle import OntologyBundleMapper
 from synirmos.storage.readers import GestaltReadSessionFactory
@@ -35,6 +36,8 @@ from . import models
 from .demo import METHOD, SAMPLES
 from .workflow import context
 from .workspace import ACTOR, APPROVED, POLICY, RUN, Workbench, now, point
+
+IDENTITY = EqualityMapper()
 
 
 def _induction_reply(_request, _limit):
@@ -192,6 +195,20 @@ def _review(rationale):
     )
 
 
+def _current_decision(session, left, right):
+    """The pair's active reviewed identity decision record at the current head, if any."""
+    record_id = IDENTITY.link_id(left, right)
+    result = context(session, KnowledgeQuery(entity_ids=(record_id,)))
+    return next(
+        (
+            item
+            for item in result.entities
+            if item.entity_id == record_id and item.labels == ("ReviewedSameAs",)
+        ),
+        None,
+    )
+
+
 def retract_support(w, relationship_id, version_id, rationale):
     with w.session(None) as (session, release):
         result = context(session, KnowledgeQuery(relationship_ids=(relationship_id,)))
@@ -212,14 +229,42 @@ def retract_support(w, relationship_id, version_id, rationale):
     return {"decision": change.review, "target": change.target}
 
 
-def decide_identity(w, *, left, right, rationale):
+def decide_identity(w, *, left, right, rationale, revision=None):
+    """Record one reviewed identity decision, or revise that pair's current decision.
+
+    A second decision for a pair already under review is only accepted when the
+    caller names the exact current decision version it replaces. This keeps a
+    stale UI state from silently superseding a newer reviewed decision.
+    """
+    if left == right:
+        raise ValueError("Choose two different individuals for an identity decision")
+    pair = IDENTITY.link_id(left, right)
+    if revision and revision.get("entity_id") != pair:
+        raise ValueError("That revision target belongs to a different identity decision")
     with w.session(None) as (session, release):
+        current = _current_decision(session, left, right)
+        if current is None and revision:
+            raise ValueError(
+                "This pair has no current approved decision to revise; undo the earlier "
+                "decision or stage a fresh one without a revision target"
+            )
+        if current is not None and not revision:
+            raise ValueError(
+                "This pair already has an approved identity decision "
+                f"(record …{current.entity_id[-10:]}, version …{current.version_id[-10:]}). "
+                "Resubmit targeting that decision to revise it, or undo the current decision first"
+            )
+        if revision and revision["version_id"] != current.version_id:
+            raise ValueError(
+                "That revision targets an older decision version; refresh Maintain and retry"
+            )
         review = _review(rationale)
         decision = ReviewedEqualityMerge(
             left_id=left,
             right_id=right,
             review=review,
             valid=ValidInterval(start=session.scope.snapshot.point.valid_time),
+            revision=PublishedEqualityRef.model_validate(revision) if revision else None,
         )
         w.kg.merge_entities(
             session,
@@ -227,7 +272,7 @@ def decide_identity(w, *, left, right, rationale):
             policy=POLICY.model_copy(update={"ontology_release": release.activation_id}),
         )
     w.store.prepare_reads()
-    return {"decision": decision.decision}
+    return {"decision": decision.decision, "revised": current is not None}
 
 
 def undo_identity(w, *, record_id, version_id, rationale):

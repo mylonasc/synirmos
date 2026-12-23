@@ -4,6 +4,7 @@ from threading import Thread
 
 import pytest
 from fastapi.testclient import TestClient
+from kg_onto_studio_full import workflow as workflow_module
 from kg_onto_studio_full.main import create_app
 
 
@@ -174,6 +175,197 @@ def test_publication_identity_and_old_pin_survive_restart(tmp_path):
         assert len(get(reopened, "/api/graph")["supports"]) == 2
 
 
+def test_identity_revision_targets_the_current_decision_version(tmp_path):
+    with client(tmp_path) as c:
+        author(c)
+        approve(c, propose(c, "roster"))
+        approve(c, propose(c, "alias"))
+        names = {e["properties"]["name"]: e["entity_id"] for e in get(c, "/api/graph")["entities"]}
+        merge = {
+            "left": names["Ada Vale"],
+            "right": names["A. Vale"],
+            "rationale": "Directory alias verified",
+        }
+        same = post(
+            c,
+            "/api/identity/merge",
+            {**merge, "left": names["Ada Vale"], "right": names["Ada Vale"]},
+            expected=400,
+        )
+        assert "two different individuals" in same["detail"]
+
+        post(c, "/api/identity/merge", merge)
+        (first,) = get(c, "/api/graph")["identity_decisions"]
+
+        # Repeating the merge is never a replay: the caller must name the current
+        # decision version, and the rejection says exactly which one it replaced.
+        repeated = post(c, "/api/identity/merge", merge, expected=400)
+        assert "already has an approved identity decision" in repeated["detail"]
+        assert first["version_id"][-10:] in repeated["detail"]
+
+        wrong_pair = post(
+            c,
+            "/api/identity/merge",
+            {
+                **merge,
+                "revision": {
+                    "entity_id": "identity:some-other-pair",
+                    "version_id": first["version_id"],
+                },
+            },
+            expected=400,
+        )
+        assert "different identity decision" in wrong_pair["detail"]
+        stale = post(
+            c,
+            "/api/identity/merge",
+            {**merge, "revision": {"entity_id": first["entity_id"], "version_id": "version:stale"}},
+            expected=400,
+        )
+        assert "older decision version" in stale["detail"]
+        head = get(c, "/api/graph")
+        (current,) = head["identity_decisions"]
+        assert (current["entity_id"], current["version_id"]) == (
+            first["entity_id"],
+            first["version_id"],
+        )
+        assert len(head["supports"]) == 2
+
+        revised = post(
+            c,
+            "/api/identity/merge",
+            {
+                **merge,
+                "revision": {
+                    "entity_id": current["entity_id"],
+                    "version_id": current["version_id"],
+                },
+            },
+        )
+        assert revised["revised"] is True
+        (second,) = get(c, "/api/graph")["identity_decisions"]
+        assert second["entity_id"] == first["entity_id"]
+        assert second["version_id"] != first["version_id"]
+        (support,) = get(c, "/api/reason")["equality"]["supports"]
+        assert (support["record_id"], support["version_id"]) == (
+            second["entity_id"],
+            second["version_id"],
+        )
+        (identity_class,) = get(c, "/api/reason")["equality"]["classes"]
+        assert set(identity_class["members"]) == {merge["left"], merge["right"]}
+
+        post(
+            c,
+            f"/api/identity/{second['entity_id']}/unmerge",
+            {"version_id": second["version_id"], "rationale": "Separate the alias again"},
+        )
+        assert not get(c, "/api/graph")["identity_decisions"]
+        orphan = post(
+            c,
+            "/api/identity/merge",
+            {
+                **merge,
+                "revision": {"entity_id": second["entity_id"], "version_id": second["version_id"]},
+            },
+            expected=400,
+        )
+        assert "no current approved decision" in orphan["detail"]
+        fresh = post(c, "/api/identity/merge", merge)
+        assert fresh["revised"] is False
+        (third,) = get(c, "/api/graph")["identity_decisions"]
+        assert third["version_id"] not in {first["version_id"], second["version_id"]}
+
+
+def test_batch_staging_is_bounded_and_keeps_every_chunk_separate(tmp_path, local_chat_server):
+    port, requests, _ = local_chat_server
+    with client(tmp_path) as c:
+        template = get(c, "/api/state")["turtle_template"]
+        post(c, "/api/ontology/turtle", {**template, "version": "batch-v1"})
+        source = post(c, "/api/samples/field-report")
+        batch = "/api/proposals/batch"
+        base = {"source_id": source["id"], "engine": "jere"}
+        post(c, batch, {**base, "chunks": []}, expected=422)
+        post(c, batch, {**base, "chunks": list(range(9))}, expected=422)
+        post(c, batch, {**base, "chunks": [0, 0]}, expected=400)
+        post(c, batch, {**base, "chunks": [0, 9]}, expected=400)
+        post(c, batch, {**base, "chunks": [0], "source_id": "revision:missing"}, expected=404)
+
+        # Consent is required before any batch passage reaches the local model.
+        post(
+            c,
+            "/api/models",
+            {
+                "ollama_port": port,
+                "ollama_model": "studio-test",
+                "ollama": {"temperature": 0.2, "num_predict": 512},
+            },
+        )
+        refused = post(
+            c,
+            batch,
+            {"source_id": source["id"], "engine": "ollama", "chunks": [0, 1]},
+            expected=400,
+        )
+        assert "passages" in refused["detail"]
+        assert not requests
+
+        run = post(c, batch, {**base, "chunks": [0, 1, 2, 3]})
+        assert (run["staged"], run["empty"], run["failed"]) == (4, 0, 0)
+        assert run["chunks"] == [0, 1, 2, 3]
+        for index, row in enumerate(run["results"]):
+            assert row["chunk_index"] == index and row["id"]
+            assert row["subject_span"] == source["chunks"][index]["span"]
+            assert row["relations"], row["entities"]
+            # One read point: staged-but-unpublished chapters share no individuals.
+            assert not any(item.get("reuse_entity_id") for item in row["entities"])
+        assert not get(c, "/api/graph")["entities"]
+        assert not get(c, "/api/graph")["supports"]
+        staged = [row["id"] for row in run["results"]]
+        assert len(set(staged)) == 4
+        for handle in staged:
+            post(c, f"/api/proposals/{handle}/publish", expected=400)
+
+        approve(c, run["results"][0])
+        assert len(get(c, "/api/graph")["supports"]) == 4
+        views = {row["id"]: row for row in get(c, "/api/state")["proposals"]}
+        assert views[staged[0]]["published"]
+        assert not any(views[handle]["published"] for handle in staged[1:])
+        assert not requests
+
+
+def test_batch_staging_reports_per_chunk_failures_without_losing_earlier_work(
+    tmp_path, monkeypatch
+):
+    original = workflow_module._script
+
+    def flaky(sample, schema, known, text):
+        if "Chapter 2" in text:
+            raise ValueError("simulated proposer outage")
+        return original(sample, schema, known, text)
+
+    monkeypatch.setattr(workflow_module, "_script", flaky)
+    with client(tmp_path) as c:
+        template = get(c, "/api/state")["turtle_template"]
+        post(c, "/api/ontology/turtle", {**template, "version": "flaky-v1"})
+        source = post(c, "/api/samples/field-report")
+        run = post(
+            c,
+            "/api/proposals/batch",
+            {"source_id": source["id"], "engine": "jere", "chunks": [0, 1, 2, 3]},
+        )
+        assert (run["staged"], run["empty"], run["failed"]) == (3, 0, 1)
+        failed = run["results"][1]
+        assert failed["chunk"] == 1 and not failed["id"] and failed["failed"]
+        assert "simulated proposer outage" in failed["report"]["reason"]
+        staged = {row["chunk_index"]: row["id"] for row in run["results"] if row["id"]}
+        assert set(staged) == {0, 2, 3}
+        views = {row["id"]: row for row in get(c, "/api/state")["proposals"]}
+        for index, handle in staged.items():
+            assert views[handle]["chunk_index"] == index
+            assert views[handle]["subject_span"] == source["chunks"][index]["span"]
+        assert not get(c, "/api/graph")["entities"]
+
+
 def test_induction_is_grounded_reviewed_and_pinned(tmp_path):
     with client(tmp_path) as c:
         v1 = author(c)
@@ -210,8 +402,8 @@ def test_local_http_and_source_bytes(tmp_path):
         assert 'id="turtle-draft"' in index.text
         assert index.headers["Cache-Control"] == "no-cache"
         for path in (
-            "/static/studio.css?v=5",
-            "/static/studio.js?v=6",
+            "/static/studio.css?v=6",
+            "/static/studio.js?v=7",
             "/static/turtle-editor.js",
             "/static/workflow-map.js?v=5",
         ):
