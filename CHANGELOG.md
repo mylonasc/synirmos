@@ -7,6 +7,32 @@ available on PyPI.
 
 ### Added
 
+- Ontology-grounded neuro-symbolic post-extraction correction (#127, refs #126):
+  neutral `synirmos.extraction.correction` (`CorrectionPolicy`,
+  `CorrectionAction`, `CorrectionReport`, `correct_candidates`, and composable
+  `CorrectingExtractor` port decorator) plus
+  `canonical_inverse_pairs`/`correction_policy_for_release` in
+  `synirmos.processing.ontology.compiler` to align recurring entity classes from
+  unambiguous approved KG priors, fold declared inverse predicates while
+  preserving verbatim evidence spans, and optionally repair/prune invalid
+  endpoint pairs before closed-world validation.
+- GLiNER2.5 & GLiNER-Relex calibration and gating (#127): added decoupled
+  `relation_threshold`, co-occurring-span `max_sentence_distance`
+  (`dropped_distant_sentence`), `enforce_schema_endpoints`
+  (`dropped_schema_mismatch`), and deterministic span-containment /
+  article-stripped `_endpoint()` matching in `GlinerExtractor` and
+  `GlinerRelexExtractor` (lifting `gliner2.5-small-v1` Aurora Relation F1 from
+  `0.59 → 0.91` at `66 ms/ch` CPU and doubling `gliner-relex` Relation
+  Precision from `0.35 → 0.78` with `0` schema gaps).
+- JERE `v4` inline progressive KG working-set context & resilient
+  multi-occurrence grounding (#128, refs #126): added `locate_all_quotes` /
+  `evidence_spans_for`, `JereLimits.inline_known_entities` (default `32`),
+  `JereLimits.enable_graph_tools` (default `True`), and
+  `JereLimits.allow_repeated_entity_quotes` (default `True`), plus
+  `render_known_entities` and verified reused-entity hydration in
+  `JereExtractor` (eliminating `gpt-4.1` isolated Ch2 abstention `0.86 → 1.00`
+  Rel F1 and cutting Strata-Qwen tool calls `24 → 2`, or `0` with `1.78×`
+  speedup under `enable_graph_tools=False`), wired into KG Onto Studio Full.
 - Object-oriented interchangeable LLM provider seam and factory
   (`synirmos.integrations.llm_providers`): abstract `LLMProvider[ConfigT]`,
   typed `ProviderConfig`/`ChatModelConfig`/`EmbeddingModelConfig`/`ModelDescriptor`

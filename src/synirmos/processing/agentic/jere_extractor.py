@@ -60,12 +60,13 @@ from .common import (
     parse_json_object,
 )
 from .discourse import DiscourseWindow
-from .evidence_spans import evidence_span_for
+from .evidence_spans import evidence_span_for, evidence_spans_for
 from .limits import JERE_METHOD, JERE_METHOD_VERSION, JereLimits
 from .parsing_context import ExposureParsingContext
 from .prompts import (
     JERE_PROMPT_VERSION,
     feedback_message,
+    render_known_entities,
     subject_message,
     system_message,
 )
@@ -403,7 +404,8 @@ class JereExtractor:
     def _active_tool_signatures(self) -> tuple[tuple[str, str, type[BaseModel]], ...]:
         if self._limits.max_tool_steps == 0:
             return ()
-        return _TOOL_SIGNATURES if self.has_graph_context else _SUBJECT_TOOL_SIGNATURES
+        use_graph = self.has_graph_context and self._limits.enable_graph_tools
+        return _TOOL_SIGNATURES if use_graph else _SUBJECT_TOOL_SIGNATURES
 
     @property
     def discourse(self) -> DiscourseWindow | None:
@@ -596,10 +598,11 @@ class JereExtractor:
         max_relations: int,
         max_evidence: int,
     ) -> ExtractionCandidates:
+        use_graph_tools = self.has_graph_context and self._limits.enable_graph_tools
         tools = _tools_for(
             context,
             self._limits,
-            include_graph_tools=self.has_graph_context,
+            include_graph_tools=use_graph_tools,
         )
         agent = self._build_agent(
             tools,
@@ -607,7 +610,16 @@ class JereExtractor:
             max_relations=max_relations,
         )
         subject = operation.subject
-        history: list = [_initial_human(subject, self._limits.max_context_chars)]
+        exposed_ids = set(operation.exposure.entity_ids)
+        exposed_entities = tuple(e for e in self._known_entities if e.entity_id in exposed_ids)
+        known_block = render_known_entities(
+            exposed_entities,
+            max_entities=self._limits.inline_known_entities,
+            max_chars=self._limits.max_observation_chars,
+        )
+        history: list = [
+            _initial_human(subject, self._limits.max_context_chars, known_block=known_block)
+        ]
         reason: str | None = None
         tool_steps = 0
         timeout = self._limits.request_timeout_seconds
@@ -791,6 +803,12 @@ class JereExtractor:
             )
         entities: list[EntityCandidate] = []
         keys: set[str] = set()
+        reuse_to_key: dict[str, str] = {}
+        exposed_by_id = {
+            e.entity_id: e
+            for e in self._known_entities
+            if e.entity_id in operation.exposure.entity_ids
+        }
         for index, item in enumerate(raw_entities):
             if not isinstance(item, dict):
                 raise ValueError(f"entity {index} must be an object")
@@ -798,21 +816,25 @@ class JereExtractor:
             if key in keys:
                 raise ValueError(f"duplicate entity key {key!r}")
             keys.add(key)
-            name = item.get("name", "")
-            class_id = item.get("class_id", "")
-            if not isinstance(name, str) or not name.strip():
-                raise ValueError(f"entity {key!r} needs a nonblank name")
-            self._vocabulary.check_class(class_id)
-            quotes = item.get("evidence_quotes", [])
-            if not isinstance(quotes, list) or not quotes:
-                raise ValueError(f"entity {key!r} needs at least one evidence quote")
-            spans = tuple(self._verified_span(operation, key, quote) for quote in quotes)
             reuse = item.get("reuse")
             if reuse is not None:
                 if not isinstance(reuse, str) or reuse not in operation.exposure.entity_ids:
                     raise ValueError(
                         f"entity {key!r} reuses an entity that was not exposed: {reuse!r}"
                     )
+                reuse_to_key.setdefault(reuse, key)
+            name, class_id = _hydrate_reused_entity(
+                item, exposed_by_id.get(reuse) if reuse else None
+            )
+            if not isinstance(name, str) or not name.strip():
+                raise ValueError(f"entity {key!r} needs a nonblank name")
+            self._vocabulary.check_class(class_id)
+            quotes = item.get("evidence_quotes", [])
+            if not isinstance(quotes, list) or not quotes:
+                raise ValueError(f"entity {key!r} needs at least one evidence quote")
+            spans = self._verified_entity_spans(
+                operation, key, quotes, max_occurrences=max(1, min(8, evidence_limit))
+            )
             entities.append(
                 EntityCandidate(
                     operation_id=operation.operation_id,
@@ -830,8 +852,8 @@ class JereExtractor:
             if not isinstance(item, dict):
                 raise ValueError(f"relation {index} must be an object")
             key = str(item.get("key", "")).strip() or f"r{index}"
-            subject_key = str(item.get("source", ""))
-            object_key = str(item.get("target", ""))
+            subject_key = _resolve_relation_endpoint(item.get("source"), keys, reuse_to_key)
+            object_key = _resolve_relation_endpoint(item.get("target"), keys, reuse_to_key)
             predicate_id = str(item.get("predicate_id", item.get("relation", "")))
             if subject_key not in keys or object_key not in keys:
                 missing = subject_key if subject_key not in keys else object_key
@@ -881,10 +903,64 @@ class JereExtractor:
             raise ValueError(f"candidate {key!r} evidence mismatch: {exc}") from exc
         return EvidenceSpan(span=span, quote=quote, encoding=operation.subject.revision.encoding)
 
+    def _verified_entity_spans(
+        self,
+        operation: ExtractionOperation,
+        key: str,
+        quotes: Sequence[Any],
+        *,
+        max_occurrences: int,
+    ) -> tuple[EvidenceSpan, ...]:
+        if not self._limits.allow_repeated_entity_quotes:
+            return tuple(self._verified_span(operation, key, quote) for quote in quotes)
+        collected: list[EvidenceSpan] = []
+        seen: set[tuple[int, int]] = set()
+        encoding = operation.subject.revision.encoding
+        for quote in quotes:
+            if not isinstance(quote, str) or not quote:
+                raise ValueError(f"candidate {key!r} needs nonblank evidence quotes")
+            try:
+                spans = evidence_spans_for(
+                    operation.subject, quote, max_occurrences=max_occurrences
+                )
+            except LookupError as exc:
+                raise ValueError(f"candidate {key!r} evidence is not grounded: {exc}") from exc
+            except ContentMismatchError as exc:
+                raise ValueError(f"candidate {key!r} evidence mismatch: {exc}") from exc
+            for span in spans:
+                bounds = (span.start, span.end)
+                if bounds not in seen:
+                    seen.add(bounds)
+                    collected.append(EvidenceSpan(span=span, quote=quote, encoding=encoding))
+        return tuple(collected)
+
 
 # ---------------------------------------------------------------------------
 # Prompt and rendering helpers (pure; no I/O, no model calls)
 # ---------------------------------------------------------------------------
+
+
+def _hydrate_reused_entity(item: dict[str, Any], known: EntityRecord | None) -> tuple[Any, Any]:
+    """Fill omitted ``name`` / ``class_id`` on a verified reused entity from its exposed record."""
+    name = item.get("name", "")
+    class_id = item.get("class_id", "")
+    if known is not None:
+        props = known.properties.to_dict()
+        if not isinstance(name, str) or not name.strip():
+            name = props.get("name", "")
+        if not isinstance(class_id, str) or not class_id.strip():
+            class_id = props.get("class_id") or (known.labels[0] if known.labels else "")
+    return name, class_id
+
+
+def _resolve_relation_endpoint(raw: Any, keys: set[str], reuse_to_key: dict[str, str]) -> str:
+    """Resolve a relation endpoint key, normalizing verified ``reuse`` references."""
+    if isinstance(raw, dict) and isinstance(raw.get("reuse"), str):
+        return reuse_to_key.get(raw["reuse"], str(raw))
+    endpoint = str(raw or "")
+    if endpoint not in keys and endpoint in reuse_to_key:
+        return reuse_to_key[endpoint]
+    return endpoint
 
 
 def _invoke_with_timeout(
@@ -1123,8 +1199,14 @@ def _count_tool_calls(result: dict) -> int:
     )
 
 
-def _initial_human(subject: ExtractionSubject, max_context_chars: int) -> HumanMessage:
-    return HumanMessage(content=subject_message(subject, max_context_chars=max_context_chars))
+def _initial_human(
+    subject: ExtractionSubject, max_context_chars: int, *, known_block: str = ""
+) -> HumanMessage:
+    return HumanMessage(
+        content=subject_message(
+            subject, max_context_chars=max_context_chars, known_entities_block=known_block
+        )
+    )
 
 
 def _render_entities(found, limits: JereLimits) -> str:

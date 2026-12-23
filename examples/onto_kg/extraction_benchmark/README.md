@@ -61,6 +61,34 @@ OpenAI-compatible **Strata** (`qwen3.8-flash-next-iq3_s`) and **OpenAI**
 
 *(Note: `isolated` rows stage without publishing between chapters, so `Graph` and `Linked` are omitted; their P/R/F1 scores measure raw admitted chapter candidates.)*
 
+### Post-Refinement Results (#127 & #128)
+
+After landing Pillar 1 (**#127**: decoupled `relation_threshold`, deterministic
+span-containment/article-stripped `_endpoint()` matching, co-occurring-span
+`max_sentence_distance` & `enforce_schema_endpoints`, and ontology-grounded
+post-extraction `CorrectingExtractor`) and Pillar 2 (**#128**: JERE `v4`
+inline progressive KG working-set prompt injection, `enable_graph_tools`
+toggle, reused-entity auto-hydration, and `allow_repeated_entity_quotes`
+multi-occurrence verbatim grounding):
+
+| Strategy | Model / Config | Mode | Load (s) | Extract (s) | ms/ch | Tool Steps | Ent P / R / F1 | Rel P / R / F1 | Graph (Ent / Sup) | Linked | Gaps |
+| --- | --- | --- | ---: | ---: | ---: | ---: | :---: | :---: | :---: | ---: | ---: |
+| `gliner-small-refined` | `fastino/gliner2.5-small-v1` (`t=0.5, rel=0.30, sent<=1, schema+corr`) | progressive | 3.95 | 0.80 | 66 | — | 1.00 / 1.00 / **1.00** | 1.00 / 0.83 / **0.91** | 7/7 · 10/12 | 11 | 0 |
+| `gliner-multi-refined` | `fastino/gliner2.5-multi-v1` (`t=0.5, rel=0.45, sent<=1, schema+corr`) | progressive | 2.87 | 1.07 | 152 | — | 1.00 / 1.00 / **1.00** | 0.71 / 0.83 / **0.77** | 7/7 · 14/12 | 11 | 0 |
+| `gliner-relex-refined` | `knowledgator/gliner-relex-base-v1.0` (`t=0.5, rel=0.65, adj=0.55, sent<=1, schema+corr`) | progressive | 1.65 | 0.90 | 82 | — | 0.95 / 1.00 / **0.97** | 0.56 / 0.75 / **0.64** | 8/7 · 16/12 | 11 | 0 |
+| `gliner-relex-strict` | `knowledgator/gliner-relex-base-v1.0` (`t=0.5, rel=0.65, adj=0.55, sent=0, schema+corr`) | progressive | 1.36 | 0.67 | 71 | — | 0.95 / 1.00 / **0.97** | 0.78 / 0.58 / **0.67** | 8/7 · 9/12 | 11 | 0 |
+| `jere-strata-inline` | JERE v4 · `qwen3.8-flash-next-iq3_s` (Strata) | inline+tools | 0.00 | 42.46 | 10,420 | 2 | 1.00 / 1.00 / **1.00** | 1.00 / 1.00 / **1.00** | 7/7 · 12/12 | 11 | 0 |
+| `jere-strata-notools` | JERE v4 · `qwen3.8-flash-next-iq3_s` (Strata) | inline+notools | 0.00 | 29.94 | 7,382 | 0 | 1.00 / 1.00 / **1.00** | 1.00 / 1.00 / **1.00** | 7/7 · 12/12 | 11 | 0 |
+| `jere-gpt41-inline` | JERE v4 · `gpt-4.1` (OpenAI) | inline+tools | 0.00 | 11.57 | 2,785 | 0 | 1.00 / 1.00 / **1.00** | 1.00 / 1.00 / **1.00** | 7/7 · 12/12 | 11 | 0 |
+| `jere-gpt41-notools` | JERE v4 · `gpt-4.1` (OpenAI) | inline+notools | 0.00 | 15.59 | 3,811 | 0 | 1.00 / 0.72 / **0.84** | 1.00 / 0.75 / **0.86** | 7/7 · 9/12 | 6 | 0 |
+| `jere-gpt41-isolated` | JERE v4 · `gpt-4.1` (OpenAI) | isolated | 0.00 | 9.52 | 2,356 | 0 | 1.00 / 1.00 / **1.00** | 1.00 / 1.00 / **1.00** | — | 0 | 0 |
+
+**Measured Before → After Highlights:**
+- **`gliner-small`:** Relation F1 jumped **`0.59 → 0.91` (`+0.32`)** with **1.00 Entity F1**, **1.00 Relation Precision**, **`0` gaps**, and **`0` dropped dangling endpoints** at **`66 ms/ch`** CPU — outperforming `gliner2.5-multi-v1` (`0.83`) at `2.3×` faster inference.
+- **`gliner-relex`:** Relation Precision rose **`0.35 → 0.78`** (`gliner-relex-strict`, `2.2×` gain) and schema validation gaps dropped **`10 → 0`** while `CorrectingExtractor` automatically folded declared `onto:employs` inverses into canonical `onto:works_for`.
+- **`jere-strata`:** Tool calls dropped **`24 → 2`** (`12×` reduction) in `inline+tools` (`53.42s → 42.46s`, **1.00 / 1.00 F1**), and disabling graph tools (`jere-strata-notools`) reached **1.00 / 1.00 F1** in **`29.94s`** (**`1.78×` speedup**, `0` tool calls, `0` gaps).
+- **`jere-gpt41`:** Progressive `inline+tools` cut runtime **`14.48s → 11.57s`** (`-20%`, **1.00 / 1.00 F1**), and `jere-gpt41-isolated` jumped **`0.88/0.86 → 1.00/1.00`** in **`9.52s`** (`-39%`) with the Ch2 multi-occurrence abstention eliminated. *(Note: `jere-gpt41-notools` had 1 Ch3 abstention caused by a 1-character typo when copying a 64-char SHA-256 `entity:...` ID — pointing to short session-scoped reuse handles as a clean follow-up under #126.)*
+
 ## Diagnostic Findings — Why Entities & Relations Are Missed (or Over-Fired)
 
 ### 1. GLiNER2.5 (`GlinerExtractor`): Coupled Entity/Relation Threshold & Dangling Endpoints
@@ -186,6 +214,17 @@ CUDA_VISIBLE_DEVICES="" uv run --extra openai \
   --strata-model qwen3.8-flash-next-iq3_s \
   --openai-model gpt-4.1 \
   --json-out /tmp/aurora_benchmark.json
+
+# Refined Pillar 1 & 2 strategies (#127 & #128):
+CUDA_VISIBLE_DEVICES="" uv run --extra gliner --extra gliner-relex \
+  python examples/onto_kg/extraction_benchmark/benchmark.py \
+  --strategies gliner-small-refined,gliner-multi-refined,gliner-relex-refined,gliner-relex-strict
+
+CUDA_VISIBLE_DEVICES="" uv run --extra openai \
+  python examples/onto_kg/extraction_benchmark/benchmark.py \
+  --strategies jere-strata-inline,jere-strata-notools,jere-gpt41-inline,jere-gpt41-notools,jere-gpt41-isolated \
+  --studio-catalog apps/kg-onto-studio-full/.workspace/catalog.sqlite3 \
+  --openai-model gpt-4.1
 ```
 
 Pass `--studio-catalog apps/kg-onto-studio-full/.workspace/catalog.sqlite3` to

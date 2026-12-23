@@ -36,7 +36,7 @@ from .evaluation import (
     load_jere_gold,
     score_jere,
 )
-from .evidence_spans import evidence_span_for, locate_quote
+from .evidence_spans import evidence_span_for, evidence_spans_for, locate_all_quotes, locate_quote
 from .jere_extractor import JereExtractor, ProposalReport
 from .limits import JereLimits
 from .models import build_chat_model
@@ -51,6 +51,7 @@ from .parsing_context import (
 from .prompts import (
     JERE_PROMPT_VERSION,
     feedback_message,
+    render_known_entities,
     subject_message,
     system_message,
     tool_specs,
@@ -91,10 +92,13 @@ __all__ = [
     "check_model",
     "estimate_tokens",
     "evidence_span_for",
+    "evidence_spans_for",
     "feedback_message",
     "load_jere_gold",
+    "locate_all_quotes",
     "locate_quote",
     "parse_json_object",
+    "render_known_entities",
     "require_consent",
     "score_jere",
     "strip_fences",

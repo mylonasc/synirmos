@@ -104,15 +104,33 @@ device before deployment; fp16 and batching can shift scores.
    evidence spans are exact **byte** spans of the captured original (Unicode
    verified). Items whose claimed text does not match their offsets, or whose
    offsets fall outside the text, are discarded as ungrounded.
-4. **Confidence.** Backend confidences below `threshold` are dropped on
-   entities, relation endpoints and the relation itself.
-5. **Dedup and endpoints.** Repeated mentions of one surface form merge into a
-   single candidate carrying every occurrence as its own evidence span.
-   Relation endpoints bind to already-proposed candidates by exact character
-   span, falling back only to a unique text match; otherwise the relation is
-   dropped as dangling — endpoints are never invented. Relation evidence is
-   the covering span between endpoints, capped at `max_relation_evidence_chars`.
-6. **Long subjects.** Text above `long_above_chars` uses the checkpoint's
+4. **Decoupled confidence thresholds.** Backend confidences below `threshold`
+   are dropped on entities; relations are gated by `relation_threshold` (falling
+   back to `threshold` when omitted). For GLiNER2.5, the backend is queried at
+   `min(threshold, relation_threshold)` so keeping entity precision high
+   (`threshold=0.5`) while recovering lower-scoring relations
+   (`relation_threshold=0.30`) does not introduce spurious entity spans.
+5. **Dedup, span-overlap endpoints, sentence gating, and schema pre-filtering.**
+   Repeated mentions of one surface form merge into a single candidate carrying
+   every occurrence as its own evidence span. Relation endpoints bind to
+   already-proposed candidates by exact character span, unique exact text match,
+   unique containment overlap (e.g. `"the Aurora method"` covering
+   `"Aurora method"`), or unique article-stripped casefolded text match;
+   otherwise the relation is dropped as dangling — endpoints are never invented.
+   Optional `max_sentence_distance` bounds endpoint sentence distance across
+   co-occurring mentions (`dropped_distant_sentence`), and optional
+   `enforce_schema_endpoints=True` pre-filters raw relations against the
+   compiled `ExtractionSchema` domain/range rules (`dropped_schema_mismatch`).
+   Relation evidence is the covering span between endpoints, capped at
+   `max_relation_evidence_chars`.
+6. **Ontology-grounded post-extraction correction (`synirmos.extraction.correction`).**
+   Wrap any `Extractor` with `CorrectingExtractor(extractor, schema, policy=correction_policy_for_release(release), known_entities=...)`
+   to deterministically align recurring entity classes to unambiguous approved
+   KG priors, fold declared non-contextualizing inverses (e.g. `onto:employs` →
+   `onto:works_for`) while preserving all verbatim evidence spans, and
+   optionally repair reversed endpoints (`repair_reversed_endpoints=True`) or
+   prune unrepairable pairs before closed-world validation.
+7. **Long subjects.** Text above `long_above_chars` uses the checkpoint's
    `extract_long` chunking helper (overlapping windows, globally remapped
    offsets). Relations whose endpoints land in different chunks may be missed.
    This is bounded best-effort, not a whole-document guarantee.

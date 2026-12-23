@@ -13,6 +13,7 @@ from synirmos.core.graph import ApprovalStatus
 from synirmos.core.linking import LinkingContext, LinkingPolicy
 from synirmos.core.logging import get_logger, log_stage
 from synirmos.core.models import LLMSettings
+from synirmos.extraction.correction import CorrectingExtractor
 from synirmos.extraction.fakes import (
     CapitalizedMentionFake,
     FakeChatMessage,
@@ -24,6 +25,7 @@ from synirmos.facade import ValidatedProposal
 from synirmos.processing.agentic import JereExtractor, ProposerVocabulary
 from synirmos.processing.agentic.common import AgentCache
 from synirmos.processing.agentic.limits import JereLimits
+from synirmos.processing.ontology.compiler import correction_policy_for_release
 from synirmos.resolution import (
     CompositeEntityLinker,
     ExactNameEntityLinker,
@@ -395,11 +397,24 @@ def _stage_candidates(
             }
         else:
             extractor = CapitalizedMentionFake(publisher.schema)
+        resolved_known = tuple(
+            e for e in context(session).entities if e.visibility.source_instance == RESOLVED
+        )
+        correcting = (
+            CorrectingExtractor(
+                extractor,
+                publisher.schema,
+                policy=correction_policy_for_release(ontology.release),
+                known_entities=resolved_known,
+            )
+            if engine != "lexical"
+            else None
+        )
         # Global LangChain tracing must not send source text or graph context elsewhere.
         with tracing_context(enabled=False):
             result = publisher.propose(
                 subject,
-                extractor,
+                correcting if correcting is not None else extractor,
                 original=raw,
                 session=session,
                 exposure=exposure,
@@ -408,6 +423,8 @@ def _stage_candidates(
             )
         if engine != "lexical":
             report.update(asdict(extractor.report))
+            if correcting is not None and correcting.correction_report.actions:
+                report["correction"] = correcting.correction_report.model_dump(mode="json")
             if extractor.report.abstained:
                 _LOGGER.warning("Proposal abstained: %s", extractor.report.reason)
                 return None, report

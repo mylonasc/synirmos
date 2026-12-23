@@ -348,7 +348,8 @@ def test_unknown_class_and_predicate_are_rejected_not_folded(tmp_path):
 
 
 def test_ambiguous_and_missing_quotes_fail_closed(tmp_path):
-    ambiguous = json.dumps(
+    # Ambiguous entity quotes fail closed when strict single-occurrence grounding is requested.
+    ambiguous_entity = json.dumps(
         {
             "entities": [
                 {
@@ -360,14 +361,49 @@ def test_ambiguous_and_missing_quotes_fail_closed(tmp_path):
             ],
             "relations": [],
             "abstained": False,
-            "rationale": "Ambiguous.",
+            "rationale": "Ambiguous entity quote.",
         }
     )
     operation, _ = operation_for(text="Ann met Ann")
-    the_provider = provider(cycling_model(ambiguous), tmp_path)
-    got = the_provider.propose(operation, run_id="run:1")
+    strict_provider = provider(
+        cycling_model(ambiguous_entity),
+        tmp_path / "strict",
+        limits=JereLimits(allow_repeated_entity_quotes=False),
+    )
+    got = strict_provider.propose(operation, run_id="run:1")
     assert got.entities == ()
-    assert "mbiguous" in (the_provider.report.reason or "")
+    assert "mbiguous" in (strict_provider.report.reason or "")
+
+    # Ambiguous relation quotes always fail closed even under default limits.
+    ambiguous_relation = json.dumps(
+        {
+            "entities": [
+                {"key": "e0", "name": "Ada", "class_id": "Person", "evidence_quotes": ["Ada"]},
+                {
+                    "key": "e1",
+                    "name": "Acme",
+                    "class_id": "Organization",
+                    "evidence_quotes": ["Acme"],
+                },
+            ],
+            "relations": [
+                {
+                    "key": "r0",
+                    "source": "e0",
+                    "target": "e1",
+                    "predicate_id": "worksFor",
+                    "evidence_quotes": ["at"],
+                }
+            ],
+            "abstained": False,
+            "rationale": "Ambiguous relation quote.",
+        }
+    )
+    rel_op, _ = operation_for(text="Ada works at Acme at noon")
+    rel_provider = provider(cycling_model(ambiguous_relation), tmp_path / "rel")
+    got_rel = rel_provider.propose(rel_op, run_id="run:rel")
+    assert got_rel.relations == ()
+    assert "mbiguous" in (rel_provider.report.reason or "")
 
     missing = json.dumps(
         {
@@ -385,7 +421,7 @@ def test_ambiguous_and_missing_quotes_fail_closed(tmp_path):
         }
     )
     operation, _ = operation_for(text="Nobody here")
-    the_provider = provider(cycling_model(missing), tmp_path)
+    the_provider = provider(cycling_model(missing), tmp_path / "missing")
     got = the_provider.propose(operation, run_id="run:1")
     assert got.entities == ()
 
@@ -974,3 +1010,177 @@ def test_from_provider_propagates_request_timeout_seconds(tmp_path):
     )
     assert extractor.limits.request_timeout_seconds == 17.5
     assert seen_configs[0].timeout == 17.5
+
+
+def test_repeated_entity_quote_grounds_all_verbatim_spans(tmp_path):
+    from synirmos.processing.agentic import evidence_spans_for, locate_all_quotes
+
+    text = "The Aurora method works; Aurora method scales; Aurora method holds."
+    assert locate_all_quotes(text, "Aurora method") == ((4, 17), (25, 38), (47, 60))
+    operation, _ = operation_for(text=text)
+    spans = evidence_spans_for(operation.subject, "Aurora method")
+    assert len(spans) == 3
+    assert [(s.start, s.end) for s in spans] == [(4, 17), (25, 38), (47, 60)]
+
+    proposal = json.dumps(
+        {
+            "entities": [
+                {
+                    "key": "e0",
+                    "name": "Aurora method",
+                    "class_id": "Organization",
+                    "evidence_quotes": ["Aurora method"],
+                }
+            ],
+            "relations": [],
+            "abstained": False,
+            "rationale": "Repeated verbatim mention.",
+        }
+    )
+    the_provider = provider(fake_model(proposal), tmp_path)
+    got = the_provider.propose(operation, run_id="run:multi")
+    assert len(got.entities) == 1
+    assert len(got.entities[0].evidence) == 3
+    assert [(ev.span.start, ev.span.end) for ev in got.entities[0].evidence] == [
+        (4, 17),
+        (25, 38),
+        (47, 60),
+    ]
+
+
+def test_inline_known_entities_respects_exposure_and_disable_graph_tools(tmp_path):
+    from synirmos.core.context import ContextExposure, RecordReference
+    from synirmos.core.limits import ReadUsage
+
+    operation, _ = operation_for()
+    exposed_entity = EntityRecord(
+        entity_id="entity:ada",
+        version_id="v1",
+        labels=("Person",),
+        properties={"name": "Ada", "class_id": "Person"},
+        visibility=operation.subject.visibility,
+        evidence_ids=("ev:1",),
+    )
+    hidden_entity = EntityRecord(
+        entity_id="entity:secret",
+        version_id="v1",
+        labels=("Person",),
+        properties={"name": "Secret", "class_id": "Person"},
+        visibility=operation.subject.visibility,
+        evidence_ids=("ev:2",),
+    )
+    receipt = RecordReference(
+        record_id="entity:ada",
+        version_id="v1",
+        payload_fingerprint=json_fingerprint(exposed_entity.model_dump(mode="json")),
+    )
+    exposure = ExposureSet(
+        scope=operation.exposure.scope,
+        contexts=(
+            ContextExposure(
+                scope_fingerprint=operation.exposure.scope.fingerprint,
+                context_fingerprint=json_fingerprint("ctx"),
+                entity_versions=(receipt,),
+                relationship_versions=(),
+                evidence_versions=(),
+                usage=ReadUsage(results=1, output_bytes=1),
+            ),
+        ),
+    )
+    op = operation.model_copy(update={"exposure": exposure})
+
+    seen_tools: list[list[str]] = []
+    seen_humans: list[str] = []
+
+    class CapturingChatModel(ScriptedChatModel):
+        def bind_tools(self, tools, **kwargs):
+            seen_tools.append([tool.name for tool in tools])
+            return self
+
+        def _generate(self, messages, stop=None, run_manager=None, **kwargs):
+            seen_humans.append(str(messages[-1].content))
+            return super()._generate(messages, stop=stop, run_manager=run_manager, **kwargs)
+
+    reply = json.dumps(
+        {
+            "entities": [
+                {
+                    "key": "e0",
+                    "name": "Ada",
+                    "class_id": "Person",
+                    "evidence_quotes": ["Ada"],
+                    "reuse": "entity:ada",
+                },
+                {
+                    "key": "e1",
+                    "name": "Acme",
+                    "class_id": "Organization",
+                    "evidence_quotes": ["Acme"],
+                },
+            ],
+            "relations": [],
+            "abstained": False,
+            "rationale": "Inline known entity reuse.",
+        }
+    )
+    unexposed_provider = provider(
+        CapturingChatModel(messages=iter([AIMessage(content=reply)])),
+        tmp_path / "unexposed",
+        known_entities=(exposed_entity, hidden_entity),
+        limits=JereLimits(inline_known_entities=16, enable_graph_tools=False),
+    )
+    with pytest.raises(ValueError, match="not in the exposure set"):
+        unexposed_provider.propose(op, run_id="run:unexposed")
+
+    the_provider = provider(
+        CapturingChatModel(messages=iter([AIMessage(content=reply)])),
+        tmp_path / "inline-notools",
+        known_entities=(exposed_entity,),
+        limits=JereLimits(inline_known_entities=16, enable_graph_tools=False),
+    )
+    got = the_provider.propose(op, run_id="run:inline")
+    assert got.entities[0].reuse_entity_id == "entity:ada"
+    assert "entity:ada" in seen_humans[0]
+    assert "entity:secret" not in seen_humans[0]
+    assert "search_entities" not in seen_tools[0]
+    assert set(seen_tools[0]) == {"get_subject_excerpt", "search_subject_text"}
+
+    # Reused entities that omit name/class_id are hydrated from the verified exposed record,
+    # and relation endpoints referencing {"reuse": ...} or the exposed ID normalize cleanly.
+    shorthand_reply = json.dumps(
+        {
+            "entities": [
+                {"key": "e0", "reuse": "entity:ada", "evidence_quotes": ["Ada"]},
+                {
+                    "key": "e1",
+                    "name": "Acme",
+                    "class_id": "Organization",
+                    "evidence_quotes": ["Acme"],
+                },
+            ],
+            "relations": [
+                {
+                    "key": "r0",
+                    "source": {"reuse": "entity:ada"},
+                    "target": "e1",
+                    "predicate_id": "worksFor",
+                    "evidence_quotes": ["Ada works at Acme"],
+                }
+            ],
+            "abstained": False,
+            "rationale": "Shorthand reuse.",
+        }
+    )
+    shorthand_provider = provider(
+        fake_model(shorthand_reply),
+        tmp_path / "shorthand-reuse",
+        known_entities=(exposed_entity,),
+        limits=JereLimits(inline_known_entities=16, enable_graph_tools=False),
+    )
+    got_short = shorthand_provider.propose(op, run_id="run:short")
+    assert len(got_short.entities) == 2
+    assert got_short.entities[0].name == "Ada"
+    assert got_short.entities[0].class_id == "Person"
+    assert got_short.entities[0].reuse_entity_id == "entity:ada"
+    assert len(got_short.relations) == 1
+    assert got_short.relations[0].subject_key == "e0"

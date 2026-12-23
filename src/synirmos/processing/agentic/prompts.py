@@ -16,17 +16,43 @@ from collections.abc import Sequence
 from langchain_core.tools import StructuredTool
 
 from ...core.extraction import ExtractionSubject
+from ...core.graph import EntityRecord
 from .vocabulary import ProposerVocabulary
 
 __all__ = [
     "JERE_PROMPT_VERSION",
     "feedback_message",
+    "render_known_entities",
     "subject_message",
     "system_message",
     "tool_specs",
 ]
 
-JERE_PROMPT_VERSION = "v3"
+JERE_PROMPT_VERSION = "v4"
+
+
+def render_known_entities(
+    entities: Sequence[EntityRecord],
+    *,
+    max_entities: int,
+    max_chars: int,
+) -> str:
+    """Render a compact, bounded working-set list of already-approved KG entities."""
+    if not entities or max_entities < 1 or max_chars < 1:
+        return ""
+    lines: list[str] = []
+    used = 0
+    for record in entities[:max_entities]:
+        props = record.properties.to_dict()
+        name = str(props.get("name") or record.entity_id).strip()
+        class_id = str(props.get("class_id") or (record.labels[0] if record.labels else "Entity"))
+        line = f"- {record.entity_id} | {name} ({class_id})"
+        extra = len(line) + (1 if lines else 0)
+        if used + extra > max_chars:
+            break
+        lines.append(line)
+        used += extra
+    return "\n".join(lines)
 
 
 def tool_specs(tools: Sequence[StructuredTool]) -> str:
@@ -68,46 +94,65 @@ def system_message(
     if not tools or max_tool_steps == 0:
         tool_guidance = (
             "No context tools are available; return the final extraction JSON directly "
-            "from the subject text."
+            "from the subject text and any inline known entities listed below."
         )
     elif max_tool_steps is not None:
         tool_guidance = (
             f"You may make at most {max_tool_steps} total tool call(s) across the run "
-            "(including parallel calls); tools are optional when the subject text is already "
-            "sufficient. Available tools:\n" + tool_specs(tools)
+            "(including parallel calls); tools are optional when the subject text and "
+            "any inline known entities are already sufficient — do not call graph search "
+            "tools for entities already listed inline. Available tools:\n" + tool_specs(tools)
         )
     else:
         tool_guidance = "Available tools:\n" + tool_specs(tools)
     return (
         "You are a joint entity-and-relation extractor. "
-        "Use ONLY the subject text and the observations returned by the context tools. "
+        "Use ONLY the subject text, any inline known entities provided in the prompt, "
+        "and observations returned by the context tools. "
         "Reply with exactly one JSON object per turn: either a tool call or the final extraction "
         '{"entities": [...], "relations": [...], "abstained": false, "rationale": "..."}. '
         "New entities use caller-local keys "
         '{"key": "e0", "name": ..., "class_id": ..., "evidence_quotes": [...]} '
         f"with class_id in: {classes}, and optional "
-        '"attributes": {...} and "valid_interval": {"start": ..., "end": ...}. '
+        '"valid_interval": {"start": ..., "end": ...}. '
+        'Omit "attributes" unless the ontology declares typed attributes; never invent undeclared attributes. '
+        "To link a mentioned entity to an exposed known KG entity, include "
+        '"reuse": "<exposed-ID>" on that same entity object (keeping "key", "name", "class_id", and "evidence_quotes"). '
         "Relations use "
-        '{"key": "r0", "source": ..., "target": ..., "predicate_id": ..., '
+        '{"key": "r0", "source": "e0", "target": "e1", "predicate_id": ..., '
         '"polarity": "positive"|"negative", "evidence_quotes": [...]} '
         f"with predicate_id in: {predicates}, and optional "
-        '"attributes": {...}, "valid_interval": {"start": ..., "end": ...}, '
+        '"valid_interval": {"start": ..., "end": ...}, '
         '"epistemic_world": "world"|..., and "holder_agent_id": ...; '
-        "endpoints must be declared keys, "
-        'or declare a reuse entry {"key": ..., "reuse": "<exposed-ID>", ...} '
-        "to link an already observed entity. "
+        'relation "source" and "target" must always be declared entity "key" strings (never raw entity IDs or objects). '
         f"Return at most {max_entities} entities and {max_relations} relations. "
-        "Every evidence quote must be an exact, unique substring of the subject text. "
+        "Every entity evidence quote must be an exact verbatim substring of the subject text, "
+        "and every relation evidence quote must be an exact, unique substring (e.g. the supporting sentence). "
         "Never invent identifiers, classes, or predicates. "
         "If the evidence is insufficient, return the abstain object "
         '{"entities": [], "relations": [], "abstained": true, "rationale": "..."}. ' + tool_guidance
     )
 
 
-def subject_message(subject: ExtractionSubject, *, max_context_chars: int) -> str:
+def subject_message(
+    subject: ExtractionSubject,
+    *,
+    max_context_chars: int,
+    known_entities_block: str = "",
+) -> str:
     """Render the first user turn, bounded by the caller's context limit."""
 
-    return f"Subject {subject.subject_id}:\n{subject.text[:max_context_chars]}"
+    base = f"Subject {subject.subject_id}:\n{subject.text[:max_context_chars]}"
+    if not known_entities_block:
+        return base
+    return (
+        f"{base}\n\n"
+        "Known approved KG entities (when an individual below appears in the subject, "
+        'emit a full entity entry with "key", "name", "class_id", "evidence_quotes", and '
+        '"reuse": "<entity_id>", then reference its "key" in relations; '
+        "no search_entities call is needed for listed IDs):\n"
+        f"{known_entities_block}"
+    )
 
 
 def feedback_message(text: str) -> str:

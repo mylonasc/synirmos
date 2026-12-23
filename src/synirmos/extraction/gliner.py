@@ -63,6 +63,57 @@ WORD_SPLITTERS = ("whitespace", "char")
 _CHARS_PER_TOKEN = 4
 #: Strips namespace prefixes/paths: "onto:person" -> "person".
 _NAMESPACE_PREFIX = re.compile(r"^(?:[\w.\-]+://)?(?:[\w.\-]+[:/])+")
+#: Deterministic sentence boundary splitter (punctuation + whitespace or blank/newline).
+_SENTENCE_BREAK = re.compile(r"(?<=[.!?])\s+|\n+")
+
+
+def _sentence_intervals(text: str) -> tuple[tuple[int, int], ...]:
+    """Split ``text`` into deterministic half-open character intervals per sentence."""
+    intervals: list[tuple[int, int]] = []
+    pos = 0
+    for match in _SENTENCE_BREAK.finditer(text):
+        end = match.start()
+        if end > pos:
+            intervals.append((pos, end))
+        pos = match.end()
+    if pos < len(text):
+        intervals.append((pos, len(text)))
+    return tuple(intervals) or ((0, len(text)),)
+
+
+def _sentence_index(intervals: tuple[tuple[int, int], ...], span: tuple[int, int]) -> int:
+    start = span[0]
+    for idx, (lo, hi) in enumerate(intervals):
+        if lo <= start <= hi:
+            return idx
+    return len(intervals) - 1
+
+
+def _closest_sentence_pair(
+    intervals: tuple[tuple[int, int], ...],
+    head_spans: tuple[tuple[int, int], ...],
+    tail_spans: tuple[tuple[int, int], ...],
+) -> tuple[int, tuple[int, int], tuple[int, int]]:
+    """Return ``(min_sentence_distance, head_span, tail_span)`` across all mentions."""
+    best: tuple[int, int, tuple[int, int], tuple[int, int]] | None = None
+    for h_span in head_spans:
+        h_sent = _sentence_index(intervals, h_span)
+        for t_span in tail_spans:
+            dist = abs(h_sent - _sentence_index(intervals, t_span))
+            char_gap = abs(h_span[0] - t_span[0])
+            cand = (dist, char_gap, h_span, t_span)
+            if best is None or cand < best:
+                best = cand
+    assert best is not None
+    return best[0], best[2], best[3]
+
+
+def _normalize_endpoint_text(value: str) -> str:
+    cleaned = " ".join(value.strip().split()).casefold()
+    for article in ("the ", "a ", "an "):
+        if cleaned.startswith(article):
+            return cleaned[len(article) :]
+    return cleaned
 
 
 def _distribution_version(distribution: str = "gliner2") -> str:
@@ -169,6 +220,8 @@ class GlinerProposalReport:
     dropped_ungrounded: int = 0
     dropped_low_confidence: int = 0
     dropped_dangling: int = 0
+    dropped_distant_sentence: int = 0
+    dropped_schema_mismatch: int = 0
     truncated: int = 0
     #: Model-reported confidence for emitted candidates, keyed by the neutral
     #: local key (``e0``, ``r1``). Present only when the backend reported a
@@ -222,6 +275,9 @@ class GlinerExtractor:
         model_id: str = DEFAULT_MODEL_ID,
         device: str = "auto",
         threshold: float = 0.3,
+        relation_threshold: float | None = None,
+        max_sentence_distance: int | None = None,
+        enforce_schema_endpoints: bool = False,
         word_splitter: str = "whitespace",
         quantize: bool = False,
         compile_model: bool = False,
@@ -244,6 +300,12 @@ class GlinerExtractor:
             raise ValueError(f"device must be one of {DEVICES}")
         if not 0.0 <= threshold <= 1.0:
             raise ValueError("threshold must be within [0, 1]")
+        if relation_threshold is not None and not 0.0 <= relation_threshold <= 1.0:
+            raise ValueError("relation_threshold must be within [0, 1]")
+        if max_sentence_distance is not None and (
+            isinstance(max_sentence_distance, bool) or max_sentence_distance < 0
+        ):
+            raise ValueError("max_sentence_distance must be a non-negative integer")
         if word_splitter not in WORD_SPLITTERS:
             raise ValueError(f"word_splitter must be one of {WORD_SPLITTERS}")
         if quantize and device not in ("cuda", "auto"):
@@ -258,6 +320,9 @@ class GlinerExtractor:
         self.model_id = model_id.strip()
         self.device = device
         self.threshold = threshold
+        self.relation_threshold = relation_threshold
+        self.max_sentence_distance = max_sentence_distance
+        self.enforce_schema_endpoints = bool(enforce_schema_endpoints)
         self.word_splitter = word_splitter
         self.quantize = quantize
         self.compile_model = compile_model
@@ -310,7 +375,7 @@ class GlinerExtractor:
     def _task_config(self) -> dict[str, Any]:
         """Task fingerprint payload; subclasses extend it via ``super()``."""
 
-        return {
+        config: dict[str, Any] = {
             "threshold": self.threshold,
             "class_labels": [[k, v] for k, v in sorted(self._class_to_label.items())],
             "predicate_labels": [[k, v] for k, v in sorted(self._pred_to_label.items())],
@@ -323,6 +388,13 @@ class GlinerExtractor:
             "long_chunk_overlap": self._long_chunk_overlap,
             "max_relation_evidence_chars": self._max_relation_evidence_chars,
         }
+        if self.relation_threshold is not None:
+            config["relation_threshold"] = self.relation_threshold
+        if self.max_sentence_distance is not None:
+            config["max_sentence_distance"] = self.max_sentence_distance
+        if self.enforce_schema_endpoints:
+            config["enforce_schema_endpoints"] = True
+        return config
 
     @property
     def model_spec(self) -> ArtifactSpec:
@@ -445,11 +517,21 @@ class GlinerExtractor:
             gliner_schema = gliner_schema.relations(described)
         return gliner_schema
 
+    def _backend_threshold(self) -> float:
+        """Threshold passed to the backend; lowered when ``relation_threshold < threshold``."""
+        if self.relation_threshold is None:
+            return self.threshold
+        return min(self.threshold, self.relation_threshold)
+
     def _run_backend(
         self, backend: Any, text: str, report: GlinerProposalReport
     ) -> Mapping[str, Any]:
         gliner_schema = self._gliner_schema(backend)
-        call = {"threshold": self.threshold, "include_spans": True, "include_confidence": True}
+        call = {
+            "threshold": self._backend_threshold(),
+            "include_spans": True,
+            "include_confidence": True,
+        }
         if len(text) > self._long_above_chars:
             extract_long = getattr(backend, "extract_long", None)
             if extract_long is None:
@@ -540,6 +622,13 @@ class GlinerExtractor:
                 )
             )
 
+        key_to_class = {key: group_key[0] for group_key, key in local_key.items()}
+        key_to_spans = {
+            key: tuple(sorted(groups[group_key])) for group_key, key in local_key.items()
+        }
+        sentences = (
+            _sentence_intervals(subject.text) if self.max_sentence_distance is not None else ()
+        )
         relations: list[RelationCandidate] = []
         relation_confidence: dict[str, float] = {}
         relation_index = 0
@@ -559,6 +648,9 @@ class GlinerExtractor:
                     subject,
                     groups,
                     local_key,
+                    key_to_class,
+                    key_to_spans,
+                    sentences,
                     report,
                 )
                 relation_index += 1
@@ -592,12 +684,17 @@ class GlinerExtractor:
         return tuple(entities), tuple(kept)
 
     def _grounded_span(
-        self, item: Any, text: str, report: GlinerProposalReport
+        self,
+        item: Any,
+        text: str,
+        report: GlinerProposalReport,
+        *,
+        check_threshold: bool = True,
     ) -> tuple[int, int] | None:
         if not isinstance(item, dict) or "start" not in item or "end" not in item:
             report.dropped_ungrounded += 1
             return None
-        if not self._above_threshold(item.get("confidence")):
+        if check_threshold and not self._above_threshold(item.get("confidence")):
             report.dropped_low_confidence += 1
             return None
         start, end = item["start"], item["end"]
@@ -611,8 +708,12 @@ class GlinerExtractor:
             return None
         return start, end
 
-    def _above_threshold(self, confidence: Any) -> bool:
-        return not (isinstance(confidence, (int, float)) and confidence < self.threshold)
+    def _above_threshold(self, confidence: Any, *, gate: float | None = None) -> bool:
+        limit = self.threshold if gate is None else gate
+        return not (isinstance(confidence, (int, float)) and confidence < limit)
+
+    def _relation_gate(self) -> float:
+        return self.threshold if self.relation_threshold is None else self.relation_threshold
 
     def _relation(
         self,
@@ -623,29 +724,52 @@ class GlinerExtractor:
         subject: Any,
         groups: dict[tuple[str, str], list[tuple[int, int]]],
         local_key: dict[tuple[str, str], str],
+        key_to_class: Mapping[str, str],
+        key_to_spans: Mapping[str, tuple[tuple[int, int], ...]],
+        sentences: tuple[tuple[int, int], ...],
         report: GlinerProposalReport,
     ) -> RelationCandidate | None:
         if not isinstance(item, dict):
             report.dropped_ungrounded += 1
             return None
-        if not self._above_threshold(item.get("confidence")):
+        if not self._above_threshold(item.get("confidence"), gate=self._relation_gate()):
             report.dropped_low_confidence += 1
             return None
         head, tail = item.get("head"), item.get("tail")
-        head_span = self._grounded_span(head, subject.text, report)
-        tail_span = self._grounded_span(tail, subject.text, report)
+        head_span = self._grounded_span(head, subject.text, report, check_threshold=False)
+        tail_span = self._grounded_span(tail, subject.text, report, check_threshold=False)
         if head_span is None or tail_span is None:
-            return None
-        lo = min(head_span[0], tail_span[0])
-        hi = max(head_span[1], tail_span[1])
-        if hi - lo > self._max_relation_evidence_chars:
-            report.dropped_ungrounded += 1
             return None
         head_key = self._endpoint(head, groups, local_key)
         tail_key = self._endpoint(tail, groups, local_key)
         if head_key is None or tail_key is None or head_key == tail_key:
             report.dropped_dangling += 1
             return None
+        lo = min(head_span[0], tail_span[0])
+        hi = max(head_span[1], tail_span[1])
+        if self.max_sentence_distance is not None and sentences:
+            h_sent = _sentence_index(sentences, head_span)
+            t_sent = _sentence_index(sentences, tail_span)
+            if abs(h_sent - t_sent) > self.max_sentence_distance:
+                best_dist, best_h, best_t = _closest_sentence_pair(
+                    sentences, key_to_spans[head_key], key_to_spans[tail_key]
+                )
+                if best_dist > self.max_sentence_distance:
+                    report.dropped_distant_sentence += 1
+                    return None
+                lo = min(best_h[0], best_t[0])
+                hi = max(best_h[1], best_t[1])
+        if hi - lo > self._max_relation_evidence_chars:
+            report.dropped_ungrounded += 1
+            return None
+        if self.enforce_schema_endpoints:
+            try:
+                self._schema.check_predicate(
+                    predicate_id, key_to_class[head_key], key_to_class[tail_key]
+                )
+            except ValueError:
+                report.dropped_schema_mismatch += 1
+                return None
         return RelationCandidate(
             operation_id=operation.operation_id,
             local_key=local_key_name,
@@ -661,16 +785,36 @@ class GlinerExtractor:
         groups: dict[tuple[str, str], list[tuple[int, int]]],
         local_key: dict[tuple[str, str], str],
     ) -> str | None:
+        ep_span = (endpoint["start"], endpoint["end"])
         for group_key, spans in groups.items():
             key = local_key.get(group_key)
-            if key and (endpoint["start"], endpoint["end"]) in spans:
+            if key and ep_span in spans:
                 return key
-        matches = [
+        ep_text = endpoint.get("text")
+        exact_matches = [key for (_, text_value), key in local_key.items() if text_value == ep_text]
+        if len(exact_matches) == 1:
+            return exact_matches[0]
+        # Deterministic containment overlap (e.g. "the Aurora method" covering "Aurora method").
+        overlap_keys = {
             key
-            for (class_id, text_value), key in local_key.items()
-            if text_value == endpoint.get("text")
-        ]
-        return matches[0] if len(matches) == 1 else None
+            for group_key, spans in groups.items()
+            if (key := local_key.get(group_key))
+            for s_lo, s_hi in spans
+            if (ep_span[0] <= s_lo and s_hi <= ep_span[1])
+            or (s_lo <= ep_span[0] and ep_span[1] <= s_hi)
+        }
+        if len(overlap_keys) == 1:
+            return next(iter(overlap_keys))
+        if isinstance(ep_text, str) and ep_text.strip():
+            norm_ep = _normalize_endpoint_text(ep_text)
+            norm_matches = [
+                key
+                for (_, text_value), key in local_key.items()
+                if _normalize_endpoint_text(text_value) == norm_ep
+            ]
+            if len(norm_matches) == 1:
+                return norm_matches[0]
+        return None
 
     def _evidence(self, subject: Any, start_char: int, end_char: int) -> EvidenceSpan:
         encoding = subject.revision.encoding

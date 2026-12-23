@@ -45,6 +45,7 @@ from synirmos.core.limits import ReadLimits
 from synirmos.core.linking import LinkingContext, LinkingPolicy
 from synirmos.core.models import LLMSettings
 from synirmos.core.temporal import ReadPoint, RevisionTiming, ValidInterval
+from synirmos.extraction.correction import CorrectingExtractor
 from synirmos.extraction.fakes import CapitalizedMentionFake
 from synirmos.extraction.profiles import allowlist_for_schema
 from synirmos.facade import KnowledgeStore, TrustedAccess, ValidatedProposal
@@ -58,6 +59,7 @@ from synirmos.parsing.text import TextParser
 from synirmos.processing.agentic import JereExtractor, ProposerVocabulary
 from synirmos.processing.agentic.common import AgentCache
 from synirmos.processing.agentic.limits import JereLimits
+from synirmos.processing.ontology.compiler import compile_schema, correction_policy_for_release
 from synirmos.processing.ontology.document import OntologyDocument
 from synirmos.processing.ontology.gliner import gliner_for_release, relex_for_release
 from synirmos.processing.ontology.models import (
@@ -305,24 +307,31 @@ def _build_ontology(store: KnowledgeStore, *, policy: WritePolicy, at: datetime)
 
 def _extract_adapter_stats(extractor: Any) -> dict[str, Any]:
     report = getattr(extractor, "report", None)
-    if report is None:
-        return {}
-    raw = asdict(report)
-    keep = (
-        "entities_seen",
-        "relations_seen",
-        "dropped_low_confidence",
-        "dropped_ungrounded",
-        "dropped_dangling",
-        "dropped_off_schema",
-        "truncated",
-        "backend_calls",
-        "tool_steps",
-        "attempts",
-        "abstained",
-        "reason",
-    )
-    return {k: raw[k] for k in keep if k in raw}
+    stats: dict[str, Any] = {}
+    if report is not None:
+        raw = asdict(report)
+        keep = (
+            "entities_seen",
+            "relations_seen",
+            "dropped_low_confidence",
+            "dropped_ungrounded",
+            "dropped_dangling",
+            "dropped_off_schema",
+            "dropped_distant_sentence",
+            "dropped_schema_mismatch",
+            "truncated",
+            "backend_calls",
+            "tool_steps",
+            "attempts",
+            "abstained",
+            "reason",
+        )
+        stats.update({k: raw[k] for k in keep if k in raw})
+    corr = getattr(extractor, "correction_report", None)
+    if corr is not None:
+        stats["corrections_repaired"] = corr.repaired_count
+        stats["corrections_dropped"] = corr.dropped_count
+    return stats
 
 
 def run_strategy(
@@ -650,16 +659,37 @@ def _lexical_builder():
     return _build
 
 
-def _gliner_builder(model_id: str, *, threshold: float, device: str = "cpu"):
-    def _build(release, shared, _known, _root):
+def _gliner_builder(
+    model_id: str,
+    *,
+    threshold: float,
+    relation_threshold: float | None = None,
+    max_sentence_distance: int | None = None,
+    enforce_schema_endpoints: bool = False,
+    apply_correction: bool = False,
+    device: str = "cpu",
+):
+    def _build(release, shared, known_ctx, _root):
         if shared is None:
             ext = gliner_for_release(
-                release.release, model_id=model_id, threshold=threshold, device=device
+                release.release,
+                model_id=model_id,
+                threshold=threshold,
+                relation_threshold=relation_threshold,
+                max_sentence_distance=max_sentence_distance,
+                enforce_schema_endpoints=enforce_schema_endpoints,
+                device=device,
             )
             # Trigger cold checkpoint load during load_seconds timing.
             ext._ensure_backend()
-            return ext
-        return shared, None
+            schema = compile_schema(release.release)
+            policy = correction_policy_for_release(release.release)
+            return (ext, schema, policy)
+        ext, schema, policy = shared
+        if apply_correction:
+            known = known_ctx.entities if known_ctx is not None else ()
+            return CorrectingExtractor(ext, schema, policy=policy, known_entities=known), None
+        return ext, None
 
     return _build
 
@@ -670,9 +700,12 @@ def _relex_builder(
     threshold: float,
     relation_threshold: float | None = None,
     adjacency_threshold: float | None = None,
+    max_sentence_distance: int | None = None,
+    enforce_schema_endpoints: bool = False,
+    apply_correction: bool = False,
     device: str = "cpu",
 ):
-    def _build(release, shared, _known, _root):
+    def _build(release, shared, known_ctx, _root):
         if shared is None:
             ext = relex_for_release(
                 release.release,
@@ -680,11 +713,19 @@ def _relex_builder(
                 threshold=threshold,
                 relation_threshold=relation_threshold,
                 adjacency_threshold=adjacency_threshold,
+                max_sentence_distance=max_sentence_distance,
+                enforce_schema_endpoints=enforce_schema_endpoints,
                 device=device,
             )
             ext._ensure_backend()
-            return ext
-        return shared, None
+            schema = compile_schema(release.release)
+            policy = correction_policy_for_release(release.release)
+            return (ext, schema, policy)
+        ext, schema, policy = shared
+        if apply_correction:
+            known = known_ctx.entities if known_ctx is not None else ()
+            return CorrectingExtractor(ext, schema, policy=policy, known_entities=known), None
+        return ext, None
 
     return _build
 
@@ -696,10 +737,11 @@ def _jere_openai_builder(
     model_name: str,
     timeout_s: float = 60.0,
     max_tool_steps: int = 10,
+    inline_known_entities: int = 32,
+    enable_graph_tools: bool = True,
+    apply_correction: bool = False,
 ):
     def _build(release, shared, known_ctx, root):
-        from synirmos.processing.ontology.compiler import compile_schema
-
         if shared is None:
             factory = LLMProviderFactory.default()
             provider = factory.create_provider(
@@ -711,11 +753,18 @@ def _jere_openai_builder(
                 )
             )
             schema = compile_schema(release.release)
+            policy = correction_policy_for_release(release.release)
             classes, predicates = allowlist_for_schema(schema)
             vocab = ProposerVocabulary(allowed_classes=classes, allowed_predicates=predicates)
-            return (provider, vocab, schema.fingerprint, AgentCache(root / "agent-cache.json"))
+            return (
+                provider,
+                vocab,
+                schema,
+                policy,
+                AgentCache(root / "agent-cache.json"),
+            )
 
-        provider, vocab, schema_fp, cache = shared
+        provider, vocab, schema, policy, cache = shared
         known_entities = known_ctx.entities if known_ctx is not None else ()
         known_rels = known_ctx.relationships if known_ctx is not None else ()
         exposure = (
@@ -743,10 +792,16 @@ def _jere_openai_builder(
             limits=JereLimits(
                 max_tool_steps=max_tool_steps,
                 request_timeout_seconds=timeout_s,
+                inline_known_entities=inline_known_entities,
+                enable_graph_tools=enable_graph_tools,
             ),
-            schema_fingerprint=schema_fp,
+            schema_fingerprint=schema.fingerprint,
             model_revision=model_name,
         )
+        if apply_correction:
+            return CorrectingExtractor(
+                ext, schema, policy=policy, known_entities=known_entities
+            ), exposure
         return ext, exposure
 
     return _build
@@ -926,37 +981,129 @@ def main() -> None:
                 ),
                 progressive_context=True,
             )
-        elif strat in ("jere-strata", "jere-strata-isolated"):
+        elif strat == "gliner-small-refined":
+            res = run_strategy(
+                strategy_name="gliner-small-refined",
+                model_label="fastino/gliner2.5-small-v1 (t=0.5, rel=0.30, sent<=1, schema+corr)",
+                build_extractor=_gliner_builder(
+                    "fastino/gliner2.5-small-v1",
+                    threshold=0.5,
+                    relation_threshold=0.30,
+                    max_sentence_distance=1,
+                    enforce_schema_endpoints=True,
+                    apply_correction=True,
+                    device=args.device,
+                ),
+                progressive_context=True,
+            )
+        elif strat == "gliner-multi-refined":
+            res = run_strategy(
+                strategy_name="gliner-multi-refined",
+                model_label="fastino/gliner2.5-multi-v1 (t=0.5, rel=0.45, sent<=1, schema+corr)",
+                build_extractor=_gliner_builder(
+                    "fastino/gliner2.5-multi-v1",
+                    threshold=0.5,
+                    relation_threshold=0.45,
+                    max_sentence_distance=1,
+                    enforce_schema_endpoints=True,
+                    apply_correction=True,
+                    device=args.device,
+                ),
+                progressive_context=True,
+            )
+        elif strat == "gliner-relex-refined":
+            res = run_strategy(
+                strategy_name="gliner-relex-refined",
+                model_label="knowledgator/gliner-relex-base-v1.0 (t=0.5, rel=0.65, adj=0.55, sent<=1, schema+corr)",
+                build_extractor=_relex_builder(
+                    "knowledgator/gliner-relex-base-v1.0",
+                    threshold=0.5,
+                    relation_threshold=0.65,
+                    adjacency_threshold=0.55,
+                    max_sentence_distance=1,
+                    enforce_schema_endpoints=True,
+                    apply_correction=True,
+                    device=args.device,
+                ),
+                progressive_context=True,
+            )
+        elif strat == "gliner-relex-strict":
+            res = run_strategy(
+                strategy_name="gliner-relex-strict",
+                model_label="knowledgator/gliner-relex-base-v1.0 (t=0.5, rel=0.65, adj=0.55, sent=0, schema+corr)",
+                build_extractor=_relex_builder(
+                    "knowledgator/gliner-relex-base-v1.0",
+                    threshold=0.5,
+                    relation_threshold=0.65,
+                    adjacency_threshold=0.55,
+                    max_sentence_distance=0,
+                    enforce_schema_endpoints=True,
+                    apply_correction=True,
+                    device=args.device,
+                ),
+                progressive_context=True,
+            )
+        elif strat in (
+            "jere-strata",
+            "jere-strata-isolated",
+            "jere-strata-inline",
+            "jere-strata-notools",
+        ):
             if not (strata_url and strata_model):
                 raise RuntimeError(
                     "Strata URL/model not provided (pass --strata-url/--strata-model or --studio-catalog)"
                 )
-            progressive = strat == "jere-strata"
+            progressive = strat != "jere-strata-isolated"
+            enable_tools = strat != "jere-strata-notools"
+            apply_corr = strat in ("jere-strata-inline", "jere-strata-notools")
+            mode_tag = (
+                "inline+notools"
+                if strat == "jere-strata-notools"
+                else ("inline+tools" if strat == "jere-strata-inline" else None)
+            )
             res = run_strategy(
                 strategy_name=strat,
-                model_label=f"JERE · {strata_model} (Strata)",
+                model_label=f"JERE v4 · {strata_model} (Strata)",
                 build_extractor=_jere_openai_builder(
                     base_url=strata_url,
                     api_key=strata_key,
                     model_name=strata_model,
                     timeout_s=90.0,
+                    enable_graph_tools=enable_tools,
+                    apply_correction=apply_corr,
                 ),
                 progressive_context=progressive,
+                mode_label=mode_tag,
             )
-        elif strat in ("jere-gpt41", "jere-gpt41-isolated"):
+        elif strat in (
+            "jere-gpt41",
+            "jere-gpt41-isolated",
+            "jere-gpt41-inline",
+            "jere-gpt41-notools",
+        ):
             if not openai_key:
                 raise RuntimeError("OPENAI_API_KEY is required for jere-gpt41")
-            progressive = strat == "jere-gpt41"
+            progressive = strat != "jere-gpt41-isolated"
+            enable_tools = strat != "jere-gpt41-notools"
+            apply_corr = strat in ("jere-gpt41-inline", "jere-gpt41-notools")
+            mode_tag = (
+                "inline+notools"
+                if strat == "jere-gpt41-notools"
+                else ("inline+tools" if strat == "jere-gpt41-inline" else None)
+            )
             res = run_strategy(
                 strategy_name=strat,
-                model_label=f"JERE · {args.openai_model} (OpenAI)",
+                model_label=f"JERE v4 · {args.openai_model} (OpenAI)",
                 build_extractor=_jere_openai_builder(
                     base_url=openai_url,
                     api_key=openai_key,
                     model_name=args.openai_model,
                     timeout_s=60.0,
+                    enable_graph_tools=enable_tools,
+                    apply_correction=apply_corr,
                 ),
                 progressive_context=progressive,
+                mode_label=mode_tag,
             )
         else:
             raise ValueError(f"Unknown strategy: {strat}")

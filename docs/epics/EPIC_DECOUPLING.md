@@ -5,6 +5,33 @@ The baseline used GestaltDB 0.17.0 on LMDB.
 
 ## Execution status — update during delivery
 
+**Ontology-guided GLiNER/Relex calibration, neuro-symbolic post-extraction
+correction, and JERE inline progressive KG context (`feat/extraction-neuro-symbolic-context`,
+[#127](https://github.com/mylonasc/synirmos/issues/127),
+[#128](https://github.com/mylonasc/synirmos/issues/128),
+refs [#126](https://github.com/mylonasc/synirmos/issues/126)).**
+- **Pillar 1 (#127):** Added decoupled `relation_threshold`, co-occurring-span
+  `max_sentence_distance`, `enforce_schema_endpoints`, and deterministic
+  span-containment/article-stripped `_endpoint()` matching to
+  `GlinerExtractor` and `GlinerRelexExtractor`; added neutral
+  `synirmos.extraction.correction` (`CorrectionPolicy`, `CorrectionReport`,
+  `correct_candidates`, `CorrectingExtractor`) and
+  `canonical_inverse_pairs`/`correction_policy_for_release` in
+  `processing.ontology.compiler`.
+- **Pillar 2 (#128):** Upgraded `JereExtractor` to `JERE_PROMPT_VERSION = "v4"`
+  with `inline_known_entities`, `enable_graph_tools`,
+  `allow_repeated_entity_quotes`, `evidence_spans_for`/`locate_all_quotes`,
+  `render_known_entities`, and verified reused-entity hydration; wired Pillar 1
+  & 2 controls and `CorrectingExtractor` into KG Onto Studio Full.
+- **Measured Aurora 4-chapter benchmark results:** `gliner-small-refined`
+  `0.59 → 0.91` Rel F1 (`1.00` Ent F1, `66 ms/ch`, `0` gaps);
+  `gliner-relex-strict` `0.35 → 0.78` Rel Precision (`10 → 0` schema gaps);
+  `jere-strata-inline` `24 → 2` tool steps (`1.00/1.00` F1) and
+  `jere-strata-notools` `53.4s → 29.9s` (`1.78×` speedup, `1.00/1.00` F1);
+  `jere-gpt41-inline` `14.5s → 11.6s` (`1.00/1.00` F1) and
+  `jere-gpt41-isolated` `0.88/0.86 → 1.00/1.00` (`9.5s`, Ch2 abstention
+  eliminated).
+
 **LanceDB hybrid projection, multi-channel indexed retrieval, and Studio indexing
 fixes (`fix/lancedb-hybrid-search-ui`, [#123](https://github.com/mylonasc/synirmos/issues/123),
 [#124](https://github.com/mylonasc/synirmos/issues/124)).**

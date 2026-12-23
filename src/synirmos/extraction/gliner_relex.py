@@ -338,6 +338,8 @@ class GlinerRelexExtractor(GlinerExtractor):
         threshold: float = 0.3,
         relation_threshold: float | None = None,
         adjacency_threshold: float | None = None,
+        max_sentence_distance: int | None = None,
+        enforce_schema_endpoints: bool = False,
         quantize: bool = False,
         compile_model: bool = False,
         long_above_chars: int = 6000,
@@ -363,6 +365,9 @@ class GlinerRelexExtractor(GlinerExtractor):
             model_id=model_id,
             device=device,
             threshold=threshold,
+            relation_threshold=relation_threshold,
+            max_sentence_distance=max_sentence_distance,
+            enforce_schema_endpoints=enforce_schema_endpoints,
             word_splitter="whitespace",
             quantize=quantize,
             compile_model=compile_model,
@@ -377,10 +382,13 @@ class GlinerRelexExtractor(GlinerExtractor):
             backend=None,
             loader=loader or _default_relex_loader,
         )
-        self.relation_threshold = relation_threshold
         self.adjacency_threshold = adjacency_threshold
         if backend is not None:
             self._backend = self._as_backend(backend)
+
+    def _backend_threshold(self) -> float:
+        """Relex receives ``relation_threshold`` separately, so entity threshold stays exact."""
+        return self.threshold
 
     def _task_config(self) -> dict[str, Any]:
         config = super()._task_config()

@@ -29,3 +29,6 @@ class JereLimits(FrozenModel):
     max_relations: int = Field(default=64, ge=1)
     max_tool_steps: int = Field(default=10, ge=0)
     request_timeout_seconds: float | None = Field(default=30.0, gt=0.0)
+    inline_known_entities: int = Field(default=32, ge=0, le=200)
+    enable_graph_tools: bool = Field(default=True)
+    allow_repeated_entity_quotes: bool = Field(default=True)

@@ -93,16 +93,45 @@ class Windows(Options):
 
 class GlinerOptions(Windows):
     word_splitter: Literal["whitespace", "char"] = Field("whitespace", title="Word splitter")
+    relation_threshold: Probability | None = Field(
+        None,
+        title="GLiNER relation threshold",
+        description="Blank uses the entity threshold; lower values (e.g. 0.30) improve relation recall.",
+    )
+    max_sentence_distance: int | None = Field(
+        1,
+        ge=0,
+        le=20,
+        title="GLiNER maximum sentence distance",
+        description="Maximum sentence distance between relation endpoints (0 = same sentence).",
+    )
+    enforce_schema_endpoints: bool = Field(
+        True,
+        title="GLiNER enforce ontology domain/range",
+        description="Drop raw relations whose endpoints violate compiled ontology domain/range rules.",
+    )
 
 
 class RelexOptions(Windows):
     model_id: Checkpoint = Field(DEFAULT_RELEX_MODEL_ID, title="Relex checkpoint")
-    threshold: Probability = Field(0.3, title="Entity threshold")
+    threshold: Probability = Field(0.5, title="Entity threshold")
     relation_threshold: Probability | None = Field(
-        None, title="Relation threshold", description="Blank uses the entity threshold."
+        0.65, title="Relation threshold", description="Blank uses the entity threshold."
     )
     adjacency_threshold: Probability | None = Field(
-        None, title="Adjacency threshold", description="Blank uses the entity threshold."
+        0.55, title="Adjacency threshold", description="Blank uses the entity threshold."
+    )
+    max_sentence_distance: int | None = Field(
+        1,
+        ge=0,
+        le=20,
+        title="Relex maximum sentence distance",
+        description="Maximum sentence distance between relation endpoints (0 = same sentence).",
+    )
+    enforce_schema_endpoints: bool = Field(
+        True,
+        title="Relex enforce ontology domain/range",
+        description="Drop raw relations whose endpoints violate compiled ontology domain/range rules.",
     )
 
 
@@ -124,6 +153,23 @@ class JereOptions(Options):
     max_tool_steps: int = Field(10, ge=0, le=30, title="Tool steps (accepted result)")
     request_timeout_seconds: float = Field(
         30.0, ge=1.0, le=300.0, title="Request timeout (seconds)"
+    )
+    inline_known_entities: int = Field(
+        32,
+        ge=0,
+        le=200,
+        title="Inline known KG entities",
+        description="Push up to N exposed approved entities directly into the first prompt turn.",
+    )
+    enable_graph_tools: bool = Field(
+        True,
+        title="Enable graph lookup tools",
+        description="Allow JERE to invoke graph search/neighbor tools in addition to inline context.",
+    )
+    allow_repeated_entity_quotes: bool = Field(
+        True,
+        title="Allow repeated entity mentions",
+        description="Ground verbatim entity mentions that recur multiple times in one passage.",
     )
     max_attempts: int = Field(1, ge=1, le=3, title="Proposal attempts")
 

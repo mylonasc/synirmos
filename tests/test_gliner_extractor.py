@@ -784,6 +784,135 @@ def test_zero_max_entities_abstains_without_backend_call_and_relation_keys_are_c
     assert [rel.local_key for rel in candidates.relations] == ["r0", "r1"]
 
 
+def test_decoupled_relation_threshold_and_schema_sentence_gating_and_span_overlap():
+    schema = compile_schema(release_v1())
+    text = (
+        "Ada works for the Acme lab. Later, Bob visited London. Finally, the Acme lab hired Carol."
+    )
+    # Backend returns:
+    # - Entities: Ada (0.9), Acme (0.85), Bob (0.8), London (0.9), Carol (0.85)
+    # - Relations:
+    #   1) "Ada" -> "the Acme lab" (0.35, same sentence, overlap/article match to "Acme"!)
+    #   2) "Ada" -> "London" (0.90, wrong schema range + distant sentence)
+    #   3) "Bob" -> "Acme" (0.75, 1 sentence apart -> allowed if max_sentence_distance=1, dropped if 0)
+    #   4) "Carol" -> "Acme" (0.20, below relation_threshold=0.30)
+    ada_start = text.index("Ada")
+    acme_start = text.index("Acme")
+    the_acme_start = text.index("the Acme lab")
+    bob_start = text.index("Bob")
+    london_start = text.index("London")
+    carol_start = text.index("Carol")
+    payload = _payload(
+        text,
+        {
+            "person": [
+                {"text": "Ada", "start": ada_start, "end": ada_start + 3, "confidence": 0.9},
+                {"text": "Bob", "start": bob_start, "end": bob_start + 3, "confidence": 0.8},
+                {"text": "Carol", "start": carol_start, "end": carol_start + 5, "confidence": 0.85},
+            ],
+            "organization": [
+                {"text": "Acme", "start": acme_start, "end": acme_start + 4, "confidence": 0.85},
+                {
+                    "text": "London",
+                    "start": london_start,
+                    "end": london_start + 6,
+                    "confidence": 0.9,
+                },
+            ],
+        },
+        {
+            "works_for": [
+                {
+                    "head": {
+                        "text": "Ada",
+                        "start": ada_start,
+                        "end": ada_start + 3,
+                        "confidence": 0.35,
+                    },
+                    "tail": {
+                        "text": "the Acme lab",
+                        "start": the_acme_start,
+                        "end": the_acme_start + len("the Acme lab"),
+                        "confidence": 0.35,
+                    },
+                },
+                {
+                    "head": {
+                        "text": "Bob",
+                        "start": bob_start,
+                        "end": bob_start + 3,
+                        "confidence": 0.75,
+                    },
+                    "tail": {
+                        "text": "Acme",
+                        "start": acme_start,
+                        "end": acme_start + 4,
+                        "confidence": 0.75,
+                    },
+                },
+                {
+                    "head": {
+                        "text": "Carol",
+                        "start": carol_start,
+                        "end": carol_start + 5,
+                        "confidence": 0.2,
+                    },
+                    "tail": {
+                        "text": "Acme",
+                        "start": acme_start,
+                        "end": acme_start + 4,
+                        "confidence": 0.2,
+                    },
+                },
+                # Schema-invalid in same sentence: Organization -> Person for works_for
+                {
+                    "head": {
+                        "text": "Acme",
+                        "start": acme_start,
+                        "end": acme_start + 4,
+                        "confidence": 0.9,
+                    },
+                    "tail": {
+                        "text": "Ada",
+                        "start": ada_start,
+                        "end": ada_start + 3,
+                        "confidence": 0.9,
+                    },
+                },
+            ]
+        },
+    )
+
+    backend = StubBackend(payload)
+    extractor = GlinerExtractor(
+        schema,
+        device="cpu",
+        backend=backend,
+        threshold=0.5,
+        relation_threshold=0.3,
+        max_sentence_distance=0,
+        enforce_schema_endpoints=True,
+    )
+    op, _ = _operation(text, schema)
+    candidates = extractor.propose(op, run_id="run:calibrated")
+    # Backend must be invoked with min(threshold, relation_threshold) = 0.3 so low-conf relations survive!
+    assert backend.calls[0][2]["threshold"] == pytest.approx(0.3)
+    # Only Ada -> Acme survives:
+    # - Bob -> Acme dropped by max_sentence_distance=0
+    # - Carol -> Acme dropped by relation_threshold=0.3
+    # - London -> Ada dropped by enforce_schema_endpoints=True (and/or sentence distance)
+    assert len(candidates.relations) == 1
+    ent_by_key = {e.local_key: e.name for e in candidates.entities}
+    rel = candidates.relations[0]
+    assert (ent_by_key[rel.subject_key], ent_by_key[rel.object_key]) == ("Ada", "Acme")
+    assert extractor.report.dropped_distant_sentence >= 1
+    assert extractor.report.dropped_schema_mismatch == 1
+
+    # Fingerprint changes when new knobs are set vs default.
+    default_ext = GlinerExtractor(schema, device="cpu", backend=backend, threshold=0.5)
+    assert extractor.task_spec.config_fingerprint != default_ext.task_spec.config_fingerprint
+
+
 @pytest.mark.model
 @pytest.mark.skipif(
     os.environ.get("SYNIRMOS_MODEL_TESTS") != "1",
