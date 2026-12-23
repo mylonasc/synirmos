@@ -6,7 +6,8 @@ The baseline used GestaltDB 0.17.0 on LMDB.
 ## Execution status — update during delivery
 
 **Ontology-guided GLiNER/Relex calibration, neuro-symbolic post-extraction
-correction, and JERE inline progressive KG context (`feat/extraction-neuro-symbolic-context`,
+correction, and JERE inline progressive KG context (consolidated onto
+`fix/lancedb-hybrid-search-ui` / [PR #125](https://github.com/mylonasc/synirmos/pull/125),
 [#127](https://github.com/mylonasc/synirmos/issues/127),
 [#128](https://github.com/mylonasc/synirmos/issues/128),
 refs [#126](https://github.com/mylonasc/synirmos/issues/126)).**
