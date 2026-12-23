@@ -147,6 +147,40 @@ def stage_and_publish(page, sample):
     click(page, "Publish approved candidates")
 
 
+def verify_chapter_report(page):
+    click(page, "2 · Sources")
+    click(page, "Aurora field report (4 chapters)")
+    panel = page.locator("#source-view details").filter(
+        has=page.locator("summary").filter(has_text="Chunk 1 · Chapter 1 — Field team")
+    )
+    panel.locator("summary").click()
+    expect(panel).to_contain_text("Next: Chunk 2 · Chapter 2 — Method development")
+    panel.get_by_role("button", name="Select this passage for extraction").click()
+    await_idle(page)
+    for i in range(4):
+        page.locator("#chunk").select_option(str(i))
+        click(page, "Stage proposal")
+        expect(page.locator("#proposal-view")).to_contain_text(f"Chapter {i + 1}")
+        page.get_by_label("Review rationale").fill("Verified in the field report")
+        click(page, "Approve candidates")
+        click(page, "Publish approved candidates")
+    click(page, "4 · Graph & search")
+    page.locator("#pin").select_option("")
+    await_idle(page)
+    graph = page.locator("#graph-view")
+    expect(graph).to_contain_text("14 independent supports")
+    expect(graph.get_by_role("heading", name="Shared individuals across chapters")).to_be_visible()
+    expect(
+        graph.get_by_role("listitem").filter(has_text="Aurora method · Aurora field report")
+    ).to_contain_text(
+        "Chapter 2 — Method development ↔ Chapter 3 — Independent validation ↔ Chapter 4 — Release and handover"
+    )
+    page.get_by_label("Search text").fill("first field season")
+    click(page, "Search")
+    expect(page.locator("#search-view")).to_contain_text("Ada Vale develops the Aurora method.")
+    expect(page.locator("#search-view")).to_contain_text("Chapter 2 — Method development")
+
+
 def verify(url):
     with sync_playwright() as playwright:
         browser = playwright.chromium.launch(
@@ -268,6 +302,7 @@ def verify(url):
         expect(page.locator("#status-evolve")).to_have_text("1 released")
         page.reload()
         expect(page.get_by_role("heading", name="Release v2")).to_be_visible()
+        verify_chapter_report(page)
         assert not errors, errors
         browser.close()
 

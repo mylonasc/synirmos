@@ -1,5 +1,6 @@
 """LangChain recursive partition adapter with unambiguous original-byte spans."""
 
+from bisect import bisect_left
 from collections.abc import Iterator
 from importlib.metadata import version
 from typing import Self
@@ -15,6 +16,7 @@ from ..core.documents import (
     DocumentLimitError,
     DocumentRevision,
 )
+from ..core.ports.documents import DocumentParser
 from .text import decode_utf8
 
 
@@ -40,9 +42,15 @@ class LangChainChunker:
     length even in repeated text. Character limits are not model token limits.
     """
 
-    def __init__(self, settings: ChunkingSettings | None = None) -> None:
+    def __init__(
+        self,
+        settings: ChunkingSettings | None = None,
+        *,
+        section_parser: DocumentParser | None = None,
+    ) -> None:
         settings = settings or ChunkingSettings()
         self.settings = settings
+        self._section_parser = section_parser
         self.artifact = ArtifactSpec(
             implementation="synirmos.parsing.chunking:LangChainChunker",
             implementation_version="1",
@@ -70,29 +78,59 @@ class LangChainChunker:
 
     def chunk(self, revision: DocumentRevision, data: bytes) -> Iterator[ChunkOccurrence]:
         decoded = decode_utf8(revision, data, max_bytes=self.settings.max_input_bytes)
+        artifact = self.artifact
+        boundaries = [0]
+        if self._section_parser is not None:
+            parsed = self._section_parser.parse(revision, data)
+            if parsed.truncated or parsed.text_span != decoded.span(0, len(decoded.text)):
+                raise ValueError(
+                    "Section-aligned chunking requires a complete parse of this revision"
+                )
+            for section in parsed.sections:
+                offset = bisect_left(decoded.byte_offsets, section.span.start)
+                if not (
+                    boundaries[-1] <= offset < len(decoded.text)
+                    and decoded.byte_offsets[offset] == section.span.start
+                ):
+                    raise ValueError("Invalid section boundary for UTF-8 chunking")
+                if offset > boundaries[-1]:
+                    boundaries.append(offset)
+            artifact = ArtifactSpec(
+                implementation=self.artifact.implementation,
+                implementation_version=self.artifact.implementation_version,
+                config_fingerprint=json_fingerprint(
+                    {
+                        "base_chunker": self.artifact.fingerprint,
+                        "section_parser": parsed.parser.fingerprint,
+                        "algorithm": "reset-partition-and-overlap-at-section-starts-v1",
+                    }
+                ),
+            )
+        boundaries.append(len(decoded.text))
         # split_text returns a list: bounded source size limits its input, but
         # this adapter does not claim streaming library internals or hard RSS.
-        pieces = self._splitter.split_text(decoded.text)
-        if len(pieces) > self.settings.max_chunks:
-            raise DocumentLimitError("Chunk output exceeds max_chunks")
-        cursor = 0
-        for piece in pieces:
-            end = cursor + len(piece)
-            if not piece or decoded.text[cursor:end] != piece:
-                raise ValueError("Splitter did not preserve an exact sequential source partition")
-            cursor = end
-        if cursor != len(decoded.text):
-            raise ValueError("Splitter omitted source content")
-        cursor = 0
-        for piece in pieces:
-            end = cursor + len(piece)
-            start = max(0, cursor - self.settings.overlap_characters)
+        ranges = []
+        for first, last in zip(boundaries, boundaries[1:], strict=False):
+            pieces = self._splitter.split_text(decoded.text[first:last])
+            if len(ranges) + len(pieces) > self.settings.max_chunks:
+                raise DocumentLimitError("Chunk output exceeds max_chunks")
+            cursor = first
+            for piece in pieces:
+                end = cursor + len(piece)
+                if not piece or end > last or decoded.text[cursor:end] != piece:
+                    raise ValueError(
+                        "Splitter did not preserve an exact sequential source partition"
+                    )
+                ranges.append((max(first, cursor - self.settings.overlap_characters), end))
+                cursor = end
+            if cursor != last:
+                raise ValueError("Splitter omitted source content")
+        for start, end in ranges:
             span = decoded.span(start, end)
             yield ChunkOccurrence(
                 chunk=ChunkContent(
                     content=ContentReference.from_bytes(data[span.start : span.end]),
-                    chunker=self.artifact,
+                    chunker=artifact,
                 ),
                 span=span,
             )
-            cursor = end

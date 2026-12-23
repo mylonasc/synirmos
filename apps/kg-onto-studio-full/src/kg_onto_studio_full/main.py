@@ -19,6 +19,7 @@ from synirmos.processing.ontology.models import OntologyClass, OntologyProperty
 from synirmos.storage.errors import GraphError
 
 from . import demo, indexed, maintenance, models, turtle, workflow
+from .structure import passage_tags
 from .workspace import Missing, Workbench, Workspace, point
 
 STATIC = Path(__file__).with_name("static")
@@ -60,6 +61,10 @@ class Propose(Command):
     engine: Literal["jere", "lexical", "ollama", "gliner", "gliner-relex"] = "jere"
     consent: bool = False
     share_context: bool = False
+
+
+def _source_view(row: dict) -> dict:
+    return {**row, "passages": passage_tags(row)}
 
 
 class Induce(Command):
@@ -182,6 +187,8 @@ def register_build_routes(app, workbench):
                     "title": row["title"],
                     "sample": row["sample"],
                     "chunks": len(row["chunks"]),
+                    "sections": row.get("sections", []),
+                    "passages": passage_tags(row),
                 }
                 for row in w.rows("source")
             ],
@@ -231,7 +238,7 @@ def register_build_routes(app, workbench):
 
     @app.post("/api/sources", status_code=201)
     def capture(data: Capture, w: W):
-        return w.capture(**data.model_dump())
+        return _source_view(w.capture(**data.model_dump()))
 
     @app.post("/api/samples/{sample}", status_code=201)
     def sample_source(sample: str, w: W):
@@ -239,13 +246,14 @@ def register_build_routes(app, workbench):
             raise Missing("Unknown sample")
         for row in w.rows("source"):
             if row["sample"] == sample:
-                return row
+                return _source_view(row)
         title, text = demo.SAMPLES[sample]
-        return w.capture(title=title, text=text, media_type="text/plain", sample=sample)
+        media_type = "text/markdown" if sample == demo.REPORT_SAMPLE else "text/plain"
+        return _source_view(w.capture(title=title, text=text, media_type=media_type, sample=sample))
 
     @app.get("/api/sources/{source_id}")
     def source(source_id: str, w: W):
-        return w.get("source", source_id)
+        return _source_view(w.get("source", source_id))
 
     @app.post("/api/proposals", status_code=201)
     def propose(data: Propose, w: W):

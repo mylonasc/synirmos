@@ -40,6 +40,57 @@ def approve(c, proposal):
     return post(c, path + "/publish")
 
 
+def test_field_report_combines_structure_extraction_and_cross_chapter_reuse(tmp_path):
+    with client(tmp_path) as c:
+        template = get(c, "/api/state")["turtle_template"]
+        post(c, "/api/ontology/turtle", {**template, "version": "report-v1"})
+        source = post(c, "/api/samples/field-report")
+        assert source == post(c, "/api/samples/field-report")
+        assert source == get(c, f"/api/sources/{source['id']}")
+        sections, passages = source["sections"], source["passages"]
+        assert source["media_type"] == "text/markdown" and len(sections) == len(passages) == 4
+        raw = source["text"].encode("utf-8")
+        for section, passage, chunk in zip(sections, passages, source["chunks"], strict=True):
+            assert passage["section_id"] == section["id"]
+            assert (section["start"], section["end"]) == (
+                chunk["span"]["start"],
+                chunk["span"]["end"],
+            )
+            assert raw[section["start"] : section["end"]].decode() == chunk["text"]
+        old = post(c, "/api/pins", {"label": "Structure only"})["id"]
+        initial = get(c, "/api/graph", pin=old)
+        edges = initial["structure"]["edges"]
+        assert not initial["entities"] and not initial["supports"]
+        for i, p in enumerate(passages):
+            assert p["previous"] == (passages[i - 1]["id"] if i else None)
+            assert [p["id"], "PART_OF", sections[i]["id"]] in edges
+            if p["next"]:
+                assert [p["id"], "NEXT_CHUNK", passages[i + 1]["id"]] in edges
+            proposal = post(c, "/api/proposals", {"source_id": source["id"], "chunk": i})
+            assert len(proposal["relations"]) == (4, 3, 3, 2)[i] and not proposal["gaps"]
+            assert proposal["subject_span"] == source["chunks"][i]["span"]
+            current = get(c, "/api/graph")
+            assert len(current["supports"]) == sum((4, 3, 3, 2)[:i])
+            post(c, f"/api/proposals/{proposal['id']}/publish", expected=400)
+            approve(c, proposal)
+        graph = get(c, "/api/graph")
+        assert graph["status"] == "complete", graph["gaps"]
+        assert len(graph["entities"]) == 7 and len(graph["supports"]) == 12
+        assert graph["structure"]["edges"] == edges
+        by_name = {e["properties"]["name"]: e["entity_id"] for e in graph["entities"]}
+        links = {row["entity_id"]: row["sections"] for row in graph["structure"]["cross_chapter"]}
+        assert set(links[by_name["Aurora method"]]) == {section["id"] for section in sections[1:]}
+        assert set(links[by_name["Ada Vale"]]) == {sections[i]["id"] for i in (0, 1, 3)}
+        result = post(c, "/api/retrieve", {"query": "first field season"})
+        assert result["chunk_ids"] == [passages[0]["id"]]
+        assert any(
+            row["quote"] == "Ada Vale develops the Aurora method."
+            and sections[1]["start"] <= row["span"]["start"] < sections[1]["end"]
+            for row in result["citations"]
+        )
+        assert get(c, "/api/graph", pin=old) == initial
+
+
 def test_publication_identity_and_old_pin_survive_restart(tmp_path):
     with client(tmp_path) as c:
         v1 = author(c)
@@ -160,7 +211,7 @@ def test_local_http_and_source_bytes(tmp_path):
         assert index.headers["Cache-Control"] == "no-cache"
         for path in (
             "/static/studio.css?v=5",
-            "/static/studio.js?v=5",
+            "/static/studio.js?v=6",
             "/static/turtle-editor.js",
             "/static/workflow-map.js?v=5",
         ):
