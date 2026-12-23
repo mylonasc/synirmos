@@ -11,7 +11,7 @@ from synirmos.processing.ontology.rdf import (
     import_ontology_document,
 )
 
-from .demo import WORKS
+from .demo import ONTOLOGY
 from .workspace import ACTOR, Workbench, now
 
 TEMPLATE = """@prefix onto: <urn:synirmos:ontology:> .
@@ -35,10 +35,25 @@ onto:employs a rdf:Property ;
     rdfs:label "employs" ; rdfs:comment "The organization employs the person." ;
     rdfs:domain onto:organization ; rdfs:range onto:person .
 """
+TEMPLATE += """
+# Additional domain vocabulary for the four-chapter field report.
+onto:dataset a rdfs:Class ;
+    rdfs:label "Dataset" ; rdfs:comment "A named collection of data." .
+"""
+for prop in ONTOLOGY["properties"][2:]:
+    TEMPLATE += (
+        f"\n{prop['property_id']} a rdf:Property ;\n"
+        f'    rdfs:label "{prop["name"]}" ; rdfs:comment "{prop["definition"]}" ;\n'
+        f"    rdfs:domain {prop['domains'][0]} ; rdfs:range {prop['ranges'][0]} .\n"
+    )
 
 
 def template() -> dict:
-    return {"text": TEMPLATE, "base_iri": DEFAULT_BASE_IRI, "traversal": [WORKS]}
+    return {
+        "text": TEMPLATE,
+        "base_iri": DEFAULT_BASE_IRI,
+        "traversal": [p["property_id"] for p in ONTOLOGY["properties"] if p.get("contextualizing")],
+    }
 
 
 def draft(w: Workbench, data, *, publish: bool = False) -> dict:

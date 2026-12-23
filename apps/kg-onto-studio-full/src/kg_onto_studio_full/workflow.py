@@ -25,7 +25,8 @@ from synirmos.processing.agentic.limits import JereLimits
 from synirmos.staging.store import StagingStore
 
 from . import models
-from .demo import METHOD, ORG, PERSON, WORKS
+from .demo import CHAPTERS, METHOD, ORG, PERSON, REPORT_SAMPLE, WORKS
+from .structure import approved_structure
 from .workspace import ACTOR, APPROVED, POLICY, RESOLVED, Missing, Workbench, now, point
 
 
@@ -54,7 +55,38 @@ def _entity(key, name, class_id, known, *, reuse=False):
 
 def _script(sample, schema, known, text):
     """An explicitly fictional model reply; the real JERE runner handles tools."""
-    if sample == "method":
+    if sample == REPORT_SAMPLE:
+        claims = next(
+            (claims for heading, _, claims in CHAPTERS if text.startswith(f"# {heading}\n")), ()
+        )
+        entities = dict.fromkeys(item for left, _, right, _ in claims for item in (left, right))
+        if not claims or any(quote not in text for _, _, _, quote in claims):
+            raise ValueError("Choose a complete chapter from the bundled Aurora field report")
+        if set(class_id for _, class_id in entities) - set(schema.allowed_classes) or any(
+            predicate not in schema.allowed_predicates for _, predicate, _, _ in claims
+        ):
+            raise ValueError("Load and publish the bundled ontology template for the field report")
+        keys = {item: f"e{i}" for i, item in enumerate(entities)}
+        records = []
+        for (name, class_id), key in keys.items():
+            record = _entity(key, name, class_id, known, reuse=True)
+            if text.count(name) > 1:
+                # JERE needs a unique source quote; repeated bare names are ambiguous.
+                record["evidence_quotes"] = [
+                    next(quote for _, _, _, quote in claims if name in quote)
+                ]
+            records.append(record)
+        edges = [
+            {
+                "source": keys[left],
+                "target": keys[right],
+                "predicate_id": predicate,
+                "evidence_quotes": [quote],
+            }
+            for left, predicate, right, quote in claims
+        ]
+        tool = FakeToolCall(name="get_subject_excerpt", args={"start": 0, "length": 100})
+    elif sample == "method":
         records = [_entity("method", "Aurora method", METHOD, known)]
         if (
             "onto:date" in schema.allowed_classes
@@ -221,6 +253,7 @@ def proposal_view(w, record) -> dict:
         "source_id": subject.revision.revision_id,
         "release_id": candidates.operation.profile.ontology_release,
         "subject_text": subject.text,
+        "subject_span": subject.span,
         "snapshot": candidates.operation.exposure.scope.snapshot,
         "entities": candidates.entities,
         "relations": candidates.relations,
@@ -318,6 +351,7 @@ def graph_view(session, ontology) -> dict:
         "entities": entities,
         "supports": supports,
         "evidence": [item for item in result.evidence if item.evidence_id in evidence_ids],
+        "structure": approved_structure(result, entities),
         "identity_decisions": [
             item for item in result.entities if item.labels == ("ReviewedSameAs",)
         ],

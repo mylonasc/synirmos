@@ -21,6 +21,8 @@ from synirmos.core.graph import ApprovalStatus, GraphScope
 from synirmos.core.limits import ReadLimits
 from synirmos.core.temporal import ReadPoint, RevisionTiming, ValidInterval
 from synirmos.facade import KnowledgeStore, PublishedRelease, Session, TrustedAccess
+from synirmos.parsing.chunking import ChunkingSettings, LangChainChunker
+from synirmos.parsing.text import TextParser
 from synirmos.processing.ontology.document import OntologyDocument
 from synirmos.processing.ontology.models import OntologyClass, OntologyProperty
 from synirmos.storage.composition import open_graph_store
@@ -30,6 +32,8 @@ from synirmos.storage.mappings.ontology import GraphOntologyContextProvider
 from synirmos.storage.ontology import ontology_bundle_profile
 from synirmos.storage.readers import GestaltReadSessionFactory
 from synirmos.storage.write_policy import WritePolicy
+
+from .structure import captured_sections
 
 SOURCE = "documents:onto-studio"
 RESOLVED = "resolution:canonical"
@@ -175,6 +179,14 @@ class Workbench:
             raise ValueError(f"Capture requires nonblank text of at most {TEXT_LIMIT} UTF-8 bytes")
         self.require_room("source")
         at = now()
+        parser = TextParser()
+        chunker = (
+            LangChainChunker(
+                ChunkingSettings(max_input_bytes=TEXT_LIMIT, max_chunks=65), section_parser=parser
+            )
+            if media_type == "text/markdown"
+            else None
+        )
         added = self.kg.ingest_document(
             uuid4().hex,
             title,
@@ -184,6 +196,8 @@ class Workbench:
             timing=RevisionTiming(valid=ValidInterval(start=at), observed_at=at, info_horizon=at),
             approval=APPROVED,
             media_type=media_type,
+            parser=parser,
+            chunker=chunker,
         )
         revision_id = added.revision.revision_id
         return self.put(
@@ -196,6 +210,7 @@ class Workbench:
                 "sample": sample,
                 "media_type": media_type,
                 "document_id": added.document_id,
+                "sections": captured_sections(added),
                 "chunks": [added.subject(chunk).model_dump(mode="json") for chunk in added.chunks],
             },
         )

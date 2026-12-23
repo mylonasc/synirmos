@@ -29,6 +29,34 @@ can guide manual passage selection for re-extraction or ontology suggestions.
 A reviewed ontology release then supplies the compiled extraction schema.
 Building or querying a LanceDB index does not trigger any of those actions.
 
+### Four-chapter demo: the Aurora field report
+
+1. Publish the bundled Turtle template. If your workspace already has an older
+   release, publish the updated template under a new version rather than editing
+   that release. It adds `Dataset` and predicates for development, validation,
+   publication, dataset use, and collaboration.
+2. In **Sources**, select **Aurora field report (4 chapters)**. The parser and
+   section-aligned chunker record the chapter for each chunk, its original byte
+   span, and its previous/next passage. These records already exist before
+   extraction as `Document`, `Section`, `Chunk`, `PART_OF` and `NEXT_CHUNK`.
+   Newly captured Markdown uses section alignment; saved revisions are unchanged.
+3. Select **JERE · scripted sample**, then stage, review and publish chapters
+   1–4 in order. The offline fixture yields seven individuals and twelve domain
+   supports in a fresh workspace. Or choose CPU GLiNER, GLiNER-Relex or local
+   Ollama JERE to make actual predictions from the same chapter text. None of
+   those models generates the structural tags. Live results vary and require review.
+4. In **Graph & search**, inspect **Document structure and cross-chapter links**.
+   Approved `MENTIONS` edges link passages to the same graph individual. For
+   example, *Aurora method* links chapters 2–4. JERE can propose reuse of exposed
+   individuals; GLiNER mentions don't automatically resolve across chapters.
+   Review apparent duplicates in **Maintain**. A reviewed equality decision is
+   visible there but does not rewrite the direct `MENTIONS` links shown here.
+5. Search for `first field season`. With the demo facts published, the first
+   chapter is the search seed; traversal through *Ada Vale* can cite her work
+   on the Aurora method in chapter 2. Chapter labels on citations come from
+   their byte spans. This is shared-entity traversal, not automatic `NEXT_CHUNK`
+   expansion, same-name merging, or synthesis of a new fact across chapters.
+
 ## Walkthrough: North Observatory
 
 1. **Ontology.** Preview and publish the prefilled Turtle `v1` draft. Inspect the mapped JSON and compiled

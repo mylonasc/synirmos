@@ -5,7 +5,7 @@
   <meta name="viewport" content="width=device-width, initial-scale=1">
   <title>KG Onto Studio Full</title>
   <link rel="stylesheet" href="/static/studio.css?v=5">
-  <script type="module" src="/static/studio.js?v=5"></script>
+  <script type="module" src="/static/studio.js?v=6"></script>
 </head>
 <body>
   <header>
@@ -36,7 +36,7 @@
       <button data-pane="models" class="configuration" aria-controls="models" aria-labelledby="step-models" aria-describedby="status-models"><span id="step-models">Model settings</span><small id="status-models">CPU backends</small></button>
       <button data-pane="index-config" class="configuration" aria-controls="index-config" aria-labelledby="step-index" aria-describedby="status-index"><span id="step-index">Index settings</span><small id="status-index">LanceDB</small></button>
     </div>
-    <p id="workflow-description">Ontology and source evidence feed extraction; approved candidates can be published to the graph. Maintenance updates the current graph. Model settings configure extraction and suggestions; Index settings configures search on approved snapshots.</p>
+    <p id="workflow-description">Ontology and source passages feed extraction. Capture adds document structure to the graph independently; domain facts are added only after review and publication. Maintenance updates the current graph. Model settings configure extraction and suggestions; Index settings configures search on approved snapshots.</p>
     <ul class="workflow-feedback" aria-label="Feedback paths">
       <li class="context"><strong>Graph → Extract &amp; review.</strong> With consent, JERE reads approved individuals directly from the graph, not the index.</li>
       <li class="manual"><strong>Graph &amp; search → Extract &amp; review or Evolve ontology.</strong> Use search citations to find and manually select original passages for another extraction run or for ontology suggestions.</li>
@@ -70,6 +70,7 @@
     <section id="sources" class="pane" hidden>
       <h2>Capture source evidence</h2>
       <p>Choose a demo sample to capture it and load its text, or paste or open your own text. Selecting a previously captured source reloads its text into the editor without changing the saved revision.</p>
+      <p>Try the <strong>Aurora field report</strong> with the bundled Turtle ontology. Inspect its four chapters, then extract and publish one chapter at a time in reading order. Scripted JERE offers a repeatable offline walkthrough; GLiNER or local Ollama JERE can propose their own candidates from the same passages.</p>
       <div class="toolbar" id="samples"></div>
       <div class="toolbar source-picker"><label>Captured source<select id="source-view-select"></select></label><button type="button" id="load-source" disabled>Load captured text</button></div>
       <form id="capture">

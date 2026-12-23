@@ -83,6 +83,21 @@ desktop and 360 px; all nine app API tests passed. Refresh the existing app to
 load the versioned assets; no service restart or migration is needed. Next:
 review PR #117.
 
+Chapter enrichment follow-up (#116, stacked on PR #117): reuse the lexical
+`PART_OF`/`NEXT_CHUNK` graph and approved extraction `MENTIONS` links. Add
+section-aligned Markdown chunking, chapter tags and cross-chapter inspection in
+Studio, with a four-chapter Aurora report. Structural records and reviewed
+domain claims remain separate. Verified exact UTF-8 coverage including BOM/CRLF,
+chapter membership and adjacency before extraction, 12 reviewed supports across
+seven individuals, a cross-chapter citation from one search seed, and replay of
+the structure-only pin. Ten API tests and the Chromium walkthrough passed.
+Both live GLiNER adapters staged candidates on chapter 2 on CPU (4 entities
+each; 2 GLiNER2.5 and 3 Relex relations); Ollama live inference was not run.
+The full library gate passed (1,292 tests, two opt-in skips, 92.83% coverage,
+examples/build/wheel smoke). No migration or retagging of old captures. Next:
+review the stacked follow-up after the base PR. Automatic adjacency expansion,
+name-based merging, and cross-chapter synthesis are not enabled by this demo.
+
 [PR #91](https://github.com/mylonasc/synirmos/pull/91) squash-merged at `a08b122`,
 raising the backend floor to GestaltDB 0.18.1 and adding cited temporal reasoning,
 support revision, opt-in equality and inferred retrieval, and reviewed synthesis.

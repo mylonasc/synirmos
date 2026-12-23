@@ -99,12 +99,23 @@ function sourceLabel(id) {
   return state.sources.find((source) => source.id === id)?.title || id;
 }
 
+function chapterForSpan(span) {
+  if (!span) return null;
+  const source = state.sources.find((row) => row.id === span.revision_id);
+  return source?.sections?.find((section) => section.start <= span.start && span.end <= section.end)?.heading;
+}
+
+function passageLabel(source, i) {
+  const section = source?.sections?.find((section) => section.id === source.passages?.[i]?.section_id);
+  return `Chunk ${i + 1}${section?.heading ? ` · ${section.heading}` : ""}`;
+}
+
 function evidence(record) {
   const span = record.span;
   const quote = record.quote ?? record.properties?.quote;
   const box = el("div");
   box.append(el("blockquote", quote ?? "No quote"));
-  if (span) box.append(el("small", `${sourceLabel(span.revision_id)} · UTF-8 bytes ${span.start}–${span.end} (end exclusive)`));
+  if (span) box.append(el("small", [sourceLabel(span.revision_id), chapterForSpan(span), `UTF-8 bytes ${span.start}–${span.end} (end exclusive)`].filter(Boolean).join(" · ")));
   return box;
 }
 
@@ -210,7 +221,7 @@ async function refresh(prefer = {}) {
 
 function updateChunks(reset = false) {
   const source = state.sources.find((s) => s.id === $("extract-source").value);
-  options("chunk", Array.from({length: source?.chunks ?? 0}, (_, i) => [String(i), `Chunk ${i + 1}`]), null, reset ? "0" : undefined);
+  options("chunk", Array.from({length: source?.chunks ?? 0}, (_, i) => [String(i), passageLabel(source, i)]), null, reset ? "0" : undefined);
   const {capabilities, settings} = state.models;
   const live = [
     ...(capabilities.gliner ? [["gliner", "GLiNER2.5 · real CPU model"]] : []),
@@ -233,7 +244,7 @@ function updateModelConsent() {
 function updateInductionChunks(reset = false) {
   const source = state.sources.find((s) => s.id === $("induction-source").value);
   const previous = reset ? [] : [...$("induction-chunks").selectedOptions].map((opt) => opt.value);
-  options("induction-chunks", Array.from({length: source?.chunks ?? 0}, (_, i) => [String(i), `Chunk ${i + 1}`]), null, "");
+  options("induction-chunks", Array.from({length: source?.chunks ?? 0}, (_, i) => [String(i), passageLabel(source, i)]), null, "");
   for (const opt of $("induction-chunks").options) opt.selected = previous.length ? previous.includes(opt.value) : opt.value === "0";
   if (reset) $("share-induction").checked = false;
   const enabled = state.models.capabilities.ollama && state.models.settings.ollama_model;
@@ -344,8 +355,26 @@ function drawSource(source) {
   const output = $("source-view");
   output.replaceChildren();
   if (!source) return;
-  output.append(card(source.title, el("code", source.id), el("blockquote", source.text),
-    ...source.chunks.map((chunk, i) => details(`Chunk ${i + 1} · bytes ${chunk.span.start}–${chunk.span.end}`, chunk.text))));
+  const full = el("details");
+  full.open = source.chunks.length <= 1;
+  full.append(el("summary", "Full captured text"), el("blockquote", source.text));
+  output.append(card(source.title, el("code", source.id), full));
+  const labelById = new Map(source.passages.map((p, i) => [p.id, passageLabel(source, i)]));
+  output.append(card("Parsed structure · no model used",
+    ...source.chunks.map((chunk, i) => {
+      const passage = source.passages[i];
+      const inspect = details(`${passageLabel(source, i)} · bytes ${chunk.span.start}–${chunk.span.end}`, chunk.text);
+      inspect.append(el("p", `Previous: ${labelById.get(passage.previous) ?? "—"} · Next: ${labelById.get(passage.next) ?? "—"}`));
+      const extract = el("button", "Select this passage for extraction");
+      extract.addEventListener("click", () => {
+        $("extract-source").value = source.id;
+        updateChunks(true);
+        $("chunk").value = String(i);
+        document.querySelector('[data-pane="review"]').click();
+      });
+      inspect.append(extract);
+      return inspect;
+    })));
 }
 
 function fillSourceDraft(source) {
@@ -367,7 +396,7 @@ function showProposal() {
   const p = state.proposals.find((item) => item.id === $("staged").value);
   if (!p) return;
   const status = p.reviews.at(-1)?.status ?? "proposed";
-  output.append(card(`${sourceLabel(p.source_id)} · ${p.published ? "published" : status}`,
+  output.append(card([sourceLabel(p.source_id), chapterForSpan(p.subject_span), p.published ? "published" : status].filter(Boolean).join(" · "),
     el("blockquote", p.subject_text), stamp(p.snapshot),
     el("p", `${p.entities.length} admitted entities · ${p.relations.length} admitted relations · ${p.gaps.length} validation gaps`),
     details("Proposer report and scoped context", p.report), details("Review history", p.reviews)));
@@ -444,6 +473,36 @@ function supportTitle(item, names) {
   return `${names.get(item.source_id) || item.source_id} → ${item.predicate_id} → ${names.get(item.target_id) || item.target_id}`;
 }
 
+function showStructure(output, structure, names) {
+  const {nodes, edges, cross_chapter: crossChapter} = structure;
+  if (!nodes.length) return;
+  const byId = new Map(nodes.map((row) => [row.id, row]));
+  const parts = new Map(edges.filter(([, predicate]) => predicate === "PART_OF").map(([from, , to]) => [from, to]));
+  const documents = nodes.filter((node) => node.kind === "Document");
+  const label = (id) => byId.get(id)?.heading ?? "Unheaded section";
+  const captures = documents.map((doc) => {
+    const chunks = nodes.filter((node) => node.kind === "Chunk" && node.revision_id === doc.revision_id).sort((a, b) => a.span_start - b.span_start);
+    const chunkNames = new Map(chunks.map((chunk, index) => [chunk.id, `Chunk ${index + 1} · ${parts.get(chunk.id) === doc.id ? "Document" : label(parts.get(chunk.id))}`]));
+    const list = el("ul");
+    for (const chunk of chunks) {
+      const next = edges.find(([from, predicate]) => from === chunk.id && predicate === "NEXT_CHUNK")?.[2];
+      list.append(el("li", `${chunkNames.get(chunk.id)}${chunkNames.has(next) ? ` → next: ${chunkNames.get(next)}` : ""}`));
+    }
+    const panel = el("details");
+    panel.append(el("summary", doc.title), list);
+    return panel;
+  });
+  const links = el("ul");
+  for (const row of crossChapter) {
+    const sections = Object.keys(row.sections).map((id) => byId.get(id)).sort((a, b) => a.ordinal - b.ordinal);
+    links.append(el("li", `${names.get(row.entity_id)} · ${sourceLabel(row.revision_id)}: ${sections.map((section) => section.heading).join(" ↔ ")}`));
+  }
+  output.append(card("Document structure and cross-chapter links",
+    el("p", "Parser/chunker: PART_OF and NEXT_CHUNK. Extraction and publication: MENTIONS. Shared approved individuals link their chapter evidence; names alone do not merge identities."),
+    ...captures, el("h4", "Shared individuals across chapters"),
+    crossChapter.length ? links : el("p", "No shared individuals across chapters in this read.")));
+}
+
 function editVersion(title, path, item) {
   const form = el("form", null, "toolbar");
   const label = el("label", "Rationale");
@@ -487,6 +546,7 @@ async function showGraph(maintain = false) {
         editVersion("Undo identity decision", `/identity/${enc(item.entity_id)}/unmerge`, item)));
     }
   } else {
+    showStructure(output, graph.structure, names);
     const grid = el("div", null, "grid");
     for (const item of graph.entities) grid.append(card(nameOf(item), el("small", item.properties.class_id),
       ...item.evidence_ids.filter((id) => quotes.has(id)).map((id) => evidence(quotes.get(id)))));
