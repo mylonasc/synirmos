@@ -181,6 +181,97 @@ def verify_chapter_report(page):
     expect(page.locator("#search-view")).to_contain_text("Chapter 2 — Method development")
 
 
+def verify_identity_decisions(page, url):
+    def active_decisions():
+        return page.request.get(f"{url}/api/graph").json()["identity_decisions"]
+
+    entities = page.request.get(f"{url}/api/graph").json()["entities"]
+    entity_ids = {entity["properties"]["name"]: entity["entity_id"] for entity in entities}
+    page.locator("#left").select_option(value=entity_ids["Ada Vale"])
+    page.locator("#right").select_option(value=entity_ids["A. Vale"])
+    expect(page.locator("#merge-target")).to_contain_text("No approved decision covers this pair")
+    expect(page.locator("#merge-submit")).to_have_text("Approve same identity")
+    page.locator("#merge").get_by_label("Rationale").fill("Verified alias in the directory")
+    click(page, "Approve same identity")
+    expect(page.locator("#notice")).to_contain_text("Reviewed identity decision added")
+
+    # The selections survive the refresh, and the exact current target is shown.
+    (first,) = active_decisions()
+    expect(page.locator("#merge-target")).to_contain_text(first["entity_id"])
+    expect(page.locator("#merge-target")).to_contain_text(first["version_id"])
+    expect(page.locator("#merge-submit")).to_have_text("Revise approved identity decision")
+    expect(page.locator("#maintenance-view")).to_contain_text("Reviewed identity groups")
+
+    page.locator("#merge").get_by_label("Rationale").fill("Rechecked the directory entry")
+    click(page, "Revise approved identity decision")
+    expect(page.locator("#notice")).to_contain_text("identity decision revised")
+    (second,) = active_decisions()
+    assert second["entity_id"] == first["entity_id"]
+    assert second["version_id"] != first["version_id"]
+
+    click(page, "Evaluate current identity and inferred facts")
+    expect(page.locator("#reason-view")).to_contain_text("1 reviewed equivalence classes")
+    expect(page.locator("#reason-view")).to_contain_text("Decision used by this evaluation")
+    expect(page.locator("#reason-view")).to_contain_text(second["version_id"])
+
+    decision = page.locator("#maintenance-view article").filter(has_text="Active identity decision")
+    decision.get_by_label("Rationale").fill("Undo the decision")
+    click(page, "Undo identity decision")
+    assert active_decisions() == []
+    expect(page.locator("#merge-target")).to_contain_text("No approved decision covers this pair")
+    expect(page.locator("#merge-submit")).to_have_text("Approve same identity")
+
+    # A fresh decision after an undo needs no revision target and gets a new version.
+    page.locator("#merge").get_by_label("Rationale").fill("Alias re-verified after undo")
+    click(page, "Approve same identity")
+    (third,) = active_decisions()
+    assert third["version_id"] not in {first["version_id"], second["version_id"]}
+
+    support = (
+        page.locator("#maintenance-view article").filter(has_text="Retract this support").first
+    )
+    support.get_by_label("Rationale").fill("Withdraw one source support")
+    support.get_by_role("button", name="Retract this support").click()
+    await_idle(page)
+    expect(page.locator("#maintenance-view")).to_contain_text("2 independent supports")
+    click(page, "4 · Graph & search")
+    expect(page.locator("#graph-view")).to_contain_text("3 independent supports")
+
+
+def verify_batch_staging(page):
+    click(page, "2 · Sources")
+    page.locator("#source-file").set_input_files(
+        {
+            "name": "Batch notes.md",
+            "mimeType": "text/markdown",
+            "buffer": (
+                b"# Morning log\r\n\r\nAda Vale checked the northern beacon.\r\n\r\n"
+                b"# Evening log\r\n\r\nMira Chen repaired the coastal beacon.\r\n"
+            ),
+        }
+    )
+    await_idle(page)
+    click(page, "Capture text")
+    expect(
+        page.locator("#source-view").get_by_role("heading", name="Batch notes.md")
+    ).to_be_visible()
+    click(page, "3 · Extract & review")
+    page.locator("#batch-source").select_option(label="Batch notes.md")
+    expect(page.locator("#batch-status")).to_contain_text(
+        "Stages 2 passage(s) as separate proposals"
+    )
+    page.locator("#batch-engine").select_option("lexical")
+    click(page, "Stage every chapter")
+    expect(page.locator("#batch-view")).to_contain_text("2 staged")
+    expect(page.locator("#batch-view")).to_contain_text("Chunk 1 · Morning log")
+    expect(page.locator("#batch-view")).to_contain_text("Chunk 2 · Evening log")
+    expect(page.locator("#batch-view")).to_contain_text("awaiting review")
+    expect(page.locator("#status-review")).to_have_text("2 to review")
+    # Bounded staging writes nothing to the graph: the published view is unchanged.
+    click(page, "4 · Graph & search")
+    expect(page.locator("#graph-view")).to_contain_text("14 independent supports")
+
+
 def verify(url):
     with sync_playwright() as playwright:
         browser = playwright.chromium.launch(
@@ -263,30 +354,7 @@ def verify(url):
             )
 
         click(page, "6 · Maintain")
-        for control, name in (("#left", "Ada Vale"), ("#right", "A. Vale")):
-            select = page.locator(control)
-            label = next(
-                x for x in select.locator("option").all_text_contents() if x.startswith(name)
-            )
-            select.select_option(label=label)
-        page.locator("#merge").get_by_label("Rationale").fill("Verified alias in the directory")
-        click(page, "Approve same identity")
-        click(page, "Evaluate current identity and inferred facts")
-        expect(page.locator("#reason-view")).to_contain_text("1 reviewed equivalence classes")
-        decision = page.locator("#maintenance-view article").filter(
-            has_text="Active identity decision"
-        )
-        decision.get_by_label("Rationale").fill("Undo the decision")
-        click(page, "Undo identity decision")
-        support = (
-            page.locator("#maintenance-view article").filter(has_text="Retract this support").first
-        )
-        support.get_by_label("Rationale").fill("Withdraw one source support")
-        support.get_by_role("button", name="Retract this support").click()
-        await_idle(page)
-        expect(page.locator("#maintenance-view")).to_contain_text("2 independent supports")
-        click(page, "4 · Graph & search")
-        expect(page.locator("#graph-view")).to_contain_text("3 independent supports")
+        verify_identity_decisions(page, url)
 
         click(page, "5 · Evolve ontology")
         click(page, "Capture Research note and suggest terms")
@@ -303,6 +371,7 @@ def verify(url):
         page.reload()
         expect(page.get_by_role("heading", name="Release v2")).to_be_visible()
         verify_chapter_report(page)
+        verify_batch_staging(page)
         assert not errors, errors
         browser.close()
 
