@@ -21,10 +21,11 @@ JERE_METHOD_VERSION = "3"
 
 
 class JereLimits(FrozenModel):
-    """Bounded context, observation and proposal sizes for one provider."""
+    """Bounded context, observation, tool-step, timeout, and proposal sizes for one provider."""
 
     max_context_chars: int = Field(default=4000, ge=1)
     max_observation_chars: int = Field(default=2000, ge=1)
     max_entities: int = Field(default=32, ge=1)
     max_relations: int = Field(default=64, ge=1)
-    max_tool_steps: int = Field(default=3, ge=0)
+    max_tool_steps: int = Field(default=10, ge=0)
+    request_timeout_seconds: float | None = Field(default=30.0, gt=0.0)

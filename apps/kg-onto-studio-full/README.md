@@ -19,8 +19,20 @@ Open <http://127.0.0.1:8776>. To use a fresh workspace, pass `--data
 /path/to/another-directory`; to change the port, use `--port`. By default,
 `.workspace/` holds the GestaltDB graph and its history, original text and UI
 catalog (SQLite), staging journal, local agent cache, and ontology artifacts.
-Restart with the same path to reopen the workspace. Use a new directory for a
-clean demo; do not point the app at an existing Synirmos or KG Studio store.
+Restart with the same path to reopen the workspace. Use **Full reset** in the
+header toolbar to wipe all extracted entities, relations, staged proposals,
+sources, pins, indexes, and releases while keeping configured LLM providers,
+saved API keys, and model settings. Do not point the app at an existing
+Synirmos or KG Studio store.
+
+Set `SYNIRMOS_LOG_LEVEL` (`DEBUG`, `INFO`, `WARNING`, or `ERROR`) before
+starting the app to control backend log verbosity, or adjust it live in the
+collapsible **Backend logs** drawer at the bottom of the page. When
+`OPENAI_API_KEY` is present in the startup environment, the app automatically
+seeds a configured `openai` provider (for both chat and embeddings, honoring
+optional `OPENAI_BASE_URL` / `OPENAI_API_BASE`, `OPENAI_CHAT_MODEL`, and
+`OPENAI_EMBEDDING_MODEL`) without writing the environment key to SQLite or
+probing the network at startup.
 
 Use the **Workflow map** to open any of the six stages and see their status.
 The map distinguishes processing handoffs, settings, and feedback. JERE can
@@ -42,21 +54,31 @@ Building or querying a LanceDB index does not trigger any of those actions.
    Newly captured Markdown uses section alignment; saved revisions are unchanged.
 3. Select **JERE · scripted sample**, then stage, review and publish chapters
    1–4 in order. The offline fixture yields seven individuals and twelve domain
-   supports in a fresh workspace. Or choose CPU GLiNER, GLiNER-Relex or local
-   Ollama JERE to make actual predictions from the same chapter text. None of
-   those models generates the structural tags. Live results vary and require review.
-   **Stage every chapter** stages all four passages as separate proposals in one
-   bounded run from a single read point. Staging is only a shortcut: each chapter
-   still needs its own review and publication, and because nothing is published
-   inside the run, a chapter staged there cannot reuse individuals staged by
-   another chapter. For fixture reuse, stage, publish, then move to the next
-   chapter.
-4. In **Graph & search**, inspect **Document structure and cross-chapter links**.
-   Approved `MENTIONS` edges link passages to the same graph individual. For
-   example, *Aurora method* links chapters 2–4. JERE can propose reuse of exposed
-   individuals; GLiNER mentions don't automatically resolve across chapters.
-   Review apparent duplicates in **Maintain**. A reviewed equality decision is
-   visible there but does not rewrite the direct `MENTIONS` links shown here.
+   supports in a fresh workspace. Or choose CPU GLiNER, GLiNER-Relex, or a
+   configured LLM provider (OpenAI-compatible such as local Strata, hosted
+   OpenAI, or Ollama) to make actual predictions from the same chapter text.
+   None of those models generates the structural tags. Live results vary and
+   require review. **Stage every chapter** stages all four passages as separate
+   proposals in one bounded run from a single read point (each chapter still
+   needs its own review and publication). After *every* extractor runs,
+   Synirmos's local **Entity Linking** pipeline (`ExactNameEntityLinker` +
+   `FuzzyNameEntityLinker`) automatically proposes canonical links to
+   already-approved entities in scope: exact same-class matches (such as
+   *Ada Vale* in chapter 2 → chapter 1) are pre-linked, while fuzzy aliases
+   (such as *A. Vale*) surface as **Ambiguous** with ranked suggestions so you
+   can confirm or override each entity's link in **Extract & review** before
+   approving.
+4. In **Graph & search**, explore the interactive **Graph + Sources**
+   visualization (color- and shape-coded ontology classes, clickable class
+   filter legend, flexible force-directed layout with a **Spread** slider, and
+   synchronized UTF-8 source reader + minimap) alongside **Document structure
+   and cross-chapter links**. Approved `MENTIONS` edges link passages to the
+   same graph individual (for example, *Aurora method* across chapters 2–4).
+   Retroactive `ReviewedSameAs` merges recorded in **Maintain** immediately
+   surface in **Graph & search**: toggle **Resolved view** to collapse merged
+   individuals into one canonical node (aggregating aliases, supports, and
+   cross-chapter evidence), or uncheck it for **Observed view** with dashed
+   `sameAs` links.
 5. Search for `first field season`. With the demo facts published, the first
    chapter is the search seed; traversal through *Ada Vale* can cite her work
    on the Aurora method in chapter 2. Chapter labels on citations come from
@@ -121,63 +143,74 @@ Building or querying a LanceDB index does not trigger any of those actions.
 2. **Sources:** paste or open a local UTF-8 `.txt` or `.md` file and capture it.
    Unedited files retain their line-ending bytes. Select the captured source
    and a chunk under **Extract & review**.
-3. **Real extraction:** install the backends you want. To enable them all:
+3. **Real extraction & LLM providers:** install the backends you want. To
+   enable them all:
 
    ```sh
-   CUDA_VISIBLE_DEVICES="" uv run --locked --extra gliner --extra gliner-relex --extra ollama --extra indexed kg-onto-studio-full
+   CUDA_VISIBLE_DEVICES="" uv run --locked --extra gliner --extra gliner-relex --extra ollama --extra openai --extra indexed kg-onto-studio-full
    ```
 
-   In **Model settings**, configure GLiNER2.5 (small, multilingual, or a
-   compatible checkpoint), GLiNER-Relex, or a tool-capable chat model already
-   installed on your loopback Ollama server. Change thresholds, long-text
-   windows, evidence limits and CPU compilation for GLiNER, or configure
-   Ollama decoding and JERE proposal limits. The published ontology supplies
-   the vocabulary. GLiNER2.5 uses class and predicate descriptions; Relex v1
-   uses class descriptions and records predicate descriptions without feeding
-   them to the model. Only select compatible checkpoints from repositories
-   you trust. Run your Ollama server with cloud features disabled
-   (`OLLAMA_NO_CLOUD=1`).
-   **List installed models** is a metadata check, not inference. GLiNER runs in
-   process on CPU and can download weights on first use. Ollama requests pin
-   `num_gpu=0` and require explicit consent to share the selected passage. An
-   independent switch exposes up to 16 approved individuals to JERE's read-only
-   tools. Live backends do not fall back to fixtures on failure.
-4. **Review:** deselect unsupported or incorrect candidates before approving.
-   Relations need both endpoints selected. The subset is staged with its source
-   proposal recorded; only the approved selection can be published. For a short
-   multi-section document, **Stage every chapter** runs the selected proposer
-   over up to eight passages in one bounded, explicit run — with Ollama, one
-   consent covers every listed passage, and a proposer failure on one passage
-   never discards proposals already staged for the others. Each passage stays a
-   separate proposal with its own span, review and publication. Use
-   **Graph & search** and **Maintain** as in the walkthrough.
-5. **Real ontology suggestions:** select your captured source and up to eight
-   chunks in **Evolve ontology**, add an optional brief, and confirm the Ollama
-   call. Synirmos checks suggestions against verbatim source evidence. Review
-   every term before publishing a new release. An unsupported or ungrounded
-   reply does not publish anything. The original namespace and release pins
-   survive reviewed evolution.
+   In **Model settings**, add one or more named **LLM providers** (OpenAI-compatible
+   endpoints such as local Strata or hosted OpenAI, or Ollama servers) backed by
+   Synirmos's `LLMProviderFactory`. API keys are stored separately from provider
+   metadata and are never returned in API responses, manifests, or logs. Use
+   **Fetch available models** (either before or after saving) to query
+   `GET /models` or `GET /api/tags` and pick chat and embedding models directly
+   from the provider catalog without running inference. You can also configure
+   GLiNER2.5, GLiNER-Relex, chat decoding options, and **Live JERE proposal
+   limits** (default `max_tool_steps=10` dynamically injected into the prompt
+   and `request_timeout_seconds=30.0`). When graph context sharing is not
+   enabled for a JERE run, graph lookup tools are automatically omitted so the
+   model only sees subject grounding tools. Live backends require explicit
+   consent and never fall back to fixtures on failure.
+4. **Review & entity linking:** inspect proposed entities, relations, and
+   automated canonical-link proposals before approving. Use each entity card's
+   **Canonical entity link** selector (and **Apply link changes** or submit
+   directly on approval) to confirm a suggested link, pick another approved
+   individual, or force minting a new entity. Deselect unsupported or incorrect
+   candidates before approving (relations need both endpoints selected). For a
+   short multi-section document, **Stage every chapter** runs the selected
+   proposer over up to eight passages in one bounded, explicit run — with a
+   live LLM provider, one consent covers every listed passage, and a proposer
+   failure on one passage never discards proposals already staged for the
+   others. Each passage stays a separate proposal with its own span, review,
+   and publication. Use **Graph & search** and **Maintain** as in the
+   walkthrough, and open the collapsible **Backend logs** drawer at the bottom
+   of the page to inspect stage-contextualized execution logs
+   (`studio.propose`, `extraction.jere`, `extraction.jere.tool`,
+   `resolution.linking`, `publication`, `indexing.lancedb`,
+   `retrieval.indexed`) filtered by stage or log level.
+5. **Real ontology suggestions:** select a configured chat-capable LLM provider
+   (OpenAI-compatible or Ollama), your captured source, and up to eight chunks
+   in **Evolve ontology**, add an optional brief, and confirm the call.
+   Synirmos checks suggestions against verbatim source evidence. Review every
+   term before publishing a new release. An unsupported or ungrounded reply
+   does not publish anything. The original namespace and release pins survive
+   reviewed evolution.
 
 ### Optional indexed retrieval
 
 Start with `CUDA_VISIBLE_DEVICES="" uv run --locked --extra indexed kg-onto-studio-full`,
-adding `--extra ollama` for semantic embeddings. The index is a derived read
-path, not part of extraction or publication:
+adding `--extra openai` and/or `--extra ollama` for semantic embeddings. The
+index is a derived read path, not part of extraction or publication:
 
 1. In **Graph & search**, save a snapshot of approved records.
 2. Open **Index settings**. Pick that snapshot and **Exact cosine** or
-   **Approximate (IVF_FLAT)**. Choose offline hash fixture vectors or an
-   installed local Ollama embedding model and compatible vector dimension.
-   Build explicitly. For Ollama, confirm sharing the snapshot's indexed text
-   with your local server. A recipe's digest and pin bind the generation;
-   changing a recipe builds a new generation instead of overwriting the old one.
+   **Approximate (IVF_FLAT)**. Choose offline hash fixture vectors, a configured
+   OpenAI-compatible or Ollama embedding provider from **Model settings**, or
+   the legacy loopback Ollama port, along with a compatible vector dimension.
+   Build explicitly. For live embedding providers, confirm sharing the
+   snapshot's indexed text with the selected server. A recipe's revision/digest
+   and pin bind the generation; changing a recipe builds a new generation
+   instead of overwriting the old one.
 3. Back in **Graph & search**, pick an index generation and BM25, vector, or
    BM25 + vector (reciprocal-rank fusion). Expand **Ranking and traversal
    limits** to tune result count, hybrid candidates per leg, hops and fanout.
-   BM25 never calls the embedding server; vector and hybrid queries against an
-   Ollama generation require separate consent and verify the installed digest.
-   Reference search remains available without an index. ANN can miss matches;
-   exact mode is a better starting point for small demo snapshots.
+   BM25 never calls the embedding server; vector and hybrid queries against a
+   live embedding generation require separate consent (and verify installed
+   digests for Ollama). Reference search remains available without an index.
+   ANN can miss matches; exact mode is a better starting point for small demo
+   snapshots.
 
 The sidecar cannot be reused with a different pin. Queries never silently
 rebuild the index or read current data. Existing default hash indexes remain
@@ -186,7 +219,7 @@ selectable without a rebuild or workspace migration.
 ## Verification
 
 ```sh
-CUDA_VISIBLE_DEVICES="" uv run --locked --extra indexed --extra ollama pytest -q
+CUDA_VISIBLE_DEVICES="" uv run --locked --extra indexed --extra ollama --extra openai pytest -q
 ```
 
 For the opt-in Chromium smoke test, start the app with a fresh disposable
@@ -205,16 +238,18 @@ required in CI. The browser smoke is a separate executable walkthrough.
 ## Boundaries
 
 - Demo JERE replies, demo ontology suggestions and hash embeddings are labeled
-  fixtures, not model quality evaluations. Real extraction, induction and
-  Ollama embeddings are opt-in. The app disables external tracing; it does
-  not forward document text to hosted providers.
-- The host issues a fixed local approved read grant. Proposals and ontology
-  changes require separate review; there is no autonomous approval or Git/URL
-  capture. Keep it loopback-only. There is no hosted authentication or tenancy.
+  fixtures, not model quality evaluations. Real extraction, induction and live
+  embeddings (OpenAI-compatible or Ollama) are opt-in and require explicit
+  per-action consent. The app disables LangSmith tracing; it only sends
+  passages/queries to the provider you explicitly select and consent to.
+- The host issues a fixed local approved read grant. Proposals, entity link
+  overrides, and ontology changes require separate review; there is no
+  autonomous approval or Git/URL capture. Keep the server loopback-only; there
+  is no hosted authentication or tenancy.
 - This is a bounded single-user demo. The catalog, staging journal and graph
   are separate stores; do not assume cross-store crash atomicity or production
   recovery. Batch staging is one bounded synchronous run (at most eight
   passages, one read point); it is not a resumable background job and applies
-  no approvals. Synthesis, resumable job queues and hosted models are not
-  exposed here. See the [workflow notebooks](../../examples/onto_kg/README.md)
-  for broader library examples.
+  no approvals. Synthesis and resumable job queues are not exposed here. See
+  the [workflow notebooks](../../examples/onto_kg/README.md) for broader
+  library examples.

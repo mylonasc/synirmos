@@ -42,12 +42,18 @@ from synirmos.core.graph import (
 from synirmos.core.limits import ReadLimits
 from synirmos.core.models import Budgets, GraphSettings
 from synirmos.core.temporal import ReadPoint, RevisionTiming, ValidInterval
-from synirmos.embeddings.hybrid import IndexerConfig
 from synirmos.extraction.profiles import profile_for_schema, propose_and_validate
 from synirmos.extraction.schema import ExtractionSchema
 from synirmos.extraction.subjects import subject_for_span
 from synirmos.integrations.lancedb import LanceDBHybridIndex
-from synirmos.integrations.llm_providers import ollama
+from synirmos.integrations.llm_providers import (
+    EmbeddingModelConfig,
+    LLMProvider,
+    LLMProviderFactory,
+    OllamaProviderConfig,
+    OpenAIProviderConfig,
+    ollama,
+)
 from synirmos.parsing.chunking import ChunkingSettings, LangChainChunker
 from synirmos.parsing.text import TextParser
 from synirmos.resolution import ResolutionMap
@@ -262,22 +268,33 @@ def build_gliner_extractor(now, model_id: str, threshold: float, device: str):
     )
 
 
-def ollama_indexer(base_url: str, model: str, dimension: int) -> GraphHybridIndexer:
-    """Identify the installed model by digest, not just its mutable tag."""
-    installed = ollama.get_installed_model(model, base_url=base_url, require_capability="embedding")
-    options = {"dimensions": dimension, "num_gpu": 0}
-    embedder = ollama.build_embedding_model(
-        installed.name, base_url=base_url, client_kwargs={"timeout": 180}, keep_alive=60, **options
-    )
-    config = IndexerConfig(
-        provider="ollama",
-        model=installed.name,
-        model_revision=installed.digest,
-        model_options_fingerprint=json_fingerprint(options),
-        dimension=dimension,
+def provider_indexer(
+    provider: LLMProvider,
+    model: str,
+    dimension: int,
+    *,
+    resolve_revision: bool = True,
+) -> GraphHybridIndexer:
+    """Build a provider-agnostic LanceDB hybrid indexer for ``provider``."""
+    return LanceDBHybridIndex.create_indexer(
+        provider,
+        EmbeddingModelConfig(model=model, dimensions=dimension),
+        resolve_revision=resolve_revision,
         projection=DEFAULT_PROJECTION,
     )
-    return GraphHybridIndexer(config, LanceDBHybridIndex, embedder)
+
+
+def ollama_indexer(base_url: str, model: str, dimension: int) -> GraphHybridIndexer:
+    """Build an Ollama-backed LanceDB indexer via :class:`LLMProviderFactory`."""
+    provider = LLMProviderFactory.default().create_provider(
+        OllamaProviderConfig(
+            base_url=base_url,
+            num_gpu=0,
+            keep_alive=60,
+            timeout=180.0,
+        )
+    )
+    return provider_indexer(provider, model, dimension, resolve_revision=True)
 
 
 def ingest(graph, root, captured, now, *, extractor_name, chunk_characters, **gliner_options):
@@ -605,9 +622,15 @@ def main() -> None:
     from synirmos.extraction.gliner import CPU_TEST_MODEL_ID
 
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("--base-url", default=ollama.DEFAULT_BASE_URL)
     parser.add_argument(
-        "--model", default="qwen3-embedding:latest", help="Installed Ollama model name"
+        "--provider",
+        choices=("ollama", "openai"),
+        default="ollama",
+        help="Embedding provider configured via LLMProviderFactory",
+    )
+    parser.add_argument("--base-url", default=None)
+    parser.add_argument(
+        "--model", default=None, help="Embedding model name (provider default if omitted)"
     )
     parser.add_argument(
         "--dimension", default=512, type=int, help="Requested embedding output dimension"
@@ -644,8 +667,26 @@ def main() -> None:
         help="Where to write both graph views as HTML (overwrites an existing file)",
     )
     args = parser.parse_args()
-    indexer = ollama_indexer(args.base_url, args.model, args.dimension)
-    print(f"Ollama embeddings: {indexer.config.model} ({indexer.config.dimension} dimensions)")
+    factory = LLMProviderFactory.default()
+    if args.provider == "ollama":
+        model_name = args.model or "qwen3-embedding:latest"
+        indexer = ollama_indexer(
+            args.base_url or ollama.DEFAULT_BASE_URL, model_name, args.dimension
+        )
+    else:
+        model_name = args.model or "text-embedding-3-small"
+        provider = factory.create_provider(
+            OpenAIProviderConfig(
+                base_url=args.base_url,
+                timeout=180.0,
+                check_embedding_ctx_length=False if args.base_url else None,
+            )
+        )
+        indexer = provider_indexer(provider, model_name, args.dimension, resolve_revision=False)
+    print(
+        f"{indexer.config.provider} embeddings: "
+        f"{indexer.config.model} ({indexer.config.dimension} dimensions)"
+    )
     run_demo(
         indexer,
         args.graph_output,

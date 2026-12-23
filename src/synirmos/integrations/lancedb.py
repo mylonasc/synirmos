@@ -8,11 +8,13 @@ import os
 from collections.abc import Sequence
 from pathlib import Path
 from tempfile import TemporaryDirectory
-from typing import TYPE_CHECKING, Literal, Self
+from time import perf_counter
+from typing import TYPE_CHECKING, Any, Literal, Self
 
 from pydantic import Field
 
-from ..core.contracts import ContractModel, canonical_json
+from ..core.contracts import ArtifactSpec, ContractModel, canonical_json
+from ..core.logging import get_logger, log_stage
 from ..embeddings.hybrid import (
     EmbeddingModel,
     HybridIndex,
@@ -22,6 +24,7 @@ from ..embeddings.hybrid import (
     MetadataFilter,
     SearchHit,
     SearchMode,
+    VectorSearch,
 )
 
 if TYPE_CHECKING:
@@ -29,6 +32,9 @@ if TYPE_CHECKING:
     import pyarrow as pa
     from lancedb.query import LanceFtsQueryBuilder, LanceVectorQueryBuilder
     from lancedb.table import LanceTable
+
+    from ..retrieval.graph_hybrid import GraphHybridIndexer, GraphTextProjection
+    from .llm_providers.base import EmbeddingModelConfig, LLMProvider, ModelDescriptor
 
 _MAX_ITEMS = 4096
 _MAX_PAYLOAD_BYTES = 32 * 1024 * 1024
@@ -42,6 +48,7 @@ _READY_TAG = "synirmos-ready"
 _ANN_INDEX = "synirmos_vector_ann"
 _ITEM_FIELDS = ("item_id", "kind", "text", "embedding_text", "metadata")
 _KIND_FILTERS = {kind: f"kind = '{kind}'" for kind in ("entity", "relation", "chunk")}
+_LOGGER = get_logger(__name__)
 
 
 class LanceDBGeneration(ContractModel):
@@ -173,6 +180,110 @@ class LanceDBHybridIndex(HybridIndex):
         self._count = count
 
     @classmethod
+    def create_indexer(
+        cls,
+        provider: LLMProvider[Any],
+        embedding_config: EmbeddingModelConfig | str,
+        *,
+        dimension: int | None = None,
+        model_revision: str | None = None,
+        descriptor: ModelDescriptor | None = None,
+        resolve_revision: bool = False,
+        projection: ArtifactSpec | None = None,
+        text_projection: GraphTextProjection | None = None,
+        vector_search: VectorSearch = "exact",
+    ) -> GraphHybridIndexer:
+        """Create a provider-agnostic :class:`GraphHybridIndexer` backed by LanceDB.
+
+        Decouples LanceDB hybrid indexing from any specific embedding SDK by
+        building both the serializable :class:`IndexerConfig` and the runtime
+        :class:`EmbeddingModel` through the supplied :class:`LLMProvider`.
+
+        Args:
+            provider: Configured :class:`LLMProvider` instance (for example,
+                ``OllamaProvider`` or ``OpenAIProvider``).
+            embedding_config: Validated :class:`EmbeddingModelConfig` or model
+                identifier string.
+            dimension: Explicit output vector dimension. Optional when
+                ``embedding_config`` already specifies ``dimensions``; when both
+                are supplied they must match.
+            model_revision: Optional explicit model revision identifier stored
+                in :class:`IndexerConfig`.
+            descriptor: Optional :class:`ModelDescriptor` previously returned by
+                ``provider.resolve_model(...)``. Mutually exclusive with
+                ``resolve_revision=True``.
+            resolve_revision: When ``True``, explicitly calls
+                ``provider.resolve_model(..., require_capability="embedding")``
+                to observe the model's canonical name and revision before
+                building the indexer.
+            projection: Optional versioned graph-to-index projection spec.
+                Defaults to :data:`~synirmos.retrieval.graph_hybrid.DEFAULT_PROJECTION`.
+            text_projection: Optional custom text projection callable paired
+                with a non-default ``projection``.
+            vector_search: Vector search mode (``"exact"`` or ``"ann"``).
+
+        Returns:
+            A configured :class:`~synirmos.retrieval.graph_hybrid.GraphHybridIndexer`
+            using this LanceDB index class and the provider's embedding model.
+
+        Raises:
+            ProviderConfigurationError: If ``descriptor`` and
+                ``resolve_revision=True`` are both provided, dimensions are
+                missing or inconsistent, or the provider does not support
+                embeddings.
+            ProviderDependencyError: If the provider's optional LangChain
+                package is not installed.
+        """
+        from ..retrieval.graph_hybrid import DEFAULT_PROJECTION, GraphHybridIndexer
+        from .llm_providers.base import EmbeddingModelConfig, ProviderConfigurationError
+
+        if descriptor is not None and resolve_revision:
+            raise ProviderConfigurationError(
+                "Pass either descriptor or resolve_revision=True, not both"
+            )
+        if isinstance(embedding_config, str):
+            try:
+                normalized = EmbeddingModelConfig(model=embedding_config, dimensions=dimension)
+            except ValueError as exc:
+                raise ProviderConfigurationError(str(exc)) from exc
+        elif isinstance(embedding_config, EmbeddingModelConfig):
+            normalized = embedding_config
+        else:
+            raise ProviderConfigurationError(
+                f"Expected EmbeddingModelConfig or str, got {type(embedding_config).__name__}"
+            )
+
+        active_descriptor = (
+            provider.resolve_model(normalized.model, require_capability="embedding")
+            if resolve_revision
+            else descriptor
+        )
+        if active_descriptor is not None:
+            if active_descriptor.provider != provider.name:
+                raise ProviderConfigurationError(
+                    f"ModelDescriptor belongs to provider {active_descriptor.provider!r}, "
+                    f"expected {provider.name!r}"
+                )
+            normalized = normalized.model_copy(update={"model": active_descriptor.name})
+
+        effective_projection = DEFAULT_PROJECTION if projection is None else projection
+        config = provider.build_indexer_config(
+            normalized,
+            dimension=dimension,
+            model_revision=model_revision,
+            descriptor=active_descriptor,
+            projection=effective_projection,
+            vector_search=vector_search,
+        )
+        embedder = provider.build_embedding_model(normalized)
+        return GraphHybridIndexer(
+            config=config,
+            backend=cls,
+            embedder=embedder,
+            text_projection=text_projection,
+        )
+
+    @classmethod
     def build(
         cls,
         path: Path,
@@ -189,29 +300,46 @@ class LanceDBHybridIndex(HybridIndex):
             raise ValueError(
                 "ANN requires at least two items; explicitly select exact search instead"
             )
-        path.parent.mkdir(parents=True, exist_ok=True)
-        with TemporaryDirectory(dir=path.parent, prefix=".synirmos-rag-") as temporary:
-            staged = Path(temporary) / "generation"
-            table = lancedb.connect(staged).create_table(
-                _TABLE, schema=_schema(pa, identity.dimension)
+        started = perf_counter()
+        with log_stage(
+            "indexing.lancedb",
+            vector_search=identity.vector_search,
+            items=len(rows),
+        ):
+            _LOGGER.info(
+                "Building LanceDB hybrid index: items=%d dim=%d vector_search=%s",
+                len(rows),
+                identity.dimension,
+                identity.vector_search,
             )
-            _write_vectors(table, rows, embedder, identity.dimension)
-            if rows:
-                table.create_fts_index("text", use_tantivy=False)
-            if identity.vector_search == "ann":
-                table.create_index(
-                    metric="cosine",
-                    index_type="IVF_FLAT",
-                    name=_ANN_INDEX,
-                    replace=False,
-                    num_partitions=max(2, math.isqrt(len(rows))),
+            path.parent.mkdir(parents=True, exist_ok=True)
+            with TemporaryDirectory(dir=path.parent, prefix=".synirmos-rag-") as temporary:
+                staged = Path(temporary) / "generation"
+                table = lancedb.connect(staged).create_table(
+                    _TABLE, schema=_schema(pa, identity.dimension)
                 )
-            manifest = LanceDBGeneration(identity=identity, table_version=table.version)
-            table.tags.create(_READY_TAG, manifest.table_version)
-            (staged / _MANIFEST).write_text(manifest.model_dump_json(), encoding="utf-8")
-            cls.open(staged, identity, embedder)  # verify readiness before publishing
-            staged.rename(path)
-        return cls.open(path, identity, embedder)
+                _write_vectors(table, rows, embedder, identity.dimension)
+                if rows:
+                    table.create_fts_index("text", use_tantivy=False)
+                if identity.vector_search == "ann":
+                    table.create_index(
+                        metric="cosine",
+                        index_type="IVF_FLAT",
+                        name=_ANN_INDEX,
+                        replace=False,
+                        num_partitions=max(2, math.isqrt(len(rows))),
+                    )
+                manifest = LanceDBGeneration(identity=identity, table_version=table.version)
+                table.tags.create(_READY_TAG, manifest.table_version)
+                (staged / _MANIFEST).write_text(manifest.model_dump_json(), encoding="utf-8")
+                cls.open(staged, identity, embedder)  # verify readiness before publishing
+                staged.rename(path)
+            _LOGGER.info(
+                "Built LanceDB hybrid index in %.1fms (table_version=%d)",
+                (perf_counter() - started) * 1000.0,
+                manifest.table_version,
+            )
+            return cls.open(path, identity, embedder)
 
     @classmethod
     def describe(cls, path: Path) -> LanceDBGeneration:
@@ -348,28 +476,39 @@ class LanceDBHybridIndex(HybridIndex):
         if prefilter == "FALSE":
             return ()
 
-        lexical, vector = [], []
-        if mode != "vector":
-            lexical = self._rank(
-                self._table.search(MatchQuery(text, "text")), prefilter, limit, "_score"
+        started = perf_counter()
+        with log_stage("indexing.lancedb.search", mode=mode, kind=kind or "all"):
+            lexical, vector = [], []
+            if mode != "vector":
+                lexical = self._rank(
+                    self._table.search(MatchQuery(text, "text")), prefilter, limit, "_score"
+                )
+            if mode != "lexical":
+                embedding = _normalized(self._embedder.embed_query(text), self._identity.dimension)
+                query = self._table.search(embedding).distance_type("cosine")
+                query = (
+                    query.nprobes(1)
+                    if self._identity.vector_search == "ann"
+                    else query.bypass_vector_index()
+                )
+                vector = self._rank(query, prefilter, limit, "_distance")
+            if mode == "hybrid":
+                hits = _fuse(lexical, vector, top_k)
+            elif mode == "lexical":
+                hits = tuple(
+                    SearchHit(_item(row), row["_score"], lexical_rank=i)
+                    for i, row in enumerate(lexical, 1)
+                )
+            else:
+                hits = tuple(
+                    SearchHit(_item(row), 1 - row["_distance"], vector_rank=i)
+                    for i, row in enumerate(vector, 1)
+                )
+            _LOGGER.debug(
+                "LanceDB search finished in %.1fms: hits=%d (lexical=%d vector=%d)",
+                (perf_counter() - started) * 1000.0,
+                len(hits),
+                len(lexical),
+                len(vector),
             )
-        if mode != "lexical":
-            embedding = _normalized(self._embedder.embed_query(text), self._identity.dimension)
-            query = self._table.search(embedding).distance_type("cosine")
-            query = (
-                query.nprobes(1)
-                if self._identity.vector_search == "ann"
-                else query.bypass_vector_index()
-            )
-            vector = self._rank(query, prefilter, limit, "_distance")
-        if mode == "hybrid":
-            return _fuse(lexical, vector, top_k)
-        if mode == "lexical":
-            return tuple(
-                SearchHit(_item(row), row["_score"], lexical_rank=i)
-                for i, row in enumerate(lexical, 1)
-            )
-        return tuple(
-            SearchHit(_item(row), 1 - row["_distance"], vector_rank=i)
-            for i, row in enumerate(vector, 1)
-        )
+            return hits

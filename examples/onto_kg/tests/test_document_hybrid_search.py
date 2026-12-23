@@ -130,3 +130,74 @@ def test_wikipedia_document_to_hybrid_search(tmp_path):
         assert "MENTIONS" in graph
         assert "Chunk: Retrieval-augmented generation" in graph
         assert "large language models" in graph
+
+
+def test_wikipedia_document_to_hybrid_search_with_openai_provider(tmp_path):
+    pytest.importorskip("lancedb")
+    pytest.importorskip("langchain_openai")
+    script = Path(__file__).resolve().parents[1] / "document_hybrid_search.py"
+    calls = []
+
+    class OpenAIFixture(BaseHTTPRequestHandler):
+        def do_POST(self):
+            assert self.path.endswith("/embeddings")
+            request = json.loads(self.rfile.read(int(self.headers["Content-Length"])))
+            calls.append(request)
+            raw_input = request["input"]
+            inputs = [raw_input] if isinstance(raw_input, str) else list(raw_input)
+            body = json.dumps(
+                {
+                    "object": "list",
+                    "data": [
+                        {
+                            "object": "embedding",
+                            "index": index,
+                            "embedding": [1.0, 0.0, 0.0, 0.0],
+                        }
+                        for index in range(len(inputs))
+                    ],
+                    "model": request["model"],
+                    "usage": {"prompt_tokens": len(inputs), "total_tokens": len(inputs)},
+                }
+            ).encode()
+            self.send_response(200)
+            self.send_header("Content-Type", "application/json")
+            self.send_header("Content-Length", str(len(body)))
+            self.end_headers()
+            self.wfile.write(body)
+
+    with ThreadingHTTPServer(("127.0.0.1", 0), OpenAIFixture) as server:
+        thread = Thread(target=server.serve_forever)
+        thread.start()
+        try:
+            run = subprocess.run(
+                [
+                    sys.executable,
+                    str(script),
+                    "--provider",
+                    "openai",
+                    "--base-url",
+                    f"http://127.0.0.1:{server.server_port}/v1",
+                    "--model",
+                    "text-embedding-3-small",
+                    "--dimension",
+                    "4",
+                    "--extractor",
+                    "rule",
+                ],
+                cwd=tmp_path,
+                env={**__import__("os").environ, "OPENAI_API_KEY": "sk-test-unused"},
+                capture_output=True,
+                text=True,
+                timeout=60,
+            )
+        finally:
+            server.shutdown()
+            thread.join()
+
+    assert run.returncode == 0, run.stdout + run.stderr
+    assert len(calls) == 5
+    assert all(request["model"] == "text-embedding-3-small" for request in calls)
+    assert all(request["dimensions"] == 4 for request in calls)
+    assert "openai embeddings: text-embedding-3-small (4 dimensions)" in run.stdout
+    assert "Relation hit: demo:enables" in run.stdout

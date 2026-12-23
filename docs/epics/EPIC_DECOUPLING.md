@@ -5,7 +5,43 @@ The baseline used GestaltDB 0.17.0 on LMDB.
 
 ## Execution status — update during delivery
 
-**Full ontology/KG studio ([#116](https://github.com/mylonasc/synirmos/issues/116)).**
+**Interchangeable LLM providers, JERE hardening, stage logging, and pipeline
+entity linking (`feat/llm-provider-factory`, [#121](https://github.com/mylonasc/synirmos/issues/121)).**
+Implemented on branch `feat/llm-provider-factory` (worktree):
+- **OOP LLM provider seam & factory (`synirmos.integrations.llm_providers`):**
+  `LLMProvider[ConfigT]`, typed `ProviderConfig`/`ChatModelConfig`/`EmbeddingModelConfig`/`ModelDescriptor`,
+  `OllamaProvider`, `OpenAIProvider`, `LLMProviderFactory`/`default_factory`,
+  polymorphic `list_models()`, secret-safe fingerprinting, and probing grounds
+  wired in `LanceDBHybridIndex.create_indexer`, `JereExtractor.from_provider`,
+  `induction_chat_backend_from_provider`, and `document_hybrid_search.py`.
+- **JERE hardening & core stage logging:** `JereLimits(max_tool_steps=10,
+  request_timeout_seconds=30.0)`, dynamic tool budget in `JERE_PROMPT_VERSION="v3"`,
+  omission of graph lookup tools when no graph context is provided, and
+  stdlib-only `synirmos.core.logging` (`SYNIRMOS_LOG_LEVEL`, hierarchical
+  `log_stage(...)`, credential redaction) instrumented across library stages.
+- **Pipeline Entity Linking Phase 1 (#121):** Neutral contracts in
+  `synirmos.core.linking`, `EntityLinker` port in `synirmos.core.ports.linking`,
+  composable linkers (`ExactNameEntityLinker`, `FuzzyNameEntityLinker`,
+  `LLMDisambiguatingEntityLinker`, `CompositeEntityLinker`), `ReviewedSameAs`
+  canonicalization, and `apply_link_proposals(...)` with verified exposure receipts.
+- **KG Onto Studio Full upgrades:** Named OpenAI-compatible (e.g., Strata) &
+  Ollama providers + catalog discovery + startup `OPENAI_API_KEY` seeding,
+  interactive Graph + Sources visualization with transparent entity types,
+  flexible force-directed layout, Observed/Resolved toggle for `ReviewedSameAs`
+  merges, automatic pipeline entity linking with review link overrides
+  (`/api/proposals/{handle}/links`), Full reset (`/api/workspace/reset`),
+  and collapsible Backend logs drawer (`/api/logs`).
+- **Verification (verified locally and pushed to `feat/llm-provider-factory`):**
+  `ruff check .` & `ruff format --check .` (374 files), `node --check` on
+  `studio.js` & `graph-viz.js`, `scripts/metrics.py --check`, `uv build` +
+  `scripts/check_package.py` + `uv lock --check --offline` (all 3 lockfiles),
+  core library `1,322 passed, 2 skipped` (**92.63% branch coverage**), Studio
+  `16 passed`, examples `41 passed, 1 skipped`.
+- **Remaining / follow-up:** Review PR from `feat/llm-provider-factory` into
+  `main`; Phase 2 of #121 tracks a bounded agentic entity-linking loop over the
+  evolving graph subset and LanceDB-backed semantic candidate generation.
+
+**Full ontology/KG studio ([#116](https://github.com/mylonasc/synirmos/issues/116) — closed).**
 The existing extraction workbench changes merged separately in
 [PR #115](https://github.com/mylonasc/synirmos/pull/115) (`237c748`). The new app owns
 `apps/kg-onto-studio-full/` and its local data, and does not depend on that PR.

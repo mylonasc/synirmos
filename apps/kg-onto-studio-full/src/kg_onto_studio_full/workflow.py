@@ -8,9 +8,10 @@ from langsmith import tracing_context
 
 from synirmos.context.providers import GraphContextProvider
 from synirmos.core.context import ContextRequest, ExposureSet, KnowledgeQuery
-from synirmos.core.contracts import json_fingerprint
 from synirmos.core.extraction import ExtractionCandidates, ExtractionLimits, ReviewDecision
 from synirmos.core.graph import ApprovalStatus
+from synirmos.core.linking import LinkingContext, LinkingPolicy
+from synirmos.core.logging import get_logger, log_stage
 from synirmos.core.models import LLMSettings
 from synirmos.extraction.fakes import (
     CapitalizedMentionFake,
@@ -19,15 +20,25 @@ from synirmos.extraction.fakes import (
     scripted_chat_model,
 )
 from synirmos.extraction.profiles import allowlist_for_schema
+from synirmos.facade import ValidatedProposal
 from synirmos.processing.agentic import JereExtractor, ProposerVocabulary
 from synirmos.processing.agentic.common import AgentCache
 from synirmos.processing.agentic.limits import JereLimits
+from synirmos.resolution import (
+    CompositeEntityLinker,
+    ExactNameEntityLinker,
+    FuzzyNameEntityLinker,
+    apply_link_proposals,
+    canonical_representatives,
+)
 from synirmos.staging.store import StagingStore
 
 from . import models
 from .demo import CHAPTERS, METHOD, ORG, PERSON, REPORT_SAMPLE, WORKS
 from .structure import approved_structure
 from .workspace import ACTOR, APPROVED, POLICY, RESOLVED, Missing, Workbench, now, point
+
+_LOGGER = get_logger("kg_onto_studio_full.workflow")
 
 
 def staging(w: Workbench) -> StagingStore:
@@ -39,6 +50,107 @@ def context(session, query: KnowledgeQuery | None = None):
         ContextRequest(subject_id="studio", scope=session.scope, query=query or KnowledgeQuery()),
         reader=session.reader,
     )
+
+
+_DEFAULT_STUDIO_LINKING_POLICY = LinkingPolicy(
+    auto_link_threshold=0.90,
+    min_candidate_score=0.45,
+    ambiguity_margin=0.10,
+    max_alternatives=5,
+    require_same_class=True,
+    respect_existing_reuse=True,
+)
+
+
+def _class_ancestors(release) -> dict[str, tuple[str, ...]]:
+    parents = {cls.class_id: cls.parent_ids for cls in release.classes}
+    ancestors: dict[str, tuple[str, ...]] = {}
+    for class_id in parents:
+        seen: list[str] = []
+        queue = list(parents.get(class_id, ()))
+        while queue:
+            parent = queue.pop(0)
+            if parent in seen:
+                continue
+            seen.append(parent)
+            queue.extend(parents.get(parent, ()))
+        if seen:
+            ancestors[class_id] = tuple(seen)
+    return ancestors
+
+
+def _same_document_entities(available, source_id: str) -> tuple[str, ...]:
+    chunk_ids = {
+        e.entity_id
+        for e in available.entities
+        if "Chunk" in e.labels and e.properties.to_dict().get("revision_id") == source_id
+    }
+    if not chunk_ids:
+        return ()
+    return tuple(
+        sorted(
+            {
+                rel.target_id
+                for rel in available.relationships
+                if rel.predicate_id == "MENTIONS" and rel.source_id in chunk_ids
+            }
+        )
+    )
+
+
+def _default_linker() -> CompositeEntityLinker:
+    return CompositeEntityLinker((ExactNameEntityLinker(), FuzzyNameEntityLinker()))
+
+
+def _link_targets_view(available) -> list[dict]:
+    resolved = [e for e in available.entities if e.visibility.source_instance == RESOLVED]
+    decisions = [e for e in available.entities if e.labels == ("ReviewedSameAs",)]
+    _, members_by_rep = canonical_representatives(resolved, decisions)
+    by_id = {e.entity_id: e for e in resolved}
+    targets = []
+    for rep_id, members in sorted(members_by_rep.items()):
+        rec = by_id[rep_id]
+        fields = rec.properties.to_dict()
+        aliases = []
+        for member_id in members:
+            member_name = by_id[member_id].properties.to_dict().get("name") or member_id
+            if member_name not in aliases:
+                aliases.append(member_name)
+        targets.append(
+            {
+                "entity_id": rep_id,
+                "name": fields.get("name") or rep_id,
+                "class_id": fields.get("class_id") or "untyped",
+                "aliases": aliases,
+                "merged_count": len(members),
+            }
+        )
+    targets.sort(key=lambda item: (item["name"].casefold(), item["entity_id"]))
+    return targets
+
+
+def _link_candidates(session, ontology, candidates, *, source_id: str, run_id: str):
+    available = context(session)
+    resolved = tuple(e for e in available.entities if e.visibility.source_instance == RESOLVED)
+    decisions = tuple(e for e in available.entities if e.labels == ("ReviewedSameAs",))
+    if not candidates.entities:
+        return candidates, None, _link_targets_view(available)
+    linking_ctx = LinkingContext(
+        candidates=candidates,
+        known_entities=resolved,
+        identity_decisions=decisions,
+        class_ancestors=_class_ancestors(ontology.release),
+        same_document_entity_ids=_same_document_entities(available, source_id),
+        policy=_DEFAULT_STUDIO_LINKING_POLICY,
+    )
+    link_report = _default_linker().link(linking_ctx, run_id=f"link:{run_id}")
+    linked = apply_link_proposals(
+        candidates,
+        link_report,
+        known_entities=resolved,
+        known_evidence=available.evidence,
+    )
+    return linked, link_report, _link_targets_view(available)
 
 
 def _entity(key, name, class_id, known, *, reuse=False):
@@ -121,7 +233,18 @@ def _script(sample, schema, known, text):
     )
 
 
-def _jere(w, publisher, session, source, subject, *, live, share_context, config):
+def _jere(
+    w,
+    publisher,
+    session,
+    source,
+    subject,
+    *,
+    live,
+    provider_id,
+    share_context,
+    config,
+):
     known = None
     if not live or share_context:
         available = context(session)
@@ -134,20 +257,42 @@ def _jere(w, publisher, session, source, subject, *, live, share_context, config
         "context_status": known.status if known else "not shared",
         "exposed_entities": [e.properties.to_dict().get("name") for e in exposed],
     }
+    classes, predicates = allowlist_for_schema(publisher.schema)
+    vocabulary = ProposerVocabulary(allowed_classes=classes, allowed_predicates=predicates)
+    cache = AgentCache(w.root / "agent-cache.json")
     if live:
-        model, chat = models.chat(config)
+        profile, provider, chat_config, descriptor = models.resolve_chat_provider(
+            w, config, provider_id=provider_id, induction=False
+        )
         options = config.ollama.model_dump()
-        fingerprint = json_fingerprint(options)
         settings = LLMSettings(
-            provider=f"ollama:{model.digest}:{fingerprint}",
-            model=model.name,
+            provider=provider.name,
+            model=descriptor.name,
+            temperature=chat_config.temperature or 0.0,
             max_attempts=config.jere.max_attempts,
         )
         limits = JereLimits(**config.jere.model_dump(exclude={"max_attempts"}))
+        extractor = JereExtractor.from_provider(
+            provider,
+            chat_config,
+            settings=settings,
+            cache=cache,
+            vocabulary=vocabulary,
+            known_entities=exposed,
+            limits=limits,
+            schema_fingerprint=publisher.schema.fingerprint,
+            model_revision=descriptor.revision,
+        )
         report.update(
-            model=model.name,
-            digest=model.digest,
-            device="cpu",
+            provider_id=profile.id,
+            provider_name=profile.name,
+            provider_kind=profile.kind,
+            base_url=profile.base_url,
+            model=descriptor.name,
+            revision=descriptor.revision,
+            **(
+                {"digest": descriptor.revision, "device": "cpu"} if profile.kind == "ollama" else {}
+            ),
             decoding=options,
             jere=config.jere.model_dump(),
         )
@@ -159,16 +304,15 @@ def _jere(w, publisher, session, source, subject, *, live, share_context, config
         settings = LLMSettings(provider="offline-fixture", model="studio-script", max_attempts=1)
         limits = JereLimits()
         report["scripted_tool"] = script[0].tool_calls[0].name
-    classes, predicates = allowlist_for_schema(publisher.schema)
-    extractor = JereExtractor(
-        chat,
-        settings,
-        cache=AgentCache(w.root / "agent-cache.json"),
-        vocabulary=ProposerVocabulary(allowed_classes=classes, allowed_predicates=predicates),
-        known_entities=exposed,
-        limits=limits,
-        schema_fingerprint=publisher.schema.fingerprint,
-    )
+        extractor = JereExtractor(
+            chat,
+            settings,
+            cache=cache,
+            vocabulary=vocabulary,
+            known_entities=exposed,
+            limits=limits,
+            schema_fingerprint=publisher.schema.fingerprint,
+        )
     return (
         extractor,
         ExposureSet(scope=session.scope, contexts=(known.exposure(),) if known else ()),
@@ -176,69 +320,141 @@ def _jere(w, publisher, session, source, subject, *, live, share_context, config
     )
 
 
-def _require_consented(engine: str, consent: bool, *, plural: bool = False) -> None:
-    if engine == "ollama" and not consent:
-        raise ValueError(
-            "Confirm sharing the selected passages with the local Ollama server"
-            if plural
-            else "Confirm sharing the selected passage with the local Ollama server"
+def _require_consented(
+    w: Workbench,
+    engine: str,
+    consent: bool,
+    *,
+    provider_id: str | None = None,
+    plural: bool = False,
+) -> None:
+    if engine == "llm" and not provider_id:
+        raise ValueError("Select a configured LLM provider first")
+    if engine in {"ollama", "llm"} and not consent:
+        target = (
+            models.get_provider(w, provider_id).name if provider_id else "the local Ollama server"
         )
+        noun = "passages" if plural else "passage"
+        raise ValueError(f"Confirm sharing the selected {noun} with {target}")
 
 
 def _stage_candidates(
-    w, session, ontology, *, source, subject, raw, engine, share_context, config
+    w,
+    session,
+    ontology,
+    *,
+    source,
+    chunk: int,
+    subject,
+    raw,
+    engine,
+    provider_id,
+    share_context,
+    config,
 ) -> tuple[str | None, dict]:
-    """Run one proposer over one chunk and stage what it admits. Nothing is approved."""
-    publisher = w.kg.publisher(ontology=ontology, policy=POLICY, staging_path=staging(w).path)
-    exposure = ExposureSet(scope=session.scope)
-    report: dict = {}
-    if engine in {"jere", "ollama"}:
-        extractor, exposure, report = _jere(
-            w,
-            publisher,
+    """Run one proposer + pipeline entity linker over one chunk and stage admitted candidates."""
+    live_llm = engine in {"ollama", "llm"}
+    with log_stage(
+        "studio.propose",
+        engine=engine,
+        provider_id=provider_id or "",
+        source_id=source["id"],
+        chunk=chunk,
+    ):
+        _LOGGER.info(
+            "Starting proposal: source=%r chunk=%d engine=%s share_context=%s",
+            source["title"],
+            chunk,
+            engine,
+            share_context,
+        )
+        publisher = w.kg.publisher(ontology=ontology, policy=POLICY, staging_path=staging(w).path)
+        exposure = ExposureSet(scope=session.scope)
+        report: dict = {}
+        if engine in {"jere", "ollama", "llm"}:
+            extractor, exposure, report = _jere(
+                w,
+                publisher,
+                session,
+                source,
+                subject,
+                live=live_llm,
+                provider_id=provider_id if engine == "llm" else None,
+                share_context=share_context,
+                config=config,
+            )
+        elif engine in {"gliner", "gliner-relex"}:
+            extractor = models.local_gliner(config, ontology.release, engine)
+            report = {
+                "model": extractor.model_id,
+                "device": "cpu",
+                "threshold": extractor.threshold,
+                "decoding": config.relex.model_dump()
+                if engine == "gliner-relex"
+                else config.gliner.model_dump(),
+            }
+        else:
+            extractor = CapitalizedMentionFake(publisher.schema)
+        # Global LangChain tracing must not send source text or graph context elsewhere.
+        with tracing_context(enabled=False):
+            result = publisher.propose(
+                subject,
+                extractor,
+                original=raw,
+                session=session,
+                exposure=exposure,
+                limits=ExtractionLimits(**config.candidates.model_dump()),
+                run_id=f"proposal:{uuid4().hex}",
+            )
+        if engine != "lexical":
+            report.update(asdict(extractor.report))
+            if extractor.report.abstained:
+                _LOGGER.warning("Proposal abstained: %s", extractor.report.reason)
+                return None, report
+        if not (result.candidates.entities or result.candidates.relations or result.gaps):
+            _LOGGER.info("Proposal produced no candidates")
+            return None, {**report, "reason": "No candidates"}
+        linked_candidates, link_report, link_targets = _link_candidates(
             session,
-            source,
-            subject,
-            live=engine == "ollama",
-            share_context=share_context,
-            config=config,
+            ontology,
+            result.candidates,
+            source_id=source["id"],
+            run_id=result.candidates.run_id,
         )
-    elif engine in {"gliner", "gliner-relex"}:
-        extractor = models.local_gliner(config, ontology.release, engine)
-        report = {
-            "model": extractor.model_id,
-            "device": "cpu",
-            "threshold": extractor.threshold,
-            "decoding": config.relex.model_dump()
-            if engine == "gliner-relex"
-            else config.gliner.model_dump(),
-        }
-    else:
-        extractor = CapitalizedMentionFake(publisher.schema)
-    # Global LangChain tracing must not send source text or graph context elsewhere.
-    with tracing_context(enabled=False):
-        result = publisher.propose(
-            subject,
-            extractor,
-            original=raw,
-            session=session,
-            exposure=exposure,
-            limits=ExtractionLimits(**config.candidates.model_dump()),
-            run_id=f"proposal:{uuid4().hex}",
+        if link_report is not None:
+            report["linking"] = link_report.model_dump(mode="json")
+            report["link_targets"] = link_targets
+        staged_id = publisher.stage(
+            ValidatedProposal(
+                candidates=linked_candidates,
+                gaps=result.gaps,
+                original=raw,
+            )
         )
-    if engine != "lexical":
-        report.update(asdict(extractor.report))
-        if extractor.report.abstained:
-            return None, report
-    if not (result.candidates.entities or result.candidates.relations or result.gaps):
-        return None, {**report, "reason": "No candidates"}
-    return publisher.stage(result), report
+        _LOGGER.info(
+            "Staged proposal %s: entities=%d relations=%d gaps=%d linked=%d ambiguous=%d",
+            staged_id[:16],
+            len(linked_candidates.entities),
+            len(linked_candidates.relations),
+            len(result.gaps),
+            link_report.linked_count if link_report is not None else 0,
+            link_report.ambiguous_count if link_report is not None else 0,
+        )
+        return staged_id, report
 
 
 def propose(
-    w: Workbench, *, source_id, chunk, activation, engine, consent=False, share_context=False
+    w: Workbench,
+    *,
+    source_id,
+    chunk,
+    activation,
+    engine,
+    provider_id=None,
+    consent=False,
+    share_context=False,
 ) -> dict:
-    _require_consented(engine, consent)
+    _require_consented(w, engine, consent, provider_id=provider_id)
     w.require_room("proposal")
     source = w.get("source", source_id)
     subject, raw = w.subject(source, chunk)
@@ -249,9 +465,11 @@ def propose(
             session,
             ontology,
             source=source,
+            chunk=chunk,
             subject=subject,
             raw=raw,
             engine=engine,
+            provider_id=provider_id,
             share_context=share_context,
             config=config,
         )
@@ -262,7 +480,15 @@ def propose(
 
 
 def propose_batch(
-    w: Workbench, *, source_id, chunks, activation, engine, consent=False, share_context=False
+    w: Workbench,
+    *,
+    source_id,
+    chunks,
+    activation,
+    engine,
+    provider_id=None,
+    consent=False,
+    share_context=False,
 ) -> dict:
     """Stage one independent proposal per chunk in a single bounded read session.
 
@@ -273,7 +499,7 @@ def propose_batch(
     another chapter. Cross-chapter reuse needs an earlier publication or a
     reviewed identity decision in Maintain.
     """
-    _require_consented(engine, consent, plural=True)
+    _require_consented(w, engine, consent, provider_id=provider_id, plural=True)
     if len(set(chunks)) != len(chunks):
         raise ValueError("Choose distinct chunks for the batch run")
     source = w.get("source", source_id)
@@ -292,9 +518,11 @@ def propose_batch(
                     session,
                     ontology,
                     source=source,
+                    chunk=chunk,
                     subject=subject,
                     raw=raw,
                     engine=engine,
+                    provider_id=provider_id,
                     share_context=share_context,
                     config=config,
                 )
@@ -418,22 +646,92 @@ def select_candidates(w, staged_id, *, entity_keys, relation_keys):
     return proposal_view(w, ledger.get(identifier))
 
 
+def update_links(w: Workbench, staged_id: str, *, links: dict[str, str | None]) -> dict:
+    """Apply explicit reviewer entity-link overrides to an unapproved proposal."""
+    with log_stage("studio.links", staged_id=staged_id):
+        ledger = staging(w)
+        record = ledger.get(staged_id)
+        if record["reviews"] and record["reviews"][-1].status == APPROVED:
+            raise ValueError("Update entity links before approval")
+        proposed = record["candidates"]
+        activation = proposed.operation.profile.ontology_release
+        with w.session(activation) as (session, _):
+            available = context(session)
+            resolved = tuple(
+                e for e in available.entities if e.visibility.source_instance == RESOLVED
+            )
+            link_targets = _link_targets_view(available)
+            # Align candidate operation scope with the fresh session if new targets were published.
+            updated = apply_link_proposals(
+                proposed,
+                known_entities=resolved,
+                known_evidence=available.evidence,
+                overrides=links,
+            )
+        updated = updated.model_copy(update={"run_id": f"links:{uuid4().hex}"})
+        w.require_room("proposal")
+        identifier = ledger.stage(updated, record["gaps"])
+        parent = proposal_view(w, record)
+        parent_report = dict(parent["report"])
+        linking = parent_report.get("linking")
+        if isinstance(linking, dict) and isinstance(linking.get("proposals"), list):
+            target_names = {item["entity_id"]: item["name"] for item in link_targets}
+            patched = []
+            for item in linking["proposals"]:
+                key = item.get("local_key")
+                if key in links:
+                    chosen = links[key]
+                    patched.append(
+                        {
+                            **item,
+                            "status": "linked" if chosen else "new",
+                            "target_entity_id": chosen,
+                            "confidence": 1.0 if chosen else 0.0,
+                            "strategy": "reviewer_override",
+                            "rationale": (
+                                f"Reviewer linked to {target_names.get(chosen, chosen)}."
+                                if chosen
+                                else "Reviewer chose to create a new canonical entity."
+                            ),
+                        }
+                    )
+                else:
+                    patched.append(item)
+            parent_report["linking"] = {**linking, "proposals": patched}
+        parent_report["link_targets"] = link_targets
+        parent_report["links_updated_from"] = staged_id
+        w.put(
+            "proposal",
+            identifier,
+            {"id": identifier, "engine": parent["engine"], "report": parent_report},
+        )
+        _LOGGER.info(
+            "Updated entity links for %s -> %s (%d overrides)",
+            staged_id[:16],
+            identifier[:16],
+            len(links),
+        )
+        return proposal_view(w, ledger.get(identifier))
+
+
 def publish(w, staged_id) -> dict:
-    record = staging(w).get(staged_id)
-    reviews = record["reviews"]
-    if not reviews or reviews[-1].status != APPROVED:
-        raise ValueError("Publication requires a recorded approved review")
-    candidates = record["candidates"]
-    if not (candidates.entities or candidates.relations):
-        raise ValueError("There are no validated candidates to publish")
-    activation = candidates.operation.profile.ontology_release
-    ontology = w.release(activation, at=point())
-    source = w.get("source", candidates.operation.subject.revision.revision_id)
-    publisher = w.kg.publisher(ontology=ontology, policy=POLICY, staging_path=staging(w).path)
-    trace = publisher.publish(
-        staged_id, decision=reviews[-1], original=source["text"].encode("utf-8")
-    )
-    return w.put("receipt", staged_id, {"id": staged_id, **asdict(trace)})
+    with log_stage("studio.publish", staged_id=staged_id):
+        record = staging(w).get(staged_id)
+        reviews = record["reviews"]
+        if not reviews or reviews[-1].status != APPROVED:
+            raise ValueError("Publication requires a recorded approved review")
+        candidates = record["candidates"]
+        if not (candidates.entities or candidates.relations):
+            raise ValueError("There are no validated candidates to publish")
+        activation = candidates.operation.profile.ontology_release
+        ontology = w.release(activation, at=point())
+        source = w.get("source", candidates.operation.subject.revision.revision_id)
+        publisher = w.kg.publisher(ontology=ontology, policy=POLICY, staging_path=staging(w).path)
+        trace = publisher.publish(
+            staged_id, decision=reviews[-1], original=source["text"].encode("utf-8")
+        )
+        _LOGGER.info("Published staged proposal %s", staged_id[:16])
+        return w.put("receipt", staged_id, {"id": staged_id, **asdict(trace)})
 
 
 def graph_view(session, ontology) -> dict:
@@ -450,6 +748,14 @@ def graph_view(session, ontology) -> dict:
         "release": ontology.release.version,
         "status": result.status,
         "gaps": result.gaps,
+        "classes": [
+            {"id": item.class_id, "name": item.name, "definition": item.definition}
+            for item in ontology.release.classes
+        ],
+        "predicates": [
+            {"id": item.property_id, "name": item.name, "definition": item.definition}
+            for item in ontology.release.properties
+        ],
         "entities": entities,
         "supports": supports,
         "evidence": [item for item in result.evidence if item.evidence_id in evidence_ids],

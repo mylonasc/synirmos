@@ -1,9 +1,91 @@
-# Conservative resolution and reviewed publication
+# Conservative resolution, entity linking, and reviewed publication
+
+Synirmos separates **pipeline entity linking** (proposing canonical links for
+newly extracted mentions *before* publication so duplicate nodes are avoided
+during multi-chapter and cross-document ingestion) from **retroactive identity
+maintenance** (recording reversible `ReviewedSameAs` merges or unmerges on
+already-published entities without rewriting historical supports).
 
 Resolution v2 uses qualified mentions, not normalized names, as identity.
 `ResolutionMap.resolve(mention_id, class_id, name)` derives the home entity from
 `contract_id("entity", mention_id)`. Mention IDs must contain `":"`; qualification
 is a structural requirement, not authentication of the caller.
+
+## Pipeline entity linking
+
+Between extraction/validation and staging/review, hosts run the pluggable
+`synirmos.core.ports.linking.EntityLinker` port (`link(context, *, run_id) ->
+LinkingReport`) against already-approved entities visible in the same pinned
+read scope (`#121`). Linkers are strictly read-only: they emit typed
+`LinkProposal` records (`LINKED`, `AMBIGUOUS`, `NEW`, or `PRESERVED`) with
+confidence scores, strategy names, ranked `LinkCandidate` alternatives, and
+rationales, and never mutate graph storage directly.
+
+Concrete implementations live in `synirmos.resolution.linking` (re-exported
+from `synirmos.resolution`):
+
+- **`BaseEntityLinker`:** Abstract base class handling `ReviewedSameAs`
+  equivalence-class canonicalization (`canonical_representatives`), ontology
+  subclass compatibility (`class_ancestors`), stage logging
+  (`resolution.linking`), and preservation of extractor-supplied
+  `reuse_entity_id`.
+- **`ExactNameEntityLinker`:** Deterministic normalized-name and merged-alias
+  matcher with an optional `same_document_boost` discourse prior for entities
+  published from earlier chunks of the same document. Homonyms with close
+  scores surface as `AMBIGUOUS`.
+- **`FuzzyNameEntityLinker`:** Deterministic initial/abbreviation (for example,
+  `"A. Vale"` ↔ `"Ada Vale"`), token-overlap, and surface-similarity matcher.
+- **`LLMDisambiguatingEntityLinker`:** Provider-agnostic disambiguator
+  (`from_provider(provider, model_config, ...)`) invoked only for ambiguous
+  top-K mentions. Presents numbered choices `[1..K, NEW]` rather than opaque
+  SHA-256 IDs, enforces a per-request timeout, and fails closed to `AMBIGUOUS`.
+- **`CompositeEntityLinker`:** Ordered pipeline short-circuiting resolved
+  mentions across stages (for example, `ExactNameEntityLinker` →
+  `FuzzyNameEntityLinker` → optional `LLMDisambiguatingEntityLinker`).
+- **`apply_link_proposals(candidates, report, *, known_entities, known_evidence, overrides)`:**
+  Trust-boundary helper that sets `EntityCandidate.reuse_entity_id` for
+  `LINKED`/`PRESERVED` proposals and explicit reviewer overrides (`{local_key:
+  target_id | None}`), synthesizes verified `ExposureSet` receipts (including
+  referenced `EvidenceRecord`s), and re-binds `operation_id` so the updated
+  `ExtractionCandidates` stay strictly valid for staging and publication.
+
+```python
+from synirmos.core.linking import LinkingContext, LinkingPolicy
+from synirmos.resolution import (
+    CompositeEntityLinker,
+    ExactNameEntityLinker,
+    FuzzyNameEntityLinker,
+    apply_link_proposals,
+)
+
+linker = CompositeEntityLinker((ExactNameEntityLinker(), FuzzyNameEntityLinker()))
+report = linker.link(
+    LinkingContext(
+        candidates=validated_candidates,
+        known_entities=approved_entities,
+        identity_decisions=active_same_as_records,
+        same_document_entity_ids=earlier_chapter_entity_ids,
+        policy=LinkingPolicy(auto_link_threshold=0.90),
+    ),
+    run_id="link:ch2",
+)
+linked_candidates = apply_link_proposals(
+    validated_candidates,
+    report,
+    known_entities=approved_entities,
+    known_evidence=approved_evidence,
+)
+```
+
+Because linking runs downstream of extraction, it works uniformly across every
+`Extractor` backend (JERE, GLiNER, GLiNER-Relex, or rule/custom extractors)
+and resolves through active `ReviewedSameAs` equivalence classes so merged
+aliases remain discoverable on subsequent documents. Future extensions tracked
+in `#121` add a bounded **agentic entity-linking loop** (reading a scoped
+graph subset during ingestion) and a LanceDB-backed semantic candidate
+generator through the same `EntityLinker` port.
+
+Tests: `tests/test_entity_linking.py`.
 
 ## Identity and reversible merges
 
@@ -148,11 +230,19 @@ offline LMDB example. No migration is required for existing unreviewed intents.
 
 ## Choosing the right change
 
-Replaying a resolution map changes future publication. To withdraw a published support, use `revise_support`. To interpret several passages together, use [cross-chunk synthesis](CROSS_CHUNK_SYNTHESIS.md). Applications must enforce approval boundaries between collections.
+To link incoming mentions across chapters or documents before duplicate nodes
+are created, use [pipeline entity linking](#pipeline-entity-linking) during
+extraction and review. To retroactively reconcile two already-published
+individuals (or reverse a prior merge without rewriting historical supports),
+use `merge_entities` / `unmerge_entities`. Replaying a resolution map changes
+future publication. To withdraw a published support, use `revise_support`. To
+interpret several passages together, use
+[cross-chunk synthesis](CROSS_CHUNK_SYNTHESIS.md). Applications must enforce
+approval boundaries between collections.
 
-Tests: `tests/test_resolution.py`, `tests/test_publication.py`,
-`tests/test_reviewed_equality.py` (offline LMDB merge/unmerge, pin eligibility
-and the separate `EqualityReport`).
+Tests: `tests/test_entity_linking.py`, `tests/test_resolution.py`,
+`tests/test_publication.py`, `tests/test_reviewed_equality.py` (offline LMDB
+merge/unmerge, pin eligibility and the separate `EqualityReport`).
 Examples: `examples/onto_kg/notebooks/04_resolution.ipynb` for resolution/replay;
 `10_reviewed_identity.ipynb` for declared signals, candidate-only `resolve_identity`
 and the reviewed merge; `06_final_demo.ipynb` for reviewed publication and cited

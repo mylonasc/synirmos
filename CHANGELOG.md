@@ -7,6 +7,38 @@ available on PyPI.
 
 ### Added
 
+- Object-oriented interchangeable LLM provider seam and factory
+  (`synirmos.integrations.llm_providers`): abstract `LLMProvider[ConfigT]`,
+  typed `ProviderConfig`/`ChatModelConfig`/`EmbeddingModelConfig`/`ModelDescriptor`
+  with `SecretStr`-safe option fingerprinting, concrete `OllamaProvider` and
+  `OpenAIProvider`, registry-backed `LLMProviderFactory` (`default_factory`),
+  and explicit polymorphic catalog discovery (`list_models()` via `GET /models`
+  or `GET /api/tags`). Probing grounds wired in `LanceDBHybridIndex.create_indexer`,
+  `JereExtractor.from_provider`, `induction_chat_backend_from_provider`, and
+  `examples/onto_kg/document_hybrid_search.py --provider ollama|openai`.
+- Stage-contextualized, environment-controlled core logging
+  (`synirmos.core.logging`, re-exported from `synirmos`): top-level
+  `SYNIRMOS_LOG_LEVEL`, `configure_logging`/`set_log_level`, `ContextVar`-backed
+  hierarchical `log_stage(...)` with automatic credential redaction, and
+  instrumentation across LLM providers, JERE & its tools, extraction validation,
+  entity linking, publication, LanceDB indexing, and indexed retrieval.
+- Pluggable pipeline Entity Linking seam (#121): neutral contracts in
+  `synirmos.core.linking`, runtime-checkable `EntityLinker` port in
+  `synirmos.core.ports.linking`, concrete `BaseEntityLinker`,
+  `ExactNameEntityLinker`, `FuzzyNameEntityLinker`,
+  `LLMDisambiguatingEntityLinker`, `CompositeEntityLinker`, `ReviewedSameAs`
+  canonicalization (`canonical_representatives`), and trust-boundary
+  `apply_link_proposals(...)` attaching verified `ExposureSet` receipts.
+- KG Onto Studio Full (`apps/kg-onto-studio-full/`) upgrades: named OpenAI-compatible
+  (e.g., local Strata) and Ollama providers with separate secret storage,
+  pre-save/post-save catalog discovery, automatic startup seeding from
+  `OPENAI_API_KEY` (without persisting env secrets to SQLite), interactive
+  Graph + Sources visualization with transparent ontology types, unconstrained
+  2D force-directed physics, Observed/Resolved view toggle for `ReviewedSameAs`
+  merges, automatic pipeline entity linking with per-entity review overrides
+  (`POST /api/proposals/{handle}/links`), workspace **Full reset**
+  (`POST /api/workspace/reset`), and a collapsible **Backend logs** viewer
+  backed by `/api/logs`.
 - Flagship offline reasoning example `examples/drammar_sherlock/` (#113):
   ingests Arthur Conan Doyle's complete 15-chapter public-domain novel
   *The Hound of the Baskervilles* into a single LMDB store using the public
@@ -16,6 +48,24 @@ available on PyPI.
   reasoning, native `evaluate_epistemic` dramatic irony, cross-chapter
   `record_synthesis`, and `include_inferred=True` cited retrieval, wired into
   `scripts/check.py`.
+
+### Changed
+
+- JERE execution defaults & prompt (`JERE_PROMPT_VERSION = "v3"`): raised
+  `JereLimits.max_tool_steps` from `3` to `10` (dynamically injected into the
+  system prompt), added `JereLimits.request_timeout_seconds = 30.0` with
+  per-request wall-clock enforcement, and omitted graph lookup tools
+  (`search_entities`, `get_entity`, `list_relations`, `neighbors`,
+  `find_relations`) when no `known_entities`/`known_relationships` are supplied.
+
+### Fixed
+
+- Fixed `kg-onto-studio-full` document structure projection where `Document`'s
+  `kind="text"` property overwrote structural `kind="Document"`, and deduplicated
+  identical `(title, media_type, text)` captures to prevent extra chunk nodes.
+- Fixed `graph-viz.js` parsing of `ReviewedSameAs` endpoints under
+  `decision.properties.decision` so reviewed identity merges render properly in
+  both Observed and Resolved graph views.
 
 ## [0.6.1] - 2026-12-22
 

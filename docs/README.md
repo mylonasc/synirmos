@@ -6,8 +6,8 @@ Start with [Ada’s staff note](../examples/onto_kg/notebooks/00_quickstart.ipyn
 
 1. **Decide what to store.** For searchable passages use [`ingest_document` or `ingest_text`](../examples/onto_kg/simplified_lifecycle.py) via `from synirmos import Synirmos, TrustedAccess`. Both default to proposed visibility and do not extract domain facts. For relationships, define a [versioned ontology](ONTOLOGY_COMPILATION.md) with classes, predicates and allowed endpoints.
 2. **Describe the input.** Capture once. Use [plain text or Markdown](TEXT_PIPELINE.md), or [implement `DocumentParser`](../examples/onto_kg/notebooks/custom_parser.ipynb) and inject `parser=`/`chunker=` directly into `ingest_document`. Sections describe structure; chunks set the passages a model or search index sees. Both refer to original bytes.
-3. **Populate the graph.** Map trusted structured records directly with `kg.publish_records(...)` or a [writer and policy](STORAGE_PROFILES.md). For prose, open a reusable `kg.publisher(...)` (or call lower-level [validation](GUIDED_EXTRACTION.md) and [publication](RESOLUTION.md) directly), inspect proposals against the source, and publish with an explicit `ReviewDecision`. A correct quote can still support a mistaken interpretation.
-4. **Ask a question.** [Choose a read path](SEARCH_PATHS.md). For a small graph, `retrieve` scans the authorized context. For repeated searches, build a generation once per approved snapshot and use `retrieve_indexed` for selected records and citations. [Measure read costs](READ_PATH_PERFORMANCE.md) before choosing limits.
+3. **Populate the graph.** Map trusted structured records directly with `kg.publish_records(...)` or a [writer and policy](STORAGE_PROFILES.md). For prose, open a reusable `kg.publisher(...)` (or call lower-level [validation](GUIDED_EXTRACTION.md), [pipeline entity linking](RESOLUTION.md#pipeline-entity-linking), and [publication](RESOLUTION.md) directly), inspect proposed entities, relations, and cross-document links against the source, and publish with an explicit `ReviewDecision`. A correct quote can still support a mistaken interpretation.
+4. **Ask a question.** [Choose a read path](SEARCH_PATHS.md). For a small graph, `retrieve` scans the authorized context. For repeated searches, build a generation once per approved snapshot using any configured [LLM provider](LLM_HYBRID_RAG.md) and use `retrieve_indexed` for selected records and citations. [Measure read costs](READ_PATH_PERFORMANCE.md) before choosing limits. Set `SYNIRMOS_LOG_LEVEL=DEBUG` (or `INFO`) for stage-contextualized backend logs.
 
 ## Maintain a graph
 
@@ -28,9 +28,9 @@ Run `uv run --locked pytest -qs tests/test_temporal_story.py` to follow one beli
 | Neutral contracts | [Documents/identity/time](DOCUMENT_CONTRACTS.md), [graph/scope/context/budgets](GRAPH_CONTEXT_CONTRACTS.md), [extraction/evidence/assertions](EXTRACTION_CONTRACTS.md) |
 | Capture and storage | [Text pipeline](TEXT_PIPELINE.md), [storage/profiles/migration](STORAGE_PROFILES.md), [scoped readers](CONTEXT_READERS.md) |
 | Ontology and lexical graph | [Compilation](ONTOLOGY_COMPILATION.md), [exact persistence](ONTOLOGY_PERSISTENCE.md), [reviewed induction](ONTOLOGY_INDUCTION.md), [embeddings/search](LEXICAL_EMBEDDINGS.md) |
-| Proposals to facts | [Extraction boundary](EXTRACTION_BOUNDARY.md), [GLiNER backend](EXTRACTION_GLINER.md), [validation/staging](GUIDED_EXTRACTION.md), [resolution/publication](RESOLUTION.md) |
+| Proposals to facts | [Extraction boundary & logging](EXTRACTION_BOUNDARY.md), [GLiNER backend](EXTRACTION_GLINER.md), [validation/staging](GUIDED_EXTRACTION.md), [entity linking, resolution & publication](RESOLUTION.md) |
 | Runtime and answers | [Run composition/recovery](RUNTIME_COMPOSITION.md), [retrieval/citations](RETRIEVAL.md), [cross-chunk synthesis](CROSS_CHUNK_SYNTHESIS.md), [synthetic integration](INTEGRATION_GATE.md), [final demo](FINAL_DEMO.md) |
-| Model providers and search | [OpenAI/Ollama and LanceDB hybrid retrieval](LLM_HYBRID_RAG.md) |
+| Model providers and search | [LLMProviderFactory (OpenAI/Ollama) and LanceDB hybrid retrieval](LLM_HYBRID_RAG.md) |
 | Repository analysis and visual review | [Git and GitHub analysis](REPOSITORY_ANALYSIS.md), [KG Studio](../apps/kg-studio/README.md) |
 | Interactive ontology and graph lifecycle | [KG Onto Studio Full](../apps/kg-onto-studio-full/README.md) |
 | Backend and release | [GestaltDB capabilities/measurements](GESTALTDB_SCALE_REVIEW.md), [read costs and profiling](READ_PATH_PERFORMANCE.md), [PyPI publishing](PUBLISHING.md) |

@@ -26,7 +26,7 @@ __all__ = [
     "tool_specs",
 ]
 
-JERE_PROMPT_VERSION = "v2"
+JERE_PROMPT_VERSION = "v3"
 
 
 def tool_specs(tools: Sequence[StructuredTool]) -> str:
@@ -46,11 +46,38 @@ def system_message(
     *,
     max_entities: int,
     max_relations: int,
+    max_tool_steps: int | None = None,
 ) -> str:
-    """Build the versioned system prompt for one vocabulary and tool set."""
+    """Build the versioned system prompt for one vocabulary, tool set, and tool budget.
+
+    Args:
+        vocabulary: Allowed ontology class and predicate identifiers.
+        tools: Active tools bound for this JERE run (empty when no tools are
+            enabled).
+        max_entities: Maximum number of entity candidates allowed.
+        max_relations: Maximum number of relation candidates allowed.
+        max_tool_steps: Optional maximum number of total tool calls (including
+            parallel calls) dynamically injected into the prompt.
+
+    Returns:
+        Deterministic system prompt string.
+    """
 
     classes = ", ".join(sorted(set(vocabulary.allowed_classes))) or "(none)"
     predicates = ", ".join(sorted(set(vocabulary.allowed_predicates))) or "(none)"
+    if not tools or max_tool_steps == 0:
+        tool_guidance = (
+            "No context tools are available; return the final extraction JSON directly "
+            "from the subject text."
+        )
+    elif max_tool_steps is not None:
+        tool_guidance = (
+            f"You may make at most {max_tool_steps} total tool call(s) across the run "
+            "(including parallel calls); tools are optional when the subject text is already "
+            "sufficient. Available tools:\n" + tool_specs(tools)
+        )
+    else:
+        tool_guidance = "Available tools:\n" + tool_specs(tools)
     return (
         "You are a joint entity-and-relation extractor. "
         "Use ONLY the subject text and the observations returned by the context tools. "
@@ -73,8 +100,7 @@ def system_message(
         "Every evidence quote must be an exact, unique substring of the subject text. "
         "Never invent identifiers, classes, or predicates. "
         "If the evidence is insufficient, return the abstain object "
-        '{"entities": [], "relations": [], "abstained": true, "rationale": "..."}. '
-        "Available tools:\n" + tool_specs(tools)
+        '{"entities": [], "relations": [], "abstained": true, "rationale": "..."}. ' + tool_guidance
     )
 
 

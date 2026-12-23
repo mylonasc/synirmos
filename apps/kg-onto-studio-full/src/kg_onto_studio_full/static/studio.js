@@ -1,3 +1,4 @@
+import {buildClassPalette, mountGraphSourcesViz} from "./graph-viz.js?v=3";
 import {turtleEditor} from "./turtle-editor.js";
 import {connectWorkflow} from "./workflow-map.js?v=5";
 
@@ -6,10 +7,18 @@ const draftInput = $("turtle-draft");
 const setTurtle = turtleEditor(draftInput, $("turtle-highlight"));
 connectWorkflow($("workflow-map"));
 const enc = encodeURIComponent;
+const sourceCache = new Map();
 let state;
 let active = "ontology";
 let busy = false;
 let originalSourceText = null;
+
+async function fetchSourceCached(id) {
+  if (sourceCache.has(id)) return sourceCache.get(id);
+  const doc = await api(`/sources/${enc(id)}`);
+  sourceCache.set(id, doc);
+  return doc;
+}
 
 function el(tag, text, cls) {
   const node = document.createElement(tag);
@@ -72,6 +81,9 @@ async function run(fn) {
   } finally {
     busy = false;
     $("notice").removeAttribute("aria-busy");
+    if ($("log-auto")?.checked) {
+      loadLogs({quiet: true});
+    }
   }
 }
 
@@ -127,20 +139,46 @@ function indexRows(id) {
   return [...new Map(state.indexes.filter((row) => row.pin === id).reverse().map((row) => [row.generation, row])).values()].reverse();
 }
 
+function configuredProviders() {
+  return state?.models?.providers ?? [];
+}
+
+function findProvider(id) {
+  return configuredProviders().find((item) => item.id === id) ?? null;
+}
+
+function chatProviders() {
+  const caps = state?.models?.capabilities ?? {};
+  return configuredProviders().filter((item) => item.supports_chat && item.chat_model && caps[item.kind]);
+}
+
+function embeddingProviders() {
+  const caps = state?.models?.capabilities ?? {};
+  return configuredProviders().filter((item) => item.supports_embeddings && caps[item.kind]);
+}
+
 function recipeLabel(row) {
   const recipe = row.recipe;
-  return `${recipe?.vector_search === "ann" ? "IVF_FLAT" : "Exact cosine"} · ${recipe?.provider === "ollama" ? recipe.model : "hash fixture"} · ${recipe?.dimension ?? 32}D`;
+  const strategy = recipe?.vector_search === "ann" ? "IVF_FLAT" : "Exact cosine";
+  const modelLabel = recipe?.provider && recipe.provider !== "hash"
+    ? (recipe.provider_name ? `${recipe.provider_name} · ${recipe.model}` : recipe.model)
+    : "hash fixture";
+  return `${strategy} · ${modelLabel} · ${recipe?.dimension ?? 32}D`;
 }
 
 function updateSearchMode() {
   const mode = $("search-mode").value;
   const row = indexRows(pin()).find((item) => item.generation === $("generation").value);
-  const local = row?.recipe?.provider === "ollama" && ["vector", "hybrid"].includes(mode);
+  const needsConsent = Boolean(row?.recipe?.provider && row.recipe.provider !== "hash" && ["vector", "hybrid"].includes(mode));
   $("generation-control").hidden = mode === "reference";
   $("hybrid-depth").hidden = mode !== "hybrid";
-  $("query-consent").hidden = !local;
+  $("query-consent").hidden = !needsConsent;
+  if (needsConsent) {
+    const label = row.recipe.provider_name || `the ${row.recipe.provider} embedding server`;
+    $("query-consent-label").textContent = `Send this query to ${label}`;
+  }
   const consent = $("search").elements.namedItem("consent");
-  consent.required = local;
+  consent.required = needsConsent;
   consent.checked = false;
 }
 
@@ -154,15 +192,43 @@ function setIndexControls(preferred) {
   $("status-index").textContent = state.index_available ? "LanceDB available" : "Optional extra";
   $("index-setup").textContent = !state.index_available ? 'Install the indexed extra, then restart: uv sync --locked --extra indexed.'
     : state.pins.length ? "" : "Save a snapshot in Graph & search before building an index.";
-  $("embedding-provider").options[1].disabled = !state.models.capabilities.ollama;
+  const embeddingChoices = [
+    ["hash", "Offline hash fixture (not semantic)"],
+    ...embeddingProviders().map((item) => [
+      `provider:${item.id}`,
+      `${item.name} (${item.kind}${item.embedding_model ? ` · ${item.embedding_model}` : ""})`,
+    ]),
+    ["ollama", "Local Ollama (loopback port)"],
+  ];
+  options("embedding-provider", embeddingChoices);
+  const legacyOption = [...$("embedding-provider").options].find((opt) => opt.value === "ollama");
+  if (legacyOption) legacyOption.disabled = !state.models.capabilities.ollama;
   updateIndexBuild();
   updateSearchMode();
 }
 
 function updateIndexBuild() {
-  const local = $("embedding-provider").value === "ollama";
-  $("embedding-ollama").hidden = !local;
-  $("embedding-ollama").disabled = !local;
+  const selectedProvider = $("embedding-provider").value;
+  const isHash = selectedProvider === "hash";
+  const isLegacyOllama = selectedProvider === "ollama";
+  const configured = selectedProvider.startsWith("provider:") ? findProvider(selectedProvider.slice(9)) : null;
+  const fields = $("embedding-provider-fields");
+  fields.hidden = isHash;
+  fields.disabled = isHash;
+  const portRow = $("embedding-port-row");
+  const portInput = $("index-build").elements.namedItem("port");
+  portRow.hidden = !isLegacyOllama;
+  portInput.disabled = !isLegacyOllama;
+  portInput.required = isLegacyOllama;
+  const modelInput = $("index-build").elements.namedItem("model");
+  if (configured) {
+    $("embedding-provider-legend").textContent = `${configured.name} (${configured.kind} · ${configured.base_url})`;
+    $("index-consent-label").textContent = `Send the approved snapshot's indexed text to ${configured.name} (${configured.base_url})`;
+    if (configured.embedding_model && !modelInput.value) modelInput.value = configured.embedding_model;
+  } else if (isLegacyOllama) {
+    $("embedding-provider-legend").textContent = "Local Ollama embeddings · CPU";
+    $("index-consent-label").textContent = "Send the approved snapshot's indexed text to my local Ollama server";
+  }
   $("index-build").elements.namedItem("consent").checked = false;
   const target = $("index-pin").value;
   $("build-index").disabled = !state.index_available || !target;
@@ -183,6 +249,7 @@ function showWorkflowStatus() {
     graph: pin() ? "Saved snapshot" : release ? "Current view" : "Needs release",
     evolve: pendingTerms ? `${pendingTerms} to review` : state.induction.length ? `${state.induction.length} released` : "No suggestions yet",
     maintain: release ? "Current graph" : "Needs release",
+    models: configuredProviders().length ? `${configuredProviders().length} LLM provider(s)` : "Backends & LLM",
   };
   for (const [stage, text] of Object.entries(status)) $(`status-${stage}`).textContent = text;
 }
@@ -225,11 +292,16 @@ const BATCH_LIMIT = 8;
 
 function engineOptions(source) {
   const {capabilities, settings} = state.models;
+  const configuredChat = chatProviders().map((item) => [
+    `llm:${item.id}`,
+    `JERE · ${item.name} (${item.kind} · ${item.chat_model})`,
+  ]);
   return [
     ...(source?.sample ? [["jere", "JERE · scripted sample"]] : []),
     ...(capabilities.gliner ? [["gliner", "GLiNER2.5 · real CPU model"]] : []),
     ...(capabilities["gliner-relex"] ? [["gliner-relex", "GLiNER-Relex · real CPU model"]] : []),
-    ...(capabilities.ollama && settings.ollama_model ? [["ollama", "JERE · local Ollama model (CPU)"]] : []),
+    ...configuredChat,
+    ...(capabilities.ollama && settings.ollama_model ? [["ollama", `JERE · local Ollama (${settings.ollama_model})`]] : []),
     ["lexical", "Lexical fixture"],
   ];
 }
@@ -246,8 +318,18 @@ function updateChunks(reset = false) {
 }
 
 function updateModelConsent() {
-  $("extraction-consent").hidden = $("engine").value !== "ollama";
-  $("share-passage").required = $("engine").value === "ollama";
+  const selected = $("engine").value;
+  const isLive = selected === "ollama" || selected.startsWith("llm:");
+  $("extraction-consent").hidden = !isLive;
+  $("share-passage").required = isLive;
+  if (selected.startsWith("llm:")) {
+    const provider = findProvider(selected.slice(4));
+    $("share-passage-label").textContent = provider
+      ? `Send this passage to ${provider.name} (${provider.base_url})`
+      : "Send this passage to the selected LLM provider";
+  } else if (selected === "ollama") {
+    $("share-passage-label").textContent = "Send this passage to my local Ollama server";
+  }
 }
 
 function updateBatchControls(reset = false) {
@@ -264,9 +346,21 @@ function updateBatchControls(reset = false) {
 }
 
 function updateBatchConsent() {
-  const live = $("batch-engine").value === "ollama";
+  const selected = $("batch-engine").value;
+  const live = selected === "ollama" || selected.startsWith("llm:");
   $("batch-consent").hidden = !live;
   $("share-batch").required = live;
+  const label = $("share-batch-label");
+  if (label) {
+    if (selected.startsWith("llm:")) {
+      const provider = findProvider(selected.slice(4));
+      label.textContent = provider
+        ? `Send every listed passage to ${provider.name} (${provider.base_url})`
+        : "Send every listed passage to the selected LLM provider";
+    } else if (selected === "ollama") {
+      label.textContent = "Send every listed passage to my local Ollama server";
+    }
+  }
 }
 
 function showBatchResults(run) {
@@ -293,13 +387,171 @@ function updateInductionChunks(reset = false) {
   options("induction-chunks", Array.from({length: source?.chunks ?? 0}, (_, i) => [String(i), passageLabel(source, i)]), null, "");
   for (const opt of $("induction-chunks").options) opt.selected = previous.length ? previous.includes(opt.value) : opt.value === "0";
   if (reset) $("share-induction").checked = false;
-  const enabled = state.models.capabilities.ollama && state.models.settings.ollama_model;
+  const providerChoices = [
+    ...chatProviders().map((item) => [`llm:${item.id}`, `${item.name} (${item.kind} · ${item.chat_model})`]),
+    ...(state.models.capabilities.ollama && state.models.settings.ollama_model
+      ? [["ollama", `Local Ollama (${state.models.settings.ollama_model})`]]
+      : []),
+  ];
+  options("induction-provider", providerChoices, providerChoices.length ? null : "Configure a chat LLM provider in Model settings");
+  updateInductionProviderState();
+}
+
+function updateInductionProviderState() {
+  const source = state.sources.find((s) => s.id === $("induction-source").value);
+  const selected = $("induction-provider").value;
+  const enabled = Boolean(selected);
   $("suggest-live").disabled = !(enabled && source);
-  $("induction-setup").textContent = enabled ? "" : "Install and configure Ollama in Model settings to suggest terms from your own sources.";
+  if (selected.startsWith("llm:")) {
+    const provider = findProvider(selected.slice(4));
+    const label = provider ? `${provider.name} (${provider.base_url})` : "the selected LLM provider";
+    $("share-induction-label").textContent = `Send these passages and the ontology vocabulary to ${label}`;
+    $("suggest-live").textContent = provider ? `Suggest terms with ${provider.name}` : "Suggest terms with LLM";
+  } else if (selected === "ollama") {
+    $("share-induction-label").textContent = "Send these passages and the ontology vocabulary to my local Ollama server";
+    $("suggest-live").textContent = "Suggest terms with Ollama";
+  } else {
+    $("share-induction-label").textContent = "Send these passages and the ontology vocabulary to the selected LLM provider";
+    $("suggest-live").textContent = "Suggest terms with LLM";
+  }
+  $("induction-setup").textContent = enabled
+    ? ""
+    : "Configure a chat-capable LLM provider (OpenAI-compatible or Ollama) in Model settings to suggest terms from your own sources.";
+}
+
+function toggleProviderFormFields() {
+  const kind = $("provider-kind").value;
+  const form = $("provider-form");
+  for (const node of form.querySelectorAll("[data-provider-kind]")) {
+    const show = node.dataset.providerKind === kind;
+    node.hidden = !show;
+    for (const input of node.querySelectorAll("input, select")) input.disabled = !show;
+  }
+  form.elements.namedItem("base_url").placeholder = kind === "ollama"
+    ? "http://127.0.0.1:11434"
+    : "http://127.0.0.1:8080/v1 or https://api.openai.com/v1";
+}
+
+function showFetchedProviderModels(label, models) {
+  const datalist = $("provider-models");
+  datalist.replaceChildren(...models.map((m) => new Option(m.name, m.name)));
+  options(
+    "provider-model-picker",
+    models.map((m) => [
+      m.name,
+      m.capabilities?.length ? `${m.name} (${m.capabilities.join(", ")})` : m.name,
+    ]),
+  );
+  $("provider-fetched-models").hidden = !models.length;
+  $("model-view").replaceChildren(details(`Models advertised by ${label}`, models));
+  $("model-view").firstChild.open = true;
+}
+
+function resetProviderForm() {
+  const form = $("provider-form");
+  form.reset();
+  form.elements.namedItem("id").readOnly = false;
+  form.elements.namedItem("kind").value = "openai";
+  form.elements.namedItem("timeout").value = "90";
+  form.elements.namedItem("max_retries").value = "0";
+  form.elements.namedItem("num_gpu").value = "0";
+  form.elements.namedItem("keep_alive").value = "0";
+  form.elements.namedItem("supports_chat").checked = true;
+  form.elements.namedItem("supports_embeddings").checked = false;
+  form.elements.namedItem("check_embedding_ctx_length").checked = false;
+  form.elements.namedItem("api_key").placeholder = "Optional; leave blank to keep saved key";
+  $("clear-api-key-row").hidden = true;
+  $("provider-fetched-models").hidden = true;
+  form.elements.namedItem("clear_api_key").checked = false;
+  $("provider-form-title").textContent = "Add or update an LLM provider";
+  toggleProviderFormFields();
+}
+
+function populateProviderForm(profile) {
+  const form = $("provider-form");
+  form.elements.namedItem("id").value = profile.id;
+  form.elements.namedItem("id").readOnly = true;
+  form.elements.namedItem("name").value = profile.name;
+  form.elements.namedItem("kind").value = profile.kind;
+  toggleProviderFormFields();
+  form.elements.namedItem("base_url").value = profile.base_url;
+  form.elements.namedItem("api_key").value = "";
+  form.elements.namedItem("api_key").placeholder = profile.api_key_source === "environment"
+    ? "Using OPENAI_API_KEY from environment; enter a key to override"
+    : "Optional; leave blank to keep saved key";
+  form.elements.namedItem("organization").value = profile.organization ?? "";
+  form.elements.namedItem("chat_model").value = profile.chat_model ?? "";
+  form.elements.namedItem("embedding_model").value = profile.embedding_model ?? "";
+  form.elements.namedItem("timeout").value = String(profile.timeout ?? 90);
+  form.elements.namedItem("max_retries").value = String(profile.max_retries ?? 0);
+  form.elements.namedItem("num_gpu").value = profile.num_gpu == null ? "" : String(profile.num_gpu);
+  form.elements.namedItem("keep_alive").value = profile.keep_alive == null ? "" : String(profile.keep_alive);
+  form.elements.namedItem("supports_chat").checked = Boolean(profile.supports_chat);
+  form.elements.namedItem("supports_embeddings").checked = Boolean(profile.supports_embeddings);
+  form.elements.namedItem("check_embedding_ctx_length").checked = Boolean(profile.check_embedding_ctx_length);
+  $("clear-api-key-row").hidden = profile.api_key_source !== "saved";
+  form.elements.namedItem("clear_api_key").checked = false;
+  $("provider-form-title").textContent = `Edit provider · ${profile.name}`;
+  form.elements.namedItem("name").focus();
+}
+
+function renderProviders() {
+  const caps = state.models.capabilities;
+  $("provider-adapters-status").textContent = [
+    `OpenAI-compatible adapter: ${caps.openai ? "installed" : "not installed (uv sync --extra openai)"}`,
+    `Ollama adapter: ${caps.ollama ? "installed" : "not installed (uv sync --extra ollama)"}`,
+  ].join(" · ");
+  const list = $("provider-list");
+  const providers = configuredProviders();
+  if (!providers.length) {
+    list.replaceChildren(el("p", "No named LLM providers configured yet. Add an OpenAI-compatible provider (such as local Strata) or Ollama below."));
+    return;
+  }
+  list.replaceChildren(...providers.map((item) => {
+    const keyBadge = item.api_key_source === "environment"
+      ? ["API key from env (OPENAI_API_KEY)"]
+      : item.has_api_key ? ["API key saved"] : [];
+    const badges = [
+      item.kind,
+      ...(item.supports_chat ? ["chat"] : []),
+      ...(item.supports_embeddings ? ["embeddings"] : []),
+      ...keyBadge,
+      ...(!caps[item.kind] ? [`missing ${item.kind} extra`] : []),
+    ];
+    const actions = el("div", null, "toolbar");
+    const edit = el("button", "Edit");
+    edit.type = "button";
+    edit.addEventListener("click", () => populateProviderForm(item));
+    const listModels = el("button", "List models");
+    listModels.type = "button";
+    listModels.addEventListener("click", () => run(async () => {
+      const {models} = await api(`/models/providers/${enc(item.id)}/catalog`, {});
+      showFetchedProviderModels(item.name, models);
+      return `${models.length} model(s) listed from ${item.name}. No inference ran.`;
+    }));
+    const remove = el("button", "Delete");
+    remove.type = "button";
+    remove.addEventListener("click", () => run(async () => {
+      await api(`/models/providers/${enc(item.id)}/delete`, {});
+      if ($("provider-form").elements.namedItem("id").value === item.id) resetProviderForm();
+      await refresh();
+      return `Removed provider ${item.name}.`;
+    }));
+    actions.append(edit, listModels, remove);
+    return card(
+      `${item.name} (${item.id})`,
+      el("code", item.base_url),
+      el("small", badges.join(" · ")),
+      el("p", `Chat: ${item.chat_model || "—"} · Embeddings: ${item.embedding_model || "—"}`),
+      actions,
+    );
+  }));
 }
 
 function showModelSettings() {
   const {settings, capabilities, fields} = state.models;
+  renderProviders();
+  toggleProviderFormFields();
   const form = $("model-settings");
   for (const [group, value] of Object.entries(settings)) {
     if (!fields[group]) {
@@ -442,14 +694,28 @@ function showProposal() {
   const p = state.proposals.find((item) => item.id === $("staged").value);
   if (!p) return;
   const status = p.reviews.at(-1)?.status ?? "proposed";
+  const linkingReport = p.report?.linking;
+  const linkTargets = p.report?.link_targets ?? [];
+  const targetById = new Map(linkTargets.map((item) => [item.entity_id, item]));
+  const linkProposalByKey = new Map(
+    (linkingReport?.proposals ?? []).map((item) => [item.local_key, item]),
+  );
+  const linkedTotal = p.entities.filter((item) => item.reuse_entity_id).length;
+  const ambiguousTotal = (linkingReport?.proposals ?? []).filter(
+    (item) => item.status === "ambiguous" && !p.entities.find((e) => e.local_key === item.local_key)?.reuse_entity_id,
+  ).length;
+  const linkSummary = linkingReport
+    ? ` · ${linkedTotal} linked · ${ambiguousTotal} ambiguous · ${Math.max(0, p.entities.length - linkedTotal - ambiguousTotal)} new`
+    : "";
   const passage = p.chunk_index == null ? null : `Chunk ${p.chunk_index + 1}`;
   output.append(card([sourceLabel(p.source_id), passage, chapterForSpan(p.subject_span), p.published ? "published" : status].filter(Boolean).join(" · "),
     el("blockquote", p.subject_text), stamp(p.snapshot),
-    el("p", `${p.entities.length} admitted entities · ${p.relations.length} admitted relations · ${p.gaps.length} validation gaps`),
+    el("p", `${p.entities.length} admitted entities · ${p.relations.length} admitted relations · ${p.gaps.length} validation gaps${linkSummary}`),
     details("Proposer report and scoped context", p.report), details("Review history", p.reviews)));
   const candidates = new Map(p.entities.map((item) => [item.local_key, item.name]));
   const pickedEntities = new Map();
   const pickedRelations = new Map();
+  const linkSelects = new Map();
   function keep(key, mapping) {
     const label = el("label", "Keep candidate", "check");
     const check = el("input");
@@ -460,7 +726,59 @@ function showProposal() {
     label.hidden = status === "approved";
     return label;
   }
-  for (const item of p.entities) output.append(card(`${item.name} · ${item.class_id}${item.reuse_entity_id ? " · reuses an exposed individual" : ""}`, ...item.evidence.map(evidence), keep(item.local_key, pickedEntities)));
+  for (const item of p.entities) {
+    const lp = linkProposalByKey.get(item.local_key);
+    const currentTarget = item.reuse_entity_id ?? "";
+    const targetInfo = currentTarget ? targetById.get(currentTarget) : null;
+    const linkRow = el("div", null, "link-proposal-row");
+    const badgeStatus = currentTarget
+      ? (lp?.status === "preserved" ? "preserved" : "linked")
+      : (lp?.status === "ambiguous" ? "ambiguous" : "new");
+    const badgeLabel = currentTarget
+      ? `Linked → ${targetInfo?.name || currentTarget}`
+      : lp?.status === "ambiguous"
+        ? `Ambiguous (${lp.candidates?.length ?? 0} candidates)`
+        : "New entity";
+    linkRow.append(el("span", badgeLabel, `link-pill link-pill-${badgeStatus}`));
+    if (lp?.rationale) {
+      const conf = lp.confidence ? ` · ${Math.round(lp.confidence * 100)}% (${lp.strategy})` : "";
+      linkRow.append(el("small", `${lp.rationale}${conf}`));
+    }
+    const cardChildren = [linkRow, ...item.evidence.map(evidence)];
+    if (status !== "approved" && (linkTargets.length || (lp?.candidates?.length ?? 0) || currentTarget)) {
+      const linkLabel = el("label", "Canonical entity link", "link-select-label");
+      const select = el("select");
+      select.add(new Option("Create new canonical entity", ""));
+      const added = new Set();
+      for (const cand of lp?.candidates ?? []) {
+        if (added.has(cand.entity_id)) continue;
+        added.add(cand.entity_id);
+        select.add(
+          new Option(
+            `Suggested (${Math.round(cand.score * 100)}%): ${cand.name} [${cand.class_id}] — ${cand.rationale}`,
+            cand.entity_id,
+          ),
+        );
+      }
+      if (currentTarget && !added.has(currentTarget)) {
+        added.add(currentTarget);
+        select.add(new Option(`Existing: ${targetInfo?.name || currentTarget}`, currentTarget));
+      }
+      for (const target of linkTargets) {
+        if (added.has(target.entity_id)) continue;
+        if (target.class_id !== item.class_id) continue;
+        added.add(target.entity_id);
+        const aliasHint = target.aliases?.length > 1 ? ` (aliases: ${target.aliases.join(", ")})` : "";
+        select.add(new Option(`Existing: ${target.name} [${target.class_id}]${aliasHint}`, target.entity_id));
+      }
+      select.value = currentTarget;
+      linkSelects.set(item.local_key, {select, initial: currentTarget});
+      linkLabel.append(select);
+      cardChildren.push(linkLabel);
+    }
+    cardChildren.push(keep(item.local_key, pickedEntities));
+    output.append(card(`${item.name} · ${item.class_id}${currentTarget ? " · linked" : ""}`, ...cardChildren));
+  }
   for (const item of p.relations) output.append(card(`${candidates.get(item.subject_key)} → ${item.predicate_id} → ${candidates.get(item.object_key)}`, ...item.evidence.map(evidence), keep(item.local_key, pickedRelations)));
   if (p.gaps.length) output.append(details("Why proposals were not admitted", p.gaps));
   if (status !== "approved") {
@@ -470,12 +788,30 @@ function showProposal() {
     reason.required = true;
     reason.maxLength = 1000;
     label.append(reason);
+    const saveLinksBtn = el("button", "Apply link changes");
+    saveLinksBtn.type = "button";
+    saveLinksBtn.hidden = !linkSelects.size;
+    saveLinksBtn.addEventListener("click", () => {
+      const overrides = {};
+      for (const [key, {select, initial}] of linkSelects) {
+        if (select.value !== initial) overrides[key] = select.value || null;
+      }
+      if (!Object.keys(overrides).length) {
+        notice("No entity link changes to apply.");
+        return;
+      }
+      run(async () => {
+        const updated = await api(`/proposals/${enc(p.id)}/links`, {links: overrides});
+        await refresh({proposal: updated.id});
+        return `Updated ${Object.keys(overrides).length} entity link(s). Review and approve to publish.`;
+      });
+    });
     const approve = el("button", "Approve candidates");
     const reject = el("button", "Reject proposal");
     reject.value = "rejected";
     approve.value = "approved";
     if (status === "rejected") reject.disabled = true;
-    form.append(label, approve, reject);
+    form.append(label, saveLinksBtn, approve, reject);
     for (const check of [...pickedEntities.values(), ...pickedRelations.values()]) {
       check.addEventListener("change", () => {
         for (const relation of p.relations) {
@@ -491,10 +827,17 @@ function showProposal() {
         const decision = event.submitter?.value || "approved";
         let id = p.id;
         if (decision === "approved") {
+          const overrides = {};
+          for (const [key, {select, initial}] of linkSelects) {
+            if (select.value !== initial) overrides[key] = select.value || null;
+          }
+          if (Object.keys(overrides).length) {
+            id = (await api(`/proposals/${enc(id)}/links`, {links: overrides})).id;
+          }
           const chosen = (mapping) => [...mapping].filter(([, box]) => box.checked && !box.disabled).map(([key]) => key);
           const entity_keys = chosen(pickedEntities), relation_keys = chosen(pickedRelations);
           if (entity_keys.length !== p.entities.length || relation_keys.length !== p.relations.length) {
-            id = (await api(`/proposals/${enc(p.id)}/selection`, {entity_keys, relation_keys})).id;
+            id = (await api(`/proposals/${enc(id)}/selection`, {entity_keys, relation_keys})).id;
           }
         }
         await api(`/proposals/${enc(id)}/review`, {status: decision, rationale: reason.value});
@@ -649,10 +992,25 @@ async function showGraph(maintain = false) {
         editVersion("Undo identity decision", `/identity/${enc(item.entity_id)}/unmerge`, item)));
     }
   } else {
+    const classPalette = buildClassPalette(graph);
+    if (graph.entities.length || (graph.structure?.nodes?.length ?? 0)) {
+      output.append(mountGraphSourcesViz({graph, sources: state.sources, fetchSource: fetchSourceCached}));
+    }
     showStructure(output, graph.structure, names);
     const grid = el("div", null, "grid");
-    for (const item of graph.entities) grid.append(card(nameOf(item), el("small", item.properties.class_id),
-      ...item.evidence_ids.filter((id) => quotes.has(id)).map((id) => evidence(quotes.get(id)))));
+    for (const item of graph.entities) {
+      const classId = item.properties.class_id;
+      const cls = classPalette.byId.get(classId);
+      const typeRow = el("div", null, "viz-entity-type-row");
+      const badge = el("span", cls?.name ?? classId, "viz-type-pill");
+      if (cls?.color) {
+        badge.style.borderColor = cls.color;
+        badge.style.color = cls.color;
+      }
+      typeRow.append(badge, el("small", classId));
+      grid.append(card(nameOf(item), typeRow,
+        ...item.evidence_ids.filter((id) => quotes.has(id)).map((id) => evidence(quotes.get(id)))));
+    }
     output.append(grid);
   }
   for (const item of graph.supports) {
@@ -800,12 +1158,22 @@ action("load-source", "click", loadSelectedSource);
 action("extract-source", "change", () => updateChunks(true));
 action("engine", "change", updateModelConsent);
 action("induction-source", "change", () => updateInductionChunks(true));
+action("induction-provider", "change", updateInductionProviderState);
 action("staged", "change", showProposal);
 action("induction", "change", showEvolution);
 action("propose", "submit", async () => {
-  const live = $("engine").value === "ollama";
-  const p = await api("/proposals", {source_id: $("extract-source").value, activation: activation(), chunk: Number($("chunk").value), engine: $("engine").value,
-    consent: live && $("share-passage").checked, share_context: live && $("share-context").checked});
+  const selected = $("engine").value;
+  const isConfigured = selected.startsWith("llm:");
+  const live = selected === "ollama" || isConfigured;
+  const p = await api("/proposals", {
+    source_id: $("extract-source").value,
+    activation: activation(),
+    chunk: Number($("chunk").value),
+    engine: isConfigured ? "llm" : selected,
+    provider_id: isConfigured ? selected.slice(4) : null,
+    consent: live && $("share-passage").checked,
+    share_context: live && $("share-context").checked,
+  });
   $("share-passage").checked = false;
   $("share-context").checked = false;
   await refresh({proposal: p.id});
@@ -820,12 +1188,15 @@ action("propose-batch", "submit", async () => {
   const source = state.sources.find((row) => row.id === $("batch-source").value);
   if (!source) throw new Error("Choose a captured source to stage its passages");
   if (source.chunks > BATCH_LIMIT) throw new Error(`One bounded run stages at most ${BATCH_LIMIT} passages`);
-  const live = $("batch-engine").value === "ollama";
+  const selected = $("batch-engine").value;
+  const isConfigured = selected.startsWith("llm:");
+  const live = selected === "ollama" || isConfigured;
   const run = await api("/proposals/batch", {
     source_id: source.id,
     chunks: Array.from({length: source.chunks}, (_, i) => i),
     activation: activation(),
-    engine: $("batch-engine").value,
+    engine: isConfigured ? "llm" : selected,
+    provider_id: isConfigured ? selected.slice(4) : null,
     consent: live && $("share-batch").checked,
     share_context: live && $("share-batch-context").checked,
   });
@@ -857,15 +1228,40 @@ $("open-index").addEventListener("click", () => document.querySelector('[data-pa
 $("open-models").addEventListener("click", () => document.querySelector('[data-pane="models"]').click());
 $("open-index-search").addEventListener("click", () => document.querySelector('[data-pane="graph"]').click());
 action("index-pin", "change", updateIndexBuild);
-action("embedding-provider", "change", updateIndexBuild);
+action("embedding-provider", "change", () => {
+  const selected = $("embedding-provider").value;
+  if (selected.startsWith("provider:")) {
+    const provider = findProvider(selected.slice(9));
+    $("index-build").elements.namedItem("model").value = provider?.embedding_model ?? "";
+  }
+  updateIndexBuild();
+});
 action("search-mode", "change", updateSearchMode);
 action("generation", "change", updateSearchMode);
 action("index-build", "submit", async (event) => {
   const selected = $("index-pin").value;
-  const {dimension, port, consent, ...data} = formData(event.target);
+  const {dimension, port, consent, provider, ...data} = formData(event.target);
   $("index-build").elements.namedItem("consent").checked = false;
-  const row = await api(`/pins/${enc(selected)}/index`, {...data, dimension: Number(dimension),
-    ...(port ? {port: Number(port), consent: !!consent} : {})});
+  let payload;
+  if (provider.startsWith("provider:")) {
+    const configured = findProvider(provider.slice(9));
+    if (!configured) throw new Error("Selected embedding provider no longer exists");
+    payload = {
+      ...data,
+      provider: configured.kind,
+      provider_id: configured.id,
+      dimension: Number(dimension),
+      consent: !!consent,
+    };
+  } else {
+    payload = {
+      ...data,
+      provider,
+      dimension: Number(dimension),
+      ...(port ? {port: Number(port), consent: !!consent} : {}),
+    };
+  }
+  const row = await api(`/pins/${enc(selected)}/index`, payload);
   $("search-view").replaceChildren();
   $("reason-pin-view").replaceChildren();
   await refresh({pin: selected, generation: row.generation});
@@ -893,12 +1289,83 @@ action("induce", "click", async () => {
   return "Grounded terms staged. The active release is unchanged.";
 });
 action("induce-live", "submit", async () => {
-  const result = await api(`/induction/${enc($("induction-source").value)}`, {engine: "ollama", consent: $("share-induction").checked,
-    brief: $("induction-brief").value, chunks: [...$("induction-chunks").selectedOptions].map((opt) => Number(opt.value))});
+  const selected = $("induction-provider").value;
+  const isConfigured = selected.startsWith("llm:");
+  const result = await api(`/induction/${enc($("induction-source").value)}`, {
+    engine: isConfigured ? "llm" : "ollama",
+    provider_id: isConfigured ? selected.slice(4) : null,
+    consent: $("share-induction").checked,
+    brief: $("induction-brief").value,
+    chunks: [...$("induction-chunks").selectedOptions].map((opt) => Number(opt.value)),
+  });
   $("share-induction").checked = false;
   if (!result.id) return `Nothing staged: ${result.reason}.`;
   await refresh({induction: result.id});
   return "Grounded terms staged from your source. The active release is unchanged.";
+});
+$("provider-kind").addEventListener("change", toggleProviderFormFields);
+$("provider-reset").addEventListener("click", resetProviderForm);
+$("provider-use-chat").addEventListener("click", () => {
+  const chosen = $("provider-model-picker").value;
+  if (!chosen) return;
+  const form = $("provider-form");
+  form.elements.namedItem("chat_model").value = chosen;
+  form.elements.namedItem("supports_chat").checked = true;
+  notice(`Selected ${chosen} as chat model. Save the provider to apply.`);
+});
+$("provider-use-embedding").addEventListener("click", () => {
+  const chosen = $("provider-model-picker").value;
+  if (!chosen) return;
+  const form = $("provider-form");
+  form.elements.namedItem("embedding_model").value = chosen;
+  form.elements.namedItem("supports_embeddings").checked = true;
+  notice(`Selected ${chosen} as embedding model. Save the provider to apply.`);
+});
+action("provider-fetch-models", "click", async () => {
+  const form = $("provider-form");
+  const baseUrl = form.elements.namedItem("base_url").value.trim();
+  if (!baseUrl) throw new Error("Enter a Base URL before fetching models");
+  const kind = form.elements.namedItem("kind").value;
+  const idInput = form.elements.namedItem("id");
+  const apiKey = form.elements.namedItem("api_key").value;
+  const organization = form.elements.namedItem("organization").value.trim();
+  const label = form.elements.namedItem("name").value.trim() || baseUrl;
+  const {models} = await api("/models/providers/catalog", {
+    kind,
+    base_url: baseUrl,
+    api_key: kind === "openai" && apiKey ? apiKey : null,
+    organization: kind === "openai" && organization ? organization : null,
+    provider_id: idInput.readOnly && idInput.value.trim() ? idInput.value.trim() : null,
+  });
+  showFetchedProviderModels(label, models);
+  return `${models.length} model(s) fetched from ${label}. Choose a model above, then save the provider.`;
+});
+action("provider-form", "submit", async (e) => {
+  const form = e.target;
+  const kind = form.elements.namedItem("kind").value;
+  const apiKey = form.elements.namedItem("api_key").value;
+  const payload = {
+    id: form.elements.namedItem("id").value.trim(),
+    name: form.elements.namedItem("name").value.trim(),
+    kind,
+    base_url: form.elements.namedItem("base_url").value.trim(),
+    chat_model: form.elements.namedItem("chat_model").value.trim(),
+    embedding_model: form.elements.namedItem("embedding_model").value.trim(),
+    supports_chat: form.elements.namedItem("supports_chat").checked,
+    supports_embeddings: form.elements.namedItem("supports_embeddings").checked,
+    timeout: Number(form.elements.namedItem("timeout").value),
+    organization: kind === "openai" ? (form.elements.namedItem("organization").value.trim() || null) : null,
+    max_retries: kind === "openai" ? Number(form.elements.namedItem("max_retries").value) : 0,
+    check_embedding_ctx_length: kind === "openai" ? form.elements.namedItem("check_embedding_ctx_length").checked : false,
+    num_gpu: kind === "ollama" && form.elements.namedItem("num_gpu").value !== "" ? Number(form.elements.namedItem("num_gpu").value) : 0,
+    keep_alive: kind === "ollama" && form.elements.namedItem("keep_alive").value !== "" ? Number(form.elements.namedItem("keep_alive").value) : 0,
+    api_key: kind === "openai" && apiKey ? apiKey : null,
+    clear_api_key: form.elements.namedItem("clear_api_key").checked,
+  };
+  const saved = await api("/models/providers", payload);
+  resetProviderForm();
+  await refresh();
+  return `Saved provider ${saved.name} (${saved.kind}). No server was contacted.`;
 });
 action("model-settings", "submit", async (e) => {
   const data = formData(e.target);
@@ -969,6 +1436,109 @@ async function showReasoning(output, params = "") {
 }
 action("reason", "click", () => showReasoning("reason-view"));
 action("reason-pin", "click", () => showReasoning("reason-pin-view", readParams()));
+action("full-reset", "click", async () => {
+  const ok = window.confirm(
+    "Full reset: delete all extracted entities, relations, staged proposals, captured sources, saved pins, LanceDB indexes, and ontology releases from this workspace?\n\nConfigured LLM providers, saved API keys, and model settings will be kept.",
+  );
+  if (!ok) return "Reset cancelled.";
+  await api("/workspace/reset", {confirm: true});
+  sourceCache.clear();
+  for (const id of ["draft-preview", "ontology-view", "source-view", "proposal-view", "graph-view", "search-view", "reason-pin-view", "evolution-view", "maintenance-view", "reason-view", "index-view"]) {
+    $(id).replaceChildren();
+  }
+  await refresh();
+  setTurtle(state.turtle_template.text);
+  $("base-iri").value = state.turtle_template.base_iri;
+  $("traversal").value = state.turtle_template.traversal.join(", ");
+  return "Workspace reset complete. All extracted entities, relations, and legacy records were cleared; LLM providers and model settings were kept.";
+});
+
+function formatLogTimestamp(iso) {
+  if (!iso) return "";
+  const idx = iso.indexOf("T");
+  const timePart = idx >= 0 ? iso.slice(idx + 1) : iso;
+  return timePart.replace(/\+00:00$|Z$/, "");
+}
+
+function renderLogs(data) {
+  $("logs-level-badge").textContent = data.level || "INFO";
+  $("logs-count-badge").textContent = `${data.total ?? data.entries.length} ${(data.total ?? data.entries.length) === 1 ? "entry" : "entries"}`;
+  const levelSelect = $("log-level");
+  if (levelSelect && [...levelSelect.options].some((o) => o.value === data.level)) {
+    levelSelect.value = data.level;
+  }
+  const stageSelect = $("log-stage");
+  if (stageSelect) {
+    const wanted = stageSelect.value;
+    const stages = data.stages || [];
+    stageSelect.replaceChildren(new Option("All stages", ""));
+    for (const st of stages) stageSelect.add(new Option(st, st));
+    if ([...stageSelect.options].some((o) => o.value === wanted)) {
+      stageSelect.value = wanted;
+    }
+  }
+  const container = $("log-entries");
+  if (!container) return;
+  if (!data.entries.length) {
+    container.replaceChildren(el("div", "No log entries match the current filter.", "log-empty"));
+    return;
+  }
+  const rows = data.entries.map((entry) => {
+    const row = el("div", null, `log-row log-level-${(entry.level || "INFO").toLowerCase()}`);
+    row.append(
+      el("span", formatLogTimestamp(entry.timestamp), "log-ts"),
+      el("span", entry.level, `log-lvl log-lvl-${(entry.level || "INFO").toLowerCase()}`),
+      el("span", `[${entry.stage || "general"}]`, "log-stage"),
+      el("span", entry.message, "log-msg"),
+    );
+    const ctxEntries = Object.entries(entry.context || {}).filter(([, val]) => val !== "" && val != null);
+    if (ctxEntries.length) {
+      row.append(el("span", ctxEntries.map(([k, v]) => `${k}=${v}`).join(" "), "log-ctx"));
+    }
+    return row;
+  });
+  container.replaceChildren(...rows);
+  container.scrollTop = container.scrollHeight;
+}
+
+async function loadLogs({quiet = false} = {}) {
+  try {
+    const drawer = $("logs-drawer");
+    const stage = $("log-stage")?.value || "";
+    const params = new URLSearchParams({limit: drawer?.open ? "250" : "1"});
+    if (stage && drawer?.open) params.set("stage", stage);
+    const data = await api(`/logs?${params}`);
+    if (drawer?.open) {
+      renderLogs(data);
+    } else {
+      $("logs-level-badge").textContent = data.level || "INFO";
+      $("logs-count-badge").textContent = `${data.total ?? 0} ${(data.total ?? 0) === 1 ? "entry" : "entries"}`;
+    }
+  } catch (error) {
+    if (!quiet) notice(error.message, true);
+  }
+}
+
+$("logs-drawer").addEventListener("toggle", () => {
+  if ($("logs-drawer").open) loadLogs({quiet: true});
+});
+$("log-stage").addEventListener("change", () => loadLogs({quiet: false}));
+$("log-level").addEventListener("change", () => {
+  const nextLevel = $("log-level").value;
+  run(async () => {
+    const res = await api("/logs/level", {level: nextLevel});
+    await loadLogs({quiet: true});
+    return `Backend log level set to ${res.level}.`;
+  });
+});
+$("logs-refresh").addEventListener("click", () => loadLogs({quiet: false}));
+$("logs-clear").addEventListener("click", () => {
+  run(async () => {
+    const res = await api("/logs/clear", {});
+    await loadLogs({quiet: true});
+    return `Cleared ${res.cleared} buffered log entries.`;
+  });
+});
 
 run(async () => {
   await refresh();

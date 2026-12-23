@@ -101,16 +101,16 @@ lockfile updates, retries, and trusted-publisher configuration.
 ```text
 src/synirmos/
   facade.py              # high-level Synirmos.open() entry point, publisher, sessions
-  core/                  # domain contracts, primitives, paging, config, budgets, ports
+  core/                  # domain contracts, primitives, paging, config, budgets, logging, ports
   sources/               # explicit document capture/projections, Git and GitHub adapters
   parsing/               # shared pure document parsing and deterministic chunking
   context/               # empty/in-memory/graph-backed scoped selection
   extraction/            # neutral schema/profile/validation seam, GLiNER, explicit fakes
   staging/               # durable candidates, gaps and guarded reviews
-  resolution/            # qualified identities and reviewed reversible merges
+  resolution/            # pluggable entity linkers, qualified identities, reviewed reversible merges
   embeddings/            # hybrid/vector index contracts, budgets and brute-force oracle
   retrieval/             # ontology-guided traversal, indexed retrieval, N-Quads snapshots
-  integrations/          # optional adapters for OpenAI/Ollama models and LanceDB sidecars
+  integrations/          # LLMProvider/LLMProviderFactory (OpenAI/Ollama) and LanceDB sidecars
   platform_integrations/ # provider-neutral hosting interfaces and GitLab/Jira placeholders
   processing/            # ontology lifecycle/induction, JERE agent, repo content/linking
   storage/               # GestaltDB persistence, mappers, scoped readers, reasoning, hybrid

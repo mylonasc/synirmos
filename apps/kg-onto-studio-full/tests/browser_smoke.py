@@ -95,7 +95,7 @@ def verify_workflow_map(page):
     models.press("Enter")
     await_idle(page)
     expect(models).to_have_attribute("aria-current", "true")
-    expect(page.get_by_role("heading", name="Local model settings")).to_be_visible()
+    expect(page.get_by_role("heading", name="Model and provider settings")).to_be_visible()
     page.get_by_text("GLiNER-Relex · joint entity and relation extraction", exact=True).click()
     relex = page.get_by_label("Relation threshold", exact=False)
     relex.fill("0.45")
@@ -322,6 +322,11 @@ def verify(url):
 
         click(page, "4 · Graph & search")
         expect(page.locator("#graph-view")).to_contain_text("3 independent supports")
+        expect(
+            page.locator("#graph-view").get_by_role("heading", name="Graph + Sources visualization")
+        ).to_be_visible()
+        expect(page.locator("#graph-view .viz-legend")).to_contain_text("Person")
+        expect(page.locator("#graph-view .viz-legend")).to_contain_text("Organization")
         page.get_by_label("Snapshot label").fill("Before changes")
         click(page, "Save current snapshot")
         expect(page.locator("#status-graph")).to_have_text("Saved snapshot")
@@ -355,6 +360,11 @@ def verify(url):
 
         click(page, "6 · Maintain")
         verify_identity_decisions(page, url)
+        expect(
+            page.locator("#graph-view").get_by_role("heading", name="Graph + Sources visualization")
+        ).to_be_visible()
+        expect(page.locator("#graph-view .viz-legend")).to_contain_text("Person")
+        expect(page.locator("#graph-view .viz-legend")).to_contain_text("Organization")
 
         click(page, "5 · Evolve ontology")
         click(page, "Capture Research note and suggest terms")

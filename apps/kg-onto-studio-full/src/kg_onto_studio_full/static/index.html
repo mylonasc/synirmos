@@ -4,15 +4,15 @@
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
   <title>KG Onto Studio Full</title>
-  <link rel="stylesheet" href="/static/studio.css?v=6">
-  <script type="module" src="/static/studio.js?v=7"></script>
+  <link rel="stylesheet" href="/static/studio.css?v=11">
+  <script type="module" src="/static/studio.js?v=14"></script>
 </head>
 <body>
   <header>
     <div class="eyebrow">SYNIRMOS / WORKFLOW DEMO</div>
     <h1>KG Onto Studio Full</h1>
     <p>From ontology and source evidence to a reviewed, queryable graph.</p>
-    <div class="toolbar"><span class="tag">Local workspace</span><label>Working release <select id="release"></select></label></div>
+    <div class="toolbar"><span class="tag">Local workspace</span><label>Working release <select id="release"></select></label><button type="button" id="full-reset" class="danger" title="Delete all extracted entities, relations, proposals, sources, pins, indexes, and releases while keeping configured LLM providers and model settings">Full reset</button></div>
   </header>
   <nav class="workflow" aria-labelledby="workflow-title" aria-describedby="workflow-description">
     <div class="workflow-header">
@@ -33,7 +33,7 @@
       <button data-pane="graph" aria-controls="graph" aria-labelledby="step-graph" aria-describedby="status-graph"><span id="step-graph">4 · Graph &amp; search</span><small id="status-graph"></small></button>
       <button data-pane="evolve" aria-controls="evolve" aria-labelledby="step-evolve" aria-describedby="status-evolve"><span id="step-evolve">5 · Evolve ontology</span><small id="status-evolve"></small></button>
       <button data-pane="maintain" aria-controls="maintain" aria-labelledby="step-maintain" aria-describedby="status-maintain"><span id="step-maintain">6 · Maintain</span><small id="status-maintain"></small></button>
-      <button data-pane="models" class="configuration" aria-controls="models" aria-labelledby="step-models" aria-describedby="status-models"><span id="step-models">Model settings</span><small id="status-models">CPU backends</small></button>
+      <button data-pane="models" class="configuration" aria-controls="models" aria-labelledby="step-models" aria-describedby="status-models"><span id="step-models">Model settings</span><small id="status-models">Backends &amp; LLM</small></button>
       <button data-pane="index-config" class="configuration" aria-controls="index-config" aria-labelledby="step-index" aria-describedby="status-index"><span id="step-index">Index settings</span><small id="status-index">LanceDB</small></button>
     </div>
     <p id="workflow-description">Ontology and source passages feed extraction. Capture adds document structure to the graph independently; domain facts are added only after review and publication. Maintenance updates the current graph. Model settings configure extraction and suggestions; Index settings configures search on approved snapshots.</p>
@@ -89,13 +89,13 @@
       <form id="propose" class="toolbar">
         <label>Source<select id="extract-source" required></select></label><label>Chunk<select id="chunk" required></select></label>
         <label>Proposer<select id="engine"></select></label>
-        <div id="extraction-consent" hidden><label class="check"><input type="checkbox" id="share-passage"> Send this passage to my local Ollama server</label><label class="check"><input type="checkbox" id="share-context"> Also expose up to 16 approved individuals</label></div>
+        <div id="extraction-consent" hidden><label class="check"><input type="checkbox" id="share-passage"> <span id="share-passage-label">Send this passage to the configured LLM provider</span></label><label class="check"><input type="checkbox" id="share-context"> Also expose up to 16 approved individuals</label></div>
         <button class="primary">Stage proposal</button>
       </form>
       <form id="propose-batch" class="toolbar">
         <label>Source for every passage<select id="batch-source" required></select></label>
         <label>Proposer<select id="batch-engine" required></select></label>
-        <div id="batch-consent" hidden><label class="check"><input type="checkbox" id="share-batch"> Send every listed passage to my local Ollama server</label><label class="check"><input type="checkbox" id="share-batch-context"> Also expose up to 16 approved individuals to each run</label></div>
+        <div id="batch-consent" hidden><label class="check"><input type="checkbox" id="share-batch"> <span id="share-batch-label">Send every listed passage to the configured LLM provider</span></label><label class="check"><input type="checkbox" id="share-batch-context"> Also expose up to 16 approved individuals to each run</label></div>
         <button id="stage-batch">Stage every chapter</button>
       </form>
       <p id="batch-status"></p>
@@ -113,7 +113,7 @@
       <form id="search"><div class="toolbar"><label>Search text<input name="query" value="Ada Vale works for" required maxlength="1000"></label>
         <label>Mode<select id="search-mode" name="mode"></select></label>
         <label id="generation-control" hidden>Index generation<select id="generation" name="generation"></select></label>
-        <label class="check" id="query-consent" hidden><input type="checkbox" name="consent"> Send this query to my local embedding server</label>
+        <label class="check" id="query-consent" hidden><input type="checkbox" name="consent"> <span id="query-consent-label">Send this query to the configured embedding server</span></label>
         <label class="check"><input type="checkbox" name="include_inferred"> Include declared inference</label><button class="primary">Search</button></div>
         <details><summary>Ranking and traversal limits</summary><div class="toolbar">
           <label>Top results<input name="top_k" type="number" value="3" min="1" max="25" required></label>
@@ -130,10 +130,10 @@
       <h2>Grow the ontology</h2>
       <p>Use the current approved release and evidence from a captured source. Check the quotes, then decide each suggested term before publishing a new release.</p>
       <form id="induce-live">
-        <div class="toolbar"><label>Source for suggestions<select id="induction-source" required></select></label><label>Passages (up to eight)<select id="induction-chunks" multiple size="4" required></select></label></div>
+        <div class="toolbar"><label>LLM provider<select id="induction-provider"></select></label><label>Source for suggestions<select id="induction-source" required></select></label><label>Passages (up to eight)<select id="induction-chunks" multiple size="4" required></select></label></div>
         <label>What should the model look for? <input id="induction-brief" maxlength="1000" placeholder="For example: missing roles or relationships"></label>
-        <label class="check"><input type="checkbox" id="share-induction" required> Send these passages and the ontology vocabulary to my local Ollama server</label>
-        <button id="suggest-live" class="primary">Suggest terms with Ollama</button>
+        <label class="check"><input type="checkbox" id="share-induction" required> <span id="share-induction-label">Send these passages and the ontology vocabulary to the selected LLM provider</span></label>
+        <button id="suggest-live" class="primary">Suggest terms with LLM</button>
       </form>
       <p id="induction-setup"></p>
       <button id="induce" class="primary">Capture Research note and suggest terms</button>
@@ -152,8 +152,51 @@
       <div id="reason-view"></div>
     </section>
     <section id="models" class="pane" hidden>
-      <h2>Local model settings</h2>
-      <p>Settings are saved in this workspace. Nothing is downloaded, probed or sent until you explicitly request it. All model requests run on CPU.</p>
+      <h2>Model and provider settings</h2>
+      <p>Settings are saved in this workspace. Nothing is downloaded, probed or sent until you explicitly request it. API keys are stored separately and are never returned in API responses or index manifests.</p>
+      <details open>
+        <summary>Configured LLM providers · OpenAI-compatible (e.g. Strata) &amp; Ollama</summary>
+        <p id="provider-adapters-status"></p>
+        <div id="provider-list" class="grid"></div>
+        <form id="provider-form" class="card">
+          <h3 id="provider-form-title">Add or update an LLM provider</h3>
+          <div class="toolbar">
+            <label>Provider ID<input name="id" required pattern="[a-z0-9][a-z0-9._-]{0,63}" maxlength="64" placeholder="e.g. strata"></label>
+            <label>Display name<input name="name" required maxlength="120" placeholder="e.g. Strata"></label>
+            <label>Provider interface<select name="kind" id="provider-kind"><option value="openai">OpenAI-compatible (Strata, OpenAI, vLLM, …)</option><option value="ollama">Ollama</option></select></label>
+          </div>
+          <div class="toolbar">
+            <label>Base URL<input name="base_url" type="url" required maxlength="300" placeholder="http://127.0.0.1:8080/v1 or https://api.openai.com/v1"></label>
+            <label data-provider-kind="openai">API key<input name="api_key" type="password" autocomplete="off" maxlength="512" placeholder="Optional; leave blank to keep saved key"></label>
+            <label data-provider-kind="openai">Organization (optional)<input name="organization" maxlength="120" placeholder="Optional"></label>
+            <button type="button" id="provider-fetch-models">Fetch available models</button>
+          </div>
+          <label class="check" id="clear-api-key-row" hidden><input name="clear_api_key" type="checkbox"> Clear saved API key for this provider</label>
+          <div id="provider-fetched-models" class="toolbar" hidden>
+            <label>Available models from API<select id="provider-model-picker"></select></label>
+            <button type="button" id="provider-use-chat">Use as chat model</button>
+            <button type="button" id="provider-use-embedding">Use as embedding model</button>
+          </div>
+          <div class="toolbar">
+            <label>Chat model ID<input name="chat_model" list="provider-models" maxlength="120" placeholder="e.g. strata-chat or qwen3:8b"></label>
+            <label>Embedding model ID<input name="embedding_model" list="provider-models" maxlength="120" placeholder="Optional · e.g. text-embedding-3-small"></label>
+          </div>
+          <datalist id="provider-models"></datalist>
+          <div class="toolbar">
+            <label>Request timeout (s)<input name="timeout" type="number" value="90" min="5" max="300" required></label>
+            <label data-provider-kind="openai">Max retries<input name="max_retries" type="number" value="0" min="0" max="5" required></label>
+            <label data-provider-kind="ollama" hidden>GPU layers (0 = CPU)<input name="num_gpu" type="number" value="0" min="0" max="256"></label>
+            <label data-provider-kind="ollama" hidden>Keep alive (s)<input name="keep_alive" type="number" value="0" min="0" max="3600"></label>
+          </div>
+          <label class="check"><input name="supports_chat" type="checkbox" checked> Enable for chat (JERE extraction &amp; ontology evolution)</label>
+          <label class="check"><input name="supports_embeddings" type="checkbox"> Enable for embeddings (LanceDB index)</label>
+          <label class="check" data-provider-kind="openai"><input name="check_embedding_ctx_length" type="checkbox"> Enable client-side tiktoken length check (leave unchecked for local/offline OpenAI-compatible servers)</label>
+          <div class="toolbar">
+            <button class="primary">Save LLM provider</button>
+            <button type="button" id="provider-reset">Reset form</button>
+          </div>
+        </form>
+      </details>
       <form id="model-settings">
         <details open><summary>GLiNER2.5 · small or multilingual</summary>
         <p id="gliner-status"></p>
@@ -164,13 +207,13 @@
         <details><summary>GLiNER-Relex · joint entity and relation extraction</summary>
         <p id="relex-status"></p><small>Class descriptions condition the model. Predicate descriptions are recorded but are not model inputs for Relex v1.</small>
         <div class="grid model-options" data-options="relex"></div></details>
-        <details><summary>Ollama · tool-assisted extraction and ontology induction</summary>
+        <details><summary>Chat decoding &amp; loopback Ollama shortcut</summary>
         <p id="ollama-status"></p>
-        <div class="toolbar"><label>Loopback server port<input name="ollama_port" type="number" min="1024" max="65535" required></label><label>Local chat model tag<input name="ollama_model" list="ollama-models" maxlength="120" placeholder="Leave blank to disable Ollama model actions"></label></div>
+        <div class="toolbar"><label>Loopback server port<input name="ollama_port" type="number" min="1024" max="65535" required></label><label>Local chat model tag<input name="ollama_model" list="ollama-models" maxlength="120" placeholder="Optional loopback shortcut"></label></div>
         <datalist id="ollama-models"></datalist>
-        <p>Use a local server you control with cloud features disabled. JERE requires a model with tool calling.</p>
+        <p>Chat decoding options below apply to JERE and ontology induction across configured LLM providers. JERE requires a model with tool calling.</p>
         <div class="grid model-options" data-options="ollama"></div>
-        <button id="model-catalog" type="button">List installed models using saved settings</button>
+        <button id="model-catalog" type="button">List installed models using saved loopback port</button>
         </details>
         <details><summary>Live JERE proposal limits</summary><div class="grid model-options" data-options="jere"></div></details>
         <details><summary>Candidate and evidence limits</summary><div class="grid model-options" data-options="candidates"></div></details>
@@ -180,19 +223,19 @@
     </section>
     <section id="index-config" class="pane" hidden>
       <h2>LanceDB index settings</h2>
-      <p>Build a separate index for an approved saved snapshot. Different recipes can coexist for the same snapshot. Indexing does not publish or change graph records.</p>
+      <p>Build a separate index for an approved saved snapshot. Different recipes and embedding providers can coexist for the same snapshot. Indexing does not publish or change graph records.</p>
       <p id="index-setup"></p>
       <form id="index-build">
         <div class="toolbar">
           <label>Snapshot to index<select id="index-pin" required></select></label>
           <label>Vector strategy<select name="vector_search"><option value="exact">Exact cosine</option><option value="ann">Approximate · IVF_FLAT</option></select></label>
-          <label>Embeddings<select name="provider" id="embedding-provider"><option value="hash">Offline hash fixture (not semantic)</option><option value="ollama">Local Ollama (semantic model)</option></select></label>
+          <label>Embeddings<select name="provider" id="embedding-provider"><option value="hash">Offline hash fixture (not semantic)</option><option value="ollama">Local Ollama (loopback port)</option></select></label>
           <label>Vector dimension<input name="dimension" type="number" value="32" min="8" max="4096" required></label>
         </div>
-        <fieldset id="embedding-ollama" hidden disabled><legend>Local embeddings · CPU</legend>
-          <div class="toolbar"><label>Embedding model tag<input name="model" maxlength="120" placeholder="e.g. nomic-embed-text" required></label><label>Embedding server port<input name="port" type="number" min="1024" max="65535" value="11434" required></label></div>
-          <label class="check"><input name="consent" type="checkbox" required> Send the approved snapshot's indexed text to my local Ollama server</label>
-          <small>Use an installed embedding model on a server with cloud features disabled. Set a dimension the model supports. Vector and hybrid queries require separate consent.</small>
+        <fieldset id="embedding-provider-fields" hidden disabled><legend id="embedding-provider-legend">Configured embedding provider</legend>
+          <div class="toolbar"><label>Embedding model ID<input name="model" list="provider-models" maxlength="120" placeholder="e.g. text-embedding-3-small or nomic-embed-text" required></label><label id="embedding-port-row">Embedding server port<input name="port" type="number" min="1024" max="65535" value="11434" required></label></div>
+          <label class="check"><input name="consent" type="checkbox" required> <span id="index-consent-label">Send the approved snapshot's indexed text to the selected embedding server</span></label>
+          <small>Configure named OpenAI-compatible or Ollama providers under Model settings. Set a dimension the selected model supports. Vector and hybrid queries require separate consent.</small>
         </fieldset>
         <p>Both strategies build BM25. Approximate search requires at least two indexed rows and can miss vector matches. Exact search is the default for small snapshots.</p>
         <button class="primary" id="build-index" disabled>Build index for this snapshot</button>
@@ -200,6 +243,37 @@
       </form>
       <div id="index-view"></div>
     </section>
+    <details id="logs-drawer" class="card logs-drawer">
+      <summary class="logs-summary">
+        <span>Backend logs</span>
+        <span class="logs-meta">
+          <span id="logs-level-badge" class="tag">INFO</span>
+          <span id="logs-count-badge" class="tag">0 entries</span>
+        </span>
+      </summary>
+      <div class="logs-body">
+        <div class="toolbar logs-toolbar">
+          <label>Backend level
+            <select id="log-level">
+              <option value="DEBUG">DEBUG</option>
+              <option value="INFO" selected>INFO</option>
+              <option value="WARNING">WARNING</option>
+              <option value="ERROR">ERROR</option>
+            </select>
+          </label>
+          <label>Stage filter
+            <select id="log-stage">
+              <option value="">All stages</option>
+            </select>
+          </label>
+          <button type="button" id="logs-refresh">Refresh</button>
+          <button type="button" id="logs-clear">Clear</button>
+          <label class="check"><input id="log-auto" type="checkbox" checked> Auto-refresh after actions</label>
+        </div>
+        <p class="logs-hint">Stage-contextualized backend logs from <code>synirmos</code> and Studio. Startup default is controlled by <code>SYNIRMOS_LOG_LEVEL</code>.</p>
+        <div id="log-entries" class="log-entries" role="log" aria-live="off"></div>
+      </div>
+    </details>
   </main>
 </body>
 </html>

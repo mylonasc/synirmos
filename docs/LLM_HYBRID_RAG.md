@@ -1,43 +1,89 @@
 # LLM providers and local hybrid retrieval
 
-OpenAI and Ollama adapters construct chat and embedding models. An optional
-LanceDB index combines full-text and vector search over scoped projections.
-It ranks candidate context; the same-pin [cited graph retriever](RETRIEVAL.md)
-owns ontology-guided traversal and citations.
+Synirmos provides an object-oriented, provider-agnostic LLM integration layer
+(`synirmos.integrations.llm_providers`) supporting interchangeable OpenAI
+(including OpenAI-compatible gateways such as local Strata) and Ollama chat and
+embedding models. An optional LanceDB index combines full-text and vector
+search over scoped projections. It ranks candidate context; the same-pin
+[cited graph retriever](RETRIEVAL.md) owns ontology-guided traversal and
+citations.
 
-## Model construction
+## Provider architecture and factory
 
 Install the extras you use: `uv sync --extra rag --extra openai` or
-`uv sync --extra rag --extra ollama`. Each provider has its own module with
-`build_chat_model(model, **options)` and `build_embedding_model(model, **options)`.
-The functions return native LangChain models, pass through provider options,
-and do not call a model. OpenAI uses `OPENAI_API_KEY` if no key is passed;
-Ollama needs a reachable server with the chosen model pulled. Neither the base
-install nor importing the factory modules requires the extras.
+`uv sync --extra rag --extra ollama`. Neither the base install nor importing
+the provider modules requires the optional SDKs or network credentials.
+
+The integration seam centers on three abstractions in
+`synirmos.integrations.llm_providers`:
+
+- **`LLMProvider[ConfigT]`** (`base.py`): Abstract base class implemented by
+  `OllamaProvider` and `OpenAIProvider`. Translates portable
+  `ChatModelConfig` and `EmbeddingModelConfig` settings into lazy LangChain
+  `BaseChatModel` and `Embeddings` instances without issuing network requests at
+  construction time. Credentials use `pydantic.SecretStr` and are excluded from
+  `repr`, logs, and deterministic option fingerprints.
+- **`LLMProviderFactory` / `default_factory`** (`factory.py`): Registry-backed
+  factory mapping provider names (`"ollama"`, `"openai"`, or custom registered
+  subclasses) and typed/dict configs (`OllamaProviderConfig`,
+  `OpenAIProviderConfig`) to concrete `LLMProvider` instances.
+- **Explicit catalog discovery**: `provider.list_models()` queries
+  `GET /models` (OpenAI / OpenAI-compatible endpoints) or `GET /api/tags`
+  (Ollama) only when explicitly called, returning `tuple[ModelDescriptor, ...]`
+  without running inference.
 
 ```python
-from synirmos.integrations.llm_providers import ollama, openai
+from synirmos.integrations.llm_providers import (
+    ChatModelConfig,
+    EmbeddingModelConfig,
+    LLMProviderFactory,
+    OllamaProviderConfig,
+    OpenAIProviderConfig,
+)
 
-chat = openai.build_chat_model("gpt-4.1-mini", temperature=0, max_retries=0)
-embedder = ollama.build_embedding_model("nomic-embed-text", base_url="http://localhost:11434")
+factory = LLMProviderFactory.default()
+
+# Swap providers by changing only the provider config:
+provider = factory.create_provider(
+    OpenAIProviderConfig(base_url="http://127.0.0.1:8080/v1", check_embedding_ctx_length=False)
+)
+# or: provider = factory.create_provider(OllamaProviderConfig(base_url="http://127.0.0.1:11434"))
+
+chat = provider.build_chat_model(ChatModelConfig(model="gpt-4.1-mini", temperature=0.0))
+embedder = provider.build_embedding_model(
+    EmbeddingModelConfig(model="text-embedding-3-small", dimensions=512)
+)
 ```
 
-For index provenance, `ollama.list_installed_models()` and
-`ollama.get_installed_model(name, require_capability="embedding")` expose the
-installed name, digest, and capabilities when advertised. These explicit
-catalog calls do not load models or make inference requests. Use the returned
-digest for `IndexerConfig.model_revision`, as the Wikipedia example does. This
-records the observed revision; avoid changing the tag during a run. OpenAI's
-factory does not invent an equivalent digest for hosted models.
+Low-level module helpers `ollama.build_chat_model(...)`,
+`ollama.build_embedding_model(...)`, `openai.build_chat_model(...)`, and
+`openai.build_embedding_model(...)` delegate to the same provider classes.
 
-Repository enrichment's settings-based factory delegates to these wrappers
-and still requires explicit consent. Set `provider = "ollama"` with an Ollama
-model to select its default local endpoint, or inject a wrapper-created chat
-model for a custom endpoint. JERE already accepts an injected chat model and
-can use the same factories; scripted test models stay injected. The factories
-themselves do not authorize disclosure or enforce budgets. A non-local endpoint
-can receive full indexed text or a query. Budget/disclosure policy belongs to
-the caller; the sidecar never invokes a chat model.
+### Provider-agnostic probing grounds
+
+Downstream consumers accept any `LLMProvider` directly without branching on
+vendor SDKs:
+
+- **Hybrid indexing:** `LanceDBHybridIndex.create_indexer(provider, embedding_config, ...)`
+  builds both the secret-free `IndexerConfig` and the runtime `EmbeddingModel`.
+- **JERE extraction:** `JereExtractor.from_provider(provider, model_config, ...)`
+  constructs a provider-agnostic JERE extractor, propagating
+  `limits.request_timeout_seconds` into `ChatModelConfig.timeout` when unset.
+- **Entity disambiguation:** `LLMDisambiguatingEntityLinker.from_provider(provider, ...)`
+  disambiguates ambiguous entity-linking candidates using numbered choices.
+- **Ontology induction:** `induction_chat_backend_from_provider(provider, model_config)`
+  builds a JSON-mode chat backend for reviewed ontology induction.
+
+For Ollama provenance, `ollama.list_installed_models()` and
+`ollama.get_installed_model(name, require_capability="embedding")` (or
+`provider.resolve_model(name, require_capability=...)`) expose the installed
+tag, SHA-256 digest, and capabilities when advertised. Use the returned digest
+for `IndexerConfig.model_revision`, as the Wikipedia example does. OpenAI's
+provider uses explicit snapshot/model identifiers as revisions.
+
+The factories themselves do not authorize disclosure or enforce budgets. A
+non-local endpoint can receive full indexed text or a query. Budget and
+disclosure policy belong to the caller; the sidecar never invokes a chat model.
 
 ## Build, reopen and search
 
@@ -134,12 +180,15 @@ The public LanceDB `describe()` interface reads the recipe, graph identity and
 native table version, but does not grant read access.
 
 ```python
-config = IndexerConfig(
-    provider="ollama", model="nomic-embed-text", model_revision=model_revision,
-    model_options_fingerprint=options_fingerprint, dimension=dimension,
+provider = LLMProviderFactory.default().create_provider(
+    OllamaProviderConfig(base_url="http://127.0.0.1:11434")
+)
+indexer = LanceDBHybridIndex.create_indexer(
+    provider,
+    EmbeddingModelConfig(model="nomic-embed-text", dimensions=dimension),
+    resolve_revision=True,
     projection=DEFAULT_PROJECTION,
 )
-indexer = GraphHybridIndexer(config, LanceDBHybridIndex, embedder)
 owner = HybridVectorGraphStore(graph, vector_root, indexer)
 generation = owner.build(scope, ledger)
 hits = owner.search(scope, generation.generation_id, "river habitat", kind="relation", ledger=ledger)
@@ -219,11 +268,14 @@ Run the low-level fixture or the full Ollama-backed demo:
 
 ```bash
 uv run --extra rag python examples/onto_kg/hybrid_search.py
-uv run --extra rag --extra ollama --extra gliner python examples/onto_kg/document_hybrid_search.py
+uv run --extra rag --extra ollama --extra gliner python examples/onto_kg/document_hybrid_search.py --provider ollama
+uv run --extra rag --extra openai --extra gliner python examples/onto_kg/document_hybrid_search.py --provider openai
 uv run --extra rag --extra openai --extra ollama python scripts/check.py
 ```
 
-The second command runs the full document path: read the attributed, pinned
+The second and third commands run the full document path using either Ollama or
+OpenAI/OpenAI-compatible embeddings via `LLMProviderFactory` and
+`LanceDBHybridIndex.create_indexer(...)`: read the attributed, pinned
 [Wikipedia excerpt](../examples/onto_kg/assets/README.md), chunk it into
 paragraphs, propose entities and relations with a local GLiNER2.5 checkpoint
 over a broad RAG schema compiled from a versioned `OntologyRegistry` release

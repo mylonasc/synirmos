@@ -1,139 +1,296 @@
-"""Explicit, snapshot-bound LanceDB recipes and local embedding adapters."""
+"""Explicit, snapshot-bound LanceDB recipes and provider-agnostic embedding adapters."""
+
+from __future__ import annotations
 
 from importlib.util import find_spec
-from typing import Literal
+from typing import Any, Literal
 
-import httpx
 from pydantic import Field, model_validator
 
 from synirmos.core.budgets import BudgetLedger
 from synirmos.core.contracts import json_fingerprint
+from synirmos.core.logging import get_logger, log_stage
 from synirmos.core.models import Budgets
 from synirmos.embeddings.hash import hash_embedding
-from synirmos.embeddings.hybrid import IndexerConfig
+from synirmos.embeddings.hybrid import EmbeddingModel, IndexerConfig
 from synirmos.integrations.lancedb import LanceDBHybridIndex
-from synirmos.integrations.llm_providers import ollama
+from synirmos.integrations.llm_providers import (
+    EmbeddingModelConfig,
+    LLMProvider,
+    LLMProviderFactory,
+    ModelDescriptor,
+    OllamaProviderConfig,
+)
 from synirmos.retrieval.graph_hybrid import DEFAULT_PROJECTION, GraphHybridIndexer
 from synirmos.retrieval.indexed import IndexedRetrievalError, retrieve_indexed
 from synirmos.storage.errors import GraphError
 from synirmos.storage.hybrid import HybridVectorGraphStore
 from synirmos.storage.mappings.ontology import GraphOntologyContextProvider
 
-from .models import ChatTag, Options, Settings, select_model
-from .workspace import Missing
+from . import models
+from .models import ChatTag, Options, ProviderId, Settings, select_model
+from .workspace import Missing, Workbench
+
+_LOGGER = get_logger("kg_onto_studio_full.indexed")
 
 
 class BuildRecipe(Options):
+    """Explicit index-build request binding a snapshot to an embedding recipe."""
+
     vector_search: Literal["exact", "ann"] = "exact"
-    provider: Literal["hash", "ollama"] = "hash"
+    provider: Literal["hash", "ollama", "openai"] = "hash"
+    provider_id: ProviderId | None = None
     dimension: int = Field(32, ge=8, le=4096)
     model: ChatTag = ""
-    port: int = Field(11434, ge=1024, le=65535)
+    port: int | None = Field(default=None, ge=1024, le=65535)
     consent: bool = False
 
     @model_validator(mode="after")
     def check_provider(self):
-        if self.provider == "ollama" and (not self.model or not self.consent):
+        if self.provider == "hash":
+            if self.model or self.provider_id:
+                raise ValueError("The offline hash fixture does not take a provider or model tag")
+            return self
+        if not self.consent:
+            raise ValueError("Confirm sharing the snapshot text with the embedding provider")
+        if self.provider == "ollama" and not self.provider_id and not self.model:
             raise ValueError("Choose an embedding model and confirm sharing the snapshot text")
-        if self.provider == "hash" and self.model:
-            raise ValueError("The offline hash fixture does not take a model tag")
+        if self.provider == "openai" and not self.provider_id:
+            raise ValueError("Select a configured OpenAI-compatible provider from Model settings")
         return self
 
 
 class OfflineEmbeddings:
-    def __init__(self, dimension):
+    """Deterministic hash embeddings for offline smoke testing (not semantic)."""
+
+    def __init__(self, dimension: int) -> None:
         self.dimension = dimension
 
-    def embed_documents(self, texts):
+    def embed_documents(self, texts: list[str]) -> list[list[float]]:
         return [self.embed_query(text) for text in texts]
 
-    def embed_query(self, text):
+    def embed_query(self, text: str) -> list[float]:
         return list(hash_embedding(text, dimension=self.dimension))
 
 
-class LocalEmbeddings:
-    def __init__(self, recipe, *, resolved=False):
-        self.recipe = recipe
-        self.resolved = resolved
-        self.backend = None
+class ProviderEmbeddings:
+    """Lazy, digest-aware wrapper around a Synirmos :class:`LLMProvider` embedder."""
 
-    def _embed(self, texts):
-        if not find_spec("langchain_ollama"):
-            raise ValueError("Local embeddings require the ollama extra: uv sync --extra ollama")
-        config = Settings(ollama_port=self.recipe["port"])
-        if self.backend is None:
-            if not self.resolved:
-                model = select_model(config, self.recipe["model"], capability="embedding")
-                if model.digest != self.recipe["digest"]:
-                    raise ValueError("Embedding model digest changed; build a new generation")
-            self.backend = ollama.build_embedding_model(
-                self.recipe["model"],
-                base_url=config.ollama_url,
-                dimensions=self.recipe["dimension"],
-                num_gpu=0,
-                keep_alive=0,
-                client_kwargs={"timeout": 90, "trust_env": False, "follow_redirects": False},
+    def __init__(
+        self,
+        w: Workbench,
+        recipe: dict[str, Any],
+        *,
+        provider: LLMProvider[Any] | None = None,
+        resolved: bool = False,
+    ) -> None:
+        self._w = w
+        self._recipe = recipe
+        self._provider = provider
+        self._resolved = resolved
+        self._backend: EmbeddingModel | None = None
+
+    def _ensure_backend(self) -> EmbeddingModel:
+        if self._backend is not None:
+            return self._backend
+        kind = self._recipe["provider"]
+        models.require_adapter(kind)
+        if kind == "ollama" and not self._resolved and self._recipe.get("digest"):
+            base_url = self._recipe.get("base_url") or (
+                f"http://127.0.0.1:{self._recipe.get('port', 11434)}"
             )
-        from ollama import ResponseError
+            selected = select_model(
+                Settings(),
+                self._recipe["model"],
+                capability="embedding",
+                base_url=base_url,
+            )
+            if selected.digest != self._recipe["digest"]:
+                raise ValueError("Embedding model digest changed; build a new generation")
+        provider = self._provider or _provider_for_recipe(self._w, self._recipe)
+        embed_config = EmbeddingModelConfig(
+            model=self._recipe["model"],
+            dimensions=self._recipe["dimension"],
+        )
+        self._backend = provider.build_embedding_model(embed_config)
+        return self._backend
 
+    def _embed(self, texts: list[str]) -> list[list[float]]:
+        backend = self._ensure_backend()
+        provider_label = self._recipe.get("provider_name") or self._recipe["provider"]
         try:
-            return self.backend.embed_documents(texts)
-        except (ResponseError, httpx.HTTPError, ConnectionError, ValueError) as exc:
+            return backend.embed_documents(texts)
+        except ValueError:
+            raise
+        except Exception as exc:
             raise ValueError(
-                "Local Ollama embedding failed; check the model and dimension"
+                f"Embedding request to {provider_label} failed; check the server, credentials, "
+                "model, and dimension"
             ) from exc
 
-    def embed_documents(self, texts):
+    def embed_documents(self, texts: list[str]) -> list[list[float]]:
         return self._embed(texts)
 
-    def embed_query(self, text):
+    def embed_query(self, text: str) -> list[float]:
         return self._embed([text])[0]
 
 
 def available() -> bool:
+    """Return whether LanceDB (the ``indexed`` extra) is installed."""
     return find_spec("lancedb") is not None
 
 
-def _owner(w, recipe, *, resolved=False) -> HybridVectorGraphStore:
+def _provider_for_recipe(w: Workbench, recipe: dict[str, Any]) -> LLMProvider[Any]:
+    """Build a Synirmos :class:`LLMProvider` for a saved index recipe."""
+    provider_id = recipe.get("provider_id")
+    if provider_id:
+        profile = models.get_provider(w, provider_id)
+        if profile.kind != recipe["provider"]:
+            raise ValueError(
+                f"Configured provider {profile.name!r} changed type; build a new index generation"
+            )
+        return models.build_llm_provider(w, profile)
+
+    if recipe["provider"] != "ollama":
+        raise ValueError("Saved OpenAI index generation requires its configured provider profile")
+    models.require_adapter("ollama")
+    port = recipe.get("port", 11434)
+    return LLMProviderFactory.default().create_provider(
+        OllamaProviderConfig(
+            base_url=f"http://127.0.0.1:{port}",
+            num_gpu=0,
+            keep_alive=0,
+            timeout=90.0,
+            client_kwargs={"timeout": 90, "trust_env": False, "follow_redirects": False},
+        )
+    )
+
+
+def _owner(
+    w: Workbench, recipe: dict[str, Any], *, resolved: bool = False
+) -> HybridVectorGraphStore:
     if not available():
         raise ValueError("Indexed search requires the indexed extra: uv sync --extra indexed")
-    local = recipe["provider"] == "ollama"
-    config = IndexerConfig(
-        provider="ollama" if local else "offline-fixture",
-        model=recipe["model"] if local else "hash",
-        model_revision=recipe["digest"] if local else "1",
-        model_options_fingerprint=json_fingerprint(
-            {"port": recipe["port"], "device": "cpu"} if local else {}
-        ),
-        dimension=recipe["dimension"],
+    kind = recipe["provider"]
+    if kind == "hash":
+        config = IndexerConfig(
+            provider="offline-fixture",
+            model="hash",
+            model_revision="1",
+            model_options_fingerprint=json_fingerprint({}),
+            dimension=recipe["dimension"],
+            projection=DEFAULT_PROJECTION,
+            vector_search=recipe["vector_search"],
+        )
+        indexer = GraphHybridIndexer(
+            config, LanceDBHybridIndex, OfflineEmbeddings(recipe["dimension"])
+        )
+        return HybridVectorGraphStore(w.store, w.root / "index", indexer)
+
+    if kind == "ollama" and not recipe.get("provider_id"):
+        # Preserve the exact IndexerConfig fingerprint for legacy port-based Ollama generations.
+        config = IndexerConfig(
+            provider="ollama",
+            model=recipe["model"],
+            model_revision=recipe["digest"],
+            model_options_fingerprint=json_fingerprint(
+                {"port": recipe.get("port", 11434), "device": "cpu"}
+            ),
+            dimension=recipe["dimension"],
+            projection=DEFAULT_PROJECTION,
+            vector_search=recipe["vector_search"],
+        )
+        embedder = ProviderEmbeddings(w, recipe, resolved=resolved)
+        indexer = GraphHybridIndexer(config, LanceDBHybridIndex, embedder)
+        return HybridVectorGraphStore(w.store, w.root / "index", indexer)
+
+    provider = _provider_for_recipe(w, recipe)
+    embed_config = EmbeddingModelConfig(
+        model=recipe["model"],
+        dimensions=recipe["dimension"],
+    )
+    revision = recipe.get("digest") or recipe.get("revision") or recipe["model"]
+    descriptor = ModelDescriptor(
+        provider=provider.name,
+        name=recipe["model"],
+        revision=revision,
+    )
+    built_indexer = LanceDBHybridIndex.create_indexer(
+        provider,
+        embed_config,
+        descriptor=descriptor,
         projection=DEFAULT_PROJECTION,
         vector_search=recipe["vector_search"],
     )
-    embedder = (
-        LocalEmbeddings(recipe, resolved=resolved)
-        if local
-        else OfflineEmbeddings(recipe["dimension"])
+    # Keep lazy digest verification and user-friendly error translation on query/build calls.
+    indexer = GraphHybridIndexer(
+        built_indexer.config,
+        LanceDBHybridIndex,
+        ProviderEmbeddings(w, recipe, provider=provider, resolved=resolved),
     )
-    indexer = GraphHybridIndexer(config, LanceDBHybridIndex, embedder)
     return HybridVectorGraphStore(w.store, w.root / "index", indexer)
 
 
-def build(w, pin, data: BuildRecipe):
-    recipe = data.model_dump(exclude={"consent"})
-    with w.replay(pin) as (session, _):
+def build(w: Workbench, pin: str, data: BuildRecipe) -> dict[str, Any]:
+    """Build or verify a pinned LanceDB index generation using a provider-agnostic recipe."""
+    recipe: dict[str, Any] = data.model_dump(exclude={"consent"}, exclude_none=True)
+    with (
+        log_stage("studio.index.build", pin=pin, provider=data.provider),
+        w.replay(pin) as (session, _),
+    ):
+        _LOGGER.info(
+            "Building index for pin=%s provider=%s dim=%d vector_search=%s",
+            pin,
+            data.provider,
+            data.dimension,
+            data.vector_search,
+        )
         if not available():
             raise ValueError("Indexed search requires the indexed extra: uv sync --extra indexed")
-        if data.provider == "ollama":
-            if not find_spec("langchain_ollama"):
+        if data.provider == "hash":
+            recipe.pop("port", None)
+            recipe.pop("provider_id", None)
+        elif data.provider_id:
+            profile = models.get_provider(w, data.provider_id)
+            if not profile.supports_embeddings:
                 raise ValueError(
-                    "Local embeddings require the ollama extra: uv sync --extra ollama"
+                    f"Provider {profile.name!r} is not enabled for embeddings in Model settings"
                 )
-            selected = select_model(
-                Settings(ollama_port=data.port), data.model, capability="embedding"
+            if profile.kind != data.provider:
+                raise ValueError(
+                    f"Provider {profile.name!r} is type {profile.kind!r}, not {data.provider!r}"
+                )
+            models.require_adapter(profile.kind)
+            model_name = data.model or profile.embedding_model
+            if not model_name:
+                raise ValueError(
+                    f"Choose an embedding model for {profile.name!r} before building the index"
+                )
+            recipe.update(
+                provider=profile.kind,
+                provider_id=profile.id,
+                provider_name=profile.name,
+                base_url=profile.base_url,
+                model=model_name,
             )
-            recipe.update(model=selected.name, digest=selected.digest)
+            recipe.pop("port", None)
+            if profile.kind == "ollama":
+                selected = select_model(
+                    Settings(),
+                    model_name,
+                    capability="embedding",
+                    base_url=profile.base_url,
+                )
+                recipe.update(model=selected.name, digest=selected.digest, revision=selected.digest)
+            else:
+                recipe.update(revision=model_name)
         else:
-            recipe.pop("port")
+            # Legacy loopback Ollama recipe without a named provider profile.
+            models.require_adapter("ollama")
+            port = data.port or 11434
+            selected = select_model(Settings(ollama_port=port), data.model, capability="embedding")
+            recipe.update(port=port, model=selected.name, digest=selected.digest)
+
         owner = _owner(w, recipe, resolved=True)
         generation = owner.build(session.scope, BudgetLedger(Budgets()))
     identifier = generation.generation_id
@@ -143,8 +300,19 @@ def build(w, pin, data: BuildRecipe):
 
 
 def search(
-    w, session, release, *, pin, query, mode, include_inferred, generation, consent, **bounds
-):
+    w: Workbench,
+    session,
+    release,
+    *,
+    pin: str,
+    query: str,
+    mode,
+    include_inferred: bool,
+    generation: str | None,
+    consent: bool,
+    **bounds,
+) -> dict[str, Any]:
+    """Run scoped LanceDB lexical, vector, or hybrid retrieval at an exact saved pin."""
     row = next(
         (
             row
@@ -156,22 +324,24 @@ def search(
     if row is None:
         raise Missing("Choose an index generation built for this exact saved snapshot")
     generation = row["generation"]
-    recipe = row.get("recipe") or BuildRecipe().model_dump(exclude={"consent"})
-    if recipe["provider"] == "ollama" and mode != "lexical" and not consent:
-        raise ValueError("Confirm sharing this search query with the local embedding server")
+    recipe = row.get("recipe") or BuildRecipe().model_dump(exclude={"consent"}, exclude_none=True)
+    if recipe["provider"] != "hash" and mode != "lexical" and not consent:
+        target = recipe.get("provider_name") or f"the {recipe['provider']} embedding server"
+        raise ValueError(f"Confirm sharing this search query with {target}")
     owner = _owner(w, recipe)
-    try:
-        with owner.open_candidates(
-            session.scope, generation, ledger=BudgetLedger(Budgets())
-        ) as view:
-            result = retrieve_indexed(
-                query,
-                candidates=view,
-                mode=mode,
-                include_inferred=include_inferred,
-                ontology=GraphOntologyContextProvider(expected_release=release.release),
-                **bounds,
-            )
-    except IndexedRetrievalError as exc:
-        raise GraphError(str(exc)) from exc
-    return {"generation": generation, "recipe": recipe, **result}
+    with log_stage("studio.retrieve", pin=pin, mode=mode):
+        try:
+            with owner.open_candidates(
+                session.scope, generation, ledger=BudgetLedger(Budgets())
+            ) as view:
+                result = retrieve_indexed(
+                    query,
+                    candidates=view,
+                    mode=mode,
+                    include_inferred=include_inferred,
+                    ontology=GraphOntologyContextProvider(expected_release=release.release),
+                    **bounds,
+                )
+        except IndexedRetrievalError as exc:
+            raise GraphError(str(exc)) from exc
+        return {"generation": generation, "recipe": recipe, **result}

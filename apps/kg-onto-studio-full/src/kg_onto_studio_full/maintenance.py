@@ -8,6 +8,7 @@ from langsmith import tracing_context
 from synirmos.core.context import KnowledgeQuery
 from synirmos.core.contracts import ArtifactSpec, json_fingerprint
 from synirmos.core.graph import ApprovedVersionReview, ScopeGrant, ScopeRequest
+from synirmos.core.logging import get_logger, log_stage
 from synirmos.core.reasoning import EqualityPolicy
 from synirmos.core.supports import (
     PublishedEqualityRef,
@@ -37,6 +38,7 @@ from .demo import METHOD, SAMPLES
 from .workflow import context
 from .workspace import ACTOR, APPROVED, POLICY, RUN, Workbench, now, point
 
+_LOGGER = get_logger("kg_onto_studio_full.maintenance")
 IDENTITY = EqualityMapper()
 
 
@@ -60,11 +62,25 @@ def _induction_reply(_request, _limit):
     return json.dumps({"proposals": terms}).encode()
 
 
-def induce(w: Workbench, source_id: str, *, engine, consent, brief, chunks) -> dict:
+def induce(
+    w: Workbench,
+    source_id: str,
+    *,
+    engine,
+    consent,
+    brief,
+    chunks,
+    provider_id: str | None = None,
+) -> dict:
     source = w.get("source", source_id)
-    live = engine == "ollama"
+    live = engine in {"ollama", "llm"}
+    if engine == "llm" and not provider_id:
+        raise ValueError("Select a configured LLM provider first")
     if live and not consent:
-        raise ValueError("Confirm sharing the selected passages with the local Ollama server")
+        target = (
+            models.get_provider(w, provider_id).name if provider_id else "the local Ollama server"
+        )
+        raise ValueError(f"Confirm sharing the selected passages with {target}")
     if not live and (source["sample"] != "method" or chunks != [0]):
         raise ValueError("The offline induction fixture uses the bundled Research note")
     if len(set(chunks)) != len(chunks):
@@ -80,20 +96,36 @@ def induce(w: Workbench, source_id: str, *, engine, consent, brief, chunks) -> d
     model_spec = spec
     if live:
         config = models.get(w)
-        tag, backend = models.induction(config)
+        profile, descriptor, backend = models.induction(
+            config, w=w, provider_id=provider_id if engine == "llm" else None
+        )
         model_spec = ArtifactSpec(
-            implementation=f"ollama:{tag.name}",
+            implementation=f"{profile.kind}:{descriptor.name}",
             implementation_version="1",
             config_fingerprint=json_fingerprint(
-                {"digest": tag.digest, "device": "cpu", "decoding": config.ollama.model_dump()}
+                {
+                    "provider_id": profile.id,
+                    "revision": descriptor.revision,
+                    "decoding": config.ollama.model_dump(),
+                }
             ),
         )
         spec = ArtifactSpec(
-            implementation="onto-studio:local-induction",
+            implementation="onto-studio:llm-induction",
             implementation_version="1",
             config_fingerprint=json_fingerprint("induction-chat-backend-v1"),
         )
-    with w.session(None) as (session, selected), tracing_context(enabled=False):
+    with (
+        log_stage("studio.induce", engine=engine, source_id=source_id),
+        w.session(None) as (session, selected),
+        tracing_context(enabled=False),
+    ):
+        _LOGGER.info(
+            "Running ontology induction: source=%r engine=%s chunks=%s",
+            source["title"],
+            engine,
+            chunks,
+        )
         run = run_induction(
             sample,
             scope=session.scope,
@@ -106,8 +138,10 @@ def induce(w: Workbench, source_id: str, *, engine, consent, brief, chunks) -> d
             limits=InductionLimits(max_passages=8, max_request_bytes=20_000),
         )
         if run.abstention or not run.proposals:
+            _LOGGER.warning("Ontology induction abstained: %s", run.abstention or "no proposals")
             return {"id": None, "reason": run.abstention or "No grounded new terms were suggested"}
         stage = stage_induction(run, base=selected.release, activation_id=selected.activation_id)
+        _LOGGER.info("Staged %d induced term proposal(s)", len(run.proposals))
     return w.put(
         "induction",
         stage.fingerprint,
