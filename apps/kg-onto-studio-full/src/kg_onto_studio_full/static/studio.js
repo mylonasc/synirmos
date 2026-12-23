@@ -1,8 +1,10 @@
 import {turtleEditor} from "./turtle-editor.js";
+import {connectWorkflow} from "./workflow-map.js?v=3";
 
 const $ = (id) => document.getElementById(id);
 const draftInput = $("turtle-draft");
 const setTurtle = turtleEditor(draftInput, $("turtle-highlight"));
+connectWorkflow($("workflow-map"));
 const enc = encodeURIComponent;
 let state;
 let active = "ontology";
@@ -118,11 +120,30 @@ function setIndexControls() {
   options("search-mode", [["reference", "Exact phrase · reference"], ...(index && state.index_available ? [["lexical", "Indexed · BM25"], ["hybrid", "Indexed · BM25 + fixture vectors"]] : [])]);
 }
 
+function showWorkflowStatus() {
+  const release = activation() ? state.releases.find((r) => r.id === activation()) : state.releases[0];
+  const waiting = state.proposals.filter((p) => !p.reviews.length).length;
+  const approved = state.proposals.filter((p) => !p.published && p.reviews.at(-1)?.status === "approved").length;
+  const published = state.proposals.filter((p) => p.published).length;
+  const pendingTerms = state.induction.filter((row) => !row.release_id).length;
+  const status = {
+    ontology: release ? `Release ${release.version}` : "No release yet",
+    sources: `${state.sources.length} captured`,
+    review: [waiting && `${waiting} to review`, approved && `${approved} to publish`].filter(Boolean).join(" · ")
+      || (published ? `${published} published` : release && state.sources.length ? "Ready to extract" : "Needs inputs"),
+    graph: pin() ? "Saved snapshot" : release ? "Current view" : "Needs release",
+    evolve: pendingTerms ? `${pendingTerms} to review` : state.induction.length ? `${state.induction.length} released` : "No suggestions yet",
+    maintain: release ? "Current graph" : "Needs release",
+  };
+  for (const [stage, text] of Object.entries(status)) $(`status-${stage}`).textContent = text;
+}
+
 async function refresh(prefer = {}) {
   state = await api("/state");
   options("release", state.releases.map((r) => [r.id, r.version]), "Latest release", prefer.release);
   const sources = state.sources.map((s) => [s.id, s.title]);
   options("source-view-select", sources, sources.length ? null : "No captured sources", prefer.source);
+  $("load-source").disabled = !sources.length;
   options("extract-source", sources, sources.length ? null : "No captured sources", prefer.source);
   options("induction-source", sources, sources.length ? null : "No captured sources", prefer.source);
   options("pin", state.pins.map((p) => [p.id, p.label]), "Current graph", prefer.pin);
@@ -143,6 +164,7 @@ async function refresh(prefer = {}) {
   updateChunks(Boolean(prefer.source));
   updateInductionChunks(Boolean(prefer.source));
   showModelSettings();
+  showWorkflowStatus();
   if (active === "sources" && prefer.sourceRecord) drawSource(prefer.sourceRecord);
   else await render();
 }
@@ -212,6 +234,7 @@ async function showOntology() {
     $("traversal").value = release.properties.filter((p) => p.contextualizing).map((p) => p.property_id).join(", ");
     $("version").value = `${release.version.slice(0, 35)}-next`;
     $("release").value = id;
+    showWorkflowStatus();
     $("supersedes").checked = true;
     $("draft-preview").replaceChildren();
     draftInput.focus();
@@ -223,6 +246,24 @@ async function showOntology() {
 async function showSource() {
   const id = $("source-view-select").value;
   drawSource(id ? await api(`/sources/${enc(id)}`) : null);
+}
+
+async function loadSelectedSource() {
+  const select = $("source-view-select");
+  if (!select.value) return;
+  select.disabled = true;
+  try {
+    const source = await api(`/sources/${enc(select.value)}`);
+    fillSourceDraft(source);
+    $("extract-source").value = source.id;
+    $("induction-source").value = source.id;
+    updateChunks(true);
+    updateInductionChunks(true);
+    drawSource(source);
+    return `Loaded ${source.title} into the editor. The captured revision is unchanged.`;
+  } finally {
+    select.disabled = false;
+  }
 }
 
 function drawSource(source) {
@@ -445,7 +486,7 @@ async function render() {
 for (const button of document.querySelectorAll("[data-pane]")) {
   button.addEventListener("click", () => run(async () => {
     active = button.dataset.pane;
-    for (const tab of document.querySelectorAll("[data-pane]")) tab === button ? tab.setAttribute("aria-current", "step") : tab.removeAttribute("aria-current");
+    for (const tab of document.querySelectorAll("[data-pane]")) tab === button ? tab.setAttribute("aria-current", active === "models" ? "true" : "step") : tab.removeAttribute("aria-current");
     for (const pane of document.querySelectorAll(".pane")) pane.hidden = pane.id !== active;
     await render();
   }));
@@ -454,6 +495,7 @@ for (const button of document.querySelectorAll("[data-pane]")) {
 action("release", "change", async () => {
   $("search-view").replaceChildren();
   $("reason-pin-view").replaceChildren();
+  showWorkflowStatus();
   await render();
 });
 function turtleDraft() {
@@ -516,7 +558,8 @@ action("capture", "submit", async (e) => {
   return `Captured ${source.title}.`;
 });
 $("capture").elements.namedItem("text").addEventListener("input", () => { originalSourceText = null; });
-action("source-view-select", "change", showSource);
+action("source-view-select", "change", loadSelectedSource);
+action("load-source", "click", loadSelectedSource);
 action("extract-source", "change", () => updateChunks(true));
 action("engine", "change", updateModelConsent);
 action("induction-source", "change", () => updateInductionChunks(true));
@@ -543,6 +586,7 @@ action("pin", "change", async () => {
   $("search-view").replaceChildren();
   $("reason-pin-view").replaceChildren();
   setIndexControls();
+  showWorkflowStatus();
   await showGraph();
 });
 action("build-index", "click", async () => {

@@ -4,8 +4,8 @@
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
   <title>KG Onto Studio Full</title>
-  <link rel="stylesheet" href="/static/studio.css?v=2">
-  <script type="module" src="/static/studio.js?v=2"></script>
+  <link rel="stylesheet" href="/static/studio.css?v=3">
+  <script type="module" src="/static/studio.js?v=3"></script>
 </head>
 <body>
   <header>
@@ -14,14 +14,27 @@
     <p>From ontology and source evidence to a reviewed, queryable graph.</p>
     <div class="toolbar"><span class="tag">Local workspace</span><label>Working release <select id="release"></select></label></div>
   </header>
-  <nav aria-label="Workflow stages">
-    <button data-pane="ontology" aria-current="step">1 · Ontology</button>
-    <button data-pane="sources">2 · Sources</button>
-    <button data-pane="review">3 · Extract &amp; review</button>
-    <button data-pane="graph">4 · Graph &amp; search</button>
-    <button data-pane="evolve">5 · Evolve ontology</button>
-    <button data-pane="maintain">6 · Maintain</button>
-    <button data-pane="models">Model settings</button>
+  <nav class="workflow" aria-labelledby="workflow-title" aria-describedby="workflow-description">
+    <div class="workflow-header">
+      <h2 id="workflow-title">Workflow map</h2>
+      <ul class="workflow-key" aria-label="Arrow legend">
+        <li>Stage transition</li><li class="feedback">Reviewed update</li><li class="configuration">Configures</li>
+      </ul>
+    </div>
+    <div class="workflow-map" id="workflow-map">
+      <svg class="workflow-arrows" aria-hidden="true">
+        <defs><marker id="workflow-tip" orient="auto" markerWidth="8" markerHeight="8" refX="7" refY="4" markerUnits="userSpaceOnUse"><path d="M 0 0 L 8 4 L 0 8 Z" fill="context-stroke"/></marker></defs>
+        <g id="workflow-edges"></g>
+      </svg>
+      <button data-pane="ontology" aria-controls="ontology" aria-current="step" aria-labelledby="step-ontology" aria-describedby="status-ontology"><span id="step-ontology">1 · Ontology</span><small id="status-ontology"></small></button>
+      <button data-pane="sources" aria-controls="sources" aria-labelledby="step-sources" aria-describedby="status-sources"><span id="step-sources">2 · Sources</span><small id="status-sources"></small></button>
+      <button data-pane="review" aria-controls="review" aria-labelledby="step-review" aria-describedby="status-review"><span id="step-review">3 · Extract &amp; review</span><small id="status-review"></small></button>
+      <button data-pane="graph" aria-controls="graph" aria-labelledby="step-graph" aria-describedby="status-graph"><span id="step-graph">4 · Graph &amp; search</span><small id="status-graph"></small></button>
+      <button data-pane="evolve" aria-controls="evolve" aria-labelledby="step-evolve" aria-describedby="status-evolve"><span id="step-evolve">5 · Evolve ontology</span><small id="status-evolve"></small></button>
+      <button data-pane="maintain" aria-controls="maintain" aria-labelledby="step-maintain" aria-describedby="status-maintain"><span id="step-maintain">6 · Maintain</span><small id="status-maintain"></small></button>
+      <button data-pane="models" class="configuration" aria-controls="models" aria-labelledby="step-models" aria-describedby="status-models"><span id="step-models">Model settings</span><small id="status-models">CPU backends</small></button>
+    </div>
+    <p id="workflow-description">Ontology and source evidence feed extraction; approved candidates can be published to the graph. Evolve ontology uses captured evidence to propose a new release. Maintain applies reviewed changes to the current graph. Model settings configure extraction and ontology suggestions.</p>
   </nav>
   <main>
     <p id="notice" role="status" aria-live="polite">Loading workspace…</p>
@@ -48,8 +61,9 @@
     </section>
     <section id="sources" class="pane" hidden>
       <h2>Capture source evidence</h2>
-      <p>Select a sample to capture and display it immediately, or paste or open your own text. Capturing makes passages readable, not their extracted claims approved.</p>
+      <p>Choose a demo sample to capture it and load its text, or paste or open your own text. Selecting a previously captured source reloads its text into the editor without changing the saved revision.</p>
       <div class="toolbar" id="samples"></div>
+      <div class="toolbar source-picker"><label>Captured source<select id="source-view-select"></select></label><button type="button" id="load-source" disabled>Load captured text</button></div>
       <form id="capture">
         <label>Open UTF-8 text file<input type="file" id="source-file" accept=".txt,.md,.markdown,text/plain,text/markdown"></label>
         <label>Title<input name="title" required maxlength="240"></label>
@@ -57,7 +71,6 @@
         <label>Original text<textarea name="text" rows="5" required maxlength="24000"></textarea></label>
         <button class="primary">Capture text</button>
       </form>
-      <label>Captured source<select id="source-view-select"></select></label>
       <div id="source-view"></div>
     </section>
     <section id="review" class="pane" hidden>

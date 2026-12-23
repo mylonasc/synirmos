@@ -17,6 +17,86 @@ def click(page, label):
     await_idle(page)
 
 
+def verify_workflow_map(page):
+    nav = page.get_by_role("navigation", name="Workflow map")
+    expect(nav.get_by_role("button")).to_have_count(7)
+    expect(nav.get_by_role("button", name="1 · Ontology")).to_have_attribute("aria-current", "step")
+    expect(nav.locator("#status-ontology")).to_have_text("No release yet")
+    expect(nav.locator("#status-review")).to_have_text("Needs inputs")
+    expected = {
+        ("ontology", "review"),
+        ("sources", "review"),
+        ("sources", "evolve"),
+        ("models", "review"),
+        ("models", "evolve"),
+        ("evolve", "ontology"),
+        ("review", "graph"),
+        ("graph", "maintain"),
+        ("maintain", "graph"),
+    }
+    lines = nav.locator("#workflow-edges line")
+    expect(lines).to_have_count(len(expected))
+    assert {
+        (line.get_attribute("data-from"), line.get_attribute("data-to")) for line in lines.all()
+    } == expected
+    model_line = lines.and_(nav.locator('line.configuration[data-from="models"][data-to="review"]'))
+    expect(model_line).to_have_attribute("marker-end", "url(#workflow-tip)")
+    expect(model_line).not_to_have_css("stroke-dasharray", "none")
+    for width in (1100, 360):
+        page.set_viewport_size({"width": width, "height": 850})
+        page.wait_for_function("""() => {
+            const diagram = document.getElementById('workflow-map');
+            const map = diagram.getBoundingClientRect();
+            const boxes = [...diagram.querySelectorAll('button')].map(node => node.getBoundingClientRect());
+            const separated = boxes.every((a, i) => boxes.slice(i + 1).every(b =>
+                a.right <= b.left || b.right <= a.left || a.bottom <= b.top || b.bottom <= a.top));
+            return separated && diagram.scrollWidth <= diagram.clientWidth &&
+                [...diagram.querySelectorAll('line')].every(line => {
+                    const node = diagram.querySelector(`[data-pane="${line.dataset.to}"]`);
+                    const {left, right, top, bottom} = node.getBoundingClientRect();
+                    const x = line.x2.baseVal.value + map.left;
+                    const y = line.y2.baseVal.value + map.top;
+                    return x >= left - 4 && x <= right + 4 && y >= top - 4 && y <= bottom + 4;
+                });
+        }""")
+    page.set_viewport_size({"width": 1100, "height": 850})
+    models = nav.get_by_role("button", name="Model settings")
+    models.focus()
+    models.press("Enter")
+    await_idle(page)
+    expect(models).to_have_attribute("aria-current", "true")
+    expect(page.get_by_role("heading", name="Local model settings")).to_be_visible()
+    click(page, "1 · Ontology")
+
+
+def verify_sample_switching(page):
+    title = page.locator("#capture").get_by_label("Title")
+    text = page.get_by_label("Original text")
+    picker = page.get_by_label("Captured source")
+    roster = "Ada Vale works for North Observatory."
+    directory = "A. Vale works for North Observatory."
+    for label, expected in (("Observatory roster", roster), ("Field directory", directory)):
+        click(page, label)
+        expect(title).to_have_value(label)
+        expect(text).to_have_value(expected)
+        expect(page.locator("#source-view blockquote")).to_have_text(expected)
+    expect(page.locator("#status-sources")).to_have_text("3 captured")  # includes the uploaded file
+    picker.select_option(label="Observatory roster")
+    await_idle(page)
+    expect(title).to_have_value("Observatory roster")
+    expect(text).to_have_value(roster)
+    expect(page.locator("#source-view blockquote")).to_have_text(roster)
+    expect(page.locator("#extract-source")).to_have_value(picker.input_value())
+    expect(page.locator("#induction-source")).to_have_value(picker.input_value())
+    text.fill("An unsaved edit")
+    click(page, "3 · Extract & review")
+    click(page, "2 · Sources")
+    expect(text).to_have_value("An unsaved edit")
+    click(page, "Load captured text")
+    expect(text).to_have_value(roster)
+    expect(page.locator("#status-sources")).to_have_text("3 captured")
+
+
 def stage_and_publish(page, sample):
     click(page, "2 · Sources")
     click(page, sample)
@@ -25,8 +105,10 @@ def stage_and_publish(page, sample):
     assert page.get_by_label("Original text").input_value()
     click(page, "3 · Extract & review")
     click(page, "Stage proposal")
+    expect(page.locator("#status-review")).to_have_text("1 to review")
     page.get_by_label("Review rationale").fill("Verified in the sample source")
     click(page, "Approve candidates")
+    expect(page.locator("#status-review")).to_have_text("1 to publish")
     click(page, "Publish approved candidates")
 
 
@@ -51,6 +133,7 @@ def verify(url):
         expect(page.locator("#notice")).to_have_text(
             "Start by publishing the observatory ontology."
         )
+        verify_workflow_map(page)
         assert page.get_by_label("Ontology draft (Turtle)").input_value().startswith("@prefix")
         expect(page.locator("#turtle-highlight .ttl-term").first).to_be_visible()
         click(page, "Preview mapped JSON")
@@ -71,14 +154,17 @@ def verify(url):
         sources = page.request.get(f"{url}/api/state").json()["sources"]
         saved = page.request.get(f"{url}/api/sources/{sources[0]['id']}").json()
         assert saved["text"] == "# Field\r\n\r\nConditions noted.\r\n"
+        verify_sample_switching(page)
         stage_and_publish(page, "Observatory roster")
         stage_and_publish(page, "Observatory bulletin")
         stage_and_publish(page, "Field directory")
+        expect(page.locator("#status-review")).to_have_text("3 published")
 
         click(page, "4 · Graph & search")
         expect(page.locator("#graph-view")).to_contain_text("3 independent supports")
         page.get_by_label("Snapshot label").fill("Before changes")
         click(page, "Save current snapshot")
+        expect(page.locator("#status-graph")).to_have_text("Saved snapshot")
         page.get_by_label("Include declared inference").check()
         click(page, "Search")
         expect(page.locator("#search-view")).to_contain_text(
@@ -121,6 +207,7 @@ def verify(url):
 
         click(page, "5 · Evolve ontology")
         click(page, "Capture Research note and suggest terms")
+        expect(page.locator("#status-evolve")).to_have_text("1 to review")
         expect(page.locator("#evolution-view")).to_contain_text("2020")
         for select in page.get_by_label("Term decision").all():
             select.select_option("approve")
@@ -128,6 +215,8 @@ def verify(url):
             rationale.fill("Verified against the Research note")
         click(page, "Publish reviewed release")
         expect(page.locator("#notice")).to_contain_text("Published v2")
+        expect(page.locator("#status-ontology")).to_have_text("Release v2")
+        expect(page.locator("#status-evolve")).to_have_text("1 released")
         page.reload()
         expect(page.get_by_role("heading", name="Release v2")).to_be_visible()
         assert not errors, errors

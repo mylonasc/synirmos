@@ -43,6 +43,18 @@ stale script still available at its old URL. No workspace data changes or
 server restart are required for the static fix when running from this checkout;
 reload the page to pick it up.
 
+Workflow map follow-up (#116 / PR #117): the six stages are now clickable
+nodes with workspace status, processing arrows, reviewed feedback loops and
+dashed connections from Model settings to extraction and ontology evolution.
+Reproduced the Sources bug in Chromium: switching saved samples updated the
+preview but left the previous sample in the editor. The demo buttons and
+captured-source picker now both load the text and select it downstream;
+reopening a saved source does not recapture it. Verified all eight app API
+tests, the full offline Chromium walkthrough (including 360 px and desktop
+connector layout, review status, keyboard navigation and sample switching),
+and wheel asset inclusion. No backend or workspace migration is required.
+Next: review PR #117.
+
 [PR #91](https://github.com/mylonasc/synirmos/pull/91) squash-merged at `a08b122`,
 raising the backend floor to GestaltDB 0.18.1 and adding cited temporal reasoning,
 support revision, opt-in equality and inferred retrieval, and reviewed synthesis.

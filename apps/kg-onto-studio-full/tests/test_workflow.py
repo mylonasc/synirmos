@@ -158,7 +158,12 @@ def test_local_http_and_source_bytes(tmp_path):
         assert 'src="/static/studio.js?v=' in index.text
         assert 'id="turtle-draft"' in index.text
         assert index.headers["Cache-Control"] == "no-cache"
-        for path in ("/static/studio.css?v=2", "/static/studio.js?v=2", "/static/turtle-editor.js"):
+        for path in (
+            "/static/studio.css?v=3",
+            "/static/studio.js?v=3",
+            "/static/turtle-editor.js",
+            "/static/workflow-map.js?v=3",
+        ):
             asset = c.get(path)
             assert asset.status_code == 200
             assert asset.headers["Cache-Control"] == "no-cache"

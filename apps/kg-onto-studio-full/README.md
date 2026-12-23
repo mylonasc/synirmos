@@ -22,14 +22,22 @@ catalog (SQLite), staging journal, local agent cache, and ontology artifacts.
 Restart with the same path to reopen the workspace. Use a new directory for a
 clean demo; do not point the app at an existing Synirmos or KG Studio store.
 
+Use the **Workflow map** to open any of the six stages and see their status.
+Solid arrows show processing handoffs and reviewed updates. Dashed arrows
+show that **Model settings** configures real extraction and ontology suggestions.
+The arrows are not automatic actions: approval and publication remain separate.
+
 ## Walkthrough: North Observatory
 
 1. **Ontology.** Preview and publish the prefilled Turtle `v1` draft. Inspect the mapped JSON and compiled
    schema and download the canonical Turtle/policy pair. `works for` accepts
    Person → Organization and has `employs` as its declared inverse. Changing
    the draft requires a new version; existing activations stay selectable.
-2. **Sources.** Capture **Observatory roster**. The selected sample appears immediately,
-   with its revision ID and UTF-8 byte offsets. You can also paste or open your own Markdown or plain text.
+2. **Sources.** Click **Observatory roster** to capture it and fill the editor.
+   Switch samples using the demo buttons or the **Captured source** picker.
+   Reopening a saved source does not create another revision. The preview shows
+   its revision ID and UTF-8 byte offsets. You can also paste or open your own
+   Markdown or plain text.
 3. **Extract & review.** Stage the roster with **JERE · scripted model**.
    Open the proposer report to see the tool call and the approved context it
    could use. Approve with a rationale, then publish. **Observatory bulletin**
