@@ -70,7 +70,13 @@ def _render_prompts() -> dict[str, str]:
     return {
         "version": JERE_PROMPT_VERSION,
         "tools": tool_specs(tools),
-        "system": system_message(vocab, tools, max_entities=32, max_relations=64),
+        "system": system_message(
+            vocab,
+            tools,
+            max_entities=32,
+            max_relations=64,
+            max_tool_steps=JereLimits().max_tool_steps,
+        ),
         "subject": subject_message(operation.subject, max_context_chars=4000),
         "feedback": feedback_message("Invalid proposal: missing evidence."),
     }
@@ -93,10 +99,30 @@ def test_prompt_builders_are_pure_and_do_not_mutate_inputs():
 
 def test_prompt_limits_render_into_the_builder():
     operation, _ = operation_for(text="Ada works at Acme")
-    rendered = system_message(vocabulary(), _prompt_tools(), max_entities=7, max_relations=9)
+    rendered = system_message(
+        vocabulary(),
+        _prompt_tools(),
+        max_entities=7,
+        max_relations=9,
+        max_tool_steps=6,
+    )
 
     assert "at most 7 entities and 9 relations" in rendered
+    assert "at most 6 total tool call(s)" in rendered
     assert subject_message(operation.subject, max_context_chars=3).endswith("Ada")
+
+    no_tools = system_message(
+        vocabulary(),
+        _prompt_tools(),
+        max_entities=7,
+        max_relations=9,
+        max_tool_steps=0,
+    )
+    assert "No context tools are available" in no_tools
+    assert "search_entities" not in no_tools
+
+    empty_tools = system_message(vocabulary(), (), max_entities=7, max_relations=9)
+    assert "No context tools are available" in empty_tools
 
 
 def test_limits_validate_bounds():
@@ -110,7 +136,11 @@ def test_limits_validate_bounds():
         JereLimits(max_relations=0)
     with pytest.raises(ValueError):
         JereLimits(max_tool_steps=-1)
-    assert JereLimits().max_tool_steps == 3
+    with pytest.raises(ValueError):
+        JereLimits(request_timeout_seconds=0)
+    assert JereLimits().max_tool_steps == 10
+    assert JereLimits().request_timeout_seconds == 30.0
+    assert JereLimits(request_timeout_seconds=None).request_timeout_seconds is None
 
 
 def test_context_limit_abstains_before_calling_the_model(tmp_path):

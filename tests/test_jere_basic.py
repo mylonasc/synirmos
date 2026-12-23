@@ -572,7 +572,14 @@ def test_unknown_tool_names_fail_closed_with_feedback(tmp_path):
 
 @pytest.mark.parametrize("limit", [0, 1])
 def test_tool_step_limit_stops_the_loop_after_dispatch(tmp_path, monkeypatch, limit):
-    operation, _ = operation_for()
+    known = EntityRecord(
+        entity_id="entity:ada",
+        version_id="v:ada",
+        labels=("Person",),
+        visibility=visibility(),
+        properties=Properties({"name": "Ada"}),
+    )
+    operation, _ = exposed_operation(tmp_path, "Ada works at Acme", (known,))
     seen = []
     monkeypatch.setattr(
         ExposureParsingContext, "search_entities", lambda *a, **kw: seen.append(a) or ()
@@ -587,14 +594,20 @@ def test_tool_step_limit_stops_the_loop_after_dispatch(tmp_path, monkeypatch, li
         ),
         AIMessage(content=valid_proposal()),
     )
-    the_provider = provider(model, tmp_path, limits=JereLimits(max_tool_steps=limit))
+    the_provider = provider(
+        model,
+        tmp_path,
+        known_entities=(known,),
+        limits=JereLimits(max_tool_steps=limit),
+    )
 
     got = the_provider.propose(operation, run_id="run:1")
 
     assert got.entities == () and got.relations == ()
     assert "too many tool steps" in (the_provider.report.reason or "")
     assert the_provider.report.tool_steps == 2
-    assert len(seen) == 2  # enforcement is post-hoc: the batch already ran
+    # When max_tool_steps == 0 no tools are bound; otherwise the batch ran before post-hoc check.
+    assert len(seen) == (0 if limit == 0 else 2)
     assert the_provider.invocations == 1
 
 
@@ -833,3 +846,131 @@ def test_jere_enforces_schema_fingerprint_profile_limits_and_tools_spec(tmp_path
     abstained = tight_extractor.propose(tight_op, run_id="run:tight")
     assert not abstained.entities and tight_extractor.report.abstained
     assert "at most 1 allowed" in (tight_extractor.report.reason or "")
+
+
+def test_graph_tools_are_skipped_without_graph_context(tmp_path, monkeypatch):
+    operation, _ = operation_for()
+    seen_graph = []
+    monkeypatch.setattr(
+        ExposureParsingContext, "search_entities", lambda *a, **kw: seen_graph.append(a) or ()
+    )
+    captured_prompts: list[str] = []
+    captured_tools: list[list[str]] = []
+
+    from synirmos.processing.agentic import jere_extractor as jere_mod
+
+    real_create_agent = jere_mod.create_agent
+
+    def spy_create_agent(model, tools, *, system_prompt, **kwargs):
+        captured_tools.append([tool.name for tool in tools])
+        captured_prompts.append(system_prompt)
+        return real_create_agent(model, tools, system_prompt=system_prompt, **kwargs)
+
+    monkeypatch.setattr(jere_mod, "create_agent", spy_create_agent)
+
+    # Without known_entities/known_relationships, graph tools are omitted.
+    no_graph_provider = provider(
+        fake_tool_model(
+            tool_call("search_subject_text", {"query": "Ada"}),
+            AIMessage(content=valid_proposal()),
+        ),
+        tmp_path / "no-graph",
+        limits=JereLimits(max_tool_steps=8),
+    )
+    assert no_graph_provider.has_graph_context is False
+    got = no_graph_provider.propose(operation, run_id="run:no-graph")
+    assert [e.name for e in got.entities] == ["Ada", "Acme"]
+    assert captured_tools[-1] == ["get_subject_excerpt", "search_subject_text"]
+    assert "at most 8 total tool call(s)" in captured_prompts[-1]
+    assert "search_entities" not in captured_prompts[-1]
+    assert not seen_graph
+
+    # With known_entities provided, graph tools are bound and callable.
+    known = EntityRecord(
+        entity_id="entity:ada",
+        version_id="v:ada",
+        labels=("Person",),
+        visibility=visibility(),
+        properties=Properties({"name": "Ada"}),
+    )
+    with_graph_op, _ = exposed_operation(tmp_path, "Ada works at Acme", (known,))
+    with_graph_provider = provider(
+        fake_tool_model(
+            tool_call("search_entities", {"query": "Ada"}),
+            AIMessage(content=valid_proposal()),
+        ),
+        tmp_path / "with-graph",
+        known_entities=(known,),
+        limits=JereLimits(max_tool_steps=10),
+    )
+    assert with_graph_provider.has_graph_context is True
+    assert with_graph_provider.tools_spec != no_graph_provider.tools_spec
+    got_graph = with_graph_provider.propose(with_graph_op, run_id="run:with-graph")
+    assert [e.name for e in got_graph.entities] == ["Ada", "Acme"]
+    assert "search_entities" in captured_tools[-1]
+    assert "at most 10 total tool call(s)" in captured_prompts[-1]
+    assert len(seen_graph) == 1
+
+
+def test_request_timeout_abstains_cleanly(tmp_path):
+    import time
+
+    from langchain_core.outputs import ChatGeneration, ChatResult
+
+    class SlowChatModel(ScriptedChatModel):
+        def _generate(self, messages, stop=None, run_manager=None, **kwargs):
+            time.sleep(0.25)
+            return ChatResult(
+                generations=[ChatGeneration(message=AIMessage(content=valid_proposal()))]
+            )
+
+    operation, _ = operation_for()
+    slow = SlowChatModel(messages=iter([AIMessage(content=valid_proposal())]))
+    the_provider = provider(
+        slow,
+        tmp_path,
+        max_attempts=2,
+        limits=JereLimits(request_timeout_seconds=0.05),
+    )
+
+    got = the_provider.propose(operation, run_id="run:timeout")
+
+    assert got.entities == () and got.relations == ()
+    assert the_provider.report.abstained is True
+    assert "timed out" in (the_provider.report.reason or "")
+    assert the_provider.invocations == 1
+
+
+def test_from_provider_propagates_request_timeout_seconds(tmp_path):
+    from synirmos.integrations.llm_providers.base import (
+        ChatModelConfig,
+        EmbeddingModelConfig,
+        LLMProvider,
+        ProviderConfig,
+    )
+
+    seen_configs: list[ChatModelConfig] = []
+
+    class DummyConfig(ProviderConfig):
+        provider: str = "dummy"
+
+    class DummyProvider(LLMProvider[DummyConfig]):
+        provider_name = "dummy"
+        config_type = DummyConfig
+
+        def _create_chat_model(self, config: ChatModelConfig):
+            seen_configs.append(config)
+            return fake_model(valid_proposal())
+
+        def _create_embedding_model(self, config: EmbeddingModelConfig):
+            raise NotImplementedError
+
+    extractor = JereExtractor.from_provider(
+        DummyProvider(),
+        "dummy-model",
+        cache=AgentCache(tmp_path / "cache.json"),
+        vocabulary=vocabulary(),
+        limits=JereLimits(request_timeout_seconds=17.5),
+    )
+    assert extractor.limits.request_timeout_seconds == 17.5
+    assert seen_configs[0].timeout == 17.5

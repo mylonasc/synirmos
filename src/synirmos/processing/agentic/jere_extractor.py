@@ -23,14 +23,21 @@ concerns belong to the deploying layer, not to this provider.
 from __future__ import annotations
 
 from collections.abc import Sequence
+from concurrent.futures import ThreadPoolExecutor
+from concurrent.futures import TimeoutError as FuturesTimeoutError
+from contextvars import copy_context
 from dataclasses import dataclass
-from typing import Any
+from time import perf_counter
+from typing import TYPE_CHECKING, Any, Self
 
 from langchain.agents import create_agent
 from langchain_core.language_models.chat_models import BaseChatModel
 from langchain_core.messages import AIMessage, HumanMessage
 from langchain_core.tools import StructuredTool
 from pydantic import BaseModel, Field
+
+if TYPE_CHECKING:
+    from ...integrations.llm_providers.base import ChatModelConfig, LLMProvider
 
 from ...core.contracts import ArtifactSpec, json_fingerprint
 from ...core.documents import ContentMismatchError
@@ -44,6 +51,7 @@ from ...core.extraction import (
     RelationCandidate,
 )
 from ...core.graph import EntityRecord, RelationshipRecord
+from ...core.logging import get_logger, log_stage
 from ...core.models import LLMSettings
 from .common import (
     AgentCache,
@@ -64,6 +72,8 @@ from .prompts import (
 from .vocabulary import ProposerVocabulary
 
 JERE_CACHE_NAMESPACE = "jere-neutral-v5"
+
+_LOGGER = get_logger(__name__)
 
 
 @dataclass(frozen=True)
@@ -124,7 +134,7 @@ def _merge_discourse(rolling: tuple, explicit: Sequence, identity: str) -> tuple
     return tuple(merged)
 
 
-_TOOL_SIGNATURES: tuple[tuple[str, str, type[BaseModel]], ...] = (
+_GRAPH_TOOL_SIGNATURES: tuple[tuple[str, str, type[BaseModel]], ...] = (
     (
         "search_entities",
         "Search exposed entities by name, description, or ID substring.",
@@ -146,6 +156,14 @@ _TOOL_SIGNATURES: tuple[tuple[str, str, type[BaseModel]], ...] = (
         _NeighborsArgs,
     ),
     (
+        "find_relations",
+        "List exposed relationships matching optional source, target, or predicate filters.",
+        _FindRelationsArgs,
+    ),
+)
+
+_SUBJECT_TOOL_SIGNATURES: tuple[tuple[str, str, type[BaseModel]], ...] = (
+    (
         "get_subject_excerpt",
         "Read an exact subject-text window by character offset and length.",
         _ExcerptArgs,
@@ -158,11 +176,16 @@ _TOOL_SIGNATURES: tuple[tuple[str, str, type[BaseModel]], ...] = (
         ),
         _SearchTextArgs,
     ),
-    (
-        "find_relations",
-        "List exposed relationships matching optional source, target, or predicate filters.",
-        _FindRelationsArgs,
-    ),
+)
+
+_TOOL_SIGNATURES: tuple[tuple[str, str, type[BaseModel]], ...] = (
+    _GRAPH_TOOL_SIGNATURES[0],
+    _GRAPH_TOOL_SIGNATURES[1],
+    _GRAPH_TOOL_SIGNATURES[2],
+    _GRAPH_TOOL_SIGNATURES[3],
+    _SUBJECT_TOOL_SIGNATURES[0],
+    _SUBJECT_TOOL_SIGNATURES[1],
+    _GRAPH_TOOL_SIGNATURES[4],
 )
 
 
@@ -184,10 +207,13 @@ class JereExtractor:
         discourse: DiscourseWindow | None = None,
         limits: JereLimits | None = None,
         schema_fingerprint: str | None = None,
+        model_revision: str | None = None,
+        model_options_fingerprint: str | None = None,
     ) -> None:
-        self.model_id = (
+        base_model_id = (
             f"{settings.provider}:{check_model(model)}" if settings.provider else check_model(model)
         )
+        self.model_id = f"{base_model_id}@{model_revision}" if model_revision else base_model_id
         self._model = model
         self._settings = settings
         self._cache = cache
@@ -203,8 +229,147 @@ class JereExtractor:
         )
         self._limits = limits or JereLimits()
         self._schema_fingerprint = schema_fingerprint
+        self._model_revision = model_revision
+        self._model_options_fingerprint = model_options_fingerprint
         self._report = ProposalReport()
         self._invocations = 0
+
+    @classmethod
+    def from_provider(
+        cls,
+        provider: LLMProvider[Any],
+        model_config: ChatModelConfig | str | None = None,
+        *,
+        settings: LLMSettings | None = None,
+        cache: AgentCache,
+        vocabulary: ProposerVocabulary,
+        known_entities: Sequence[EntityRecord] = (),
+        known_relationships: Sequence[RelationshipRecord] = (),
+        discourse: DiscourseWindow | None = None,
+        limits: JereLimits | None = None,
+        schema_fingerprint: str | None = None,
+        model_revision: str | None = None,
+        resolve_revision: bool = False,
+    ) -> Self:
+        """Construct a provider-agnostic :class:`JereExtractor` from an :class:`LLMProvider`.
+
+        Swapping between Ollama, OpenAI, or any custom registered provider only
+        requires passing a different :class:`LLMProvider` instance and model
+        configuration. No network request is issued unless ``resolve_revision``
+        is explicitly set to ``True``.
+
+        Args:
+            provider: Configured :class:`LLMProvider` instance (for example,
+                ``OllamaProvider`` or ``OpenAIProvider``).
+            model_config: Optional :class:`ChatModelConfig` or model identifier
+                string. Required when ``settings`` is omitted.
+            settings: Optional Synirmos :class:`LLMSettings` controlling
+                ``max_attempts`` and ``prompt_version``. When omitted, default
+                settings are derived from ``provider`` and ``model_config``.
+            cache: File-backed :class:`AgentCache` used to avoid redundant model
+                calls for identical inputs.
+            vocabulary: Closed extraction vocabulary of allowed class and
+                predicate identifiers.
+            known_entities: Optional exposed graph entities visible to tools.
+            known_relationships: Optional exposed graph relationships visible to
+                tools.
+            discourse: Optional rolling discourse window bound into provenance.
+            limits: Optional bounded execution and output limits.
+            schema_fingerprint: Optional compiled schema fingerprint verified
+                against each :class:`ExtractionOperation`.
+            model_revision: Optional explicit model revision identifier folded
+                into ``model_id``, ``model_spec``, and cache keys.
+            resolve_revision: When ``True``, calls
+                ``provider.resolve_model(..., require_capability="tools")``
+                explicitly to normalize the model name and capture its revision.
+
+        Returns:
+            A configured :class:`JereExtractor` backed by ``provider``.
+
+        Raises:
+            ValueError: If neither ``model_config`` nor ``settings`` is
+                provided, or if ``settings.provider`` disagrees with
+                ``provider.name``.
+            ProviderConfigurationError: If ``model_config`` is invalid or
+                ``provider`` does not support chat models.
+            ProviderDependencyError: If ``provider``'s optional LangChain
+                package is not installed.
+        """
+        from ...integrations.llm_providers.base import ChatModelConfig, ProviderConfigurationError
+
+        if model_config is None and settings is None:
+            raise ValueError("from_provider requires at least one of model_config or settings")
+        if settings is not None and settings.provider and settings.provider != provider.name:
+            raise ValueError(
+                f"LLMSettings targets provider {settings.provider!r}, expected {provider.name!r}"
+            )
+
+        if model_config is None:
+            assert settings is not None
+            effective_config = ChatModelConfig.from_llm_settings(settings)
+        elif isinstance(model_config, str):
+            try:
+                effective_config = ChatModelConfig(
+                    model=model_config,
+                    temperature=settings.temperature if settings is not None else 0.0,
+                )
+            except ValueError as exc:
+                raise ProviderConfigurationError(str(exc)) from exc
+        elif isinstance(model_config, ChatModelConfig):
+            effective_config = model_config
+        else:
+            raise ProviderConfigurationError(
+                f"Expected ChatModelConfig or str, got {type(model_config).__name__}"
+            )
+
+        effective_limits = limits or JereLimits()
+        if (
+            effective_config.timeout is None
+            and effective_limits.request_timeout_seconds is not None
+        ):
+            effective_config = effective_config.model_copy(
+                update={"timeout": effective_limits.request_timeout_seconds}
+            )
+
+        effective_revision = model_revision
+        if resolve_revision:
+            descriptor = provider.resolve_model(effective_config.model, require_capability="tools")
+            effective_config = effective_config.model_copy(update={"model": descriptor.name})
+            if effective_revision is None:
+                effective_revision = descriptor.revision
+
+        if settings is None:
+            effective_settings = LLMSettings(
+                provider=provider.name,
+                model=effective_config.model,
+                temperature=(
+                    0.0 if effective_config.temperature is None else effective_config.temperature
+                ),
+            )
+        else:
+            updates: dict[str, Any] = {
+                "provider": provider.name,
+                "model": effective_config.model,
+            }
+            if effective_config.temperature is not None:
+                updates["temperature"] = effective_config.temperature
+            effective_settings = settings.model_copy(update=updates)
+
+        model = provider.build_chat_model(effective_config)
+        options_fingerprint = provider.chat_options_fingerprint(effective_config)
+        return cls(
+            model,
+            effective_settings,
+            cache=cache,
+            vocabulary=vocabulary,
+            known_entities=known_entities,
+            known_relationships=known_relationships,
+            discourse=discourse,
+            limits=effective_limits,
+            schema_fingerprint=schema_fingerprint,
+            model_revision=effective_revision,
+            model_options_fingerprint=options_fingerprint,
+        )
 
     @property
     def invocations(self) -> int:
@@ -229,6 +394,16 @@ class JereExtractor:
     @property
     def known_relationships(self) -> tuple[RelationshipRecord, ...]:
         return self._known_relationships
+
+    @property
+    def has_graph_context(self) -> bool:
+        """Return whether any graph entities or relationships are exposed to tools."""
+        return bool(self._known_entities or self._known_relationships)
+
+    def _active_tool_signatures(self) -> tuple[tuple[str, str, type[BaseModel]], ...]:
+        if self._limits.max_tool_steps == 0:
+            return ()
+        return _TOOL_SIGNATURES if self.has_graph_context else _SUBJECT_TOOL_SIGNATURES
 
     @property
     def discourse(self) -> DiscourseWindow | None:
@@ -266,10 +441,15 @@ class JereExtractor:
 
     @property
     def model_spec(self) -> ArtifactSpec:
+        payload: dict[str, Any] = {"model_id": self.model_id}
+        if self._model_revision is not None:
+            payload["model_revision"] = self._model_revision
+        if self._model_options_fingerprint is not None:
+            payload["options_fingerprint"] = self._model_options_fingerprint
         return ArtifactSpec(
             implementation=f"jere-chat:{self.model_id}",
             implementation_version="1",
-            config_fingerprint=json_fingerprint({"model_id": self.model_id}),
+            config_fingerprint=json_fingerprint(payload),
         )
 
     @property
@@ -293,7 +473,7 @@ class JereExtractor:
                             "description": description,
                             "params": sorted(schema.model_json_schema().get("properties", {})),
                         }
-                        for name, description, schema in _TOOL_SIGNATURES
+                        for name, description, schema in self._active_tool_signatures()
                     ]
                 }
             ),
@@ -358,12 +538,23 @@ class JereExtractor:
                         "max_evidence_spans": max_evidence,
                     },
                     "max_attempts": self._settings.max_attempts,
+                    **(
+                        {"model_options_fingerprint": self._model_options_fingerprint}
+                        if self._model_options_fingerprint is not None
+                        else {}
+                    ),
                 }
             ),
         )
         candidates = self._cached_proposal(key, operation, run_id)
         if candidates is not None:
             self._report = ProposalReport(cached=True)
+            with log_stage("extraction.jere", model=self.model_id, run_id=run_id):
+                _LOGGER.info(
+                    "JERE cache hit: entities=%d relations=%d",
+                    len(candidates.entities),
+                    len(candidates.relations),
+                )
             return candidates
         return self._run_proposal(
             operation,
@@ -405,8 +596,13 @@ class JereExtractor:
         max_relations: int,
         max_evidence: int,
     ) -> ExtractionCandidates:
+        tools = _tools_for(
+            context,
+            self._limits,
+            include_graph_tools=self.has_graph_context,
+        )
         agent = self._build_agent(
-            _tools_for(context, self._limits),
+            tools,
             max_entities=max_entities,
             max_relations=max_relations,
         )
@@ -414,52 +610,131 @@ class JereExtractor:
         history: list = [_initial_human(subject, self._limits.max_context_chars)]
         reason: str | None = None
         tool_steps = 0
-        for _ in range(self._settings.max_attempts):
-            try:
-                self._invocations += 1
-                result = agent.invoke(
-                    {"messages": history},
-                    config={"recursion_limit": max(10, (self._limits.max_tool_steps + 3) * 4)},
-                )
-            except Exception as exc:
-                reason = f"agent run failed: {exc}"
-                history.append(feedback_message(f"Invalid model reply: {reason}."))
-                continue
-            tool_steps = _count_tool_calls(result)
-            if tool_steps > self._limits.max_tool_steps:
-                reason = f"too many tool steps ({tool_steps})"
-                break
-            answer = _final_answer(result)
-            if answer is None:
-                reason = "model returned no final answer"
-                history.append(feedback_message(f"Invalid proposal: {reason}."))
-                continue
-            try:
-                candidates = self._candidates_from_payload(
-                    answer,
-                    operation,
-                    run_id,
-                    max_entities=max_entities,
-                    max_relations=max_relations,
-                    max_evidence=max_evidence,
-                )
-            except ValueError as exc:
-                reason = str(exc)
-                history.append(feedback_message(f"Invalid proposal: {reason}."))
-                continue
-            if not candidates.entities and not candidates.relations:
-                reason = "model abstained"
-                break
-            self._cache.store(
-                key,
-                {"candidates": candidates.model_dump(mode="json", exclude={"operation", "run_id"})},
+        timeout = self._limits.request_timeout_seconds
+        tool_names = [tool.name for tool in tools]
+        with log_stage("extraction.jere", model=self.model_id, run_id=run_id):
+            _LOGGER.info(
+                "Starting JERE proposal: subject_chars=%d max_attempts=%d "
+                "max_tool_steps=%d timeout_s=%s has_graph_context=%s tools=%s",
+                len(subject.text),
+                self._settings.max_attempts,
+                self._limits.max_tool_steps,
+                f"{timeout:.1f}" if timeout is not None else "none",
+                self.has_graph_context,
+                ",".join(tool_names) if tool_names else "none",
             )
-            self._report = ProposalReport(tool_steps=tool_steps)
-            return candidates
-        self._report = ProposalReport(
-            tool_steps=tool_steps, abstained=True, reason=reason or "no attempts made"
-        )
-        return ExtractionCandidates(operation=operation, run_id=run_id)
+            for attempt in range(1, self._settings.max_attempts + 1):
+                started = perf_counter()
+                _LOGGER.debug(
+                    "JERE attempt %d/%d invoking agent (messages=%d)",
+                    attempt,
+                    self._settings.max_attempts,
+                    len(history),
+                )
+                try:
+                    self._invocations += 1
+                    result = _invoke_with_timeout(
+                        agent,
+                        {"messages": history},
+                        config={"recursion_limit": max(10, (self._limits.max_tool_steps + 3) * 4)},
+                        timeout=timeout,
+                    )
+                except TimeoutError as exc:
+                    elapsed_ms = (perf_counter() - started) * 1000.0
+                    reason = str(exc)
+                    _LOGGER.warning(
+                        "JERE attempt %d/%d timed out after %.1fms: %s",
+                        attempt,
+                        self._settings.max_attempts,
+                        elapsed_ms,
+                        reason,
+                    )
+                    break
+                except Exception as exc:
+                    elapsed_ms = (perf_counter() - started) * 1000.0
+                    reason = f"agent run failed: {exc}"
+                    _LOGGER.warning(
+                        "JERE attempt %d/%d failed after %.1fms: %s",
+                        attempt,
+                        self._settings.max_attempts,
+                        elapsed_ms,
+                        reason,
+                    )
+                    history.append(feedback_message(f"Invalid model reply: {reason}."))
+                    continue
+                elapsed_ms = (perf_counter() - started) * 1000.0
+                tool_steps = _count_tool_calls(result)
+                _LOGGER.info(
+                    "JERE attempt %d/%d finished in %.1fms (tool_steps=%d/%d)",
+                    attempt,
+                    self._settings.max_attempts,
+                    elapsed_ms,
+                    tool_steps,
+                    self._limits.max_tool_steps,
+                )
+                if tool_steps > self._limits.max_tool_steps:
+                    reason = f"too many tool steps ({tool_steps})"
+                    _LOGGER.warning("JERE abstaining: %s", reason)
+                    break
+                answer = _final_answer(result)
+                if answer is None:
+                    reason = "model returned no final answer"
+                    _LOGGER.warning(
+                        "JERE attempt %d/%d invalid: %s",
+                        attempt,
+                        self._settings.max_attempts,
+                        reason,
+                    )
+                    history.append(feedback_message(f"Invalid proposal: {reason}."))
+                    continue
+                try:
+                    candidates = self._candidates_from_payload(
+                        answer,
+                        operation,
+                        run_id,
+                        max_entities=max_entities,
+                        max_relations=max_relations,
+                        max_evidence=max_evidence,
+                    )
+                except ValueError as exc:
+                    reason = str(exc)
+                    _LOGGER.warning(
+                        "JERE attempt %d/%d rejected by proposal validator: %s",
+                        attempt,
+                        self._settings.max_attempts,
+                        reason,
+                    )
+                    history.append(feedback_message(f"Invalid proposal: {reason}."))
+                    continue
+                if not candidates.entities and not candidates.relations:
+                    reason = "model abstained"
+                    _LOGGER.info("JERE model abstained with empty candidates")
+                    break
+                self._cache.store(
+                    key,
+                    {
+                        "candidates": candidates.model_dump(
+                            mode="json", exclude={"operation", "run_id"}
+                        )
+                    },
+                )
+                self._report = ProposalReport(tool_steps=tool_steps)
+                _LOGGER.info(
+                    "JERE proposal accepted: entities=%d relations=%d tool_steps=%d",
+                    len(candidates.entities),
+                    len(candidates.relations),
+                    tool_steps,
+                )
+                return candidates
+            self._report = ProposalReport(
+                tool_steps=tool_steps, abstained=True, reason=reason or "no attempts made"
+            )
+            _LOGGER.warning(
+                "JERE proposal abstained: reason=%s tool_steps=%d",
+                self._report.reason,
+                tool_steps,
+            )
+            return ExtractionCandidates(operation=operation, run_id=run_id)
 
     def _build_agent(
         self,
@@ -476,6 +751,7 @@ class JereExtractor:
                 tools,
                 max_entities=max_entities,
                 max_relations=max_relations,
+                max_tool_steps=self._limits.max_tool_steps,
             ),
         )
 
@@ -611,28 +887,135 @@ class JereExtractor:
 # ---------------------------------------------------------------------------
 
 
-def _tools_for(context: ExposureParsingContext, limits: JereLimits) -> list[StructuredTool]:
+def _invoke_with_timeout(
+    agent: Any,
+    payload: dict[str, Any],
+    *,
+    config: dict[str, Any],
+    timeout: float | None,
+) -> Any:
+    """Invoke a LangChain agent with an optional wall-clock request timeout.
+
+    Propagates the active :mod:`contextvars` context (including stage logging
+    context) into the worker thread when a timeout is configured. On timeout,
+    the executor is shut down without blocking on a hung backend request.
+    """
+    if timeout is None:
+        return agent.invoke(payload, config=config)
+    ctx = copy_context()
+    executor = ThreadPoolExecutor(max_workers=1, thread_name_prefix="synirmos-jere")
+    future = executor.submit(ctx.run, agent.invoke, payload, config=config)
+    try:
+        result = future.result(timeout=timeout)
+    except FuturesTimeoutError as exc:
+        future.cancel()
+        executor.shutdown(wait=False, cancel_futures=True)
+        raise TimeoutError(f"agent request timed out after {timeout:.1f}s") from exc
+    except BaseException:
+        executor.shutdown(wait=False, cancel_futures=True)
+        raise
+    else:
+        executor.shutdown(wait=True)
+        return result
+
+
+def _tools_for(
+    context: ExposureParsingContext,
+    limits: JereLimits,
+    *,
+    include_graph_tools: bool = True,
+) -> list[StructuredTool]:
+    if limits.max_tool_steps == 0:
+        return []
+
     def search_entities(query: str, limit: int = 20) -> str:
-        return _render_entities(context.search_entities(query, limit=limit), limits)
+        with log_stage("extraction.jere.tool", tool="search_entities"):
+            started = perf_counter()
+            found = context.search_entities(query, limit=limit)
+            rendered = _render_entities(found, limits)
+            _LOGGER.info(
+                "search_entities(query=%r, limit=%d) -> %d matches (%d chars, %.1fms)",
+                query,
+                limit,
+                len(found),
+                len(rendered),
+                (perf_counter() - started) * 1000.0,
+            )
+            return rendered
 
     def get_entity(entity_id: str) -> str:
-        found = context.get_entity(entity_id)
-        return _render_entities((found,) if found is not None else (), limits)
+        with log_stage("extraction.jere.tool", tool="get_entity"):
+            started = perf_counter()
+            found = context.get_entity(entity_id)
+            rendered = _render_entities((found,) if found is not None else (), limits)
+            _LOGGER.info(
+                "get_entity(entity_id=%r) -> found=%s (%d chars, %.1fms)",
+                entity_id,
+                found is not None,
+                len(rendered),
+                (perf_counter() - started) * 1000.0,
+            )
+            return rendered
 
     def list_relations(entity_id: str | None = None, limit: int = 50) -> str:
-        return _render_relations(context.list_relations(entity_id, limit=limit), limits)
+        with log_stage("extraction.jere.tool", tool="list_relations"):
+            started = perf_counter()
+            found = context.list_relations(entity_id, limit=limit)
+            rendered = _render_relations(found, limits)
+            _LOGGER.info(
+                "list_relations(entity_id=%r, limit=%d) -> %d matches (%d chars, %.1fms)",
+                entity_id,
+                limit,
+                len(found),
+                len(rendered),
+                (perf_counter() - started) * 1000.0,
+            )
+            return rendered
 
     def neighbors(entity_id: str, relation: str | None = None) -> str:
-        return _render_neighbors(context.neighbors(entity_id, relation), limits)
+        with log_stage("extraction.jere.tool", tool="neighbors"):
+            started = perf_counter()
+            found = context.neighbors(entity_id, relation)
+            rendered = _render_neighbors(found, limits)
+            _LOGGER.info(
+                "neighbors(entity_id=%r, relation=%r) -> %d matches (%d chars, %.1fms)",
+                entity_id,
+                relation,
+                len(found),
+                len(rendered),
+                (perf_counter() - started) * 1000.0,
+            )
+            return rendered
 
     def get_subject_excerpt(start: int = 0, length: int = 200) -> str:
-        actual_start = min(max(0, start), len(context.subject_text))
-        text = context.subject_excerpt(actual_start, min(length, limits.max_observation_chars))
-        return _render_excerpt(actual_start, text, limits)
+        with log_stage("extraction.jere.tool", tool="get_subject_excerpt"):
+            started = perf_counter()
+            actual_start = min(max(0, start), len(context.subject_text))
+            text = context.subject_excerpt(actual_start, min(length, limits.max_observation_chars))
+            rendered = _render_excerpt(actual_start, text, limits)
+            _LOGGER.info(
+                "get_subject_excerpt(start=%d, length=%d) -> %d chars (%.1fms)",
+                actual_start,
+                length,
+                len(rendered),
+                (perf_counter() - started) * 1000.0,
+            )
+            return rendered
 
     def search_subject_text(query: str, context_chars: int = 80, limit: int = 10) -> str:
-        found = context.search_text(query, context_chars=context_chars, limit=limit)
-        return _render_text_matches(found, limits)
+        with log_stage("extraction.jere.tool", tool="search_subject_text"):
+            started = perf_counter()
+            found = context.search_text(query, context_chars=context_chars, limit=limit)
+            rendered = _render_text_matches(found, limits)
+            _LOGGER.info(
+                "search_subject_text(query=%r, limit=%d) -> %d matches (%d chars, %.1fms)",
+                query,
+                limit,
+                len(found),
+                len(rendered),
+                (perf_counter() - started) * 1000.0,
+            )
+            return rendered
 
     def find_relations(
         source_id: str | None = None,
@@ -640,10 +1023,44 @@ def _tools_for(context: ExposureParsingContext, limits: JereLimits) -> list[Stru
         predicate: str | None = None,
         limit: int = 50,
     ) -> str:
-        found = context.find_relations(
-            source_id=source_id, target_id=target_id, predicate=predicate, limit=limit
-        )
-        return _render_relations(found, limits)
+        with log_stage("extraction.jere.tool", tool="find_relations"):
+            started = perf_counter()
+            found = context.find_relations(
+                source_id=source_id, target_id=target_id, predicate=predicate, limit=limit
+            )
+            rendered = _render_relations(found, limits)
+            _LOGGER.info(
+                "find_relations(source=%r, target=%r, predicate=%r) -> %d matches (%d chars, %.1fms)",
+                source_id,
+                target_id,
+                predicate,
+                len(found),
+                len(rendered),
+                (perf_counter() - started) * 1000.0,
+            )
+            return rendered
+
+    subject_tools = [
+        StructuredTool.from_function(
+            func=get_subject_excerpt,
+            name="get_subject_excerpt",
+            description="Read an exact subject-text window by character offset and length.",
+            args_schema=_ExcerptArgs,
+            handle_tool_errors=True,
+        ),
+        StructuredTool.from_function(
+            func=search_subject_text,
+            name="search_subject_text",
+            description=(
+                "Search the subject text for an exact quote and return offsets with "
+                "adjacent context for grounding."
+            ),
+            args_schema=_SearchTextArgs,
+            handle_tool_errors=True,
+        ),
+    ]
+    if not include_graph_tools:
+        return subject_tools
 
     return [
         StructuredTool.from_function(
@@ -674,23 +1091,7 @@ def _tools_for(context: ExposureParsingContext, limits: JereLimits) -> list[Stru
             args_schema=_NeighborsArgs,
             handle_tool_errors=True,
         ),
-        StructuredTool.from_function(
-            func=get_subject_excerpt,
-            name="get_subject_excerpt",
-            description="Read an exact subject-text window by character offset and length.",
-            args_schema=_ExcerptArgs,
-            handle_tool_errors=True,
-        ),
-        StructuredTool.from_function(
-            func=search_subject_text,
-            name="search_subject_text",
-            description=(
-                "Search the subject text for an exact quote and return offsets with "
-                "adjacent context for grounding."
-            ),
-            args_schema=_SearchTextArgs,
-            handle_tool_errors=True,
-        ),
+        *subject_tools,
         StructuredTool.from_function(
             func=find_relations,
             name="find_relations",
