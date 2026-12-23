@@ -1,4 +1,7 @@
+import {turtleEditor} from "./turtle-editor.js";
+
 const $ = (id) => document.getElementById(id);
+const setTurtle = turtleEditor($("draft"), $("turtle-highlight"));
 const enc = encodeURIComponent;
 let state;
 let active = "ontology";
@@ -128,13 +131,15 @@ async function refresh(prefer = {}) {
     const button = el("button", title);
     button.addEventListener("click", () => run(async () => {
       const source = await api(`/samples/${enc(sample)}`, {});
-      await refresh({source: source.id});
+      fillSourceDraft(source);
+      await refresh({source: source.id, sourceRecord: source});
       return `Source ready: ${source.title}.`;
     }));
     $("samples").append(button);
   }
   updateChunks();
-  await render();
+  if (active === "sources" && prefer.sourceRecord) drawSource(prefer.sourceRecord);
+  else await render();
 }
 
 function updateChunks(reset = false) {
@@ -148,7 +153,7 @@ async function showOntology() {
   output.replaceChildren();
   if (!state.releases.length) return;
   const id = activation() || state.releases[0].id;
-  const {release, schema} = await api(`/ontology/${enc(id)}`);
+  const {release, schema, base_iri} = await api(`/ontology/${enc(id)}`);
   const links = el("div", null, "toolbar");
   for (const [kind, text] of [["ttl", "Download Turtle"], ["policy", "Download policy"], ...(state.induction.some((r) => r.release_id === id) ? [["review", "Download review audit"]] : [])]) {
     const link = el("a", text);
@@ -159,21 +164,47 @@ async function showOntology() {
   for (const c of release.classes) grid.append(card(c.name, el("code", c.class_id), el("p", c.definition)));
   for (const p of release.properties) grid.append(card(p.name, el("code", p.property_id), el("p", p.definition), el("small", `${p.domains.join(" | ") || "Any class"} → ${p.ranges.join(" | ") || "Any class"}${p.contextualizing ? " · traversal enabled" : ""}`)));
   const edit = el("button", "Copy release into draft");
-  edit.addEventListener("click", () => {
-    $("draft").value = JSON.stringify({version: `${release.version}-next`.slice(0, 40), classes: release.classes, properties: release.properties}, null, 2);
+  edit.addEventListener("click", () => run(async () => {
+    const artifact = (kind) => fetch(`/api/ontology/${enc(id)}/artifact/${kind}`);
+    const [doc, policy] = await Promise.all([artifact("ttl"), artifact("policy")]);
+    if (!doc.ok || !policy.ok) throw new Error("Could not load the verified ontology pair");
+    setTurtle(await doc.text());
+    $("policy").value = JSON.stringify(await policy.json(), null, 2);
+    $("base-iri").value = base_iri;
+    $("traversal").value = release.properties.filter((p) => p.contextualizing).map((p) => p.property_id).join(", ");
+    $("version").value = `${release.version.slice(0, 35)}-next`;
+    $("release").value = id;
     $("supersedes").checked = true;
+    $("draft-preview").replaceChildren();
     $("draft").focus();
-  });
+    return "Turtle and its matching policy loaded into the draft. Edit independently by detaching the manifest.";
+  }));
   output.append(card(`Release ${release.version}`, el("code", release.fingerprint), links, edit, details("Compiled extraction schema", schema)), grid);
 }
 
 async function showSource() {
+  const id = $("source-view-select").value;
+  drawSource(id ? await api(`/sources/${enc(id)}`) : null);
+}
+
+function drawSource(source) {
   const output = $("source-view");
   output.replaceChildren();
-  if (!$("source-view-select").value) return;
-  const source = await api(`/sources/${enc($("source-view-select").value)}`);
+  if (!source) return;
   output.append(card(source.title, el("code", source.id), el("blockquote", source.text),
     ...source.chunks.map((chunk, i) => details(`Chunk ${i + 1} · bytes ${chunk.span.start}–${chunk.span.end}`, chunk.text))));
+}
+
+function fillSourceDraft(source) {
+  for (const key of ["title", "text", "media_type"]) $("capture").elements.namedItem(key).value = source[key];
+}
+
+async function readFile(input, maxBytes) {
+  const file = input.files[0];
+  if (!file) return null;
+  input.value = "";
+  if (file.size > maxBytes) throw new Error(`File exceeds ${maxBytes} bytes`);
+  return {name: file.name, text: new TextDecoder("utf-8", {fatal: true, ignoreBOM: true}).decode(await file.arrayBuffer())};
 }
 
 function showProposal() {
@@ -356,17 +387,58 @@ action("release", "change", async () => {
   $("reason-pin-view").replaceChildren();
   await render();
 });
+function turtleDraft() {
+  const traversal = $("traversal").value.trim();
+  const manifestText = $("policy").value.trim();
+  const manifest = manifestText ? JSON.parse(manifestText) : null;
+  if (manifestText && (!manifest || typeof manifest !== "object" || Array.isArray(manifest))) throw new Error("The policy manifest must be a JSON object");
+  return {text: $("draft").value, base_iri: $("base-iri").value, version: $("version").value,
+    supersedes: $("supersedes").checked ? activation() || state.releases[0]?.id : null,
+    manifest, traversal: traversal === "[]" ? [] : traversal ? traversal.split(",").map((id) => id.trim()).filter(Boolean) : null};
+}
+
+$("author").addEventListener("input", () => $("draft-preview").replaceChildren());
+action("preview-turtle", "click", async () => {
+  const result = await api("/ontology/turtle/preview", turtleDraft());
+  const mapped = details("Mapped ontology JSON", result.draft);
+  mapped.open = true;
+  $("draft-preview").replaceChildren(card("Turtle preview", el("p", `${result.draft.classes.length} classes · ${result.draft.properties.length} properties · ${result.report.manifest_restored ? "verified manifest loaded" : "Turtle with application defaults"}`), mapped, details("Compiled extraction schema", result.schema), details("Import diagnostics", result.report)));
+  return "Turtle validated. No release was published.";
+});
+action("turtle-file", "change", async (e) => {
+  const file = await readFile(e.target, 256000);
+  if (!file) return;
+  setTurtle(file.text);
+  $("policy").value = "";
+  $("traversal").value = "";
+  return `Opened ${file.name}. Set its namespace and preview the mapped schema.`;
+});
+action("policy-file", "change", async (e) => {
+  const file = await readFile(e.target, 256000);
+  if (!file) return;
+  const manifest = JSON.parse(file.text);
+  if (!manifest || typeof manifest.base_iri !== "string") throw new Error("This file is not a Synirmos ontology policy manifest");
+  $("policy").value = JSON.stringify(manifest, null, 2);
+  $("base-iri").value = manifest.base_iri;
+  $("traversal").value = "";
+  return "Policy loaded. Preview to check that it matches the Turtle file.";
+});
 action("author", "submit", async () => {
-  const draft = JSON.parse($("draft").value);
-  if ($("supersedes").checked) draft.supersedes = activation() || state.releases[0]?.id;
-  const r = await api("/ontology", draft);
+  const r = await api("/ontology/turtle", turtleDraft());
   await refresh({release: r.id});
   return `Published immutable release ${r.version}.`;
+});
+action("source-file", "change", async (e) => {
+  const file = await readFile(e.target, 24000);
+  if (!file) return;
+  fillSourceDraft({title: file.name.slice(0, 240), text: file.text,
+    media_type: /\.(md|markdown)$/i.test(file.name) ? "text/markdown" : "text/plain"});
+  return `Opened ${file.name}. Capture it to create an immutable source revision.`;
 });
 action("capture", "submit", async (e) => {
   const source = await api("/sources", formData(e.target));
   e.target.reset();
-  await refresh({source: source.id});
+  await refresh({source: source.id, sourceRecord: source});
   return `Captured ${source.title}.`;
 });
 action("source-view-select", "change", showSource);
@@ -431,6 +503,8 @@ action("reason-pin", "click", () => showReasoning("reason-pin-view", readParams(
 
 run(async () => {
   await refresh();
-  $("draft").value = JSON.stringify(state.template, null, 2);
+  setTurtle(state.turtle_template.text);
+  $("base-iri").value = state.turtle_template.base_iri;
+  $("traversal").value = state.turtle_template.traversal.join(", ");
   return state.releases.length ? "Workspace restored." : "Start by publishing the observatory ontology.";
 });

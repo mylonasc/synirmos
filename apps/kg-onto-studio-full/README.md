@@ -24,12 +24,12 @@ clean demo; do not point the app at an existing Synirmos or KG Studio store.
 
 ## Walkthrough: North Observatory
 
-1. **Ontology.** Publish the prefilled `v1` draft. Inspect the compiled
+1. **Ontology.** Preview and publish the prefilled Turtle `v1` draft. Inspect the mapped JSON and compiled
    schema and download the canonical Turtle/policy pair. `works for` accepts
    Person → Organization and has `employs` as its declared inverse. Changing
    the draft requires a new version; existing activations stay selectable.
-2. **Sources.** Capture **Observatory roster**. Look at its revision ID, text
-   and UTF-8 byte offsets. You can also paste your own Markdown or plain text.
+2. **Sources.** Capture **Observatory roster**. The selected sample appears immediately,
+   with its revision ID and UTF-8 byte offsets. You can also paste or open your own Markdown or plain text.
 3. **Extract & review.** Stage the roster with **JERE · scripted model**.
    Open the proposer report to see the tool call and the approved context it
    could use. Approve with a rationale, then publish. **Observatory bulletin**

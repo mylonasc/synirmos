@@ -18,7 +18,7 @@ from synirmos.processing.ontology.induction_review import TermDecision
 from synirmos.processing.ontology.models import OntologyClass, OntologyProperty
 from synirmos.storage.errors import GraphError
 
-from . import demo, indexed, maintenance, workflow
+from . import demo, indexed, maintenance, turtle, workflow
 from .workspace import Missing, Workbench, Workspace, point
 
 STATIC = Path(__file__).with_name("static")
@@ -36,6 +36,15 @@ class Author(Command):
     classes: list[OntologyClass] = Field(min_length=1, max_length=20)
     properties: list[OntologyProperty] = Field(max_length=30)
     supersedes: Short | None = None
+
+
+class TurtleDraft(Command):
+    version: Version
+    text: str = Field(min_length=1, max_length=256_000)
+    base_iri: Short
+    supersedes: Short | None = None
+    manifest: dict | None = None
+    traversal: list[Short] | None = Field(default=None, max_length=512)
 
 
 class Capture(Command):
@@ -133,6 +142,7 @@ def register_build_routes(app, workbench):
     def state(w: W):
         return {
             "template": demo.ONTOLOGY,
+            "turtle_template": turtle.template(),
             "samples": {key: title for key, (title, _) in demo.SAMPLES.items()},
             "releases": w.rows("release"),
             "sources": [
@@ -157,6 +167,14 @@ def register_build_routes(app, workbench):
     def author(data: Author, w: W):
         return w.author(**data.model_dump())
 
+    @app.post("/api/ontology/turtle/preview")
+    def preview_turtle(data: TurtleDraft, w: W):
+        return turtle.draft(w, data)
+
+    @app.post("/api/ontology/turtle", status_code=201)
+    def publish_turtle(data: TurtleDraft, w: W):
+        return turtle.draft(w, data, publish=True)
+
     @app.get("/api/ontology/{activation}")
     def ontology(activation: str, w: W):
         release = w.release(activation, at=point())
@@ -164,6 +182,7 @@ def register_build_routes(app, workbench):
             "activation": release.activation_id,
             "release": release.release,
             "schema": compile_schema(release.release),
+            "base_iri": w.get("release", activation).get("base_iri", turtle.DEFAULT_BASE_IRI),
         }
 
     @app.get("/api/ontology/{activation}/artifact/{kind}")

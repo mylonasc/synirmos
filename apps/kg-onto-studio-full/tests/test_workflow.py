@@ -170,6 +170,41 @@ def test_local_http_and_source_bytes(tmp_path):
         assert get(c, f"/api/sources/{source['id']}")["text"] == text
 
 
+def test_turtle_preview_publish_and_exact_manifest(tmp_path):
+    with client(tmp_path) as c:
+        template = get(c, "/api/state")["turtle_template"]
+        data = {**template, "version": "rdf-v1"}
+        preview = post(c, "/api/ontology/turtle/preview", data)
+        assert preview["schema"]["domains"]["onto:works_for"] == ["onto:person"]
+        assert not get(c, "/api/state")["releases"]
+        release = post(c, "/api/ontology/turtle", data)
+        path = f"/api/ontology/{release['id']}/artifact"
+        copied = {
+            "base_iri": template["base_iri"],
+            "version": "rdf-v2",
+            "supersedes": release["id"],
+            "text": c.get(path + "/ttl").text,
+            "manifest": get(c, path + "/policy"),
+        }
+        restored = post(c, "/api/ontology/turtle/preview", copied)
+        assert restored["report"]["manifest_restored"]
+        assert any(p["contextualizing"] for p in restored["draft"]["properties"])
+        invalid = {**copied, "text": copied["text"].replace('"Person"', '"Employee"')}
+        post(c, "/api/ontology/turtle", invalid, expected=400)
+        post(c, "/api/ontology/turtle", {**data, "text": "not turtle"}, expected=400)
+        assert post(c, "/api/ontology/turtle", copied)["supersedes"] == "rdf-v1"
+
+
+def test_sample_response_stays_stable_when_switching(tmp_path):
+    with client(tmp_path) as c:
+        for key, quote in (("roster", "Ada Vale"), ("alias", "A. Vale"), ("roster", "Ada Vale")):
+            source = post(c, f"/api/samples/{key}")
+            assert source == get(c, f"/api/sources/{source['id']}")
+            assert quote in source["text"]
+            assert source["chunks"]
+        assert len(get(c, "/api/state")["sources"]) == 2
+
+
 def test_index_binds_saved_pin_and_reopens(tmp_path):
     pytest.importorskip("lancedb")
     with client(tmp_path) as c:

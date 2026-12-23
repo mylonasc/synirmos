@@ -20,7 +20,12 @@ path, app wheel static assets, and the library's full quality gate (1281
 passed, one opt-in checkpoint test skipped; 92.89% coverage; all examples and
 installed-wheel checks passed). Live providers, synthesis and resumable batch
 jobs are outside this release (shared-budget recovery remains under #73).
-Next: review the app PR; the existing KG Studio continues independently.
+PR #117 follow-up: Turtle is now the primary authoring format. Strict import,
+JSON/schema preview, verified companion policy and syntax highlighting passed
+focused API and Chromium checks. The Sources tab displays the exact sample it
+just captured and can open UTF-8 text files. Next: replace the fixture-only
+ceiling with opt-in CPU model workflows while retaining the offline demo.
+The original KG Studio continues independently.
 
 [PR #91](https://github.com/mylonasc/synirmos/pull/91) squash-merged at `a08b122`,
 raising the backend floor to GestaltDB 0.18.1 and adding cited temporal reasoning,

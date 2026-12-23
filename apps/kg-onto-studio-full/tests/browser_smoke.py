@@ -20,6 +20,9 @@ def click(page, label):
 def stage_and_publish(page, sample):
     click(page, "2 · Sources")
     click(page, sample)
+    expect(page.locator("#source-view").get_by_role("heading", name=sample)).to_be_visible()
+    expect(page.locator("#capture").get_by_label("Title")).to_have_value(sample)
+    assert page.get_by_label("Original text").input_value()
     click(page, "3 · Extract & review")
     click(page, "Stage proposal")
     page.get_by_label("Review rationale").fill("Verified in the sample source")
@@ -40,6 +43,9 @@ def verify(url):
         expect(page.locator("#notice")).to_have_text(
             "Start by publishing the observatory ontology."
         )
+        expect(page.locator("#turtle-highlight .ttl-term").first).to_be_visible()
+        click(page, "Preview mapped JSON")
+        expect(page.locator("#draft-preview")).to_contain_text("onto:works_for")
         click(page, "Publish immutable release")
         expect(page.get_by_role("heading", name="Release v1")).to_be_visible()
         stage_and_publish(page, "Observatory roster")

@@ -151,6 +151,7 @@ class Workbench:
                 "version": release.release.version,
                 "fingerprint": release.release.fingerprint,
                 "artifact": handle,
+                "base_iri": checked.base_iri,
                 "published_at": at.isoformat(),
                 "supersedes": release.release.supersedes,
             },

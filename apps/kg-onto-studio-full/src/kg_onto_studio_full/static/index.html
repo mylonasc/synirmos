@@ -12,7 +12,7 @@
     <div class="eyebrow">SYNIRMOS / WORKFLOW DEMO</div>
     <h1>KG Onto Studio Full</h1>
     <p>From ontology and source evidence to a reviewed, queryable graph.</p>
-    <div class="toolbar"><span class="tag">Local · offline fixtures</span><label>Working release <select id="release"></select></label></div>
+    <div class="toolbar"><span class="tag">Local workspace</span><label>Working release <select id="release"></select></label></div>
   </header>
   <nav aria-label="Workflow stages">
     <button data-pane="ontology" aria-current="step">1 · Ontology</button>
@@ -26,18 +26,31 @@
     <p id="notice" role="status" aria-live="polite">Loading workspace…</p>
     <section id="ontology" class="pane">
       <h2>Publish a vocabulary</h2>
-      <p>Start with the observatory template or edit it. Classes and predicate endpoints constrain extraction; traversal and inverse declarations guide reads.</p>
-      <form id="author"><label>Ontology draft (JSON)<textarea id="draft" rows="12" spellcheck="false" required></textarea></label>
+      <p>Write RDF/RDFS in Turtle or load a local file. Preview the JSON vocabulary before publishing. The importer supports a named subset of RDFS and OWL; it never follows remote imports.</p>
+      <form id="author">
+        <div class="toolbar"><label>Release version<input id="version" value="v1" required maxlength="40"></label><label>Term namespace IRI<input id="base-iri" required maxlength="240"></label><label>Open Turtle file<input id="turtle-file" type="file" accept=".ttl,text/turtle"></label></div>
+        <label for="draft">Ontology draft (Turtle)</label>
+        <div class="turtle-editor"><pre id="turtle-highlight" aria-hidden="true"></pre><textarea id="draft" spellcheck="false" autocapitalize="off" wrap="off" maxlength="256000" required></textarea></div>
+        <details><summary>Synirmos policy (optional)</summary>
+          <label>Traversal predicate IDs<input id="traversal" placeholder="onto:works_for, onto:located_in"></label>
+          <small>Comma-separated application IDs. Leave blank to preserve a loaded manifest’s settings, or enter <code>[]</code> to disable traversal for all predicates.</small>
+          <label>Load matching policy JSON<input id="policy-file" type="file" accept=".json,application/json"></label>
+          <label>Verified companion manifest<textarea id="policy" rows="4" spellcheck="false" maxlength="256000" placeholder="Optional; must match the Turtle graph exactly"></textarea></label>
+          <small>Detach a manifest to edit the Turtle independently. Manifest-only settings will not carry over unless you supply a matching manifest.</small>
+        </details>
         <label class="check"><input type="checkbox" id="supersedes"> Mark working release as superseded</label>
+        <button type="button" id="preview-turtle">Preview mapped JSON</button>
         <button class="primary">Publish immutable release</button>
       </form>
+      <div id="draft-preview"></div>
       <div id="ontology-view"></div>
     </section>
     <section id="sources" class="pane" hidden>
       <h2>Capture source evidence</h2>
-      <p>Load a fictional source or paste your own text. Capturing makes passages readable, not their extracted claims approved.</p>
+      <p>Select a sample to capture and display it immediately, or paste or open your own text. Capturing makes passages readable, not their extracted claims approved.</p>
       <div class="toolbar" id="samples"></div>
       <form id="capture">
+        <label>Open UTF-8 text file<input type="file" id="source-file" accept=".txt,.md,.markdown,text/plain,text/markdown"></label>
         <label>Title<input name="title" required maxlength="240"></label>
         <label>Format<select name="media_type"><option value="text/plain">Plain text</option><option value="text/markdown">Markdown</option></select></label>
         <label>Original text<textarea name="text" rows="5" required maxlength="24000"></textarea></label>
