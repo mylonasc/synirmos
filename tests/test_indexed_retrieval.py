@@ -248,3 +248,42 @@ def test_indexed_retrieval_bridges_reviewed_same_as_when_inferred(graph_store, t
         assert "a_vale" in inferred["entity_ids"]
         assert "ada" in inferred["inference"]["equivalent_entity_ids"]
         assert ("ada", "onto:works_for", "acme") in [tuple(t) for t in inferred["traversed"]]
+        assert inferred["ranked_results"]
+        scores = [item["score"] for item in inferred["ranked_results"]]
+        assert scores == sorted(scores, reverse=True)
+
+
+def test_humanized_relation_query_ranks_direct_corroborated_fact_first(graph_store, tmp_path):
+    pytest.importorskip("lancedb")
+    from synirmos.retrieval.ranking import humanize_term, normalize_channel_score
+
+    assert humanize_term("onto:works_for") == "works for"
+    assert humanize_term("https://example.org/onto#ValidatedIn") == "validated in"
+    assert 0.0 < normalize_channel_score(3.0, mode="lexical") < 1.0
+    assert normalize_channel_score(2.0 / 61.0, mode="hybrid") == pytest.approx(1.0)
+    assert normalize_channel_score(0.85, mode="vector") == pytest.approx(0.85)
+
+    release, mapper, unpinned = curated_graph(graph_store)
+    scope = _pin(graph_store, unpinned, mapper.release_id(release.version))
+    owner = HybridVectorGraphStore(graph_store, tmp_path, _indexer(HashModel()))
+    ledger = BudgetLedger(Budgets())
+    key = owner.build(scope, ledger).generation_id
+
+    with owner.open_candidates(scope, key, ledger=ledger) as candidates:
+        res = retrieve_indexed(
+            "ada works for acme",
+            candidates=candidates,
+            ontology=GraphOntologyContextProvider(),
+            mode="lexical",
+            include_inferred=True,
+        )
+        ranked = res["ranked_results"]
+        assert ranked
+        assert ranked[0]["kind"] == "relation"
+        assert ranked[0]["record_id"] == "works"
+        assert ranked[0]["hop"] == 0
+        assert ranked[0]["corroborated"] is True
+        assert ranked[0]["title"] == "ada — works for → acme"
+        assert [item["score"] for item in ranked] == sorted(
+            (item["score"] for item in ranked), reverse=True
+        )

@@ -23,6 +23,7 @@ from ..embeddings.hybrid import (
     SearchMode,
     VectorReference,
 )
+from .ranking import humanize_term
 
 GraphRecord = EntityRecord | RelationshipRecord
 _PROJECTION = "graph-hybrid-v5"
@@ -214,6 +215,9 @@ def _project(context: ContextResult) -> dict[str, tuple[IndexItem, GraphRecord]]
             class_id = entity.properties.to_dict().get("class_id")
             if isinstance(class_id, str) and class_id:
                 metadata["class_id"] = class_id
+                class_label = humanize_term(class_id)
+                if class_label and class_label not in fields:
+                    fields.append(class_label)
             if peers:
                 metadata["equivalent_ids"] = list(peers)
                 metadata["identity_decision_ids"] = list(
@@ -232,6 +236,7 @@ def _project(context: ContextResult) -> dict[str, tuple[IndexItem, GraphRecord]]
         target = entities[edge.target_id]
         source_label = (_text_fields(source, "name") or [source.entity_id])[0]
         target_label = (_text_fields(target, "name") or [target.entity_id])[0]
+        pred_label = humanize_term(edge.predicate_id) or edge.predicate_id
         key = contract_id("hybrid-item", "edge", edge.relationship_id)
         metadata = {
             "record_type": "relation",
@@ -247,9 +252,8 @@ def _project(context: ContextResult) -> dict[str, tuple[IndexItem, GraphRecord]]
         }
         text = "\n".join(
             [
-                source_label,
+                f"{source_label} {pred_label} {target_label}",
                 edge.predicate_id,
-                target_label,
                 *_text_fields(edge, "polarity", "description"),
             ]
         )

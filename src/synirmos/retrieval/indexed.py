@@ -14,6 +14,7 @@ from ..processing.ontology.context import ApprovedOntologyContext
 from .common import citations as collect_citations
 from .common import positive_edge, require_arguments
 from .graph_hybrid import GraphCandidate, GraphLink
+from .ranking import build_ranked_results
 from .rules import (
     InferenceRules,
     contextual_predicates,
@@ -185,7 +186,7 @@ def _seed_chunks(
     mode: SearchMode,
     metadata_filter: MetadataFilter | None,
     ranking: dict,
-) -> tuple[tuple[str, ...], tuple[GraphLink, ...], set[str]]:
+) -> tuple[tuple[str, ...], dict[str, float], tuple[GraphLink, ...], set[str]]:
     chunk_hits = candidates.search(
         query_text,
         top_k=top_k,
@@ -195,17 +196,18 @@ def _seed_chunks(
         **ranking,
     )
     chunk_ids = tuple(hit.record_id for hit in chunk_hits)
+    chunk_scores = {hit.record_id: hit.score for hit in chunk_hits}
     reads.hydrate(chunk_ids)
     for hit in chunk_hits:
         chunk = reads.entities.get(hit.record_id)
         if chunk is None or chunk.version_id != hit.version_id or "Chunk" not in chunk.labels:
             raise IndexedRetrievalError("candidate chunk differs from the pinned graph record")
     if not chunk_ids:
-        return (), (), set()
+        return (), {}, (), set()
     mentions = candidates.outgoing(chunk_ids, ("MENTIONS",), fanout=max_fanout)
     reads.hydrate(links=mentions)
     mentions = tuple(link for link in mentions if positive_edge(reads.edges[link.relationship_id]))
-    return chunk_ids, mentions, {link.target_id for link in mentions}
+    return chunk_ids, chunk_scores, mentions, {link.target_id for link in mentions}
 
 
 def _seed_entities(
@@ -217,7 +219,7 @@ def _seed_entities(
     mode: SearchMode,
     metadata_filter: MetadataFilter | None,
     ranking: dict,
-) -> list[str]:
+) -> tuple[list[str], dict[str, float]]:
     entity_hits = candidates.search(
         query_text,
         top_k=top_k,
@@ -228,15 +230,17 @@ def _seed_entities(
     )
     hit_ids = tuple(hit.record_id for hit in entity_hits)
     if not hit_ids:
-        return []
+        return [], {}
     reads.hydrate(hit_ids)
     matched: list[str] = []
+    scores: dict[str, float] = {}
     for hit in entity_hits:
         entity = reads.entities.get(hit.record_id)
         if entity is None or entity.version_id != hit.version_id or "Chunk" in entity.labels:
             raise IndexedRetrievalError("candidate entity differs from the pinned graph record")
         matched.append(hit.record_id)
-    return matched
+        scores[hit.record_id] = hit.score
+    return matched, scores
 
 
 def _seed_relations(
@@ -251,9 +255,9 @@ def _seed_relations(
     ranking: dict,
     traversed: dict[str, GraphLink],
     observed_pairs: set[tuple[str, str, str]],
-) -> tuple[list[str], set[str]]:
+) -> tuple[list[str], dict[str, float], set[str]]:
     if not allowed_set:
-        return [], set()
+        return [], {}, set()
 
     def _relation_filter(meta: dict) -> bool:
         if meta.get("predicate_id") not in allowed_set or not is_positive_world_claim(meta):
@@ -269,8 +273,9 @@ def _seed_relations(
         **ranking,
     )
     if not rel_hits:
-        return [], set()
+        return [], {}, set()
     candidate_links: list[GraphLink] = []
+    hit_scores: dict[str, float] = {}
     for hit in rel_hits:
         if not (hit.source_id and hit.target_id and hit.predicate_id):
             raise IndexedRetrievalError("candidate relation lacks endpoint metadata")
@@ -283,18 +288,21 @@ def _seed_relations(
                 hit.predicate_id,
             )
         )
+        hit_scores[hit.record_id] = hit.score
     reads.hydrate(links=tuple(candidate_links))
     endpoints: set[str] = set()
     matched: list[str] = []
+    scores: dict[str, float] = {}
     for link in candidate_links:
         edge = reads.edges[link.relationship_id]
         if not positive_edge(edge) or edge.predicate_id not in allowed_set:
             continue
         matched.append(link.relationship_id)
+        scores[link.relationship_id] = hit_scores[link.relationship_id]
         traversed[link.relationship_id] = link
         observed_pairs.add((link.source_id, link.predicate_id, link.target_id))
         endpoints.update((link.source_id, link.target_id))
-    return matched, endpoints
+    return matched, scores, endpoints
 
 
 def _bridge_equivalents(
@@ -368,16 +376,20 @@ def retrieve_indexed(
         ranking = {} if candidate_k is None else {"candidate_k": candidate_k}
 
         chunk_ids: tuple[str, ...] = ()
+        chunk_scores: dict[str, float] = {}
         mentions: tuple[GraphLink, ...] = ()
         seeds: set[str] = set()
         matched_entity_ids: list[str] = []
+        entity_scores: dict[str, float] = {}
         matched_relation_ids: list[str] = []
+        relation_scores: dict[str, float] = {}
         traversed: dict[str, GraphLink] = {}
+        hop_by_edge: dict[str, int] = {}
         observed_pairs: set[tuple[str, str, str]] = set()
         extra_frontier: set[str] = set()
 
         if "chunk" in seed_kinds:
-            chunk_ids, mentions, chunk_seeds = _seed_chunks(
+            chunk_ids, chunk_scores, mentions, chunk_seeds = _seed_chunks(
                 query_text,
                 candidates=candidates,
                 reads=reads,
@@ -389,7 +401,7 @@ def retrieve_indexed(
             )
             seeds.update(chunk_seeds)
         if "entity" in seed_kinds:
-            matched_entity_ids = _seed_entities(
+            matched_entity_ids, entity_scores = _seed_entities(
                 query_text,
                 candidates=candidates,
                 reads=reads,
@@ -400,7 +412,7 @@ def retrieve_indexed(
             )
             seeds.update(matched_entity_ids)
         if "relation" in seed_kinds:
-            matched_relation_ids, rel_endpoints = _seed_relations(
+            matched_relation_ids, relation_scores, rel_endpoints = _seed_relations(
                 query_text,
                 candidates=candidates,
                 reads=reads,
@@ -412,6 +424,8 @@ def retrieve_indexed(
                 traversed=traversed,
                 observed_pairs=observed_pairs,
             )
+            for rel_id in matched_relation_ids:
+                hop_by_edge[rel_id] = 0
             extra_frontier.update(rel_endpoints)
 
         equivalent_peers = (
@@ -422,9 +436,10 @@ def retrieve_indexed(
         visited = set(seeds) | extra_frontier | equivalent_peers
         frontier = set(visited)
         derived: dict[tuple[str, str, str, str], set[str]] = {}
-        for _ in range(max_hops):
+        for hop in range(1, max_hops + 1):
             if not frontier or not allowed:
                 break
+            before_edges = set(traversed)
             frontier = (
                 _expand_one_hop(
                     candidates,
@@ -439,6 +454,9 @@ def retrieve_indexed(
                 )
                 - visited
             )
+            for rel_id in traversed:
+                if rel_id not in before_edges:
+                    hop_by_edge.setdefault(rel_id, hop)
             visited.update(frontier)
 
         # Hydrated denials are not part of the positive result or its citations.
@@ -450,6 +468,20 @@ def retrieve_indexed(
                 *(reads.edges[link.relationship_id] for link in selected_edges),
             ),
             tuple(reads.evidence.values()),
+        )
+        ranked_results, citations = build_ranked_results(
+            mode=mode,
+            entities=reads.entities,
+            edges=reads.edges,
+            citations=citations,
+            chunk_scores=chunk_scores,
+            entity_scores=entity_scores,
+            relation_scores=relation_scores,
+            mentions=tuple((link.source_id, link.target_id) for link in mentions),
+            traversed_ids=tuple(traversed.keys()),
+            hop_by_edge=hop_by_edge,
+            derived=derived,
+            equivalent_peers=equivalent_peers,
         )
         _LOGGER.info(
             "Indexed retrieval finished in %.1fms: chunks=%d entities=%d matched_entities=%d "
@@ -470,6 +502,7 @@ def retrieve_indexed(
             "entity_ids": sorted(seeds),
             "matched_entity_ids": matched_entity_ids,
             "matched_relation_ids": matched_relation_ids,
+            "ranked_results": ranked_results,
             "traversed": [(r.source_id, r.predicate_id, r.target_id) for r in traversed.values()],
             "derived": [
                 {

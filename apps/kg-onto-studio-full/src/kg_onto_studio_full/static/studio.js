@@ -1300,6 +1300,135 @@ action("index-build", "submit", async (event) => {
   updateSearchMode();
   return `Snapshot index ready (${recipeLabel(row)}). Open Graph & search to compare rankings.`;
 });
+function formatScore(value) {
+  return typeof value === "number" && Number.isFinite(value) ? value.toFixed(2) : "—";
+}
+
+function scoreTierClass(score) {
+  if (typeof score !== "number") return "search-score-low";
+  if (score >= 0.75) return "search-score-high";
+  if (score >= 0.45) return "search-score-mid";
+  return "search-score-low";
+}
+
+function renderSearchResultItem(item, index) {
+  const kindLabels = {relation: "Relation", chunk: "Passage", entity: "Entity", derived: "Derived"};
+  const row = el("details", null, "search-item");
+  row.dataset.kind = item.kind;
+  const summary = el("summary", null, "search-item-summary");
+  const rank = el("span", `#${index + 1}`, "search-rank");
+  const kind = el("span", kindLabels[item.kind] ?? item.kind, `search-kind search-kind-${item.kind}`);
+  const title = el("span", item.title || item.record_id, "search-title");
+  title.title = item.title || item.record_id;
+  const hopLabel = item.kind === "derived"
+    ? "Inferred"
+    : item.hop === 0
+      ? (item.corroborated ? "Direct ★" : "Direct")
+      : `${item.hop}-hop`;
+  const hop = el("span", hopLabel, "search-hop");
+  const scoreBadge = el("span", formatScore(item.score), `search-score ${scoreTierClass(item.score)}`);
+  scoreBadge.title = item.raw_score != null
+    ? `Relevance ${item.score.toFixed(4)} (backend raw score: ${item.raw_score.toFixed(4)})`
+    : `Relevance ${item.score.toFixed(4)} (${item.match_source})`;
+  summary.append(rank, kind, title, hop, scoreBadge);
+
+  const body = el("div", null, "search-item-body");
+  const meta = el("div", null, "search-item-meta");
+  meta.append(
+    el("span", item.subtitle || item.kind),
+    el("span", `Source: ${item.match_source}`),
+    el("span", `ID: ${item.record_id}`),
+  );
+  if (item.raw_score != null) meta.append(el("span", `Raw score: ${item.raw_score.toFixed(4)}`));
+  body.append(meta);
+  if (item.kind === "chunk" && item.details?.text && item.details.text !== item.title) {
+    body.append(el("blockquote", item.details.text));
+  }
+  const cites = item.citations ?? [];
+  if (cites.length) {
+    for (const cite of cites) body.append(evidence(cite));
+  } else {
+    body.append(el("small", "No separate span citation attached to this record."));
+  }
+  row.append(summary, body);
+  return row;
+}
+
+function renderSearchResults(result) {
+  const output = $("search-view");
+  const wrapper = el("article", null, "card search-card");
+  const header = el("div", null, "search-header");
+  header.append(
+    el("h3", `Search · ${result.status} · ${result.release}`),
+    stamp(result.snapshot),
+  );
+  const modeLine = el(
+    "p",
+    result.generation ? `Indexed generation ${result.generation} · ${recipeLabel(result)}` : "Reference search",
+    "search-meta-line",
+  );
+  const ranked = Array.isArray(result.ranked_results) ? result.ranked_results : [];
+  const matchedExtras = [
+    result.matched_entity_ids?.length ? `${result.matched_entity_ids.length} matched entities` : null,
+    result.matched_relation_ids?.length ? `${result.matched_relation_ids.length} matched relations` : null,
+  ].filter(Boolean);
+  const matchedSummary = matchedExtras.length ? ` · ${matchedExtras.join(" · ")}` : "";
+  const stats = el(
+    "p",
+    `${ranked.length} ranked item(s) · ${result.chunk_ids.length} matched passages${matchedSummary} · ${result.traversed.length} observed edges · ${result.derived.length} derived edges`,
+    "search-meta-line",
+  );
+  wrapper.append(header, modeLine, stats);
+
+  if (ranked.length) {
+    const counts = {all: ranked.length, relation: 0, chunk: 0, entity: 0, derived: 0};
+    for (const item of ranked) counts[item.kind] = (counts[item.kind] ?? 0) + 1;
+    const filters = el("div", null, "search-filters");
+    const listBox = el("div", null, "search-results-list");
+    listBox.setAttribute("role", "region");
+    listBox.setAttribute("aria-label", "Ranked search results");
+    const rows = ranked.map((item, idx) => renderSearchResultItem(item, idx));
+    listBox.append(...rows);
+
+    const filterDefs = [
+      ["all", "All"],
+      ["relation", "Relations"],
+      ["chunk", "Passages"],
+      ["entity", "Entities"],
+      ["derived", "Derived"],
+    ];
+    for (const [key, label] of filterDefs) {
+      if (key !== "all" && !counts[key]) continue;
+      const btn = el("button", `${label} (${counts[key]})`, "search-filter-btn");
+      btn.type = "button";
+      btn.setAttribute("aria-pressed", key === "all" ? "true" : "false");
+      btn.addEventListener("click", () => {
+        for (const sibling of filters.querySelectorAll("button")) {
+          sibling.setAttribute("aria-pressed", sibling === btn ? "true" : "false");
+        }
+        for (const r of rows) r.hidden = key !== "all" && r.dataset.kind !== key;
+      });
+      filters.append(btn);
+    }
+    wrapper.append(filters, listBox);
+  } else if (result.citations?.length) {
+    const listBox = el("div", null, "search-results-list");
+    for (const cite of result.citations) listBox.append(evidence(cite));
+    wrapper.append(listBox);
+  } else {
+    wrapper.append(el("p", "No matching passages, entities, or relations found for this query.", "search-empty"));
+  }
+
+  const footer = el("div", null, "search-footer-details");
+  footer.append(
+    details(`Observed edges (${result.traversed.length})`, result.traversed),
+    details(`Derived edges (${result.derived.length})`, result.derived),
+    details(`Read status & gaps (${result.gaps.length})`, result.gaps),
+  );
+  wrapper.append(footer);
+  output.replaceChildren(wrapper);
+}
+
 action("search", "submit", async (e) => {
   const data = formData(e.target);
   $("search").elements.namedItem("consent").checked = false;
@@ -1307,16 +1436,7 @@ action("search", "submit", async (e) => {
     generation: data.mode === "reference" ? null : data.generation, consent: !!data.consent,
     top_k: Number(data.top_k), max_hops: Number(data.max_hops), max_fanout: Number(data.max_fanout),
     candidate_k: data.mode === "hybrid" && data.candidate_k ? Number(data.candidate_k) : null});
-  const output = $("search-view");
-  const matchedExtras = [
-    result.matched_entity_ids?.length ? `${result.matched_entity_ids.length} matched entities` : null,
-    result.matched_relation_ids?.length ? `${result.matched_relation_ids.length} matched relations` : null,
-  ].filter(Boolean);
-  const matchedSummary = matchedExtras.length ? ` · ${matchedExtras.join(" · ")}` : "";
-  output.replaceChildren(card(`Search · ${result.status} · ${result.release}`, stamp(result.snapshot),
-    el("small", result.generation ? `Indexed generation ${result.generation} · ${recipeLabel(result)}` : "Reference search"),
-    el("p", `${result.chunk_ids.length} matched passages${matchedSummary} · ${result.traversed.length} observed edges · ${result.derived.length} derived edges`),
-    ...result.citations.map(evidence), details("Observed edges", result.traversed), details("Derived edges and supporting record IDs", result.derived), details("Read status and gaps", result.gaps)));
+  renderSearchResults(result);
 });
 action("induce", "click", async () => {
   const source = await api("/samples/method", {});

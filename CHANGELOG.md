@@ -63,23 +63,31 @@ available on PyPI.
   `OntologyArtifact`, `OntologyBundle`, `OntologyBundleChunk`, `ReviewedSameAs`,
   `ReviewedSynthesis`, `RulePack`, `WorldAccessibility`) and structural edges
   (`PART_OF`, `NEXT_CHUNK`) from the sidecar projection, keeping `Chunk`,
-  domain `Entity`, `MENTIONS`, and domain relations. `retrieve_indexed()` now
-  seeds across `seed_kinds=("chunk", "entity", "relation")` by default (strictly
-  checking allowed predicates and positive world claims before hydrating
-  relations), bridges active `ReviewedSameAs` equivalence groups when
-  `include_inferred=True`, and reuses a single query embedding per search across
-  all channels in `LanceDBHybridIndex`.
+  domain `Entity`, `MENTIONS`, and domain relations, and projects humanized
+  ontology predicate/class terms (e.g. `Ada Vale works for North Observatory`)
+  alongside raw IRIs. `retrieve_indexed()` now seeds across
+  `seed_kinds=("chunk", "entity", "relation")` by default (strictly checking
+  allowed predicates and positive world claims before hydrating relations),
+  bridges active `ReviewedSameAs` equivalence groups when
+  `include_inferred=True`, reuses a single query embedding per search across
+  all channels in `LanceDBHybridIndex`, and returns unified, relevance-ranked
+  `ranked_results` (with normalized `[0, 1]` scores, graph-corroboration
+  bonuses, multi-support statement grouping, hop decay, and relevance-ordered
+  `citations`, also available in `retrieve()`).
 
 ### Fixed
 
-- KG Onto Studio Full LanceDB indexing UX & embedding dimensions (#123):
+- KG Onto Studio Full LanceDB indexing UX, embedding dimensions, & search UI (#123):
   **Index settings** now allows 1-click snapshot + index builds directly from
   the current graph when no snapshot exists (and preserves an actionable target
   when viewing `Current graph`), raises the workspace read-limit ceiling for
   multi-chapter graphs, auto-detects the model's native embedding dimension
   when the dimension input is left blank for OpenAI-compatible/Ollama providers
-  (clearing the `32` hash default automatically), and surfaces concrete,
-  secret-redacted error details on embedding failures and dimension mismatches.
+  (clearing the `32` hash default automatically), surfaces concrete,
+  secret-redacted error details on embedding failures and dimension mismatches,
+  and upgrades **Graph & search** results to a compact, scrollable ranked item
+  list with kind filters, top-level title/hop/score badges, and click-to-expand
+  citations.
 
 ### Fixed
 
