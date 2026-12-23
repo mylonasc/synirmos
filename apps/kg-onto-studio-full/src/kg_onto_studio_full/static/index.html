@@ -4,8 +4,8 @@
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
   <title>KG Onto Studio Full</title>
-  <link rel="stylesheet" href="/static/studio.css">
-  <script type="module" src="/static/studio.js"></script>
+  <link rel="stylesheet" href="/static/studio.css?v=2">
+  <script type="module" src="/static/studio.js?v=2"></script>
 </head>
 <body>
   <header>
@@ -30,8 +30,8 @@
       <p>Write RDF/RDFS in Turtle or load a local file. Preview the JSON vocabulary before publishing. The importer supports a named subset of RDFS and OWL; it never follows remote imports.</p>
       <form id="author">
         <div class="toolbar"><label>Release version<input id="version" value="v1" required maxlength="40"></label><label>Term namespace IRI<input id="base-iri" required maxlength="240"></label><label>Open Turtle file<input id="turtle-file" type="file" accept=".ttl,text/turtle"></label></div>
-        <label for="draft">Ontology draft (Turtle)</label>
-        <div class="turtle-editor"><pre id="turtle-highlight" aria-hidden="true"></pre><textarea id="draft" spellcheck="false" autocapitalize="off" wrap="off" maxlength="256000" required></textarea></div>
+        <label for="turtle-draft">Ontology draft (Turtle)</label>
+        <div class="turtle-editor"><pre id="turtle-highlight" aria-hidden="true"></pre><textarea id="turtle-draft" autocomplete="off" spellcheck="false" autocapitalize="off" wrap="off" maxlength="256000" required></textarea></div>
         <details><summary>Synirmos policy (optional)</summary>
           <label>Traversal predicate IDs<input id="traversal" placeholder="onto:works_for, onto:located_in"></label>
           <small>Comma-separated application IDs. Leave blank to preserve a loaded manifest’s settings, or enter <code>[]</code> to disable traversal for all predicates.</small>

@@ -38,11 +38,20 @@ def verify(url):
         page = browser.new_page()
         errors = []
         page.on("pageerror", lambda error: errors.append(str(error)))
+        # A browser may still have the previous JSON editor at this URL.
+        page.route(
+            f"{url.rstrip('/')}/static/studio.js",
+            lambda route: route.fulfill(
+                content_type="text/javascript",
+                body="document.getElementById('draft').value = '{\"version\":\"v1\"}';",
+            ),
+        )
         page.goto(url)
         expect(page.get_by_role("heading", name="KG Onto Studio Full")).to_be_visible()
         expect(page.locator("#notice")).to_have_text(
             "Start by publishing the observatory ontology."
         )
+        assert page.get_by_label("Ontology draft (Turtle)").input_value().startswith("@prefix")
         expect(page.locator("#turtle-highlight .ttl-term").first).to_be_visible()
         click(page, "Preview mapped JSON")
         expect(page.locator("#draft-preview")).to_contain_text("onto:works_for")

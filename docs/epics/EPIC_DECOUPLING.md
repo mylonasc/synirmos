@@ -34,6 +34,15 @@ and grounded induction preserving a custom namespace. Hosted providers,
 synthesis and resumable job UI remain out of scope. Next: review PR #117;
 the original KG Studio continues independently.
 
+Turtle editor follow-up (#116 / PR #117): reproduced a browser loading the
+previous JSON editor script at the same URL into the new Turtle page. Versioned
+the entry assets, separated the Turtle input identity from the old JSON field,
+and made UI responses revalidate. All eight app integration tests passed, and
+Chromium populated the Turtle draft and completed the walkthrough with the
+stale script still available at its old URL. No workspace data changes or
+server restart are required for the static fix when running from this checkout;
+reload the page to pick it up.
+
 [PR #91](https://github.com/mylonasc/synirmos/pull/91) squash-merged at `a08b122`,
 raising the backend floor to GestaltDB 0.18.1 and adding cited temporal reasoning,
 support revision, opt-in equality and inferred retrieval, and reviewed synthesis.

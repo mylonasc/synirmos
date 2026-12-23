@@ -1,7 +1,8 @@
 import {turtleEditor} from "./turtle-editor.js";
 
 const $ = (id) => document.getElementById(id);
-const setTurtle = turtleEditor($("draft"), $("turtle-highlight"));
+const draftInput = $("turtle-draft");
+const setTurtle = turtleEditor(draftInput, $("turtle-highlight"));
 const enc = encodeURIComponent;
 let state;
 let active = "ontology";
@@ -213,7 +214,7 @@ async function showOntology() {
     $("release").value = id;
     $("supersedes").checked = true;
     $("draft-preview").replaceChildren();
-    $("draft").focus();
+    draftInput.focus();
     return "Turtle and its matching policy loaded into the draft. Edit independently by detaching the manifest.";
   }));
   output.append(card(`Release ${release.version}`, el("code", release.fingerprint), links, edit, details("Compiled extraction schema", schema)), grid);
@@ -460,7 +461,7 @@ function turtleDraft() {
   const manifestText = $("policy").value.trim();
   const manifest = manifestText ? JSON.parse(manifestText) : null;
   if (manifestText && (!manifest || typeof manifest !== "object" || Array.isArray(manifest))) throw new Error("The policy manifest must be a JSON object");
-  return {text: $("draft").value, base_iri: $("base-iri").value, version: $("version").value,
+  return {text: draftInput.value, base_iri: $("base-iri").value, version: $("version").value,
     supersedes: $("supersedes").checked ? activation() || state.releases[0]?.id : null,
     manifest, traversal: traversal === "[]" ? [] : traversal ? traversal.split(",").map((id) => id.trim()).filter(Boolean) : null};
 }

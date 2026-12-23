@@ -127,6 +127,9 @@ def create_app(root: Path) -> FastAPI:
         response = await call_next(request)
         response.headers["X-Content-Type-Options"] = "nosniff"
         response.headers["Content-Security-Policy"] = "default-src 'self'; frame-ancestors 'none'"
+        if request.url.path == "/" or request.url.path.startswith("/static/"):
+            # Revalidate the UI so a page can never initialize with a previous editor.
+            response.headers["Cache-Control"] = "no-cache"
         return response
 
     def workbench() -> Iterator[Workbench]:

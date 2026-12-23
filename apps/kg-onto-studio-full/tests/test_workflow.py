@@ -153,8 +153,15 @@ def test_induction_is_grounded_reviewed_and_pinned(tmp_path):
 
 def test_local_http_and_source_bytes(tmp_path):
     with client(tmp_path) as c:
-        assert "KG Onto Studio Full" in c.get("/").text
-        assert c.get("/static/studio.css").status_code == 200
+        index = c.get("/")
+        assert "KG Onto Studio Full" in index.text
+        assert 'src="/static/studio.js?v=' in index.text
+        assert 'id="turtle-draft"' in index.text
+        assert index.headers["Cache-Control"] == "no-cache"
+        for path in ("/static/studio.css?v=2", "/static/studio.js?v=2", "/static/turtle-editor.js"):
+            asset = c.get(path)
+            assert asset.status_code == 200
+            assert asset.headers["Cache-Control"] == "no-cache"
         assert c.get("/api/state", headers={"Host": "elsewhere.test"}).status_code == 400
         assert c.post("/api/samples/alias", data={"x": "y"}).status_code == 415
         assert (
