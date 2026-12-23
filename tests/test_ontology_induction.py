@@ -370,6 +370,7 @@ def test_stage_review_and_gliner_release_binding(inputs, tmp_path):
         ] == expected
         if expected:
             assert backend.last_schema.entities_arg["Date"] == "Calendar year or date"
+            assert backend.last_schema.relations_arg["proposed in"] == "When proposed"
             assert [relation.predicate_id for relation in valid.relations] == ["onto:proposed_in"]
         else:
             assert not valid.relations and extractor.report.dropped_off_schema == 2

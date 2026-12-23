@@ -525,6 +525,27 @@ def test_label_projection_is_explicit_and_collision_checked():
     assert set(backend.last_schema.relations_arg) == {"works_for"}
 
 
+def test_predicate_descriptions_condition_the_backend_schema():
+    schema = compile_schema(release_v1())
+    described = "Employment link between a person and an organization"
+    extractor, backend = _extractor(
+        schema,
+        _payload(ASCII_TEXT, {}),
+        predicate_descriptions={WORKS: described},
+    )
+    operation, _ = _operation(ASCII_TEXT, schema)
+    extractor.propose(operation, run_id="run:pred-descriptions")
+    assert backend.last_schema.relations_arg == {"works_for": described}
+
+    bare_extractor, bare_backend = _extractor(schema, _payload(ASCII_TEXT, {}))
+    bare_extractor.propose(operation, run_id="run:no-pred-descriptions")
+    assert bare_backend.last_schema.relations_arg == {"works_for": ""}
+    assert bare_extractor.task_spec.config_fingerprint != extractor.task_spec.config_fingerprint
+
+    with pytest.raises(ValueError, match="predicate_descriptions for predicates outside"):
+        GlinerExtractor(schema, device="cpu", predicate_descriptions={"onto:missing": "x"})
+
+
 def test_blank_label_override_is_rejected_not_silently_ignored():
     schema = compile_schema(release_v1())
     with pytest.raises(ValueError, match="nonblank GLiNER label"):

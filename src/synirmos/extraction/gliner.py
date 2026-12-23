@@ -1,11 +1,12 @@
 """GLiNER2.5 as a model-free local implementation of the ``Extractor`` port.
 
 This is the production-track alternative to the test fake and the LLM agent:
-open-weight GLiNER2.5 boundary checkpoints (``fastino/gliner2.5-*``) propose
-entities and relations locally, with no external API and no per-turn model
-loop. The torch backend is optional; importing this module never imports it.
-Loading a checkpoint needs the ``gliner`` extra, and the neutral contracts are
-unchanged: proposals stay unapproved, schema-closed, and byte-grounded, and
+open-weight GLiNER2.5 boundary checkpoints (``fastino/gliner2.5-*``, model
+cards at https://huggingface.co/fastino) propose entities and relations
+locally, with no external API and no per-turn model loop. The torch backend
+is optional; importing this module never imports it. Loading a checkpoint
+needs the ``gliner`` extra, and the neutral contracts are unchanged:
+proposals stay unapproved, schema-closed, and byte-grounded, and
 admissibility, resolution and approval remain downstream.
 
 The caller's :class:`~synirmos.extraction.schema.ExtractionSchema` is the
@@ -19,6 +20,12 @@ Device policy is explicit: ``device="cpu"`` stays on CPU, ``"auto"`` selects
 CUDA/MPS when torch reports them available. fp16 ``quantize`` is CUDA-only
 (accepted for the eventual GPU deployment path), and long subjects use the
 checkpoint's overlapping-chunk helpers with globally remapped spans.
+
+The sibling :mod:`synirmos.extraction.gliner_relex` module runs Knowledgator
+GLiNER-relex checkpoints (joint entity + relation extraction, relation
+scoring as a first-class training objective) through the ``gliner`` v1
+package; it subclasses this adapter and reuses the label projection,
+grounding, abstention and budget machinery unchanged.
 """
 
 from __future__ import annotations
@@ -58,9 +65,9 @@ _CHARS_PER_TOKEN = 4
 _NAMESPACE_PREFIX = re.compile(r"^(?:[\w.\-]+://)?(?:[\w.\-]+[:/])+")
 
 
-def _distribution_version() -> str:
+def _distribution_version(distribution: str = "gliner2") -> str:
     try:
-        return metadata.version("gliner2")
+        return metadata.version(distribution)
     except metadata.PackageNotFoundError:
         return "not-installed"
 
@@ -156,24 +163,43 @@ class GlinerProposalReport:
     truncated: int = 0
 
 
-def _null_spec(name: str) -> ArtifactSpec:
-    return ArtifactSpec(
-        implementation=f"{GLINER_IMPLEMENTATION}/{name}",
-        implementation_version="0",
-        config_fingerprint=json_fingerprint({}),
-    )
-
-
 class GlinerExtractor:
     """Grounded local GLiNER2.5 proposals for one neutral operation.
 
-    Exactly one backend call happens per non-abstained ``propose``; token and
-    call limits cause deterministic abstention, never partial guesses. There is
-    no prompt, no tool loop and no graph-write authority.
+    Wraps a gliner2 runtime checkpoint behind the neutral
+    :class:`~synirmos.core.ports.extraction.Extractor` port: the published
+    :class:`~synirmos.extraction.schema.ExtractionSchema` is the closed
+    vocabulary, every proposal must byte-ground against the subject text,
+    and nothing here approves, resolves or writes.
+
+    Mechanics that stay true for every subclass:
+
+    * exactly one backend call per non-abstained ``propose``; token, call
+      and candidate limits cause deterministic abstention, never partial
+      guesses;
+    * ontology IDs project to backend labels via :func:`derive_label` (or
+      the explicit ``class_labels`` / ``predicate_labels`` overrides) with a
+      collision-checked round trip; unknown backend labels are dropped;
+    * ``label_descriptions`` / ``predicate_descriptions`` are soft inference
+      conditioning only — domain/range adjudication stays in closed-world
+      validation;
+    * backend character offsets are re-verified against the decoded subject
+      and remapped to exact original-byte evidence spans.
+
+    Device policy is explicit: ``device="cpu"`` never touches an accelerator;
+    ``quantize`` is the fp16 CUDA path. See :mod:`synirmos.extraction.gliner_relex`
+    for the relation-first sibling implementation.
     """
 
     name = "gliner2"
     version = GLINER_IMPLEMENTATION_VERSION
+
+    #: Identity hooks; sibling implementations (``gliner_relex``) override these
+    #: and extend :meth:`_task_config` so profile identity stays honest.
+    _task_implementation = GLINER_IMPLEMENTATION
+    _task_version = GLINER_TASK_VERSION
+    _model_prefix = "gliner2"
+    _distribution_name = "gliner2"
 
     def __init__(
         self,
@@ -192,6 +218,7 @@ class GlinerExtractor:
         class_labels: Mapping[str, str] | None = None,
         predicate_labels: Mapping[str, str] | None = None,
         label_descriptions: Mapping[str, str] | None = None,
+        predicate_descriptions: Mapping[str, str] | None = None,
         backend: Any | None = None,
         loader: Callable[..., Any] | None = None,
     ) -> None:
@@ -235,6 +262,11 @@ class GlinerExtractor:
         if unknown:
             raise ValueError(f"label_descriptions for classes outside the schema: {unknown}")
         self._descriptions = descriptions
+        predicate_descriptions = dict(predicate_descriptions or {})
+        unknown = sorted(set(predicate_descriptions) - set(self._pred_to_label))
+        if unknown:
+            raise ValueError(f"predicate_descriptions for predicates outside the schema: {unknown}")
+        self._predicate_descriptions = predicate_descriptions
         self._backend = backend
         self._loader = loader or _default_loader
         self._report = GlinerProposalReport()
@@ -256,55 +288,78 @@ class GlinerExtractor:
         """Decoding identity: vocabulary projection, threshold and chunking."""
 
         return ArtifactSpec(
-            implementation=GLINER_IMPLEMENTATION,
-            implementation_version=GLINER_TASK_VERSION,
-            config_fingerprint=json_fingerprint(
-                {
-                    "threshold": self.threshold,
-                    "class_labels": [[k, v] for k, v in sorted(self._class_to_label.items())],
-                    "predicate_labels": [[k, v] for k, v in sorted(self._pred_to_label.items())],
-                    "label_descriptions": [[k, v] for k, v in sorted(self._descriptions.items())],
-                    "long_above_chars": self._long_above_chars,
-                    "long_chunk_words": self._long_chunk_words,
-                    "long_chunk_overlap": self._long_chunk_overlap,
-                    "max_relation_evidence_chars": self._max_relation_evidence_chars,
-                }
-            ),
+            implementation=self._task_implementation,
+            implementation_version=self._task_version,
+            config_fingerprint=json_fingerprint(self._task_config()),
         )
+
+    def _task_config(self) -> dict[str, Any]:
+        """Task fingerprint payload; subclasses extend it via ``super()``."""
+
+        return {
+            "threshold": self.threshold,
+            "class_labels": [[k, v] for k, v in sorted(self._class_to_label.items())],
+            "predicate_labels": [[k, v] for k, v in sorted(self._pred_to_label.items())],
+            "label_descriptions": [[k, v] for k, v in sorted(self._descriptions.items())],
+            "predicate_descriptions": [
+                [k, v] for k, v in sorted(self._predicate_descriptions.items())
+            ],
+            "long_above_chars": self._long_above_chars,
+            "long_chunk_words": self._long_chunk_words,
+            "long_chunk_overlap": self._long_chunk_overlap,
+            "max_relation_evidence_chars": self._max_relation_evidence_chars,
+        }
 
     @property
     def model_spec(self) -> ArtifactSpec:
         """Checkpoint and runtime placement identity."""
 
         return ArtifactSpec(
-            implementation=f"gliner2:{self.model_id}",
-            implementation_version=_distribution_version(),
-            config_fingerprint=json_fingerprint(
-                {
-                    "device": self.device,
-                    "quantize": self.quantize,
-                    "compile": self.compile_model,
-                    "word_splitter": self.word_splitter,
-                }
-            ),
+            implementation=f"{self._model_prefix}:{self.model_id}",
+            implementation_version=_distribution_version(self._distribution_name),
+            config_fingerprint=json_fingerprint(self._model_config()),
         )
+
+    def _model_config(self) -> dict[str, Any]:
+        """Model fingerprint payload; subclasses extend it via ``super()``."""
+
+        return {
+            "device": self.device,
+            "quantize": self.quantize,
+            "compile": self.compile_model,
+            "word_splitter": self.word_splitter,
+        }
 
     @property
     def prompt_spec(self) -> ArtifactSpec:
         """GLiNER has no prompt; declaring it null keeps profile identity honest."""
 
-        return _null_spec("no-prompt")
+        return self._null_spec("no-prompt")
 
     @property
     def tools_spec(self) -> ArtifactSpec:
         """GLiNER has no tool loop; declaring it null keeps profile identity honest."""
 
-        return _null_spec("no-tools")
+        return self._null_spec("no-tools")
+
+    def _null_spec(self, name: str) -> ArtifactSpec:
+        return ArtifactSpec(
+            implementation=f"{self._task_implementation}/{name}",
+            implementation_version="0",
+            config_fingerprint=json_fingerprint({}),
+        )
 
     # -- neutral entry point ---------------------------------------------------
 
     def propose(self, operation: ExtractionOperation, *, run_id: str) -> ExtractionCandidates:
-        """Propose grounded candidates via one backend call; empty means abstained."""
+        """Propose grounded candidates via one backend call; empty means abstained.
+
+        Budget breaches (empty text, empty vocabulary, zero call or entity
+        allowance, over-long input) abstain cleanly and are recorded on
+        ``report``; they never produce partial guesses. A schema fingerprint
+        mismatch against the operation profile is rejected loudly instead of
+        silently re-schematizing.
+        """
 
         if not isinstance(run_id, str) or not run_id.strip():
             raise ValueError("propose requires a nonblank run_id")
@@ -368,7 +423,12 @@ class GlinerExtractor:
             }
             gliner_schema = gliner_schema.entities(described)
         if self._pred_to_label:
-            gliner_schema = gliner_schema.relations(sorted(set(self._pred_to_label.values())))
+            labels = sorted(set(self._pred_to_label.values()))
+            described = {
+                label: self._predicate_descriptions.get(self._label_to_pred[label.casefold()], "")
+                for label in labels
+            }
+            gliner_schema = gliner_schema.relations(described)
         return gliner_schema
 
     def _run_backend(
