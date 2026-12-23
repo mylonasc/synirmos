@@ -1,6 +1,6 @@
 /** NER/resolution strategy picker, metadata-driven config and the run action. */
 
-import type { Catalog, FieldDescriptor, SourceValues } from "../api/types";
+import type { Catalog, ExtractorConfig, FieldDescriptor, SourceValues } from "../api/types";
 import type { StudioConfig } from "../state/useStudio";
 import { FieldControl } from "./FieldControl";
 import { Badge, Button, Panel } from "./primitives";
@@ -13,12 +13,14 @@ interface StrategyPanelProps {
   stale: boolean;
   hasResult: boolean;
   hasDocument: boolean;
+  savedConfigs?: ExtractorConfig[];
   onNerStrategy: (id: string) => void;
   onResolutionStrategy: (id: string) => void;
   onNerField: (key: string, value: unknown) => void;
   onResolutionField: (key: string, value: unknown) => void;
   onRefreshModels: () => void;
   onRun: () => void;
+  onApplySavedConfig?: (config: ExtractorConfig) => void;
 }
 
 function splitFields(fields: FieldDescriptor[]): {
@@ -88,12 +90,14 @@ export function StrategyPanel({
   stale,
   hasResult,
   hasDocument,
+  savedConfigs,
   onNerStrategy,
   onResolutionStrategy,
   onNerField,
   onResolutionField,
   onRefreshModels,
   onRun,
+  onApplySavedConfig,
 }: StrategyPanelProps) {
   const ner = catalog.strategies.find((item) => item.id === config.ner) ?? catalog.strategies[0];
   const resolution =
@@ -112,6 +116,30 @@ export function StrategyPanel({
         <span>Mention extraction</span>
         {ner?.status === "unavailable" ? <Badge tone="warn">Unavailable</Badge> : null}
       </div>
+      {savedConfigs && savedConfigs.length > 0 && onApplySavedConfig ? (
+        <label className="field">
+          <span className="field-label">Saved extractor config</span>
+          <select
+            className="select"
+            value=""
+            onChange={(event) => {
+              const chosen = savedConfigs.find((item) => item.id === event.target.value);
+              if (chosen) onApplySavedConfig(chosen);
+            }}
+          >
+            <option value="">Apply a saved configuration…</option>
+            {savedConfigs.map((item) => {
+              const strategy = catalog.strategies.find((entry) => entry.id === item.strategy);
+              return (
+                <option key={item.id} value={item.id}>
+                  {item.name}
+                  {strategy ? ` — ${strategy.name}` : ` — ${item.strategy}`}
+                </option>
+              );
+            })}
+          </select>
+        </label>
+      ) : null}
       <div className="strategy-list" role="radiogroup" aria-label="Mention extraction">
         {catalog.strategies.map((strategy) => {
           const selected = strategy.id === config.ner;

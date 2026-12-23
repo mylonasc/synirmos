@@ -38,6 +38,9 @@ gliner = ["gliner2[local]>=2.2,<3"]
 ollama = ["langchain-ollama>=1,<2"]
 rag = ["lancedb>=0.29,<0.30", "pyarrow>=16,<27"]
 test = ["pytest>=8,<10"]
+# Knowledgator GLiNER-relex joint entity+relation checkpoints run on the
+# original 'gliner' package (v1 API), separate from the gliner2 extra above.
+gliner-relex = ["gliner>=0.2.30,<0.3"]
 
 [dependency-groups]
 dev = [

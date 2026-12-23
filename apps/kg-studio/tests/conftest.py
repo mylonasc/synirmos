@@ -3,9 +3,11 @@
 from __future__ import annotations
 
 from collections.abc import Iterator
+from pathlib import Path
 
 import pytest
 from fastapi.testclient import TestClient
+from kg_studio.extractor_configs import ExtractorConfigStore
 from kg_studio.main import create_app
 from kg_studio.store import StudioStore
 
@@ -27,8 +29,13 @@ def store() -> Iterator[StudioStore]:
 
 
 @pytest.fixture()
-def client(store: StudioStore) -> Iterator[TestClient]:
-    app = create_app(store=store, frontend_dist=None)
+def extractor_configs(tmp_path: Path) -> ExtractorConfigStore:
+    return ExtractorConfigStore(tmp_path / "extractor_configs.json")
+
+
+@pytest.fixture()
+def client(store: StudioStore, extractor_configs: ExtractorConfigStore) -> Iterator[TestClient]:
+    app = create_app(store=store, frontend_dist=None, extractor_configs=extractor_configs)
     with TestClient(app) as test_client:
         yield test_client
 

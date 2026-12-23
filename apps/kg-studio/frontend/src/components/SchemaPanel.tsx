@@ -109,6 +109,7 @@ export function SchemaPanel({
         id: `onto:relation-${counter}`,
         name: "related to",
         color: PREDICATE_PALETTE[predicates.length % PREDICATE_PALETTE.length] ?? "#a78bfa",
+        description: "",
         subject_classes: [],
         object_classes: [],
       },
@@ -177,6 +178,14 @@ export function SchemaPanel({
                 aria-label="Class label"
                 title="Class label"
                 onChange={(event) => updateClass(index, { name: event.target.value })}
+              />
+              <input
+                className="desc-input"
+                type="text"
+                value={item.description ?? ""}
+                aria-label="Class description"
+                placeholder="Short description (GLiNER hint)"
+                onChange={(event) => updateClass(index, { description: event.target.value })}
               />
               <button
                 type="button"
@@ -281,6 +290,14 @@ export function SchemaPanel({
                   </select>
                 </label>
               </div>
+              <input
+                className="desc-input"
+                type="text"
+                value={predicate.description ?? ""}
+                aria-label="Predicate description"
+                placeholder="Short description (GLiNER hint)"
+                onChange={(event) => updatePredicate(index, { description: event.target.value })}
+              />
             </div>
           ))}
         </div>

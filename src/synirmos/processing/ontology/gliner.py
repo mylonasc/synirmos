@@ -26,5 +26,10 @@ def gliner_for_release(release: OntologyRelease, **options: Any) -> GlinerExtrac
             for item in release.classes
             if item.class_id in classes and item.definition.strip()
         },
+        predicate_descriptions={
+            item.property_id: item.definition
+            for item in release.properties
+            if item.property_id in predicates and item.definition.strip()
+        },
         **options,
     )

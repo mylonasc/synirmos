@@ -1203,6 +1203,16 @@ input[type="color"].color-input {
   font-size: 11px;
 }
 
+.class-row .desc-input {
+  grid-column: 2 / -1;
+}
+
+.desc-input {
+  width: 100%;
+  padding: 5px 7px;
+  font-size: 11px;
+}
+
 .predicate-card {
   display: flex;
   flex-direction: column;
@@ -2540,4 +2550,162 @@ input[type="color"].color-input {
     transition-duration: 0.01ms !important;
     scroll-behavior: auto !important;
   }
+}
+
+/* -- tabs and extractor configurations ------------------------------------ */
+.tab-bar {
+  display: flex;
+  gap: 4px;
+  padding: 8px 12px 0;
+  border-bottom: 1px solid var(--border);
+}
+
+.tab-button {
+  appearance: none;
+  border: 1px solid transparent;
+  border-bottom: none;
+  background: transparent;
+  color: var(--text-muted);
+  font: 600 0.86rem/1 var(--font);
+  padding: 10px 18px;
+  border-radius: var(--radius-sm) var(--radius-sm) 0 0;
+  cursor: pointer;
+}
+
+.tab-button:hover {
+  color: var(--text);
+  background: var(--bg-panel-soft);
+}
+
+.tab-button.active {
+  color: var(--accent);
+  background: var(--bg-panel);
+  border-color: var(--border);
+  box-shadow: inset 0 2px 0 var(--accent-strong);
+}
+
+.extractors-tab {
+  flex: 1;
+  min-height: 0;
+  overflow-y: auto;
+  padding: 12px;
+}
+
+.extractors-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(320px, 1fr));
+  gap: 12px;
+  align-items: start;
+}
+
+.config-card {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  background: var(--bg-panel-soft);
+  border: 1px solid var(--border);
+  border-radius: var(--radius);
+  padding: 14px;
+}
+
+.config-card.config-builtin {
+  border-color: var(--border-strong);
+}
+
+.config-card.config-new {
+  border-style: dashed;
+}
+
+.config-head {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+}
+
+.config-head strong {
+  font-size: 0.95rem;
+  margin-right: 4px;
+}
+
+.config-summary {
+  list-style: none;
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+  padding: 0;
+  margin: 0;
+}
+
+.config-summary li {
+  background: var(--bg-input);
+  border: 1px solid var(--border);
+  border-radius: 999px;
+  padding: 3px 10px;
+  font: 500 0.72rem/1.4 var(--mono);
+  color: var(--text-muted);
+}
+
+.config-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+}
+
+.config-editor {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+}
+
+.test-result {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  border: 1px solid var(--border);
+  border-radius: var(--radius-sm);
+  padding: 10px;
+  background: var(--bg-input);
+}
+
+.test-result.test-ok {
+  border-color: rgba(74, 222, 128, 0.4);
+}
+
+.test-result.test-fail {
+  border-color: rgba(248, 113, 113, 0.45);
+}
+
+.test-checks {
+  list-style: none;
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  margin: 0;
+  padding: 0;
+}
+
+.test-checks li {
+  display: flex;
+  gap: 8px;
+  font-size: 0.8rem;
+}
+
+.test-checks li strong {
+  font-family: var(--mono);
+}
+
+.test-checks .check-ok strong {
+  color: var(--ok);
+}
+
+.test-checks .check-fail strong {
+  color: var(--danger);
+}
+
+.check-detail {
+  display: block;
+  color: var(--text-muted);
+  font-style: normal;
+  font-size: 0.74rem;
 }

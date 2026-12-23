@@ -6,6 +6,7 @@ import type { FocusRequest, Selection } from "./api/types";
 import { DiagnosticsPanel } from "./components/DiagnosticsPanel";
 import { DocumentMinimap } from "./components/DocumentMinimap";
 import { DocumentView } from "./components/DocumentView";
+import { ExtractorsTab } from "./components/ExtractorsTab";
 import { GraphView } from "./components/GraphView";
 import { Header } from "./components/Header";
 import { Inspector } from "./components/Inspector";
@@ -14,6 +15,7 @@ import { SourcePanel } from "./components/SourcePanel";
 import { StrategyPanel } from "./components/StrategyPanel";
 import { Badge, Button, Spinner } from "./components/primitives";
 import { buildMarks, mentionEntityMap } from "./lib/text";
+import { useExtractorConfigs } from "./state/useExtractorConfigs";
 import { useStudio } from "./state/useStudio";
 
 function Welcome({
@@ -144,6 +146,8 @@ function HelpCard({ onClose, disclaimer }: { onClose: () => void; disclaimer: st
 
 export default function App() {
   const studio = useStudio();
+  const extractorConfigs = useExtractorConfigs();
+  const [tab, setTab] = useState<"studio" | "extractors">("studio");
   const [selection, setSelection] = useState<Selection>(null);
   const [hiddenClasses, setHiddenClasses] = useState<Set<string>>(new Set());
   const [focus, setFocus] = useState<FocusRequest | null>(null);
@@ -335,6 +339,30 @@ export default function App() {
         </div>
       ) : null}
 
+      <nav className="tab-bar" role="tablist" aria-label="Studio sections">
+        <button
+          type="button"
+          role="tab"
+          aria-selected={tab === "studio"}
+          className={`tab-button ${tab === "studio" ? "active" : ""}`}
+          onClick={() => setTab("studio")}
+        >
+          Studio
+        </button>
+        <button
+          type="button"
+          role="tab"
+          aria-selected={tab === "extractors"}
+          className={`tab-button ${tab === "extractors" ? "active" : ""}`}
+          onClick={() => setTab("extractors")}
+        >
+          Extractors
+        </button>
+      </nav>
+
+      {tab === "extractors" ? (
+        <ExtractorsTab catalog={studio.bootstrap.catalog} state={extractorConfigs} />
+      ) : (
       <main className="app-main">
         <aside className="sidebar" aria-label="Sources and strategies">
           <SourcePanel
@@ -360,12 +388,16 @@ export default function App() {
                 stale={studio.stale}
                 hasResult={Boolean(studio.result)}
                 hasDocument={Boolean(studio.document)}
+                savedConfigs={extractorConfigs.configs}
                 onNerStrategy={studio.setNerStrategy}
                 onResolutionStrategy={studio.setResolutionStrategy}
                 onNerField={studio.setNerField}
                 onResolutionField={studio.setResolutionField}
                 onRefreshModels={() => void studio.refreshModels()}
                 onRun={() => void studio.run()}
+                onApplySavedConfig={(saved) =>
+                  studio.applyExtractorConfig(saved.strategy, saved.config)
+                }
               />
               <SchemaPanel
                 presets={studio.bootstrap.presets}
@@ -459,6 +491,7 @@ export default function App() {
           />
         </aside>
       </main>
+      )}
 
       {showHelp ? (
         <HelpCard

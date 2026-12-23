@@ -8,7 +8,7 @@ from synirmos.extraction.schema import ExtractionSchema
 
 from ..fields import normalize_config
 from ..models import ClassSpec, PredicateSpec
-from . import gliner, heuristic, ollama, resolution
+from . import gliner, gliner_relex, heuristic, ollama, resolution
 from .base import ProposalOutcome, StudioExtractor
 
 
@@ -24,6 +24,7 @@ _NER_MODULES = {
     "heuristic": heuristic,
     "ollama": ollama,
     "gliner": gliner,
+    "gliner-relex": gliner_relex,
 }
 
 _DEFAULT_NER = "heuristic"
@@ -71,6 +72,11 @@ def create_extractor(
             return gliner.StudioGlinerExtractor(schema, classes, predicates, config)
         except RuntimeError as exc:
             raise StrategyUnavailable(str(exc), hint=gliner.INSTALL_HINT) from exc
+    if strategy_id == "gliner-relex":
+        try:
+            return gliner_relex.StudioGlinerRelexExtractor(schema, classes, predicates, config)
+        except RuntimeError as exc:
+            raise StrategyUnavailable(str(exc), hint=gliner_relex.INSTALL_HINT) from exc
     if strategy_id == "ollama":
         return ollama.OllamaExtractor(schema, classes, predicates, config)
     raise ValueError(f"unknown extraction strategy {strategy_id!r}")
@@ -83,6 +89,7 @@ def catalog(*, ollama_base_url: str | None = None) -> dict[str, Any]:
         heuristic.descriptor_for(),
         ollama.descriptor_for(ollama_base_url) if ollama_base_url else ollama.descriptor_for(),
         gliner.descriptor_for(),
+        gliner_relex.descriptor_for(),
     ]
     return {
         "strategies": strategies,

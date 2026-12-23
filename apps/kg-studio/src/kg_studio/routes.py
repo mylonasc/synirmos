@@ -41,12 +41,20 @@ from .documents import (
     remove_annotation,
 )
 from .export import EXPORTERS
+from .extractor_configs import (
+    ExtractorConfigNotFound,
+    ExtractorConfigStore,
+    ProtectedConfig,
+    probe,
+)
 from .models import (
     AddMentionRequest,
     AddRelationRequest,
     AnnotationRequest,
     CreateRunRequest,
     CreateTextRequest,
+    ExtractorConfigCreate,
+    ExtractorConfigUpdate,
     RemoveAnnotationRequest,
 )
 from .pipeline import DISCLAIMER, STUDIO_ANALYSIS
@@ -99,7 +107,9 @@ def _annotation_payload(document: StudioDocument) -> dict[str, Any]:
     }
 
 
-def register_routes(app: FastAPI, store: StudioStore) -> None:
+def register_routes(
+    app: FastAPI, store: StudioStore, extractor_configs: ExtractorConfigStore
+) -> None:
     """Attach every API route to ``app``, closing over one store."""
 
     _register_metadata(app, store)
@@ -107,6 +117,7 @@ def register_routes(app: FastAPI, store: StudioStore) -> None:
     _register_documents(app, store)
     _register_annotations(app, store)
     _register_runs(app, store)
+    _register_extractor_configs(app, extractor_configs)
 
 
 # -- metadata ---------------------------------------------------------------
@@ -353,6 +364,66 @@ def _register_runs(app: FastAPI, store: StudioStore) -> None:
         if format.casefold() == "json":
             return Response(content=_encode(body), media_type=media_type, headers=headers)
         return PlainTextResponse(content=body, media_type=media_type, headers=headers)
+
+
+def _register_extractor_configs(app: FastAPI, configs: ExtractorConfigStore) -> None:
+    @app.get("/api/extractor-configs")
+    def list_extractor_configs() -> dict[str, Any]:
+        return {"configs": configs.list_configs()}
+
+    @app.post("/api/extractor-configs", status_code=201)
+    def create_extractor_config(body: ExtractorConfigCreate) -> dict[str, Any]:
+        try:
+            return configs.create(name=body.name, strategy=body.strategy, config=body.config)
+        except ValueError as exc:
+            raise HTTPException(status_code=422, detail=str(exc)) from exc
+
+    @app.get("/api/extractor-configs/{config_id}")
+    def get_extractor_config(config_id: str) -> dict[str, Any]:
+        try:
+            return configs.get(config_id)
+        except ExtractorConfigNotFound as exc:
+            raise HTTPException(status_code=404, detail="extractor config not found") from exc
+
+    @app.patch("/api/extractor-configs/{config_id}")
+    def update_extractor_config(config_id: str, body: ExtractorConfigUpdate) -> dict[str, Any]:
+        try:
+            return configs.update(
+                config_id, name=body.name, strategy=body.strategy, config=body.config
+            )
+        except ExtractorConfigNotFound as exc:
+            raise HTTPException(status_code=404, detail="extractor config not found") from exc
+        except ValueError as exc:
+            raise HTTPException(status_code=422, detail=str(exc)) from exc
+
+    @app.delete("/api/extractor-configs/{config_id}", status_code=204)
+    def delete_extractor_config(config_id: str) -> Response:
+        try:
+            configs.delete(config_id)
+        except ExtractorConfigNotFound as exc:
+            raise HTTPException(status_code=404, detail="extractor config not found") from exc
+        except ProtectedConfig as exc:
+            raise HTTPException(status_code=409, detail=str(exc)) from exc
+        return Response(status_code=204)
+
+    @app.post("/api/extractor-configs/{config_id}/reset")
+    def reset_extractor_config(config_id: str) -> dict[str, Any]:
+        try:
+            return configs.reset(config_id)
+        except ExtractorConfigNotFound as exc:
+            raise HTTPException(status_code=404, detail="extractor config not found") from exc
+        except ProtectedConfig as exc:
+            raise HTTPException(status_code=409, detail=str(exc)) from exc
+
+    @app.post("/api/extractor-configs/{config_id}/test")
+    def test_extractor_config(config_id: str) -> dict[str, Any]:
+        """Probe the configured backend; may download a model on first use."""
+
+        try:
+            record = configs.get(config_id)
+        except ExtractorConfigNotFound as exc:
+            raise HTTPException(status_code=404, detail="extractor config not found") from exc
+        return probe(record)
 
 
 def _encode(body: str) -> bytes:

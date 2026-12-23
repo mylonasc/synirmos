@@ -11,9 +11,10 @@ dependencies = [
 ]
 
 [project.optional-dependencies]
-# Optional local NER backend. The studio detects it when installed and keeps the
-# strategy disabled with an install hint otherwise.
+# Optional local NER backends. The studio detects them when installed and keeps
+# the strategy disabled with an install hint otherwise.
 gliner = ["gliner2[local]>=2.2,<3"]
+gliner-relex = ["gliner>=0.2.30,<0.3"]
 
 [project.scripts]
 kg-studio = "kg_studio.__main__:main"

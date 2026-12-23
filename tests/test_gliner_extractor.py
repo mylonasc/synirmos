@@ -226,6 +226,55 @@ def test_conforms_to_port_and_validates_cleanly():
     assert len(valid.entities) == 2 and len(valid.relations) == 1
 
 
+def test_report_confidences_use_final_local_keys():
+    schema = compile_schema(release_v1())
+    text = "Ada Lovelace works for Acme Analytics. Ada Lovelace works for Acme Analytics."
+    payload = _payload(
+        text,
+        {
+            "person": [
+                _item("Ada Lovelace", text, 0.4, occurrence=1),
+                _item("Ada Lovelace", text, 0.9, occurrence=2),
+            ],
+            "organization": [_item("Acme Analytics", text, 0.6, occurrence=1)],
+        },
+        {
+            "works_for": [
+                {
+                    "head": _item("Ada Lovelace", text, 0.8, occurrence=1),
+                    "tail": _item("Acme Analytics", text, 0.8, occurrence=1),
+                    "confidence": 0.1,  # under threshold: consumed r0, never emitted
+                },
+                {
+                    "head": _item("Ada Lovelace", text, 0.8, occurrence=2),
+                    "tail": _item("Acme Analytics", text, 0.8, occurrence=1),
+                    "confidence": 0.8,
+                },
+            ]
+        },
+    )
+    extractor, _ = _extractor(schema, payload)
+    operation, _captured = _operation(text, schema)
+    candidates = extractor.propose(operation, run_id="run:conf")
+    conf = extractor.report.confidences
+    assert conf, "confidences must be recorded when the backend scores items"
+    assert {key for key in conf if key.startswith("e")} == {
+        entity.local_key for entity in candidates.entities
+    }
+    assert {key for key in conf if key.startswith("r")} == {
+        relation.local_key for relation in candidates.relations
+    }
+    person_key = next(e.local_key for e in candidates.entities if e.name == "Ada Lovelace")
+    # Per-entity confidence is the maximum across that entity's mentions.
+    assert conf[person_key] == pytest.approx(0.9)
+    org_key = next(e.local_key for e in candidates.entities if e.name == "Acme Analytics")
+    assert conf[org_key] == pytest.approx(0.6)
+    # The surviving relation was created as r1 but re-keyed to r0 after the
+    # low-confidence sibling abstained; the confidence follows the new key.
+    assert candidates.relations[0].local_key == "r0"
+    assert conf["r0"] == pytest.approx(0.8)
+
+
 def test_unicode_offsets_map_to_exact_byte_spans():
     schema = compile_schema(release_v1())
     payload = _payload(
@@ -523,6 +572,27 @@ def test_label_projection_is_explicit_and_collision_checked():
         "organization": "organization",
     }
     assert set(backend.last_schema.relations_arg) == {"works_for"}
+
+
+def test_predicate_descriptions_condition_the_backend_schema():
+    schema = compile_schema(release_v1())
+    described = "Employment link between a person and an organization"
+    extractor, backend = _extractor(
+        schema,
+        _payload(ASCII_TEXT, {}),
+        predicate_descriptions={WORKS: described},
+    )
+    operation, _ = _operation(ASCII_TEXT, schema)
+    extractor.propose(operation, run_id="run:pred-descriptions")
+    assert backend.last_schema.relations_arg == {"works_for": described}
+
+    bare_extractor, bare_backend = _extractor(schema, _payload(ASCII_TEXT, {}))
+    bare_extractor.propose(operation, run_id="run:no-pred-descriptions")
+    assert bare_backend.last_schema.relations_arg == {"works_for": ""}
+    assert bare_extractor.task_spec.config_fingerprint != extractor.task_spec.config_fingerprint
+
+    with pytest.raises(ValueError, match="predicate_descriptions for predicates outside"):
+        GlinerExtractor(schema, device="cpu", predicate_descriptions={"onto:missing": "x"})
 
 
 def test_blank_label_override_is_rejected_not_silently_ignored():
