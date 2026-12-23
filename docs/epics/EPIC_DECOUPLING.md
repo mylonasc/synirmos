@@ -55,6 +55,24 @@ connector layout, review status, keyboard navigation and sample switching),
 and wheel asset inclusion. No backend or workspace migration is required.
 Next: review PR #117.
 
+Extractor/index configuration follow-up (#116 / PR #117): adopted the shared
+GLiNER description support and Relex adapter from #115 without taking the
+original KG Studio UI. The full app adds validated CPU model controls, including
+Ollama decoding and JERE limits. A separate LanceDB configuration node feeds
+Graph & search; each immutable recipe binds to an approved pin. Exact/IVF_FLAT
+generations coexist, with BM25, vector and fused search and bounded traversal.
+Ollama embeddings use loopback with explicit document/query sharing consent;
+BM25 makes no embedding calls. Existing hash generations still open without a
+migration. Fresh all-extras testing found PyTorch 2.16 dropped the DeBERTa
+dependency `torch.jit.script`; the GLiNER extras now constrain PyTorch to <2.16.
+Verification: 1291 core tests passed, two opt-in model tests passed separately
+on locked CPU dependencies, coverage 92.83%, examples/build/installed-wheel
+smoke green. Nine app API tests and the Chromium walkthrough passed, including
+both LanceDB strategies, exact-pin isolation and local Ollama test transport
+(not real Ollama inference). Live demo on 8776 was restarted on its existing
+workspace with the extras; original KG Studio was not restarted. Next: review
+PR #117, noting the shared adapter code also present in #115.
+
 [PR #91](https://github.com/mylonasc/synirmos/pull/91) squash-merged at `a08b122`,
 raising the backend floor to GestaltDB 0.18.1 and adding cited temporal reasoning,
 support revision, opt-in equality and inferred retrieval, and reviewed synthesis.

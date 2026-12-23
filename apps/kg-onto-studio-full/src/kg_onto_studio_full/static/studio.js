@@ -1,5 +1,5 @@
 import {turtleEditor} from "./turtle-editor.js";
-import {connectWorkflow} from "./workflow-map.js?v=3";
+import {connectWorkflow} from "./workflow-map.js?v=4";
 
 const $ = (id) => document.getElementById(id);
 const draftInput = $("turtle-draft");
@@ -112,12 +112,50 @@ function stamp(snapshot) {
   return el("p", `Commit ${snapshot.commit_horizon ?? "—"} · valid ${snapshot.point.valid_time} · known ${snapshot.point.info_horizon}`);
 }
 
-function setIndexControls() {
-  const index = state.indexes.find((row) => row.pin === pin());
-  $("index-tools").hidden = !state.index_available;
-  $("build-index").disabled = !pin() || !!index;
-  $("index-status").textContent = index ? `Indexed · ${index.generation.slice(-12)} · offline fixture embeddings` : (pin() ? "No index built for this snapshot" : "Save and select a snapshot to build a scoped index");
-  options("search-mode", [["reference", "Exact phrase · reference"], ...(index && state.index_available ? [["lexical", "Indexed · BM25"], ["hybrid", "Indexed · BM25 + fixture vectors"]] : [])]);
+function indexRows(id) {
+  return [...new Map(state.indexes.filter((row) => row.pin === id).reverse().map((row) => [row.generation, row])).values()].reverse();
+}
+
+function recipeLabel(row) {
+  const recipe = row.recipe;
+  return `${recipe?.vector_search === "ann" ? "IVF_FLAT" : "Exact cosine"} · ${recipe?.provider === "ollama" ? recipe.model : "hash fixture"} · ${recipe?.dimension ?? 32}D`;
+}
+
+function updateSearchMode() {
+  const mode = $("search-mode").value;
+  const row = indexRows(pin()).find((item) => item.generation === $("generation").value);
+  const local = row?.recipe?.provider === "ollama" && ["vector", "hybrid"].includes(mode);
+  $("generation-control").hidden = mode === "reference";
+  $("hybrid-depth").hidden = mode !== "hybrid";
+  $("query-consent").hidden = !local;
+  const consent = $("search").elements.namedItem("consent");
+  consent.required = local;
+  consent.checked = false;
+}
+
+function setIndexControls(preferred) {
+  const rows = indexRows(pin());
+  options("generation", rows.map((row) => [row.generation, `${recipeLabel(row)} · ${row.generation.slice(-8)}`]), null, preferred);
+  options("search-mode", [["reference", "Exact phrase · reference"], ...(rows.length && state.index_available
+    ? [["lexical", "LanceDB · BM25"], ["vector", "LanceDB · vector"], ["hybrid", "LanceDB · BM25 + vector (RRF)"]] : [])]);
+  $("index-status").textContent = rows.length ? `${rows.length} index generation(s) for this snapshot` : pin()
+    ? "No index built for this snapshot" : "Save a snapshot to enable LanceDB indexing";
+  $("status-index").textContent = state.index_available ? "LanceDB available" : "Optional extra";
+  $("index-setup").textContent = !state.index_available ? 'Install the indexed extra, then restart: uv sync --locked --extra indexed.'
+    : state.pins.length ? "" : "Save a snapshot in Graph & search before building an index.";
+  $("embedding-provider").options[1].disabled = !state.models.capabilities.ollama;
+  updateIndexBuild();
+  updateSearchMode();
+}
+
+function updateIndexBuild() {
+  const local = $("embedding-provider").value === "ollama";
+  $("embedding-ollama").hidden = !local;
+  $("embedding-ollama").disabled = !local;
+  $("index-build").elements.namedItem("consent").checked = false;
+  const target = $("index-pin").value;
+  $("build-index").disabled = !state.index_available || !target;
+  $("index-view").replaceChildren(...indexRows(target).map((row) => card(recipeLabel(row), el("code", row.generation), details("Saved recipe", row.recipe ?? {provider: "hash", dimension: 32, vector_search: "exact"}))));
 }
 
 function showWorkflowStatus() {
@@ -147,7 +185,8 @@ async function refresh(prefer = {}) {
   options("extract-source", sources, sources.length ? null : "No captured sources", prefer.source);
   options("induction-source", sources, sources.length ? null : "No captured sources", prefer.source);
   options("pin", state.pins.map((p) => [p.id, p.label]), "Current graph", prefer.pin);
-  setIndexControls();
+  options("index-pin", state.pins.map((p) => [p.id, p.label]), "Choose a saved snapshot", prefer.pin || pin() || undefined);
+  setIndexControls(prefer.generation);
   options("induction", state.induction.map((row) => [row.id, `${row.release_id ? "Released" : "Pending"} · ${row.id.slice(-8)}`]), null, prefer.induction);
   options("staged", [...state.proposals].reverse().map((p) => [p.id, `${sourceLabel(p.source_id)} · ${p.published ? "published" : (p.reviews.at(-1)?.status ?? "staged")} · ${p.id.slice(-8)}`]), null, prefer.proposal);
   $("samples").replaceChildren();
@@ -175,6 +214,7 @@ function updateChunks(reset = false) {
   const {capabilities, settings} = state.models;
   const live = [
     ...(capabilities.gliner ? [["gliner", "GLiNER2.5 · real CPU model"]] : []),
+    ...(capabilities["gliner-relex"] ? [["gliner-relex", "GLiNER-Relex · real CPU model"]] : []),
     ...(capabilities.ollama && settings.ollama_model ? [["ollama", "JERE · local Ollama model (CPU)"]] : []),
   ];
   options("engine", [...(source?.sample ? [["jere", "JERE · scripted sample"]] : []), ...live, ["lexical", "Lexical fixture"]], null, reset ? "" : undefined);
@@ -202,9 +242,43 @@ function updateInductionChunks(reset = false) {
 }
 
 function showModelSettings() {
-  const {settings, capabilities} = state.models;
-  for (const [key, value] of Object.entries(settings)) $("model-settings").elements.namedItem(key).value = value;
+  const {settings, capabilities, fields} = state.models;
+  const form = $("model-settings");
+  for (const [group, value] of Object.entries(settings)) {
+    if (!fields[group]) {
+      form.elements.namedItem(group).value = value;
+      continue;
+    }
+    const container = form.querySelector(`[data-options="${group}"]`);
+    container.replaceChildren(...Object.entries(fields[group]).map(([key, field]) => {
+      const spec = field.anyOf?.find((item) => item.type !== "null") ?? field;
+      const label = el("label", field.title);
+      const control = el(spec.enum ? "select" : "input");
+      control.name = `${group}.${key}`;
+      if (spec.enum) {
+        for (const choice of spec.enum) control.add(new Option(choice, choice));
+      } else if (spec.type === "boolean") {
+        control.type = "checkbox";
+        control.checked = value[key];
+        label.className = "check";
+      } else if (["integer", "number"].includes(spec.type)) {
+        control.type = "number";
+        control.step = spec.type === "integer" ? "1" : "any";
+        if (spec.minimum !== undefined) control.min = spec.minimum;
+        if (spec.maximum !== undefined) control.max = spec.maximum;
+        control.required = !field.anyOf;
+      } else {
+        control.required = !field.anyOf;
+        control.maxLength = 141;
+      }
+      if (spec.type !== "boolean") control.value = value[key] ?? "";
+      label.append(control);
+      if (field.description) label.append(el("small", field.description));
+      return label;
+    }));
+  }
   $("gliner-status").textContent = capabilities.gliner ? "Available · CPU" : "Not installed · uv sync --extra gliner";
+  $("relex-status").textContent = capabilities["gliner-relex"] ? "Available · CPU" : "Not installed · uv sync --extra gliner-relex";
   $("ollama-status").textContent = capabilities.ollama ? "Adapter installed · CPU requests only" : "Not installed · uv sync --extra ollama";
 }
 
@@ -486,7 +560,7 @@ async function render() {
 for (const button of document.querySelectorAll("[data-pane]")) {
   button.addEventListener("click", () => run(async () => {
     active = button.dataset.pane;
-    for (const tab of document.querySelectorAll("[data-pane]")) tab === button ? tab.setAttribute("aria-current", active === "models" ? "true" : "step") : tab.removeAttribute("aria-current");
+    for (const tab of document.querySelectorAll("[data-pane]")) tab === button ? tab.setAttribute("aria-current", button.classList.contains("configuration") ? "true" : "step") : tab.removeAttribute("aria-current");
     for (const pane of document.querySelectorAll(".pane")) pane.hidden = pane.id !== active;
     await render();
   }));
@@ -585,22 +659,41 @@ action("save-pin", "submit", async (e) => {
 action("pin", "change", async () => {
   $("search-view").replaceChildren();
   $("reason-pin-view").replaceChildren();
+  $("index-pin").value = pin() || "";
   setIndexControls();
   showWorkflowStatus();
   await showGraph();
 });
-action("build-index", "click", async () => {
-  await api(`/pins/${enc(pin())}/index`, {});
-  await refresh();
+$("open-index").addEventListener("click", () => document.querySelector('[data-pane="index-config"]').click());
+$("open-models").addEventListener("click", () => document.querySelector('[data-pane="models"]').click());
+$("open-index-search").addEventListener("click", () => document.querySelector('[data-pane="graph"]').click());
+action("index-pin", "change", updateIndexBuild);
+action("embedding-provider", "change", updateIndexBuild);
+action("search-mode", "change", updateSearchMode);
+action("generation", "change", updateSearchMode);
+action("index-build", "submit", async (event) => {
+  const selected = $("index-pin").value;
+  const {dimension, port, consent, ...data} = formData(event.target);
+  $("index-build").elements.namedItem("consent").checked = false;
+  const row = await api(`/pins/${enc(selected)}/index`, {...data, dimension: Number(dimension),
+    ...(port ? {port: Number(port), consent: !!consent} : {})});
+  $("search-view").replaceChildren();
+  $("reason-pin-view").replaceChildren();
+  await refresh({pin: selected, generation: row.generation});
   $("search-mode").value = "hybrid";
-  return "Scoped index built. Search the saved snapshot in indexed mode.";
+  updateSearchMode();
+  return "Snapshot index ready. Open Graph & search to compare rankings.";
 });
 action("search", "submit", async (e) => {
   const data = formData(e.target);
-  const result = await api("/retrieve", {query: data.query, mode: data.mode, include_inferred: !!data.include_inferred, activation: activation(), pin: pin()});
+  $("search").elements.namedItem("consent").checked = false;
+  const result = await api("/retrieve", {query: data.query, mode: data.mode, include_inferred: !!data.include_inferred, activation: activation(), pin: pin(),
+    generation: data.mode === "reference" ? null : data.generation, consent: !!data.consent,
+    top_k: Number(data.top_k), max_hops: Number(data.max_hops), max_fanout: Number(data.max_fanout),
+    candidate_k: data.mode === "hybrid" && data.candidate_k ? Number(data.candidate_k) : null});
   const output = $("search-view");
   output.replaceChildren(card(`Search · ${result.status} · ${result.release}`, stamp(result.snapshot),
-    el("small", result.generation ? `Indexed generation ${result.generation}` : "Reference search"),
+    el("small", result.generation ? `Indexed generation ${result.generation} · ${recipeLabel(result)}` : "Reference search"),
     el("p", `${result.chunk_ids.length} matched passages · ${result.traversed.length} observed edges · ${result.derived.length} derived edges`),
     ...result.citations.map(evidence), details("Observed edges", result.traversed), details("Derived edges and supporting record IDs", result.derived), details("Read status and gaps", result.gaps)));
 });
@@ -620,7 +713,17 @@ action("induce-live", "submit", async () => {
 });
 action("model-settings", "submit", async (e) => {
   const data = formData(e.target);
-  await api("/models", {...data, gliner_threshold: Number(data.gliner_threshold), ollama_port: Number(data.ollama_port)});
+  const payload = {gliner_checkpoint: data.gliner_checkpoint, gliner_threshold: Number(data.gliner_threshold),
+    ollama_port: Number(data.ollama_port), ollama_model: data.ollama_model};
+  for (const [group, fields] of Object.entries(state.models.fields)) {
+    payload[group] = Object.fromEntries(Object.entries(fields).map(([key, field]) => {
+      const spec = field.anyOf?.find((item) => item.type !== "null") ?? field;
+      const value = data[`${group}.${key}`];
+      return [key, spec.type === "boolean" ? !!value : value === "" && field.anyOf ? null
+        : ["integer", "number"].includes(spec.type) ? Number(value) : value];
+    }));
+  }
+  await api("/models", payload);
   await refresh();
   return "Model settings saved. No model was contacted.";
 });

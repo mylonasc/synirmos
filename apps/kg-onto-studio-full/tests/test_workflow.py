@@ -159,10 +159,10 @@ def test_local_http_and_source_bytes(tmp_path):
         assert 'id="turtle-draft"' in index.text
         assert index.headers["Cache-Control"] == "no-cache"
         for path in (
-            "/static/studio.css?v=3",
-            "/static/studio.js?v=3",
+            "/static/studio.css?v=4",
+            "/static/studio.js?v=4",
             "/static/turtle-editor.js",
-            "/static/workflow-map.js?v=3",
+            "/static/workflow-map.js?v=4",
         ):
             asset = c.get(path)
             assert asset.status_code == 200
@@ -245,6 +245,7 @@ def test_candidate_selection_is_separately_reviewed(tmp_path):
 def local_chat_server():
     requests = []
     tag = "studio-test:latest"
+    embeddings = {"digest": "b" * 64, "requests": []}
 
     class Handler(BaseHTTPRequestHandler):
         def _reply(self, payload):
@@ -257,11 +258,33 @@ def local_chat_server():
 
         def do_GET(self):
             if self.path == "/api/tags":
-                self._reply({"models": [{"name": tag, "digest": "a" * 64}]})
+                self._reply(
+                    {
+                        "models": [
+                            {"name": tag, "digest": "a" * 64},
+                            {
+                                "name": "studio-embed:latest",
+                                "digest": embeddings["digest"],
+                                "capabilities": ["embedding"],
+                            },
+                        ]
+                    }
+                )
             else:
                 self.send_error(404)
 
         def do_POST(self):
+            if self.path == "/api/embed":
+                request = json.loads(self.rfile.read(int(self.headers["Content-Length"])))
+                embeddings["requests"].append(request)
+                dim = request["dimensions"]
+                self._reply(
+                    {
+                        "model": "studio-embed:latest",
+                        "embeddings": [[1.0] + [0.0] * (dim - 1) for _ in request["input"]],
+                    }
+                )
+                return
             if self.path != "/api/chat":
                 self.send_error(404)
                 return
@@ -303,7 +326,7 @@ def local_chat_server():
         runner = Thread(target=server.serve_forever, daemon=True)
         runner.start()
         try:
-            yield server.server_port, requests
+            yield server.server_port, requests, embeddings
         finally:
             server.shutdown()
             runner.join()
@@ -311,7 +334,7 @@ def local_chat_server():
 
 def test_ollama_real_transport_for_custom_source_and_induction(tmp_path, local_chat_server):
     pytest.importorskip("langchain_ollama")
-    port, requests = local_chat_server
+    port, requests, _ = local_chat_server
     with client(tmp_path) as c:
         template = get(c, "/api/state")["turtle_template"]
         base = "https://vocabulary.example/#"
@@ -325,7 +348,16 @@ def test_ollama_real_transport_for_custom_source_and_induction(tmp_path, local_c
                 "text": template["text"].replace(template["base_iri"], base),
             },
         )
-        post(c, "/api/models", {"ollama_port": port, "ollama_model": "studio-test"})
+        post(
+            c,
+            "/api/models",
+            {
+                "ollama_port": port,
+                "ollama_model": "studio-test",
+                "ollama": {"temperature": 0.2, "num_predict": 512},
+                "jere": {"max_tool_steps": 2},
+            },
+        )
         assert post(c, "/api/models/ollama/catalog")["models"][0]["name"] == "studio-test:latest"
         source = post(
             c,
@@ -339,6 +371,7 @@ def test_ollama_real_transport_for_custom_source_and_induction(tmp_path, local_c
         assert not requests
         proposal = post(c, "/api/proposals", {**params, "consent": True})
         assert proposal["report"]["model"] == "studio-test:latest"
+        assert proposal["report"]["jere"]["max_tool_steps"] == 2
         assert proposal["report"]["exposed_entities"] == []
         assert proposal["entities"][0]["name"] == "Mira Chen"
         assert not get(c, "/api/graph")["entities"]
@@ -360,6 +393,10 @@ def test_ollama_real_transport_for_custom_source_and_induction(tmp_path, local_c
         assert base in c.get(f"/api/ontology/{v2['id']}/artifact/ttl").text
         assert len(requests) == 2 and all(r["options"]["num_gpu"] == 0 for r in requests)
         assert requests[0]["tools"] and not requests[1].get("tools")
+        assert all(
+            r["options"]["temperature"] == 0.2 and r["options"]["num_predict"] == 512
+            for r in requests
+        )
 
 
 def test_index_binds_saved_pin_and_reopens(tmp_path):
@@ -371,6 +408,8 @@ def test_index_binds_saved_pin_and_reopens(tmp_path):
         post(c, "/api/retrieve", {"query": "Observatory", "mode": "lexical"}, expected=400)
         generation = post(c, f"/api/pins/{pin}/index")["generation"]
         assert generation == post(c, f"/api/pins/{pin}/index")["generation"]
+        ann = post(c, f"/api/pins/{pin}/index", {"vector_search": "ann", "dimension": 48})
+        assert ann["generation"] != generation
         approve(c, propose(c, "alias"))
         newer = post(c, "/api/pins", {"label": "Unindexed view"})["id"]
         post(
@@ -379,16 +418,72 @@ def test_index_binds_saved_pin_and_reopens(tmp_path):
             {"query": "Observatory", "mode": "lexical", "pin": newer},
             expected=404,
         )
+        post(
+            c,
+            "/api/retrieve",
+            {
+                "query": "Observatory",
+                "mode": "vector",
+                "pin": newer,
+                "generation": ann["generation"],
+            },
+            expected=404,
+        )
     with client(tmp_path) as reopened:
-        for mode in ("lexical", "hybrid"):
+        for mode in ("lexical", "vector", "hybrid"):
+            selected = ann["generation"] if mode == "vector" else generation
             result = post(
                 reopened,
                 "/api/retrieve",
-                {"query": "Observatory", "mode": mode, "pin": pin, "include_inferred": True},
+                {
+                    "query": "Observatory",
+                    "mode": mode,
+                    "pin": pin,
+                    "include_inferred": True,
+                    "generation": selected,
+                    **({"top_k": 1, "candidate_k": 2} if mode == "hybrid" else {}),
+                },
             )
-            assert result["generation"] == generation
+            assert result["generation"] == selected
             assert result["status"] == "complete"
-            assert result["derived"]
             quotes = [row["quote"] for row in result["citations"]]
-            assert "Ada Vale works for North Observatory." in quotes
+            if mode != "vector":
+                assert result["derived"]
+                assert "Ada Vale works for North Observatory." in quotes
+            else:
+                # Approximate vector filtering can miss a chunk; it must not fall back.
+                assert result["recipe"]["vector_search"] == "ann"
             assert not any("A. Vale" in quote for quote in quotes)
+        post(
+            reopened,
+            "/api/retrieve",
+            {"query": "Observatory", "mode": "hybrid", "pin": pin, "top_k": 3, "candidate_k": 2},
+            expected=400,
+        )
+
+
+def test_ollama_index_consent_and_digest(tmp_path, local_chat_server):
+    pytest.importorskip("lancedb")
+    pytest.importorskip("langchain_ollama")
+    port, _, embeddings = local_chat_server
+    with client(tmp_path) as c:
+        author(c)
+        approve(c, propose(c, "roster"))
+        pin = post(c, "/api/pins", {"label": "Indexed view"})["id"]
+        recipe = {"provider": "ollama", "port": port, "model": "studio-embed", "dimension": 8}
+        post(c, f"/api/pins/{pin}/index", recipe, expected=422)
+        assert not embeddings["requests"]
+        built = post(c, f"/api/pins/{pin}/index", {**recipe, "consent": True})
+        assert built["recipe"]["digest"] == "b" * 64 and "consent" not in built["recipe"]
+        call_count = len(embeddings["requests"])
+        assert call_count > 0
+        params = {"query": "Observatory", "pin": pin, "generation": built["generation"]}
+        post(c, "/api/retrieve", {**params, "mode": "hybrid"}, expected=400)
+        assert post(c, "/api/retrieve", {**params, "mode": "lexical"})["chunk_ids"]
+        assert len(embeddings["requests"]) == call_count
+        assert post(c, "/api/retrieve", {**params, "mode": "hybrid", "consent": True})["chunk_ids"]
+        assert len(embeddings["requests"]) == call_count + 1
+        assert all(request["options"]["num_gpu"] == 0 for request in embeddings["requests"])
+        embeddings["digest"] = "c" * 64
+        post(c, "/api/retrieve", {**params, "mode": "vector", "consent": True}, expected=400)
+        assert len(embeddings["requests"]) == call_count + 1

@@ -8,6 +8,7 @@ from langsmith import tracing_context
 
 from synirmos.context.providers import GraphContextProvider
 from synirmos.core.context import ContextRequest, ExposureSet, KnowledgeQuery
+from synirmos.core.contracts import json_fingerprint
 from synirmos.core.extraction import ExtractionCandidates, ExtractionLimits, ReviewDecision
 from synirmos.core.graph import ApprovalStatus
 from synirmos.core.models import LLMSettings
@@ -20,6 +21,7 @@ from synirmos.extraction.fakes import (
 from synirmos.extraction.profiles import allowlist_for_schema
 from synirmos.processing.agentic import JereExtractor, ProposerVocabulary
 from synirmos.processing.agentic.common import AgentCache
+from synirmos.processing.agentic.limits import JereLimits
 from synirmos.staging.store import StagingStore
 
 from . import models
@@ -87,7 +89,7 @@ def _script(sample, schema, known, text):
     )
 
 
-def _jere(w, publisher, session, source, subject, *, live, share_context):
+def _jere(w, publisher, session, source, subject, *, live, share_context, config):
     known = None
     if not live or share_context:
         available = context(session)
@@ -101,15 +103,29 @@ def _jere(w, publisher, session, source, subject, *, live, share_context):
         "exposed_entities": [e.properties.to_dict().get("name") for e in exposed],
     }
     if live:
-        model, chat = models.chat(models.get(w))
-        settings = LLMSettings(provider=f"ollama:{model.digest}", model=model.name, max_attempts=1)
-        report.update(model=model.name, digest=model.digest, device="cpu")
+        model, chat = models.chat(config)
+        options = config.ollama.model_dump()
+        fingerprint = json_fingerprint(options)
+        settings = LLMSettings(
+            provider=f"ollama:{model.digest}:{fingerprint}",
+            model=model.name,
+            max_attempts=config.jere.max_attempts,
+        )
+        limits = JereLimits(**config.jere.model_dump(exclude={"max_attempts"}))
+        report.update(
+            model=model.name,
+            digest=model.digest,
+            device="cpu",
+            decoding=options,
+            jere=config.jere.model_dump(),
+        )
     else:
         if not source["sample"]:
             raise ValueError("The scripted JERE model only understands the bundled sources")
         script = _script(source["sample"], publisher.schema, exposed, subject.text)
         chat = scripted_chat_model(script)
         settings = LLMSettings(provider="offline-fixture", model="studio-script", max_attempts=1)
+        limits = JereLimits()
         report["scripted_tool"] = script[0].tool_calls[0].name
     classes, predicates = allowlist_for_schema(publisher.schema)
     extractor = JereExtractor(
@@ -118,6 +134,7 @@ def _jere(w, publisher, session, source, subject, *, live, share_context):
         cache=AgentCache(w.root / "agent-cache.json"),
         vocabulary=ProposerVocabulary(allowed_classes=classes, allowed_predicates=predicates),
         known_entities=exposed,
+        limits=limits,
         schema_fingerprint=publisher.schema.fingerprint,
     )
     return (
@@ -136,6 +153,7 @@ def propose(
     source = w.get("source", source_id)
     subject, raw = w.subject(source, chunk)
     report = {}
+    config = models.get(w)
     with w.session(activation) as (session, ontology):
         publisher = w.kg.publisher(ontology=ontology, policy=POLICY, staging_path=staging(w).path)
         exposure = ExposureSet(scope=session.scope)
@@ -148,14 +166,17 @@ def propose(
                 subject,
                 live=engine == "ollama",
                 share_context=share_context,
+                config=config,
             )
-        elif engine == "gliner":
-            settings = models.get(w)
-            extractor = models.local_gliner(settings, ontology.release)
+        elif engine in {"gliner", "gliner-relex"}:
+            extractor = models.local_gliner(config, ontology.release, engine)
             report = {
-                "model": settings.gliner_checkpoint,
+                "model": extractor.model_id,
                 "device": "cpu",
-                "threshold": settings.gliner_threshold,
+                "threshold": extractor.threshold,
+                "decoding": config.relex.model_dump()
+                if engine == "gliner-relex"
+                else config.gliner.model_dump(),
             }
         else:
             extractor = CapitalizedMentionFake(publisher.schema)
@@ -167,10 +188,10 @@ def propose(
                 original=raw,
                 session=session,
                 exposure=exposure,
-                limits=ExtractionLimits(max_entities=32, max_relations=48, max_evidence_spans=112),
+                limits=ExtractionLimits(**config.candidates.model_dump()),
                 run_id=f"proposal:{uuid4().hex}",
             )
-        if engine in {"jere", "ollama", "gliner"}:
+        if engine != "lexical":
             report.update(asdict(extractor.report))
             if extractor.report.abstained:
                 return {"id": None, "engine": engine, "report": report}

@@ -19,7 +19,7 @@ def click(page, label):
 
 def verify_workflow_map(page):
     nav = page.get_by_role("navigation", name="Workflow map")
-    expect(nav.get_by_role("button")).to_have_count(7)
+    expect(nav.get_by_role("button")).to_have_count(8)
     expect(nav.get_by_role("button", name="1 · Ontology")).to_have_attribute("aria-current", "step")
     expect(nav.locator("#status-ontology")).to_have_text("No release yet")
     expect(nav.locator("#status-review")).to_have_text("Needs inputs")
@@ -31,6 +31,7 @@ def verify_workflow_map(page):
         ("models", "evolve"),
         ("evolve", "ontology"),
         ("review", "graph"),
+        ("index-config", "graph"),
         ("graph", "maintain"),
         ("maintain", "graph"),
     }
@@ -66,6 +67,11 @@ def verify_workflow_map(page):
     await_idle(page)
     expect(models).to_have_attribute("aria-current", "true")
     expect(page.get_by_role("heading", name="Local model settings")).to_be_visible()
+    page.get_by_text("GLiNER-Relex · joint entity and relation extraction", exact=True).click()
+    relex = page.get_by_label("Relation threshold", exact=False)
+    relex.fill("0.45")
+    click(page, "Save model settings")
+    expect(relex).to_have_value("0.45")
     click(page, "1 · Ontology")
 
 
@@ -171,8 +177,22 @@ def verify(url):
             "Ada Vale works for North Observatory."
         )
         expect(page.locator("#search-view")).to_contain_text("2 derived edges")
-        if page.locator("#index-tools").is_visible():
+        if page.locator("#status-index").inner_text() == "LanceDB available":
+            click(page, "Open index settings")
+            expect(page.get_by_role("heading", name="LanceDB index settings")).to_be_visible()
             click(page, "Build index for this snapshot")
+            page.get_by_label("Vector strategy").select_option("ann")
+            page.get_by_label("Vector dimension").fill("48")
+            click(page, "Build index for this snapshot")
+            expect(page.locator("#index-view")).to_contain_text("IVF_FLAT · hash fixture · 48D")
+            expect(page.locator("#index-view")).to_contain_text("Exact cosine · hash fixture · 32D")
+            click(page, "Back to Graph & search")
+            exact = page.get_by_role(
+                "option", name="Exact cosine · hash fixture · 32D", exact=False
+            )
+            page.get_by_label("Index generation").select_option(value=exact.get_attribute("value"))
+            page.get_by_text("Ranking and traversal limits", exact=True).click()
+            page.get_by_label("Hybrid candidates per leg").fill("8")
             click(page, "Search")
             expect(page.locator("#search-view")).to_contain_text("Indexed generation")
             expect(page.locator("#search-view")).to_contain_text(

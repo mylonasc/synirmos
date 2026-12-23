@@ -57,7 +57,7 @@ class Propose(Command):
     source_id: Short
     chunk: int = Field(default=0, ge=0, le=64)
     activation: Short | None = None
-    engine: Literal["jere", "lexical", "ollama", "gliner"] = "jere"
+    engine: Literal["jere", "lexical", "ollama", "gliner", "gliner-relex"] = "jere"
     consent: bool = False
     share_context: bool = False
 
@@ -91,7 +91,13 @@ class Search(Command):
     activation: Short | None = None
     pin: Short | None = None
     include_inferred: bool = False
-    mode: Literal["reference", "lexical", "hybrid"] = "reference"
+    mode: Literal["reference", "lexical", "vector", "hybrid"] = "reference"
+    generation: Short | None = None
+    consent: bool = False
+    top_k: int = Field(3, ge=1, le=25)
+    max_hops: int = Field(2, ge=0, le=4)
+    max_fanout: int = Field(10, ge=1, le=25)
+    candidate_k: int | None = Field(None, ge=1, le=100)
 
 
 class Evolve(Command):
@@ -163,7 +169,11 @@ def register_build_routes(app, workbench):
         return {
             "template": demo.ONTOLOGY,
             "turtle_template": turtle.template(),
-            "models": {"settings": models.get(w), "capabilities": models.capabilities()},
+            "models": {
+                "settings": models.get(w),
+                "capabilities": models.capabilities(),
+                "fields": models.configuration_schema(),
+            },
             "samples": {key: title for key, (title, _) in demo.SAMPLES.items()},
             "releases": w.rows("release"),
             "sources": [
@@ -274,8 +284,8 @@ def register_read_and_maintenance_routes(app, workbench):
         return w.save_pin(**data.model_dump())
 
     @app.post("/api/pins/{pin}/index", status_code=201)
-    def build_index(pin: str, w: W):
-        return indexed.build(w, pin)
+    def build_index(pin: str, data: indexed.BuildRecipe, w: W):
+        return indexed.build(w, pin, data)
 
     @app.get("/api/graph")
     def graph(w: W, pin: str | None = None, activation: str | None = None):
@@ -286,9 +296,16 @@ def register_read_and_maintenance_routes(app, workbench):
     def search(data: Search, w: W):
         if data.mode != "reference" and not data.pin:
             raise ValueError("Indexed retrieval requires a saved snapshot and its index")
+        if data.candidate_k is not None and (
+            data.mode != "hybrid" or data.candidate_k < data.top_k
+        ):
+            raise ValueError("Hybrid candidates per leg must be at least the result count")
+        bounds = data.model_dump(include={"top_k", "max_hops", "max_fanout"})
         with w.replay(data.pin) if data.pin else w.session(data.activation) as (session, release):
             if data.mode == "reference":
-                result = session.retrieve(data.query, include_inferred=data.include_inferred)
+                result = session.retrieve(
+                    data.query, include_inferred=data.include_inferred, **bounds
+                )
             else:
                 result = indexed.search(
                     w,
@@ -298,6 +315,10 @@ def register_read_and_maintenance_routes(app, workbench):
                     query=data.query,
                     mode=data.mode,
                     include_inferred=data.include_inferred,
+                    generation=data.generation,
+                    consent=data.consent,
+                    candidate_k=data.candidate_k,
+                    **bounds,
                 )
             return {
                 "snapshot": session.scope.snapshot,

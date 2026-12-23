@@ -4,8 +4,8 @@
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
   <title>KG Onto Studio Full</title>
-  <link rel="stylesheet" href="/static/studio.css?v=3">
-  <script type="module" src="/static/studio.js?v=3"></script>
+  <link rel="stylesheet" href="/static/studio.css?v=4">
+  <script type="module" src="/static/studio.js?v=4"></script>
 </head>
 <body>
   <header>
@@ -33,8 +33,9 @@
       <button data-pane="evolve" aria-controls="evolve" aria-labelledby="step-evolve" aria-describedby="status-evolve"><span id="step-evolve">5 · Evolve ontology</span><small id="status-evolve"></small></button>
       <button data-pane="maintain" aria-controls="maintain" aria-labelledby="step-maintain" aria-describedby="status-maintain"><span id="step-maintain">6 · Maintain</span><small id="status-maintain"></small></button>
       <button data-pane="models" class="configuration" aria-controls="models" aria-labelledby="step-models" aria-describedby="status-models"><span id="step-models">Model settings</span><small id="status-models">CPU backends</small></button>
+      <button data-pane="index-config" class="configuration" aria-controls="index-config" aria-labelledby="step-index" aria-describedby="status-index"><span id="step-index">Index settings</span><small id="status-index">LanceDB</small></button>
     </div>
-    <p id="workflow-description">Ontology and source evidence feed extraction; approved candidates can be published to the graph. Evolve ontology uses captured evidence to propose a new release. Maintain applies reviewed changes to the current graph. Model settings configure extraction and ontology suggestions.</p>
+    <p id="workflow-description">Ontology and source evidence feed extraction; approved candidates can be published to the graph. Evolution feeds back new releases and maintenance updates the current graph. Model settings configure extraction and suggestions; Index settings configures search on approved snapshots.</p>
   </nav>
   <main>
     <p id="notice" role="status" aria-live="polite">Loading workspace…</p>
@@ -76,6 +77,7 @@
     <section id="review" class="pane" hidden>
       <h2>Propose, validate, then review</h2>
       <p>Run a local model on your documents or choose a labeled demo fixture. Model results are proposals; only a reviewer can approve and publish them.</p>
+      <button type="button" id="open-models">Configure extractors</button>
       <form id="propose" class="toolbar">
         <label>Source<select id="extract-source" required></select></label><label>Chunk<select id="chunk" required></select></label>
         <label>Proposer<select id="engine"></select></label>
@@ -90,11 +92,19 @@
       <p>Inspect published supports, then search the same scope for cited passages. Saving a pin freezes both the native commit and information horizon.</p>
       <form id="save-pin" class="toolbar"><label>Snapshot label<input name="label" placeholder="Before retraction" required maxlength="240"></label><button>Save current snapshot</button></form>
       <label>Read point<select id="pin"></select></label>
-      <div id="index-tools" class="toolbar" hidden><button id="build-index">Build index for this snapshot</button><small id="index-status"></small></div>
+      <div class="toolbar"><button type="button" id="open-index">Open index settings</button><small id="index-status"></small></div>
       <div id="graph-view"></div>
-      <form id="search" class="toolbar"><label>Search text<input name="query" value="Ada Vale works for" required maxlength="1000"></label>
+      <form id="search"><div class="toolbar"><label>Search text<input name="query" value="Ada Vale works for" required maxlength="1000"></label>
         <label>Mode<select id="search-mode" name="mode"></select></label>
-        <label class="check"><input type="checkbox" name="include_inferred"> Include declared inference</label><button class="primary">Search</button>
+        <label id="generation-control" hidden>Index generation<select id="generation" name="generation"></select></label>
+        <label class="check" id="query-consent" hidden><input type="checkbox" name="consent"> Send this query to my local embedding server</label>
+        <label class="check"><input type="checkbox" name="include_inferred"> Include declared inference</label><button class="primary">Search</button></div>
+        <details><summary>Ranking and traversal limits</summary><div class="toolbar">
+          <label>Top results<input name="top_k" type="number" value="3" min="1" max="25" required></label>
+          <label id="hybrid-depth" hidden>Hybrid candidates per leg<input name="candidate_k" type="number" min="1" max="100" placeholder="Auto: 4 × top results"></label>
+          <label>Maximum hops<input name="max_hops" type="number" value="2" min="0" max="4" required></label>
+          <label>Maximum fanout<input name="max_fanout" type="number" value="10" min="1" max="25" required></label>
+        </div></details>
       </form>
       <div id="search-view"></div>
       <button id="reason-pin">Evaluate inference at this read point</button>
@@ -128,19 +138,50 @@
       <h2>Local model settings</h2>
       <p>Settings are saved in this workspace. Nothing is downloaded, probed or sent until you explicitly request it. All model requests run on CPU.</p>
       <form id="model-settings">
-        <h3>GLiNER2.5 extraction</h3>
+        <details open><summary>GLiNER2.5 · small or multilingual</summary>
         <p id="gliner-status"></p>
-        <div class="toolbar"><label>Hugging Face checkpoint<input name="gliner_checkpoint" required maxlength="141"></label><label>Confidence threshold<input name="gliner_threshold" type="number" min="0.01" max="1" step="0.01" required></label></div>
-        <small>First use may download the checkpoint. Document text stays in this process.</small>
-        <h3>Ollama · tool-assisted extraction and ontology induction</h3>
+        <div class="toolbar"><label>Hugging Face checkpoint<input name="gliner_checkpoint" list="gliner-checkpoints" required maxlength="141"></label><label>Confidence threshold<input name="gliner_threshold" type="number" min="0" max="1" step="any" required></label></div>
+        <datalist id="gliner-checkpoints"><option value="fastino/gliner2.5-small-v1"><option value="fastino/gliner2.5-multi-v1"></datalist>
+        <small>First use may download weights. Inference is in-process, using ontology names and class and predicate descriptions.</small>
+        <div class="grid model-options" data-options="gliner"></div></details>
+        <details><summary>GLiNER-Relex · joint entity and relation extraction</summary>
+        <p id="relex-status"></p><small>Class descriptions condition the model. Predicate descriptions are recorded but are not model inputs for Relex v1.</small>
+        <div class="grid model-options" data-options="relex"></div></details>
+        <details><summary>Ollama · tool-assisted extraction and ontology induction</summary>
         <p id="ollama-status"></p>
         <div class="toolbar"><label>Loopback server port<input name="ollama_port" type="number" min="1024" max="65535" required></label><label>Local chat model tag<input name="ollama_model" list="ollama-models" maxlength="120" placeholder="Leave blank to disable Ollama model actions"></label></div>
         <datalist id="ollama-models"></datalist>
-        <p>Use a local server you control with cloud features disabled. JERE requires a model with tool calling. Use Saved settings → list models to check the server without running a model.</p>
-        <button class="primary">Save model settings</button>
+        <p>Use a local server you control with cloud features disabled. JERE requires a model with tool calling.</p>
+        <div class="grid model-options" data-options="ollama"></div>
         <button id="model-catalog" type="button">List installed models using saved settings</button>
+        </details>
+        <details><summary>Live JERE proposal limits</summary><div class="grid model-options" data-options="jere"></div></details>
+        <details><summary>Candidate and evidence limits</summary><div class="grid model-options" data-options="candidates"></div></details>
+        <button class="primary">Save model settings</button>
       </form>
       <div id="model-view"></div>
+    </section>
+    <section id="index-config" class="pane" hidden>
+      <h2>LanceDB index settings</h2>
+      <p>Build a separate index for an approved saved snapshot. Different recipes can coexist for the same snapshot. Indexing does not publish or change graph records.</p>
+      <p id="index-setup"></p>
+      <form id="index-build">
+        <div class="toolbar">
+          <label>Snapshot to index<select id="index-pin" required></select></label>
+          <label>Vector strategy<select name="vector_search"><option value="exact">Exact cosine</option><option value="ann">Approximate · IVF_FLAT</option></select></label>
+          <label>Embeddings<select name="provider" id="embedding-provider"><option value="hash">Offline hash fixture (not semantic)</option><option value="ollama">Local Ollama (semantic model)</option></select></label>
+          <label>Vector dimension<input name="dimension" type="number" value="32" min="8" max="4096" required></label>
+        </div>
+        <fieldset id="embedding-ollama" hidden disabled><legend>Local embeddings · CPU</legend>
+          <div class="toolbar"><label>Embedding model tag<input name="model" maxlength="120" placeholder="e.g. nomic-embed-text" required></label><label>Embedding server port<input name="port" type="number" min="1024" max="65535" value="11434" required></label></div>
+          <label class="check"><input name="consent" type="checkbox" required> Send the approved snapshot's indexed text to my local Ollama server</label>
+          <small>Use an installed embedding model on a server with cloud features disabled. Set a dimension the model supports. Vector and hybrid queries require separate consent.</small>
+        </fieldset>
+        <p>Both strategies build BM25. Approximate search requires at least two indexed rows and can miss vector matches. Exact search is the default for small snapshots.</p>
+        <button class="primary" id="build-index" disabled>Build index for this snapshot</button>
+        <button type="button" id="open-index-search">Back to Graph &amp; search</button>
+      </form>
+      <div id="index-view"></div>
     </section>
   </main>
 </body>

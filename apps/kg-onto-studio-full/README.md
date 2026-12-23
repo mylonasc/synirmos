@@ -24,7 +24,8 @@ clean demo; do not point the app at an existing Synirmos or KG Studio store.
 
 Use the **Workflow map** to open any of the six stages and see their status.
 Solid arrows show processing handoffs and reviewed updates. Dashed arrows
-show that **Model settings** configures real extraction and ontology suggestions.
+connect **Model settings** to extraction and ontology suggestions, and **Index
+settings** to **Graph & search**.
 The arrows are not automatic actions: approval and publication remain separate.
 
 ## Walkthrough: North Observatory
@@ -79,21 +80,27 @@ The arrows are not automatic actions: approval and publication remain separate.
 2. **Sources:** paste or open a local UTF-8 `.txt` or `.md` file and capture it.
    Unedited files retain their line-ending bytes. Select the captured source
    and a chunk under **Extract & review**.
-3. **Real extraction:** enable one or both extras:
+3. **Real extraction:** install the backends you want. To enable them all:
 
    ```sh
-   uv sync --locked --extra gliner --extra ollama
-   CUDA_VISIBLE_DEVICES="" uv run --locked --extra gliner --extra ollama kg-onto-studio-full
+   CUDA_VISIBLE_DEVICES="" uv run --locked --extra gliner --extra gliner-relex --extra ollama --extra indexed kg-onto-studio-full
    ```
 
-   In **Model settings**, configure a GLiNER2.5 checkpoint and threshold, or
-   select a tool-capable model already installed on your own loopback Ollama
-   server. Run that server with cloud features disabled (`OLLAMA_NO_CLOUD=1`).
+   In **Model settings**, configure GLiNER2.5 (small, multilingual, or a
+   compatible checkpoint), GLiNER-Relex, or a tool-capable chat model already
+   installed on your loopback Ollama server. Change thresholds, long-text
+   windows, evidence limits and CPU compilation for GLiNER, or configure
+   Ollama decoding and JERE proposal limits. The published ontology supplies
+   the vocabulary. GLiNER2.5 uses class and predicate descriptions; Relex v1
+   uses class descriptions and records predicate descriptions without feeding
+   them to the model. Only select compatible checkpoints from repositories
+   you trust. Run your Ollama server with cloud features disabled
+   (`OLLAMA_NO_CLOUD=1`).
    **List installed models** is a metadata check, not inference. GLiNER runs in
    process on CPU and can download weights on first use. Ollama requests pin
    `num_gpu=0` and require explicit consent to share the selected passage. An
    independent switch exposes up to 16 approved individuals to JERE's read-only
-   tools. Neither backend falls back to a fixture on failure.
+   tools. Live backends do not fall back to fixtures on failure.
 4. **Review:** deselect unsupported or incorrect candidates before approving.
    Relations need both endpoints selected. A subset is staged with its source
    proposal recorded; only the approved selection can be published. Use
@@ -107,13 +114,28 @@ The arrows are not automatic actions: approval and publication remain separate.
 
 ### Optional indexed retrieval
 
-Run `uv sync --locked --extra indexed`, then start with
-`CUDA_VISIBLE_DEVICES="" uv run --locked --extra indexed kg-onto-studio-full`.
-On **Graph & search**, save and select a snapshot, then build its index
-explicitly. Compare exact-phrase reference search, indexed BM25, and hybrid
-ranking. The vectors are deterministic **hash fixtures**, not semantic
-embeddings. The sidecar is scoped to the saved pin and cannot be reused with a
-different pin; queries never silently rebuild the index or read current data.
+Start with `CUDA_VISIBLE_DEVICES="" uv run --locked --extra indexed kg-onto-studio-full`,
+adding `--extra ollama` for semantic embeddings. The index is a derived read
+path, not part of extraction or publication:
+
+1. In **Graph & search**, save a snapshot of approved records.
+2. Open **Index settings**. Pick that snapshot and **Exact cosine** or
+   **Approximate (IVF_FLAT)**. Choose offline hash fixture vectors or an
+   installed local Ollama embedding model and compatible vector dimension.
+   Build explicitly. For Ollama, confirm sharing the snapshot's indexed text
+   with your local server. A recipe's digest and pin bind the generation;
+   changing a recipe builds a new generation instead of overwriting the old one.
+3. Back in **Graph & search**, pick an index generation and BM25, vector, or
+   BM25 + vector (reciprocal-rank fusion). Expand **Ranking and traversal
+   limits** to tune result count, hybrid candidates per leg, hops and fanout.
+   BM25 never calls the embedding server; vector and hybrid queries against an
+   Ollama generation require separate consent and verify the installed digest.
+   Reference search remains available without an index. ANN can miss matches;
+   exact mode is a better starting point for small demo snapshots.
+
+The sidecar cannot be reused with a different pin. Queries never silently
+rebuild the index or read current data. Existing default hash indexes remain
+selectable without a rebuild or workspace migration.
 
 ## Verification
 
@@ -136,15 +158,15 @@ required in CI. The browser smoke is a separate executable walkthrough.
 
 ## Boundaries
 
-- Demo JERE replies, demo ontology suggestions and the optional index's hash
-  embeddings are labeled fixtures, not model quality evaluations. Real
-  extraction and induction are opt-in. The app disables external tracing;
-  it does not forward document text to hosted providers.
+- Demo JERE replies, demo ontology suggestions and hash embeddings are labeled
+  fixtures, not model quality evaluations. Real extraction, induction and
+  Ollama embeddings are opt-in. The app disables external tracing; it does
+  not forward document text to hosted providers.
 - The host issues a fixed local approved read grant. Proposals and ontology
   changes require separate review; there is no autonomous approval or Git/URL
   capture. Keep it loopback-only. There is no hosted authentication or tenancy.
 - This is a bounded single-user demo. The catalog, staging journal and graph
   are separate stores; do not assume cross-store crash atomicity or production
-  recovery. Synthesis, resumable batch jobs, hosted models and semantic
-  embeddings are not exposed here. See the [workflow notebooks](../../examples/onto_kg/README.md)
+  recovery. Synthesis, resumable batch jobs and hosted models are not exposed
+  here. See the [workflow notebooks](../../examples/onto_kg/README.md)
   for broader library examples.

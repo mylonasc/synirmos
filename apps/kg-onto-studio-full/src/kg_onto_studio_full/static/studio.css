@@ -14,7 +14,7 @@ p { margin: .4em 0 1em; color: var(--muted); }
 .workflow-key li::before { display: inline-block; content: ""; width: 1rem; margin-right: .35em; vertical-align: .2em; border-top: 2px solid var(--flow); }
 .workflow-key .feedback::before { border-color: var(--feedback); }
 .workflow-key .configuration::before { border-top: 2px dashed var(--config); }
-.workflow-map { display: grid; grid-template-areas: ". evolve ." "ontology sources models" ". review ." ". graph maintain"; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 1.45rem clamp(.8rem, 3vw, 2.5rem); position: relative; }
+.workflow-map { display: grid; grid-template-areas: ". evolve ." "ontology sources models" ". review ." "index-config graph maintain"; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 1.45rem clamp(.8rem, 3vw, 2.5rem); position: relative; }
 .workflow-map button { z-index: 1; min-width: 0; min-height: 3.3rem; display: grid; align-content: center; gap: .1rem; padding: .36rem .3rem; background: var(--panel); border-radius: 8px; font-size: .91rem; line-height: 1.24; font-weight: 700; overflow-wrap: anywhere; }
 .workflow-map button small { font-size: .81em; font-weight: 400; }
 .workflow-map button[aria-current] { background: var(--accent); border-color: var(--accent); }
@@ -26,7 +26,10 @@ p { margin: .4em 0 1em; color: var(--muted); }
 .workflow-map [data-pane="graph"] { grid-area: graph; }
 .workflow-map [data-pane="evolve"] { grid-area: evolve; }
 .workflow-map [data-pane="maintain"] { grid-area: maintain; }
-.workflow-map [data-pane="models"] { grid-area: models; border-style: dashed; border-color: var(--config); }
+.workflow-map [data-pane="models"] { grid-area: models; }
+.workflow-map [data-pane="index-config"] { grid-area: index-config; }
+.workflow-map button.configuration { border-style: dashed; border-color: var(--config); }
+.model-options { margin-top: .7rem; }
 .workflow-arrows { display: block; position: absolute; inset: 0; width: 100%; height: 100%; pointer-events: none; }
 .workflow-arrows line { stroke: var(--flow); stroke-width: 1.5; }
 .workflow-arrows .feedback { stroke: var(--feedback); }

@@ -8,6 +8,7 @@ const edges = [
   ["models", "evolve", [.3, 0], [.85, 1], "configuration"],
   ["evolve", "ontology", [.15, 1], [.7, 0], "feedback"],
   ["review", "graph", [.5, 1], [.5, 0]],
+  ["index-config", "graph", [1, .5], [0, .5], "configuration"],
   ["graph", "maintain", [1, .35], [0, .35]],
   ["maintain", "graph", [0, .65], [1, .65], "feedback"],
 ];

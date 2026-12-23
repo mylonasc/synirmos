@@ -76,11 +76,14 @@ def induce(w: Workbench, source_id: str, *, engine, consent, brief, chunks) -> d
     backend = _induction_reply
     model_spec = spec
     if live:
-        tag, backend = models.induction(models.get(w))
+        config = models.get(w)
+        tag, backend = models.induction(config)
         model_spec = ArtifactSpec(
             implementation=f"ollama:{tag.name}",
             implementation_version="1",
-            config_fingerprint=json_fingerprint({"digest": tag.digest, "device": "cpu"}),
+            config_fingerprint=json_fingerprint(
+                {"digest": tag.digest, "device": "cpu", "decoding": config.ollama.model_dump()}
+            ),
         )
         spec = ArtifactSpec(
             implementation="onto-studio:local-induction",

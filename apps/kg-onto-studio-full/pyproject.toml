@@ -8,6 +8,7 @@ dependencies = ["fastapi>=0.115,<1", "httpx>=0.29,<1", "langsmith>=0.3,<1", "syn
 [project.optional-dependencies]
 indexed = ["synirmos[rag]"]
 gliner = ["synirmos[gliner]"]
+gliner-relex = ["synirmos[gliner-relex]"]
 ollama = ["synirmos[ollama]"]
 
 [project.scripts]
