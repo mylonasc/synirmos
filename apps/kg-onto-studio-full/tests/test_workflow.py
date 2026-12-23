@@ -1,3 +1,7 @@
+import json
+from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+from threading import Thread
+
 import pytest
 from fastapi.testclient import TestClient
 from kg_onto_studio_full.main import create_app
@@ -203,6 +207,147 @@ def test_sample_response_stays_stable_when_switching(tmp_path):
             assert quote in source["text"]
             assert source["chunks"]
         assert len(get(c, "/api/state")["sources"]) == 2
+
+
+def test_candidate_selection_is_separately_reviewed(tmp_path):
+    with client(tmp_path) as c:
+        author(c)
+        original = propose(c, "roster")
+        path = f"/api/proposals/{original['id']}/selection"
+        picked = {"entity_keys": ["person"], "relation_keys": []}
+        post(
+            c,
+            path,
+            {**picked, "relation_keys": [original["relations"][0]["local_key"]]},
+            expected=400,
+        )
+        selected = post(c, path, picked)
+        assert selected["id"] != original["id"] and not selected["reviews"]
+        assert selected["report"]["selected_from"] == original["id"]
+        approve(c, selected)
+        assert not get(c, "/api/graph")["supports"]
+        post(c, f"/api/proposals/{original['id']}/publish", expected=400)
+
+
+@pytest.fixture
+def local_chat_server():
+    requests = []
+    tag = "studio-test:latest"
+
+    class Handler(BaseHTTPRequestHandler):
+        def _reply(self, payload):
+            body = json.dumps(payload).encode() + b"\n"
+            self.send_response(200)
+            self.send_header("Content-Type", "application/json")
+            self.send_header("Content-Length", str(len(body)))
+            self.end_headers()
+            self.wfile.write(body)
+
+        def do_GET(self):
+            if self.path == "/api/tags":
+                self._reply({"models": [{"name": tag, "digest": "a" * 64}]})
+            else:
+                self.send_error(404)
+
+        def do_POST(self):
+            if self.path != "/api/chat":
+                self.send_error(404)
+                return
+            request = json.loads(self.rfile.read(int(self.headers["Content-Length"])))
+            requests.append(request)
+            if request.get("format") == "json":
+                payload = {
+                    "proposals": [
+                        {
+                            "kind": "class",
+                            "name": "Station",
+                            "definition": "An observing location.",
+                            "citations": [{"passage": 0, "quote": "polar station"}],
+                        }
+                    ]
+                }
+            else:
+                payload = {
+                    "entities": [
+                        {
+                            "key": "p",
+                            "name": "Mira Chen",
+                            "class_id": "onto:person",
+                            "evidence_quotes": ["Mira Chen"],
+                        }
+                    ],
+                    "relations": [],
+                }
+            self._reply(
+                {
+                    "model": tag,
+                    "message": {"role": "assistant", "content": json.dumps(payload)},
+                    "done": True,
+                    "done_reason": "stop",
+                }
+            )
+
+    with ThreadingHTTPServer(("127.0.0.1", 0), Handler) as server:
+        runner = Thread(target=server.serve_forever, daemon=True)
+        runner.start()
+        try:
+            yield server.server_port, requests
+        finally:
+            server.shutdown()
+            runner.join()
+
+
+def test_ollama_real_transport_for_custom_source_and_induction(tmp_path, local_chat_server):
+    pytest.importorskip("langchain_ollama")
+    port, requests = local_chat_server
+    with client(tmp_path) as c:
+        template = get(c, "/api/state")["turtle_template"]
+        base = "https://vocabulary.example/#"
+        v1 = post(
+            c,
+            "/api/ontology/turtle",
+            {
+                **template,
+                "version": "live-v1",
+                "base_iri": base,
+                "text": template["text"].replace(template["base_iri"], base),
+            },
+        )
+        post(c, "/api/models", {"ollama_port": port, "ollama_model": "studio-test"})
+        assert post(c, "/api/models/ollama/catalog")["models"][0]["name"] == "studio-test:latest"
+        source = post(
+            c,
+            "/api/sources",
+            {"title": "Field note", "text": "Mira Chen visited the polar station."},
+        )
+        params = {"source_id": source["id"], "engine": "ollama"}
+        post(c, "/api/proposals", params, expected=400)
+        path = f"/api/induction/{source['id']}"
+        post(c, path, {"engine": "ollama"}, expected=400)
+        assert not requests
+        proposal = post(c, "/api/proposals", {**params, "consent": True})
+        assert proposal["report"]["model"] == "studio-test:latest"
+        assert proposal["report"]["exposed_entities"] == []
+        assert proposal["entities"][0]["name"] == "Mira Chen"
+        assert not get(c, "/api/graph")["entities"]
+        approve(c, proposal)
+        staged = post(c, path, {"engine": "ollama", "consent": True, "chunks": [0]})
+        terms = staged["stage"]["run"]["proposals"]
+        assert terms[0]["evidence"][0]["quote"] == "polar station"
+        v2 = post(
+            c,
+            f"/api/induction/{staged['id']}/release",
+            {
+                "version": "live-v2",
+                "decisions": [
+                    {"proposal": 0, "outcome": "approve", "rationale": "Supported by the note"}
+                ],
+            },
+        )
+        assert v2["base_iri"] == v1["base_iri"] == base
+        assert base in c.get(f"/api/ontology/{v2['id']}/artifact/ttl").text
+        assert len(requests) == 2 and all(r["options"]["num_gpu"] == 0 for r in requests)
+        assert requests[0]["tools"] and not requests[1].get("tools")
 
 
 def test_index_binds_saved_pin_and_reopens(tmp_path):

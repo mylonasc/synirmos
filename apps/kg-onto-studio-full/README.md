@@ -3,8 +3,8 @@
 An interactive, document-first Synirmos demo. Unlike the original
 [KG Studio](../kg-studio/README.md), it builds and maintains a persistent graph.
 It is a separate FastAPI app with a browser UI; it does not share the original
-app’s port, files, or configuration. No JavaScript build or model download is
-needed.
+app’s port, files, or configuration. No JavaScript build is needed. The offline
+walkthrough needs no models; real CPU backends are optional.
 
 ## Start
 
@@ -56,6 +56,47 @@ clean demo; do not point the app at an existing Synirmos or KG Studio store.
    graph (two supports) with the saved graph (three). You can evaluate
    inference at either read point.
 
+## Use your own ontology and documents
+
+1. **Ontology:** paste or open a local `.ttl` file in the highlighted editor.
+   Set its term namespace and release version, then **Preview mapped JSON** to
+   see the resulting classes, properties, constraints and import diagnostics.
+   The strict importer accepts the supported named RDFS/OWL subset in one term
+   namespace, rejects unsupported triples, and never fetches imports. A
+   matching exported policy manifest restores Synirmos-only settings. To edit
+   independently, clear that manifest first and recheck the defaults; the
+   original released pair is never altered. Use **Traversal predicate IDs**
+   for predicates the app should follow during cited retrieval. Publishing is
+   a separate action from preview.
+2. **Sources:** paste or open a local UTF-8 `.txt` or `.md` file and capture it.
+   Unedited files retain their line-ending bytes. Select the captured source
+   and a chunk under **Extract & review**.
+3. **Real extraction:** enable one or both extras:
+
+   ```sh
+   uv sync --locked --extra gliner --extra ollama
+   CUDA_VISIBLE_DEVICES="" uv run --locked --extra gliner --extra ollama kg-onto-studio-full
+   ```
+
+   In **Model settings**, configure a GLiNER2.5 checkpoint and threshold, or
+   select a tool-capable model already installed on your own loopback Ollama
+   server. Run that server with cloud features disabled (`OLLAMA_NO_CLOUD=1`).
+   **List installed models** is a metadata check, not inference. GLiNER runs in
+   process on CPU and can download weights on first use. Ollama requests pin
+   `num_gpu=0` and require explicit consent to share the selected passage. An
+   independent switch exposes up to 16 approved individuals to JERE's read-only
+   tools. Neither backend falls back to a fixture on failure.
+4. **Review:** deselect unsupported or incorrect candidates before approving.
+   Relations need both endpoints selected. A subset is staged with its source
+   proposal recorded; only the approved selection can be published. Use
+   **Graph & search** and **Maintain** as in the walkthrough.
+5. **Real ontology suggestions:** select your captured source and up to eight
+   chunks in **Evolve ontology**, add an optional brief, and confirm the Ollama
+   call. Synirmos checks suggestions against verbatim source evidence. Review
+   every term before publishing a new release. An unsupported or ungrounded
+   reply does not publish anything. The original namespace and release pins
+   survive reviewed evolution.
+
 ### Optional indexed retrieval
 
 Run `uv sync --locked --extra indexed`, then start with
@@ -69,7 +110,7 @@ different pin; queries never silently rebuild the index or read current data.
 ## Verification
 
 ```sh
-CUDA_VISIBLE_DEVICES="" uv run --locked --extra indexed pytest -q
+CUDA_VISIBLE_DEVICES="" uv run --locked --extra indexed --extra ollama pytest -q
 ```
 
 For the opt-in Chromium smoke test, start the app with a fresh disposable
@@ -81,20 +122,21 @@ CUDA_VISIBLE_DEVICES="" uv run --with playwright python tests/browser_smoke.py h
 ```
 
 The smoke test changes that workspace. Set `KG_ONTO_CHROMIUM` to use a
-compatible existing Chromium executable. CI installs the indexed extra and
-runs the API integration suite; the browser smoke is a separate executable
-walkthrough.
+compatible existing Chromium executable. CI tests indexed retrieval and the
+Ollama adapter against a disposable loopback test server; no real model is
+required in CI. The browser smoke is a separate executable walkthrough.
 
 ## Boundaries
 
-- JERE uses the real proposal runner and read-only tools; JERE replies, ontology
-  induction suggestions and embeddings are deterministic fixtures, not model
-  quality evaluations. The app does not call remote services or enable tracing.
+- Demo JERE replies, demo ontology suggestions and the optional index's hash
+  embeddings are labeled fixtures, not model quality evaluations. Real
+  extraction and induction are opt-in. The app disables external tracing;
+  it does not forward document text to hosted providers.
 - The host issues a fixed local approved read grant. Proposals and ontology
   changes require separate review; there is no autonomous approval or Git/URL
   capture. Keep it loopback-only. There is no hosted authentication or tenancy.
 - This is a bounded single-user demo. The catalog, staging journal and graph
   are separate stores; do not assume cross-store crash atomicity or production
-  recovery. Synthesis, resumable batch jobs, and live provider configuration
-  are not exposed here. See the [workflow notebooks](../../examples/onto_kg/README.md)
+  recovery. Synthesis, resumable batch jobs, hosted models and semantic
+  embeddings are not exposed here. See the [workflow notebooks](../../examples/onto_kg/README.md)
   for broader library examples.

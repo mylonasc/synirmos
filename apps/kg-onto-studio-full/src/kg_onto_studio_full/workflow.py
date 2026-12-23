@@ -8,7 +8,7 @@ from langsmith import tracing_context
 
 from synirmos.context.providers import GraphContextProvider
 from synirmos.core.context import ContextRequest, ExposureSet, KnowledgeQuery
-from synirmos.core.extraction import ExtractionLimits, ReviewDecision
+from synirmos.core.extraction import ExtractionCandidates, ExtractionLimits, ReviewDecision
 from synirmos.core.graph import ApprovalStatus
 from synirmos.core.models import LLMSettings
 from synirmos.extraction.fakes import (
@@ -22,6 +22,7 @@ from synirmos.processing.agentic import JereExtractor, ProposerVocabulary
 from synirmos.processing.agentic.common import AgentCache
 from synirmos.staging.store import StagingStore
 
+from . import models
 from .demo import METHOD, ORG, PERSON, WORKS
 from .workspace import ACTOR, APPROVED, POLICY, RESOLVED, Missing, Workbench, now, point
 
@@ -86,7 +87,51 @@ def _script(sample, schema, known, text):
     )
 
 
-def propose(w: Workbench, *, source_id, chunk, activation, engine) -> dict:
+def _jere(w, publisher, session, source, subject, *, live, share_context):
+    known = None
+    if not live or share_context:
+        available = context(session)
+        ids = tuple(
+            e.entity_id for e in available.entities if e.visibility.source_instance == RESOLVED
+        )[:16]
+        known = context(session, KnowledgeQuery(entity_ids=ids, relationship_ids=()))
+    exposed = known.entities if known else ()
+    report = {
+        "context_status": known.status if known else "not shared",
+        "exposed_entities": [e.properties.to_dict().get("name") for e in exposed],
+    }
+    if live:
+        model, chat = models.chat(models.get(w))
+        settings = LLMSettings(provider=f"ollama:{model.digest}", model=model.name, max_attempts=1)
+        report.update(model=model.name, digest=model.digest, device="cpu")
+    else:
+        if not source["sample"]:
+            raise ValueError("The scripted JERE model only understands the bundled sources")
+        script = _script(source["sample"], publisher.schema, exposed, subject.text)
+        chat = scripted_chat_model(script)
+        settings = LLMSettings(provider="offline-fixture", model="studio-script", max_attempts=1)
+        report["scripted_tool"] = script[0].tool_calls[0].name
+    classes, predicates = allowlist_for_schema(publisher.schema)
+    extractor = JereExtractor(
+        chat,
+        settings,
+        cache=AgentCache(w.root / "agent-cache.json"),
+        vocabulary=ProposerVocabulary(allowed_classes=classes, allowed_predicates=predicates),
+        known_entities=exposed,
+        schema_fingerprint=publisher.schema.fingerprint,
+    )
+    return (
+        extractor,
+        ExposureSet(scope=session.scope, contexts=(known.exposure(),) if known else ()),
+        report,
+    )
+
+
+def propose(
+    w: Workbench, *, source_id, chunk, activation, engine, consent=False, share_context=False
+) -> dict:
+    if engine == "ollama" and not consent:
+        raise ValueError("Confirm sharing the selected passage with the local Ollama server")
     w.require_room("proposal")
     source = w.get("source", source_id)
     subject, raw = w.subject(source, chunk)
@@ -94,37 +139,27 @@ def propose(w: Workbench, *, source_id, chunk, activation, engine) -> dict:
     with w.session(activation) as (session, ontology):
         publisher = w.kg.publisher(ontology=ontology, policy=POLICY, staging_path=staging(w).path)
         exposure = ExposureSet(scope=session.scope)
-        if engine == "jere":
-            if not source["sample"]:
-                raise ValueError("The scripted JERE model only understands the bundled sources")
-            available = context(session)
-            ids = tuple(
-                e.entity_id for e in available.entities if e.visibility.source_instance == RESOLVED
-            )[:16]
-            known = context(session, KnowledgeQuery(entity_ids=ids, relationship_ids=()))
-            exposed = known.entities
-            script = _script(source["sample"], publisher.schema, exposed, subject.text)
-            classes, predicates = allowlist_for_schema(publisher.schema)
-            extractor = JereExtractor(
-                scripted_chat_model(script),
-                LLMSettings(provider="offline-fixture", model="studio-script", max_attempts=1),
-                cache=AgentCache(w.root / "agent-cache.json"),
-                vocabulary=ProposerVocabulary(
-                    allowed_classes=classes, allowed_predicates=predicates
-                ),
-                known_entities=exposed,
-                schema_fingerprint=publisher.schema.fingerprint,
+        if engine in {"jere", "ollama"}:
+            extractor, exposure, report = _jere(
+                w,
+                publisher,
+                session,
+                source,
+                subject,
+                live=engine == "ollama",
+                share_context=share_context,
             )
-            exposure = ExposureSet(scope=session.scope, contexts=(known.exposure(),))
+        elif engine == "gliner":
+            settings = models.get(w)
+            extractor = models.local_gliner(settings, ontology.release)
             report = {
-                "context_status": known.status,
-                "exposed_entities": [e.properties.to_dict().get("name") for e in exposed],
-                "scripted_tool": script[0].tool_calls[0].name,
+                "model": settings.gliner_checkpoint,
+                "device": "cpu",
+                "threshold": settings.gliner_threshold,
             }
         else:
             extractor = CapitalizedMentionFake(publisher.schema)
-        # Global LangChain tracing environment variables must not send fixture
-        # source text or scoped graph context to a third-party service.
+        # Global LangChain tracing must not send source text or graph context elsewhere.
         with tracing_context(enabled=False):
             result = publisher.propose(
                 subject,
@@ -135,7 +170,7 @@ def propose(w: Workbench, *, source_id, chunk, activation, engine) -> dict:
                 limits=ExtractionLimits(max_entities=32, max_relations=48, max_evidence_spans=112),
                 run_id=f"proposal:{uuid4().hex}",
             )
-        if engine == "jere":
+        if engine in {"jere", "ollama", "gliner"}:
             report.update(asdict(extractor.report))
             if extractor.report.abstained:
                 return {"id": None, "engine": engine, "report": report}
@@ -189,6 +224,42 @@ def review(w, staged_id, *, status, rationale):
         rationale=rationale,
     )
     return proposal_view(w, staging(w).review(staged_id, decision))
+
+
+def select_candidates(w, staged_id, *, entity_keys, relation_keys):
+    ledger = staging(w)
+    record = ledger.get(staged_id)
+    if record["reviews"] and record["reviews"][-1].status == APPROVED:
+        raise ValueError("Choose candidates before approval")
+    proposed = record["candidates"]
+    entities = tuple(e for e in proposed.entities if e.local_key in entity_keys)
+    relations = tuple(r for r in proposed.relations if r.local_key in relation_keys)
+    if not entities:
+        raise ValueError("Keep at least one entity candidate")
+    if len(entities) != len(entity_keys) or len(relations) != len(relation_keys):
+        raise ValueError("Candidate selections must be unique keys from this proposal")
+    if (entities, relations) == (proposed.entities, proposed.relations):
+        return proposal_view(w, record)
+    selected = ExtractionCandidates(
+        operation=proposed.operation,
+        run_id=f"selection:{uuid4().hex}",
+        entities=entities,
+        relations=relations,
+    )
+    w.require_room("proposal")
+    identifier = ledger.stage(selected, record["gaps"])
+    if not any(row["id"] == identifier for row in w.rows("proposal")):
+        parent = proposal_view(w, record)
+        w.put(
+            "proposal",
+            identifier,
+            {
+                "id": identifier,
+                "engine": parent["engine"],
+                "report": {**parent["report"], "selected_from": staged_id},
+            },
+        )
+    return proposal_view(w, ledger.get(identifier))
 
 
 def publish(w, staged_id) -> dict:

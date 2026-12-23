@@ -18,7 +18,7 @@ from synirmos.processing.ontology.induction_review import TermDecision
 from synirmos.processing.ontology.models import OntologyClass, OntologyProperty
 from synirmos.storage.errors import GraphError
 
-from . import demo, indexed, maintenance, turtle, workflow
+from . import demo, indexed, maintenance, models, turtle, workflow
 from .workspace import Missing, Workbench, Workspace, point
 
 STATIC = Path(__file__).with_name("static")
@@ -57,12 +57,28 @@ class Propose(Command):
     source_id: Short
     chunk: int = Field(default=0, ge=0, le=64)
     activation: Short | None = None
-    engine: Literal["jere", "lexical"] = "jere"
+    engine: Literal["jere", "lexical", "ollama", "gliner"] = "jere"
+    consent: bool = False
+    share_context: bool = False
+
+
+class Induce(Command):
+    engine: Literal["fixture", "ollama"] = "fixture"
+    consent: bool = False
+    brief: Annotated[str, StringConstraints(strip_whitespace=True, max_length=1000)] = ""
+    chunks: list[Annotated[int, Field(ge=0, le=64)]] = Field(
+        default_factory=lambda: [0], min_length=1, max_length=8
+    )
 
 
 class Review(Command):
     status: Literal["approved", "rejected"]
     rationale: Rationale
+
+
+class Selection(Command):
+    entity_keys: list[Short] = Field(min_length=1, max_length=32)
+    relation_keys: list[Short] = Field(max_length=48)
 
 
 class SavePin(Command):
@@ -126,6 +142,7 @@ def create_app(root: Path) -> FastAPI:
 
     register_build_routes(app, workbench)
     register_read_and_maintenance_routes(app, workbench)
+    register_model_routes(app, workbench)
 
     @app.get("/", include_in_schema=False)
     def index():
@@ -143,6 +160,7 @@ def register_build_routes(app, workbench):
         return {
             "template": demo.ONTOLOGY,
             "turtle_template": turtle.template(),
+            "models": {"settings": models.get(w), "capabilities": models.capabilities()},
             "samples": {key: title for key, (title, _) in demo.SAMPLES.items()},
             "releases": w.rows("release"),
             "sources": [
@@ -224,9 +242,25 @@ def register_build_routes(app, workbench):
     def review(handle: str, data: Review, w: W):
         return workflow.review(w, handle, **data.model_dump())
 
+    @app.post("/api/proposals/{handle}/selection", status_code=201)
+    def select_candidates(handle: str, data: Selection, w: W):
+        return workflow.select_candidates(w, handle, **data.model_dump())
+
     @app.post("/api/proposals/{handle}/publish")
     def publish(handle: str, w: W):
         return workflow.publish(w, handle)
+
+
+def register_model_routes(app, workbench):
+    W = Annotated[Workbench, Depends(workbench)]
+
+    @app.post("/api/models")
+    def save_models(data: models.Settings, w: W):
+        return w.put("settings", "models", data.model_dump())
+
+    @app.post("/api/models/ollama/catalog")
+    def model_catalog(w: W):
+        return {"models": models.installed_models(models.get(w))}
 
 
 def register_read_and_maintenance_routes(app, workbench):
@@ -276,8 +310,8 @@ def register_read_and_maintenance_routes(app, workbench):
             return maintenance.reason(w, session, predicate)
 
     @app.post("/api/induction/{source_id}", status_code=201)
-    def induce(source_id: str, w: W):
-        return maintenance.induce(w, source_id)
+    def induce(source_id: str, data: Induce, w: W):
+        return maintenance.induce(w, source_id, **data.model_dump())
 
     @app.post("/api/induction/{handle}/release", status_code=201)
     def evolve(handle: str, data: Evolve, w: W):
@@ -299,7 +333,7 @@ def register_read_and_maintenance_routes(app, workbench):
 def main() -> None:
     import uvicorn
 
-    parser = argparse.ArgumentParser(description="Run the offline, loopback-only KG Onto Studio")
+    parser = argparse.ArgumentParser(description="Run the loopback-only KG Onto Studio")
     parser.add_argument(
         "--data", type=Path, default=Path(os.getenv("KG_ONTO_STUDIO_DATA", ".workspace"))
     )

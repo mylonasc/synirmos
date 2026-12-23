@@ -3,6 +3,8 @@
 import json
 from uuid import uuid4
 
+from langsmith import tracing_context
+
 from synirmos.core.context import KnowledgeQuery
 from synirmos.core.contracts import ArtifactSpec, json_fingerprint
 from synirmos.core.graph import ApprovedVersionReview, ScopeGrant, ScopeRequest
@@ -16,18 +18,20 @@ from synirmos.core.supports import (
 )
 from synirmos.core.temporal import ValidInterval
 from synirmos.processing.ontology.document import OntologyDocument
-from synirmos.processing.ontology.induction import CorpusPassage, run_induction
+from synirmos.processing.ontology.induction import CorpusPassage, InductionLimits, run_induction
 from synirmos.processing.ontology.induction_review import (
     InductionReview,
     StagedInduction,
     TermDecision,
     stage_induction,
 )
+from synirmos.processing.ontology.rdf import DEFAULT_BASE_IRI
 from synirmos.processing.ontology.registry import OntologyRegistry
 from synirmos.storage.mappings.induced_release import publish_induced_release
 from synirmos.storage.mappings.ontology_bundle import OntologyBundleMapper
 from synirmos.storage.readers import GestaltReadSessionFactory
 
+from . import models
 from .demo import METHOD, SAMPLES
 from .workflow import context
 from .workspace import ACTOR, APPROVED, POLICY, RUN, Workbench, now, point
@@ -53,32 +57,55 @@ def _induction_reply(_request, _limit):
     return json.dumps({"proposals": terms}).encode()
 
 
-def induce(w: Workbench, source_id: str) -> dict:
+def induce(w: Workbench, source_id: str, *, engine, consent, brief, chunks) -> dict:
     source = w.get("source", source_id)
-    if source["sample"] != "method":
+    live = engine == "ollama"
+    if live and not consent:
+        raise ValueError("Confirm sharing the selected passages with the local Ollama server")
+    if not live and (source["sample"] != "method" or chunks != [0]):
         raise ValueError("The offline induction fixture uses the bundled Research note")
+    if len(set(chunks)) != len(chunks):
+        raise ValueError("Choose distinct chunks for the induction sample")
     w.require_room("induction")
-    subject, raw = w.subject(source, 0)
+    sample = tuple(CorpusPassage(*w.subject(source, chunk)) for chunk in chunks)
     spec = ArtifactSpec(
         implementation="onto-studio:offline-induction",
         implementation_version="1",
         config_fingerprint=json_fingerprint("v1"),
     )
-    with w.session(None) as (session, selected):
+    backend = _induction_reply
+    model_spec = spec
+    if live:
+        tag, backend = models.induction(models.get(w))
+        model_spec = ArtifactSpec(
+            implementation=f"ollama:{tag.name}",
+            implementation_version="1",
+            config_fingerprint=json_fingerprint({"digest": tag.digest, "device": "cpu"}),
+        )
+        spec = ArtifactSpec(
+            implementation="onto-studio:local-induction",
+            implementation_version="1",
+            config_fingerprint=json_fingerprint("induction-chat-backend-v1"),
+        )
+    with w.session(None) as (session, selected), tracing_context(enabled=False):
         run = run_induction(
-            (CorpusPassage(subject, raw),),
+            sample,
             scope=session.scope,
             release=selected.release,
             release_id=selected.activation_id,
-            model=spec,
+            model=model_spec,
             prompt=spec,
-            propose=_induction_reply,
+            propose=backend,
+            brief=brief,
+            limits=InductionLimits(max_passages=8, max_request_bytes=20_000),
         )
+        if run.abstention or not run.proposals:
+            return {"id": None, "reason": run.abstention or "No grounded new terms were suggested"}
         stage = stage_induction(run, base=selected.release, activation_id=selected.activation_id)
     return w.put(
         "induction",
         stage.fingerprint,
-        {"id": stage.fingerprint, "stage": stage.model_dump(mode="json")},
+        {"id": stage.fingerprint, "stage": stage.model_dump(mode="json"), "engine": engine},
     )
 
 
@@ -107,6 +134,9 @@ def evolve(w: Workbench, handle: str, *, version: str, decisions: list[TermDecis
     artifact_id = uuid4().hex
     target = w.root / "artifacts" / artifact_id
     target.mkdir(parents=True)
+    base_iri = w.get("release", stage.run.snapshot.ontology_release).get(
+        "base_iri", DEFAULT_BASE_IRI
+    )
     result = publish_induced_release(
         w.store,
         stage,
@@ -118,13 +148,17 @@ def evolve(w: Workbench, handle: str, *, version: str, decisions: list[TermDecis
         at=at,
         audit_path=target / "review.json",
         run_id=RUN,
+        base_iri=base_iri,
     )
     release = result.release
     registry = OntologyRegistry(
         classes=release.classes, properties=release.properties, updated_at=at
     )
     document = OntologyDocument.from_registry(
-        registry, version=version, supersedes=release.supersedes
+        registry,
+        version=version,
+        supersedes=release.supersedes,
+        base_iri=base_iri,
     )
     w.kg.ontologies.export(document, target, "ontology")
     release_id = mapper.release_id(version)
@@ -136,6 +170,7 @@ def evolve(w: Workbench, handle: str, *, version: str, decisions: list[TermDecis
             "version": version,
             "fingerprint": release.fingerprint,
             "artifact": artifact_id,
+            "base_iri": base_iri,
             "published_at": at.isoformat(),
             "supersedes": release.supersedes,
         },

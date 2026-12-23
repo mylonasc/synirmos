@@ -21,6 +21,7 @@
     <button data-pane="graph">4 · Graph &amp; search</button>
     <button data-pane="evolve">5 · Evolve ontology</button>
     <button data-pane="maintain">6 · Maintain</button>
+    <button data-pane="models">Model settings</button>
   </nav>
   <main>
     <p id="notice" role="status" aria-live="polite">Loading workspace…</p>
@@ -61,10 +62,11 @@
     </section>
     <section id="review" class="pane" hidden>
       <h2>Propose, validate, then review</h2>
-      <p>Use the scripted model to exercise the real JERE runner and bounded tools, or the lexical fixture for pasted text. The agent cannot approve or publish.</p>
+      <p>Run a local model on your documents or choose a labeled demo fixture. Model results are proposals; only a reviewer can approve and publish them.</p>
       <form id="propose" class="toolbar">
         <label>Source<select id="extract-source" required></select></label><label>Chunk<select id="chunk" required></select></label>
-        <label>Proposer<select id="engine"><option value="jere">JERE · scripted model</option><option value="lexical">Lexical fixture</option></select></label>
+        <label>Proposer<select id="engine"></select></label>
+        <div id="extraction-consent" hidden><label class="check"><input type="checkbox" id="share-passage"> Send this passage to my local Ollama server</label><label class="check"><input type="checkbox" id="share-context"> Also expose up to 16 approved individuals</label></div>
         <button class="primary">Stage proposal</button>
       </form>
       <label>Staged proposal<select id="staged"></select></label>
@@ -87,8 +89,16 @@
     </section>
     <section id="evolve" class="pane" hidden>
       <h2>Grow the ontology</h2>
-      <p>Run the offline induction fixture against the Research note and the latest release. Check the exact quotes, then decide each suggested term before publishing a new release.</p>
+      <p>Use the current approved release and evidence from a captured source. Check the quotes, then decide each suggested term before publishing a new release.</p>
+      <form id="induce-live">
+        <div class="toolbar"><label>Source for suggestions<select id="induction-source" required></select></label><label>Passages (up to eight)<select id="induction-chunks" multiple size="4" required></select></label></div>
+        <label>What should the model look for? <input id="induction-brief" maxlength="1000" placeholder="For example: missing roles or relationships"></label>
+        <label class="check"><input type="checkbox" id="share-induction" required> Send these passages and the ontology vocabulary to my local Ollama server</label>
+        <button id="suggest-live" class="primary">Suggest terms with Ollama</button>
+      </form>
+      <p id="induction-setup"></p>
       <button id="induce" class="primary">Capture Research note and suggest terms</button>
+      <small>Offline fixture · bundled Research note only</small>
       <label>Staged changes<select id="induction"></select></label>
       <div id="evolution-view"></div>
     </section>
@@ -100,6 +110,24 @@
       <div id="maintenance-view"></div>
       <button id="reason">Evaluate current identity and inferred facts</button>
       <div id="reason-view"></div>
+    </section>
+    <section id="models" class="pane" hidden>
+      <h2>Local model settings</h2>
+      <p>Settings are saved in this workspace. Nothing is downloaded, probed or sent until you explicitly request it. All model requests run on CPU.</p>
+      <form id="model-settings">
+        <h3>GLiNER2.5 extraction</h3>
+        <p id="gliner-status"></p>
+        <div class="toolbar"><label>Hugging Face checkpoint<input name="gliner_checkpoint" required maxlength="141"></label><label>Confidence threshold<input name="gliner_threshold" type="number" min="0.01" max="1" step="0.01" required></label></div>
+        <small>First use may download the checkpoint. Document text stays in this process.</small>
+        <h3>Ollama · tool-assisted extraction and ontology induction</h3>
+        <p id="ollama-status"></p>
+        <div class="toolbar"><label>Loopback server port<input name="ollama_port" type="number" min="1024" max="65535" required></label><label>Local chat model tag<input name="ollama_model" list="ollama-models" maxlength="120" placeholder="Leave blank to disable Ollama model actions"></label></div>
+        <datalist id="ollama-models"></datalist>
+        <p>Use a local server you control with cloud features disabled. JERE requires a model with tool calling. Use Saved settings → list models to check the server without running a model.</p>
+        <button class="primary">Save model settings</button>
+        <button id="model-catalog" type="button">List installed models using saved settings</button>
+      </form>
+      <div id="model-view"></div>
     </section>
   </main>
 </body>

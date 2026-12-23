@@ -23,9 +23,16 @@ jobs are outside this release (shared-budget recovery remains under #73).
 PR #117 follow-up: Turtle is now the primary authoring format. Strict import,
 JSON/schema preview, verified companion policy and syntax highlighting passed
 focused API and Chromium checks. The Sources tab displays the exact sample it
-just captured and can open UTF-8 text files. Next: replace the fixture-only
-ceiling with opt-in CPU model workflows while retaining the offline demo.
-The original KG Studio continues independently.
+just captured and can open UTF-8 text files without normalizing unedited line
+endings. The fixture workflow remains, but custom sources can now use GLiNER2.5
+or JERE over an explicitly configured local Ollama server, and select a subset
+before approving. Ontology induction accepts chosen source chunks with local
+Ollama and carries the Turtle namespace to the new release. Evidence: cached
+GLiNER2.5-small on CPU staged four entities and two relations from a custom
+source; the Ollama transport test checks consent, `num_gpu=0`, review gating,
+and grounded induction preserving a custom namespace. Hosted providers,
+synthesis and resumable job UI remain out of scope. Next: review PR #117;
+the original KG Studio continues independently.
 
 [PR #91](https://github.com/mylonasc/synirmos/pull/91) squash-merged at `a08b122`,
 raising the backend floor to GestaltDB 0.18.1 and adding cited temporal reasoning,

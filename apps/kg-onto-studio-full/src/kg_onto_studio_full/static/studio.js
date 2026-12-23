@@ -6,6 +6,7 @@ const enc = encodeURIComponent;
 let state;
 let active = "ontology";
 let busy = false;
+let originalSourceText = null;
 
 function el(tag, text, cls) {
   const node = document.createElement(tag);
@@ -122,6 +123,7 @@ async function refresh(prefer = {}) {
   const sources = state.sources.map((s) => [s.id, s.title]);
   options("source-view-select", sources, sources.length ? null : "No captured sources", prefer.source);
   options("extract-source", sources, sources.length ? null : "No captured sources", prefer.source);
+  options("induction-source", sources, sources.length ? null : "No captured sources", prefer.source);
   options("pin", state.pins.map((p) => [p.id, p.label]), "Current graph", prefer.pin);
   setIndexControls();
   options("induction", state.induction.map((row) => [row.id, `${row.release_id ? "Released" : "Pending"} · ${row.id.slice(-8)}`]), null, prefer.induction);
@@ -137,7 +139,9 @@ async function refresh(prefer = {}) {
     }));
     $("samples").append(button);
   }
-  updateChunks();
+  updateChunks(Boolean(prefer.source));
+  updateInductionChunks(Boolean(prefer.source));
+  showModelSettings();
   if (active === "sources" && prefer.sourceRecord) drawSource(prefer.sourceRecord);
   else await render();
 }
@@ -145,7 +149,40 @@ async function refresh(prefer = {}) {
 function updateChunks(reset = false) {
   const source = state.sources.find((s) => s.id === $("extract-source").value);
   options("chunk", Array.from({length: source?.chunks ?? 0}, (_, i) => [String(i), `Chunk ${i + 1}`]), null, reset ? "0" : undefined);
-  if (source && !source.sample) $("engine").value = "lexical";
+  const {capabilities, settings} = state.models;
+  const live = [
+    ...(capabilities.gliner ? [["gliner", "GLiNER2.5 · real CPU model"]] : []),
+    ...(capabilities.ollama && settings.ollama_model ? [["ollama", "JERE · local Ollama model (CPU)"]] : []),
+  ];
+  options("engine", [...(source?.sample ? [["jere", "JERE · scripted sample"]] : []), ...live, ["lexical", "Lexical fixture"]], null, reset ? "" : undefined);
+  if (reset) {
+    $("share-passage").checked = false;
+    $("share-context").checked = false;
+  }
+  updateModelConsent();
+}
+
+function updateModelConsent() {
+  $("extraction-consent").hidden = $("engine").value !== "ollama";
+  $("share-passage").required = $("engine").value === "ollama";
+}
+
+function updateInductionChunks(reset = false) {
+  const source = state.sources.find((s) => s.id === $("induction-source").value);
+  const previous = reset ? [] : [...$("induction-chunks").selectedOptions].map((opt) => opt.value);
+  options("induction-chunks", Array.from({length: source?.chunks ?? 0}, (_, i) => [String(i), `Chunk ${i + 1}`]), null, "");
+  for (const opt of $("induction-chunks").options) opt.selected = previous.length ? previous.includes(opt.value) : opt.value === "0";
+  if (reset) $("share-induction").checked = false;
+  const enabled = state.models.capabilities.ollama && state.models.settings.ollama_model;
+  $("suggest-live").disabled = !(enabled && source);
+  $("induction-setup").textContent = enabled ? "" : "Install and configure Ollama in Model settings to suggest terms from your own sources.";
+}
+
+function showModelSettings() {
+  const {settings, capabilities} = state.models;
+  for (const [key, value] of Object.entries(settings)) $("model-settings").elements.namedItem(key).value = value;
+  $("gliner-status").textContent = capabilities.gliner ? "Available · CPU" : "Not installed · uv sync --extra gliner";
+  $("ollama-status").textContent = capabilities.ollama ? "Adapter installed · CPU requests only" : "Not installed · uv sync --extra ollama";
 }
 
 async function showOntology() {
@@ -197,6 +234,7 @@ function drawSource(source) {
 
 function fillSourceDraft(source) {
   for (const key of ["title", "text", "media_type"]) $("capture").elements.namedItem(key).value = source[key];
+  originalSourceText = source.text;
 }
 
 async function readFile(input, maxBytes) {
@@ -218,8 +256,20 @@ function showProposal() {
     el("p", `${p.entities.length} admitted entities · ${p.relations.length} admitted relations · ${p.gaps.length} validation gaps`),
     details("Proposer report and scoped context", p.report), details("Review history", p.reviews)));
   const candidates = new Map(p.entities.map((item) => [item.local_key, item.name]));
-  for (const item of p.entities) output.append(card(`${item.name} · ${item.class_id}${item.reuse_entity_id ? " · reuses an exposed individual" : ""}`, ...item.evidence.map(evidence)));
-  for (const item of p.relations) output.append(card(`${candidates.get(item.subject_key)} → ${item.predicate_id} → ${candidates.get(item.object_key)}`, ...item.evidence.map(evidence)));
+  const pickedEntities = new Map();
+  const pickedRelations = new Map();
+  function keep(key, mapping) {
+    const label = el("label", "Keep candidate", "check");
+    const check = el("input");
+    check.type = "checkbox";
+    check.checked = true;
+    mapping.set(key, check);
+    label.prepend(check);
+    label.hidden = status === "approved";
+    return label;
+  }
+  for (const item of p.entities) output.append(card(`${item.name} · ${item.class_id}${item.reuse_entity_id ? " · reuses an exposed individual" : ""}`, ...item.evidence.map(evidence), keep(item.local_key, pickedEntities)));
+  for (const item of p.relations) output.append(card(`${candidates.get(item.subject_key)} → ${item.predicate_id} → ${candidates.get(item.object_key)}`, ...item.evidence.map(evidence), keep(item.local_key, pickedRelations)));
   if (p.gaps.length) output.append(details("Why proposals were not admitted", p.gaps));
   if (status !== "approved") {
     const form = el("form", null, "toolbar");
@@ -234,11 +284,29 @@ function showProposal() {
     approve.value = "approved";
     if (status === "rejected") reject.disabled = true;
     form.append(label, approve, reject);
+    for (const check of [...pickedEntities.values(), ...pickedRelations.values()]) {
+      check.addEventListener("change", () => {
+        for (const relation of p.relations) {
+          const predicate = pickedRelations.get(relation.local_key);
+          predicate.disabled = !pickedEntities.get(relation.subject_key).checked || !pickedEntities.get(relation.object_key).checked;
+        }
+        approve.textContent = [...pickedEntities.values(), ...pickedRelations.values()].every((box) => box.checked) ? "Approve candidates" : "Approve selected candidates";
+      });
+    }
     form.addEventListener("submit", (event) => {
       event.preventDefault();
       run(async () => {
-        await api(`/proposals/${enc(p.id)}/review`, {status: event.submitter?.value || "approved", rationale: reason.value});
-        await refresh();
+        const decision = event.submitter?.value || "approved";
+        let id = p.id;
+        if (decision === "approved") {
+          const chosen = (mapping) => [...mapping].filter(([, box]) => box.checked && !box.disabled).map(([key]) => key);
+          const entity_keys = chosen(pickedEntities), relation_keys = chosen(pickedRelations);
+          if (entity_keys.length !== p.entities.length || relation_keys.length !== p.relations.length) {
+            id = (await api(`/proposals/${enc(p.id)}/selection`, {entity_keys, relation_keys})).id;
+          }
+        }
+        await api(`/proposals/${enc(id)}/review`, {status: decision, rationale: reason.value});
+        await refresh({proposal: id});
         return "Review recorded. No graph write has occurred.";
       });
     });
@@ -399,7 +467,9 @@ function turtleDraft() {
 
 $("author").addEventListener("input", () => $("draft-preview").replaceChildren());
 action("preview-turtle", "click", async () => {
-  const result = await api("/ontology/turtle/preview", turtleDraft());
+  const draft = turtleDraft();
+  const result = await api("/ontology/turtle/preview", draft);
+  if (JSON.stringify(draft) !== JSON.stringify(turtleDraft())) return "Draft changed during preview. Preview it again.";
   const mapped = details("Mapped ontology JSON", result.draft);
   mapped.open = true;
   $("draft-preview").replaceChildren(card("Turtle preview", el("p", `${result.draft.classes.length} classes · ${result.draft.properties.length} properties · ${result.report.manifest_restored ? "verified manifest loaded" : "Turtle with application defaults"}`), mapped, details("Compiled extraction schema", result.schema), details("Import diagnostics", result.report)));
@@ -436,17 +506,27 @@ action("source-file", "change", async (e) => {
   return `Opened ${file.name}. Capture it to create an immutable source revision.`;
 });
 action("capture", "submit", async (e) => {
-  const source = await api("/sources", formData(e.target));
+  const data = formData(e.target);
+  // Textareas normalize CRLF. Keep the selected file's original bytes until edited.
+  const source = await api("/sources", {...data, text: originalSourceText ?? data.text});
   e.target.reset();
+  originalSourceText = null;
   await refresh({source: source.id, sourceRecord: source});
   return `Captured ${source.title}.`;
 });
+$("capture").elements.namedItem("text").addEventListener("input", () => { originalSourceText = null; });
 action("source-view-select", "change", showSource);
 action("extract-source", "change", () => updateChunks(true));
+action("engine", "change", updateModelConsent);
+action("induction-source", "change", () => updateInductionChunks(true));
 action("staged", "change", showProposal);
 action("induction", "change", showEvolution);
 action("propose", "submit", async () => {
-  const p = await api("/proposals", {source_id: $("extract-source").value, activation: activation(), chunk: Number($("chunk").value), engine: $("engine").value});
+  const live = $("engine").value === "ollama";
+  const p = await api("/proposals", {source_id: $("extract-source").value, activation: activation(), chunk: Number($("chunk").value), engine: $("engine").value,
+    consent: live && $("share-passage").checked, share_context: live && $("share-context").checked});
+  $("share-passage").checked = false;
+  $("share-context").checked = false;
   await refresh({proposal: p.id});
   return p.id ? "Staged for human review. No candidates have been published." : `Nothing staged: ${p.report.reason || "no candidates"}.`;
 });
@@ -484,6 +564,28 @@ action("induce", "click", async () => {
   const record = await api(`/induction/${enc(source.id)}`, {});
   await refresh({induction: record.id});
   return "Grounded terms staged. The active release is unchanged.";
+});
+action("induce-live", "submit", async () => {
+  const result = await api(`/induction/${enc($("induction-source").value)}`, {engine: "ollama", consent: $("share-induction").checked,
+    brief: $("induction-brief").value, chunks: [...$("induction-chunks").selectedOptions].map((opt) => Number(opt.value))});
+  $("share-induction").checked = false;
+  if (!result.id) return `Nothing staged: ${result.reason}.`;
+  await refresh({induction: result.id});
+  return "Grounded terms staged from your source. The active release is unchanged.";
+});
+action("model-settings", "submit", async (e) => {
+  const data = formData(e.target);
+  await api("/models", {...data, gliner_threshold: Number(data.gliner_threshold), ollama_port: Number(data.ollama_port)});
+  await refresh();
+  return "Model settings saved. No model was contacted.";
+});
+action("model-catalog", "click", async () => {
+  const {models} = await api("/models/ollama/catalog", {});
+  const listed = $("ollama-models");
+  listed.replaceChildren(...models.map((model) => new Option(model.name, model.name)));
+  $("model-view").replaceChildren(details("Installed model metadata", models));
+  $("model-view").firstChild.open = true;
+  return `${models.length} installed models listed. No inference ran.`;
 });
 action("merge", "submit", async (e) => {
   await api("/identity/merge", {...formData(e.target), left: $("left").value, right: $("right").value});

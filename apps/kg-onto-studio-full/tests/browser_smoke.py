@@ -48,6 +48,20 @@ def verify(url):
         expect(page.locator("#draft-preview")).to_contain_text("onto:works_for")
         click(page, "Publish immutable release")
         expect(page.get_by_role("heading", name="Release v1")).to_be_visible()
+        click(page, "2 · Sources")
+        page.locator("#source-file").set_input_files(
+            {
+                "name": "Field.md",
+                "mimeType": "text/markdown",
+                "buffer": b"# Field\r\n\r\nConditions noted.\r\n",
+            }
+        )
+        await_idle(page)
+        click(page, "Capture text")
+        expect(page.locator("#source-view").get_by_role("heading", name="Field.md")).to_be_visible()
+        sources = page.request.get(f"{url}/api/state").json()["sources"]
+        saved = page.request.get(f"{url}/api/sources/{sources[0]['id']}").json()
+        assert saved["text"] == "# Field\r\n\r\nConditions noted.\r\n"
         stage_and_publish(page, "Observatory roster")
         stage_and_publish(page, "Observatory bulletin")
         stage_and_publish(page, "Field directory")
