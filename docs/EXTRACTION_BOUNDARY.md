@@ -18,7 +18,13 @@ The port supplies no canonical writer or approval authority.
    run lineage and validates schema admissibility and original evidence bytes.
    Hosts must check approved schema/source/access before model dispatch; the
    runner is not authorization or a durable attempt/budget ledger.
-5. Stage candidates/gaps for review; publication and resolution are separate.
+5. Link validated entity candidates against already-approved entities in the
+   same pinned scope via the pluggable
+   [`EntityLinker` port](RESOLUTION.md#pipeline-entity-linking) and
+   `apply_link_proposals(...)` so cross-chunk and cross-document mentions reuse
+   canonical IDs before staging and review.
+6. Stage candidates/gaps (and proposed entity links) for review; publication
+   and retroactive identity maintenance are separate.
 
 Candidates have operation-local keys and `PROPOSED` status. Reuse is limited to
 actually exposed canonical IDs; relations reference declared local endpoints and
@@ -35,11 +41,22 @@ checks do not prove the claim is true.
   offsets even with repeated/overlapping names, Unicode, BOM and CRLF.
 - **Opt-in agent:** `JereExtractor` implements the same port using
   LangChain `create_agent` and `StructuredTool`, supplied vocabulary and
-  exposure-backed context. It mints no canonical IDs and folds no predicates. It
-  is constructed explicitly; the default pipeline does not invoke it.
-  `tests/test_jere_publication.py` and `examples/onto_kg/notebooks/07_jere_to_kg.ipynb`
-  execute provider → validation → review → publication offline with a scripted
-  model. This is integration fixture evidence, not real-model quality.
+  exposure-backed context. Use `JereExtractor.from_provider(provider, ...)`
+  to swap between `OpenAIProvider`, `OllamaProvider`, or custom registered
+  providers. It mints no canonical IDs and folds no predicates. Default limits
+  (`JereLimits`) set `max_tool_steps=10` (dynamically injected into the `v3`
+  system prompt) and a per-request wall-clock timeout
+  `request_timeout_seconds=30.0` (abstaining cleanly on timeout). When no
+  `known_entities` or `known_relationships` are supplied (`has_graph_context`
+  is `False`), graph lookup tools (`search_entities`, `get_entity`,
+  `list_relations`, `neighbors`, `find_relations`) are omitted from both tool
+  binding and `tools_spec`, leaving only subject grounding tools
+  (`get_subject_excerpt`, `search_subject_text`). When `max_tool_steps=0`, no
+  tools are bound. It is constructed explicitly; the default pipeline does not
+  invoke it. `tests/test_jere_publication.py` and
+  `examples/onto_kg/notebooks/07_jere_to_kg.ipynb` execute provider →
+  validation → review → publication offline with a scripted model. This is
+  integration fixture evidence, not real-model quality.
 - **Local non-generative model:** `extraction.gliner.GlinerExtractor` runs a
   local GLiNER2.5 boundary checkpoint (optional `gliner` extra) through the
   same port: one backend call per operation, closed-vocabulary label
@@ -102,11 +119,24 @@ extraction output — they stay the reviewed synthesis path
 Evidence: `tests/test_discourse_context.py` and
 `examples/onto_kg/notebooks/13_discourse_context.ipynb`.
 
+## Stage-contextualized logging
+
+`synirmos.core.logging` (also re-exported from `synirmos`) provides stdlib-only,
+`ContextVar`-backed structured logging controlled at top level via the
+`SYNIRMOS_LOG_LEVEL` environment variable (`DEBUG`, `INFO`, `WARNING`, `ERROR`,
+`CRITICAL`) or programmatically via `configure_logging()` / `set_log_level()`.
+Processing stages bind hierarchical stage labels via `log_stage(...)` (for
+example, `extraction.jere`, `extraction.jere.tool`, `extraction.validation`,
+`resolution.linking`, `publication`, `indexing.lancedb`, `retrieval.indexed`,
+`llm.provider`) and automatically redact credential-like keys (`api_key`,
+`token`, `secret`, `password`, `authorization`).
+
 ## Evidence and related guides
 
 Tests: `tests/test_extraction.py`, `tests/test_extraction_seam.py`,
-`tests/test_fake_evidence_offsets.py`, `tests/test_gliner_extractor.py` and
-`tests/test_knowledge_contracts.py`.
+`tests/test_fake_evidence_offsets.py`, `tests/test_gliner_extractor.py`,
+`tests/test_jere_basic.py`, `tests/test_jere_prompts.py`,
+`tests/test_logging.py`, and `tests/test_knowledge_contracts.py`.
 Offline example: `examples/onto_kg/notebooks/D4_extraction_profiles.ipynb`.
 
 See [contracts](EXTRACTION_CONTRACTS.md), [compilation](ONTOLOGY_COMPILATION.md),

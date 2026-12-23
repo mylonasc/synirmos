@@ -31,6 +31,11 @@ are necessary, not proof of factual support.
   unattended publication. A staged retraction is **not** retraction of graph facts.
 
 The full operation retains ontology release/profile/exposure identity.
+Between validation and staging, hosts can run the pluggable
+[pipeline entity linking](RESOLUTION.md#pipeline-entity-linking) stage
+(`synirmos.resolution.linking`) to propose `reuse_entity_id` links against
+already-approved entities in the same pinned scope so reviewers confirm or
+override cross-document links before publication.
 `publish_approved` rechecks approved review, schema and bytes before mapping
 evidence/supports to the graph; see [resolution/publication](RESOLUTION.md).
 To withdraw an already published relationship support, use the separate
