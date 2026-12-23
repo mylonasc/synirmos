@@ -12,6 +12,14 @@ from typing import TYPE_CHECKING
 
 from .core.config import RuntimeConfig, load_config
 from .core.events import EventKind, IngestEvent
+from .core.logging import (
+    LOG_LEVEL_ENV,
+    configure_logging,
+    get_log_level,
+    get_logger,
+    log_stage,
+    set_log_level,
+)
 from .core.models import (
     Budgets,
     ContentSettings,
@@ -69,6 +77,7 @@ __all__ = [
     "IngestedDocument",
     "KnowledgePublisher",
     "KnowledgeStore",
+    "LOG_LEVEL_ENV",
     "LabelingSettings",
     "LinkingSettings",
     "OntologyGateway",
@@ -82,7 +91,12 @@ __all__ = [
     "TimeWindow",
     "TrustedAccess",
     "ValidatedProposal",
+    "configure_logging",
+    "get_log_level",
+    "get_logger",
     "load_config",
+    "log_stage",
+    "set_log_level",
 ]
 
 

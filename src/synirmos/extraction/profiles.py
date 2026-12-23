@@ -23,6 +23,8 @@ ontology state:
 
 from __future__ import annotations
 
+from time import perf_counter
+
 from ..core.contracts import ArtifactSpec, json_fingerprint
 from ..core.extraction import (
     ExtractionCandidates,
@@ -30,10 +32,13 @@ from ..core.extraction import (
     ExtractionOperation,
     ExtractionProfile,
 )
+from ..core.logging import get_logger, log_stage
 from ..core.models import CoverageGap
 from ..core.ports.extraction import Extractor
 from .schema import ExtractionSchema
 from .validation import validate_proposal
+
+_LOGGER = get_logger(__name__)
 
 
 def allowlist_for_schema(schema: ExtractionSchema) -> tuple[tuple[str, ...], tuple[str, ...]]:
@@ -336,11 +341,24 @@ def propose_and_validate(
         raise ValueError("propose_and_validate requires a nonblank run_id")
     if not isinstance(extractor, Extractor):
         raise TypeError("extractor must implement the neutral Extractor port")
-    candidates = extractor.propose(operation, run_id=run_id)
-    if not isinstance(candidates, ExtractionCandidates):
-        raise TypeError("extractor must return ExtractionCandidates")
-    if candidates.operation.operation_id != operation.operation_id:
-        raise ValueError("extractor returned candidates for a different operation")
-    if candidates.run_id != run_id:
-        raise ValueError("extractor returned candidates for a different run_id")
-    return validate_proposal(candidates, schema, original, source=source)
+    started = perf_counter()
+    with log_stage("extraction", run_id=run_id, extractor=type(extractor).__name__):
+        candidates = extractor.propose(operation, run_id=run_id)
+        if not isinstance(candidates, ExtractionCandidates):
+            raise TypeError("extractor must return ExtractionCandidates")
+        if candidates.operation.operation_id != operation.operation_id:
+            raise ValueError("extractor returned candidates for a different operation")
+        if candidates.run_id != run_id:
+            raise ValueError("extractor returned candidates for a different run_id")
+        with log_stage("extraction.validation"):
+            admitted, gaps = validate_proposal(candidates, schema, original, source=source)
+            _LOGGER.info(
+                "Validated proposal in %.1fms: proposed=%d/%d admitted=%d/%d gaps=%d",
+                (perf_counter() - started) * 1000.0,
+                len(candidates.entities),
+                len(candidates.relations),
+                len(admitted.entities),
+                len(admitted.relations),
+                len(gaps),
+            )
+            return admitted, gaps
