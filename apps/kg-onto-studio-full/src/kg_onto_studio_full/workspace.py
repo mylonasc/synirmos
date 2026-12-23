@@ -179,11 +179,11 @@ class Workbench:
             )
         return data
 
-    def require_room(self, kind: str) -> None:
+    def require_room(self, kind: str, needed: int = 1) -> None:
         (count,) = self.db.execute(
             "SELECT count(*) FROM catalog WHERE kind = ?", (kind,)
         ).fetchone()
-        if count >= CATALOG_LIMIT:
+        if count + needed > CATALOG_LIMIT:
             raise ValueError(f"Local demo limit reached for {kind} ({CATALOG_LIMIT})")
 
     def publish_artifact(self, artifact: OntologyDocument, at: datetime) -> dict:

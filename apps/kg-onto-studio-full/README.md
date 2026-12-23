@@ -58,13 +58,16 @@ Building or querying a LanceDB index does not trigger any of those actions.
    configured LLM provider (OpenAI-compatible such as local Strata, hosted
    OpenAI, or Ollama) to make actual predictions from the same chapter text.
    None of those models generates the structural tags. Live results vary and
-   require review. After *every* extractor runs, Synirmos's local
-   **Entity Linking** pipeline (`ExactNameEntityLinker` + `FuzzyNameEntityLinker`)
-   automatically proposes canonical links to already-approved entities in scope:
-   exact same-class matches (such as *Ada Vale* in chapter 2 → chapter 1) are
-   pre-linked, while fuzzy aliases (such as *A. Vale*) surface as **Ambiguous**
-   with ranked suggestions so you can confirm or override each entity's link in
-   **Extract & review** before approving.
+   require review. **Stage every chapter** stages all four passages as separate
+   proposals in one bounded run from a single read point (each chapter still
+   needs its own review and publication). After *every* extractor runs,
+   Synirmos's local **Entity Linking** pipeline (`ExactNameEntityLinker` +
+   `FuzzyNameEntityLinker`) automatically proposes canonical links to
+   already-approved entities in scope: exact same-class matches (such as
+   *Ada Vale* in chapter 2 → chapter 1) are pre-linked, while fuzzy aliases
+   (such as *A. Vale*) surface as **Ambiguous** with ranked suggestions so you
+   can confirm or override each entity's link in **Extract & review** before
+   approving.
 4. In **Graph & search**, explore the interactive **Graph + Sources**
    visualization (color- and shape-coded ontology classes, clickable class
    filter legend, flexible force-directed layout with a **Spread** slider, and
@@ -113,11 +116,17 @@ Building or querying a LanceDB index does not trigger any of those actions.
    `v2`. Rerun extraction on the same note using `v2`; use the old `v1` pin to
    confirm that the original release stays unchanged.
 6. **Maintain.** Review `Ada Vale` and `A. Vale` as the same individual and
-   evaluate the resulting equivalence class. Undo the exact decision and see
-   that the class disappears without rewriting observed supports. Retract one
-   roster/bulletin support, not the whole statement. Compare the current
-   graph (two supports) with the saved graph (three). You can evaluate
-   inference at either read point.
+   evaluate the resulting equivalence class. The pane groups individuals under
+   approved equality decisions and labels each option with its full entity id,
+   so same-name duplicates stay unambiguous. While a pair already has a
+   decision, the pane shows that record and version and the button becomes
+   **Revise approved identity decision**: resubmitting replaces that exact
+   version instead of failing with a stale-version error, and the superseded
+   version stays in history. Undo the exact decision and see that the class
+   disappears without rewriting observed supports; a later fresh decision needs
+   no revision target. Retract one roster/bulletin support, not the whole
+   statement. Compare the current graph (two supports) with the saved graph
+   (three). You can evaluate inference at either read point.
 
 ## Use your own ontology and documents
 
@@ -159,11 +168,17 @@ Building or querying a LanceDB index does not trigger any of those actions.
    **Canonical entity link** selector (and **Apply link changes** or submit
    directly on approval) to confirm a suggested link, pick another approved
    individual, or force minting a new entity. Deselect unsupported or incorrect
-   candidates before approving (relations need both endpoints selected). Use
-   **Graph & search** and **Maintain** as in the walkthrough, and open the
-   collapsible **Backend logs** drawer at the bottom of the page to inspect
-   stage-contextualized execution logs (`studio.propose`, `extraction.jere`,
-   `extraction.jere.tool`, `resolution.linking`, `publication`, `indexing.lancedb`,
+   candidates before approving (relations need both endpoints selected). For a
+   short multi-section document, **Stage every chapter** runs the selected
+   proposer over up to eight passages in one bounded, explicit run — with a
+   live LLM provider, one consent covers every listed passage, and a proposer
+   failure on one passage never discards proposals already staged for the
+   others. Each passage stays a separate proposal with its own span, review,
+   and publication. Use **Graph & search** and **Maintain** as in the
+   walkthrough, and open the collapsible **Backend logs** drawer at the bottom
+   of the page to inspect stage-contextualized execution logs
+   (`studio.propose`, `extraction.jere`, `extraction.jere.tool`,
+   `resolution.linking`, `publication`, `indexing.lancedb`,
    `retrieval.indexed`) filtered by stage or log level.
 5. **Real ontology suggestions:** select a configured chat-capable LLM provider
    (OpenAI-compatible or Ollama), your captured source, and up to eight chunks
@@ -233,6 +248,8 @@ required in CI. The browser smoke is a separate executable walkthrough.
   is no hosted authentication or tenancy.
 - This is a bounded single-user demo. The catalog, staging journal and graph
   are separate stores; do not assume cross-store crash atomicity or production
-  recovery. Synthesis and resumable batch jobs are not exposed here. See the
-  [workflow notebooks](../../examples/onto_kg/README.md) for broader library
-  examples.
+  recovery. Batch staging is one bounded synchronous run (at most eight
+  passages, one read point); it is not a resumable background job and applies
+  no approvals. Synthesis and resumable job queues are not exposed here. See
+  the [workflow notebooks](../../examples/onto_kg/README.md) for broader
+  library examples.

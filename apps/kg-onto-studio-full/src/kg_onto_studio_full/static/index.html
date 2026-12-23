@@ -4,8 +4,8 @@
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
   <title>KG Onto Studio Full</title>
-  <link rel="stylesheet" href="/static/studio.css?v=10">
-  <script type="module" src="/static/studio.js?v=13"></script>
+  <link rel="stylesheet" href="/static/studio.css?v=11">
+  <script type="module" src="/static/studio.js?v=14"></script>
 </head>
 <body>
   <header>
@@ -92,6 +92,14 @@
         <div id="extraction-consent" hidden><label class="check"><input type="checkbox" id="share-passage"> <span id="share-passage-label">Send this passage to the configured LLM provider</span></label><label class="check"><input type="checkbox" id="share-context"> Also expose up to 16 approved individuals</label></div>
         <button class="primary">Stage proposal</button>
       </form>
+      <form id="propose-batch" class="toolbar">
+        <label>Source for every passage<select id="batch-source" required></select></label>
+        <label>Proposer<select id="batch-engine" required></select></label>
+        <div id="batch-consent" hidden><label class="check"><input type="checkbox" id="share-batch"> <span id="share-batch-label">Send every listed passage to the configured LLM provider</span></label><label class="check"><input type="checkbox" id="share-batch-context"> Also expose up to 16 approved individuals to each run</label></div>
+        <button id="stage-batch">Stage every chapter</button>
+      </form>
+      <p id="batch-status"></p>
+      <div id="batch-view"></div>
       <label>Staged proposal<select id="staged"></select></label>
       <div id="proposal-view"></div>
     </section>
@@ -135,9 +143,10 @@
     </section>
     <section id="maintain" class="pane" hidden>
       <h2>Maintain approved knowledge</h2>
-      <p>These decisions target the current graph and require a rationale. Save a pin first to compare. Reversible identity decisions do not rewrite observed supports.</p>
+      <p>These decisions target the current graph and require a rationale. Save a pin first to compare. Reversible identity decisions do not rewrite observed supports. Choosing a pair that already has a decision shows its exact record and version, so a reviewed update replaces that version instead of a stale one.</p>
       <form id="merge" class="toolbar"><label>First individual<select id="left" required></select></label><label>Second individual<select id="right" required></select></label>
-        <label>Rationale<input name="rationale" required maxlength="1000"></label><button class="primary">Approve same identity</button></form>
+        <label>Rationale<input name="rationale" required maxlength="1000"></label><button class="primary" id="merge-submit">Approve same identity</button></form>
+      <p id="merge-target" aria-live="polite"></p>
       <div id="maintenance-view"></div>
       <button id="reason">Evaluate current identity and inferred facts</button>
       <div id="reason-view"></div>

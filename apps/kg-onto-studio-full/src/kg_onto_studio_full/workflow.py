@@ -320,6 +320,129 @@ def _jere(
     )
 
 
+def _require_consented(
+    w: Workbench,
+    engine: str,
+    consent: bool,
+    *,
+    provider_id: str | None = None,
+    plural: bool = False,
+) -> None:
+    if engine == "llm" and not provider_id:
+        raise ValueError("Select a configured LLM provider first")
+    if engine in {"ollama", "llm"} and not consent:
+        target = (
+            models.get_provider(w, provider_id).name if provider_id else "the local Ollama server"
+        )
+        noun = "passages" if plural else "passage"
+        raise ValueError(f"Confirm sharing the selected {noun} with {target}")
+
+
+def _stage_candidates(
+    w,
+    session,
+    ontology,
+    *,
+    source,
+    chunk: int,
+    subject,
+    raw,
+    engine,
+    provider_id,
+    share_context,
+    config,
+) -> tuple[str | None, dict]:
+    """Run one proposer + pipeline entity linker over one chunk and stage admitted candidates."""
+    live_llm = engine in {"ollama", "llm"}
+    with log_stage(
+        "studio.propose",
+        engine=engine,
+        provider_id=provider_id or "",
+        source_id=source["id"],
+        chunk=chunk,
+    ):
+        _LOGGER.info(
+            "Starting proposal: source=%r chunk=%d engine=%s share_context=%s",
+            source["title"],
+            chunk,
+            engine,
+            share_context,
+        )
+        publisher = w.kg.publisher(ontology=ontology, policy=POLICY, staging_path=staging(w).path)
+        exposure = ExposureSet(scope=session.scope)
+        report: dict = {}
+        if engine in {"jere", "ollama", "llm"}:
+            extractor, exposure, report = _jere(
+                w,
+                publisher,
+                session,
+                source,
+                subject,
+                live=live_llm,
+                provider_id=provider_id if engine == "llm" else None,
+                share_context=share_context,
+                config=config,
+            )
+        elif engine in {"gliner", "gliner-relex"}:
+            extractor = models.local_gliner(config, ontology.release, engine)
+            report = {
+                "model": extractor.model_id,
+                "device": "cpu",
+                "threshold": extractor.threshold,
+                "decoding": config.relex.model_dump()
+                if engine == "gliner-relex"
+                else config.gliner.model_dump(),
+            }
+        else:
+            extractor = CapitalizedMentionFake(publisher.schema)
+        # Global LangChain tracing must not send source text or graph context elsewhere.
+        with tracing_context(enabled=False):
+            result = publisher.propose(
+                subject,
+                extractor,
+                original=raw,
+                session=session,
+                exposure=exposure,
+                limits=ExtractionLimits(**config.candidates.model_dump()),
+                run_id=f"proposal:{uuid4().hex}",
+            )
+        if engine != "lexical":
+            report.update(asdict(extractor.report))
+            if extractor.report.abstained:
+                _LOGGER.warning("Proposal abstained: %s", extractor.report.reason)
+                return None, report
+        if not (result.candidates.entities or result.candidates.relations or result.gaps):
+            _LOGGER.info("Proposal produced no candidates")
+            return None, {**report, "reason": "No candidates"}
+        linked_candidates, link_report, link_targets = _link_candidates(
+            session,
+            ontology,
+            result.candidates,
+            source_id=source["id"],
+            run_id=result.candidates.run_id,
+        )
+        if link_report is not None:
+            report["linking"] = link_report.model_dump(mode="json")
+            report["link_targets"] = link_targets
+        staged_id = publisher.stage(
+            ValidatedProposal(
+                candidates=linked_candidates,
+                gaps=result.gaps,
+                original=raw,
+            )
+        )
+        _LOGGER.info(
+            "Staged proposal %s: entities=%d relations=%d gaps=%d linked=%d ambiguous=%d",
+            staged_id[:16],
+            len(linked_candidates.entities),
+            len(linked_candidates.relations),
+            len(result.gaps),
+            link_report.linked_count if link_report is not None else 0,
+            link_report.ambiguous_count if link_report is not None else 0,
+        )
+        return staged_id, report
+
+
 def propose(
     w: Workbench,
     *,
@@ -331,113 +454,103 @@ def propose(
     consent=False,
     share_context=False,
 ) -> dict:
-    live_llm = engine in {"ollama", "llm"}
-    if live_llm and not consent:
-        target = (
-            models.get_provider(w, provider_id).name if provider_id else "the local Ollama server"
-        )
-        raise ValueError(f"Confirm sharing the selected passage with {target}")
-    if engine == "llm" and not provider_id:
-        raise ValueError("Select a configured LLM provider first")
+    _require_consented(w, engine, consent, provider_id=provider_id)
     w.require_room("proposal")
     source = w.get("source", source_id)
     subject, raw = w.subject(source, chunk)
-    report = {}
     config = models.get(w)
-    with log_stage(
-        "studio.propose",
-        engine=engine,
-        provider_id=provider_id or "",
-        source_id=source_id,
-        chunk=chunk,
-    ):
-        _LOGGER.info(
-            "Starting proposal: source=%r chunk=%d engine=%s share_context=%s",
-            source["title"],
-            chunk,
-            engine,
-            share_context,
+    with w.session(activation) as (session, ontology):
+        staged_id, report = _stage_candidates(
+            w,
+            session,
+            ontology,
+            source=source,
+            chunk=chunk,
+            subject=subject,
+            raw=raw,
+            engine=engine,
+            provider_id=provider_id,
+            share_context=share_context,
+            config=config,
         )
-        with w.session(activation) as (session, ontology):
-            publisher = w.kg.publisher(
-                ontology=ontology, policy=POLICY, staging_path=staging(w).path
-            )
-            exposure = ExposureSet(scope=session.scope)
-            if engine in {"jere", "ollama", "llm"}:
-                extractor, exposure, report = _jere(
+    if staged_id is None:
+        return {"id": None, "engine": engine, "report": report}
+    w.put("proposal", staged_id, {"id": staged_id, "engine": engine, "report": report})
+    return proposal_view(w, staging(w).get(staged_id))
+
+
+def propose_batch(
+    w: Workbench,
+    *,
+    source_id,
+    chunks,
+    activation,
+    engine,
+    provider_id=None,
+    consent=False,
+    share_context=False,
+) -> dict:
+    """Stage one independent proposal per chunk in a single bounded read session.
+
+    Every chunk keeps its own subject, span and evidence, and every proposal still
+    needs its own review before publication. Nothing is approved, published or
+    merged here: because all chunks are read from the same snapshot, a chapter
+    staged in this run cannot reuse an individual staged (but not published) by
+    another chapter. Cross-chapter reuse needs an earlier publication or a
+    reviewed identity decision in Maintain.
+    """
+    _require_consented(w, engine, consent, provider_id=provider_id, plural=True)
+    if len(set(chunks)) != len(chunks):
+        raise ValueError("Choose distinct chunks for the batch run")
+    source = w.get("source", source_id)
+    for chunk in chunks:
+        if not 0 <= chunk < len(source["chunks"]):
+            raise ValueError("Choose existing source chunks")
+    w.require_room("proposal", needed=len(chunks))
+    config = models.get(w)
+    results = []
+    with w.session(activation) as (session, ontology):
+        for chunk in chunks:
+            subject, raw = w.subject(source, chunk)
+            try:
+                staged_id, report = _stage_candidates(
                     w,
-                    publisher,
                     session,
-                    source,
-                    subject,
-                    live=live_llm,
-                    provider_id=provider_id if engine == "llm" else None,
+                    ontology,
+                    source=source,
+                    chunk=chunk,
+                    subject=subject,
+                    raw=raw,
+                    engine=engine,
+                    provider_id=provider_id,
                     share_context=share_context,
                     config=config,
                 )
-            elif engine in {"gliner", "gliner-relex"}:
-                extractor = models.local_gliner(config, ontology.release, engine)
-                report = {
-                    "model": extractor.model_id,
-                    "device": "cpu",
-                    "threshold": extractor.threshold,
-                    "decoding": config.relex.model_dump()
-                    if engine == "gliner-relex"
-                    else config.gliner.model_dump(),
-                }
-            else:
-                extractor = CapitalizedMentionFake(publisher.schema)
-            # Global LangChain tracing must not send source text or graph context elsewhere.
-            with tracing_context(enabled=False):
-                result = publisher.propose(
-                    subject,
-                    extractor,
-                    original=raw,
-                    session=session,
-                    exposure=exposure,
-                    limits=ExtractionLimits(**config.candidates.model_dump()),
-                    run_id=f"proposal:{uuid4().hex}",
+            except ValueError as exc:
+                # An earlier chapter's proposal stays durable; report this one honestly.
+                results.append(
+                    {
+                        "chunk": chunk,
+                        "id": None,
+                        "engine": engine,
+                        "report": {"reason": str(exc)},
+                        "failed": True,
+                    }
                 )
-            if engine != "lexical":
-                report.update(asdict(extractor.report))
-                if extractor.report.abstained:
-                    _LOGGER.warning("Proposal abstained: %s", extractor.report.reason)
-                    return {"id": None, "engine": engine, "report": report}
-            if not (result.candidates.entities or result.candidates.relations or result.gaps):
-                _LOGGER.info("Proposal produced no candidates")
-                return {
-                    "id": None,
-                    "engine": engine,
-                    "report": {**report, "reason": "No candidates"},
-                }
-            linked_candidates, link_report, link_targets = _link_candidates(
-                session,
-                ontology,
-                result.candidates,
-                source_id=source_id,
-                run_id=result.candidates.run_id,
-            )
-            if link_report is not None:
-                report["linking"] = link_report.model_dump(mode="json")
-                report["link_targets"] = link_targets
-            staged_id = publisher.stage(
-                ValidatedProposal(
-                    candidates=linked_candidates,
-                    gaps=result.gaps,
-                    original=raw,
-                )
-            )
-            _LOGGER.info(
-                "Staged proposal %s: entities=%d relations=%d gaps=%d linked=%d ambiguous=%d",
-                staged_id[:16],
-                len(linked_candidates.entities),
-                len(linked_candidates.relations),
-                len(result.gaps),
-                link_report.linked_count if link_report is not None else 0,
-                link_report.ambiguous_count if link_report is not None else 0,
-            )
-        w.put("proposal", staged_id, {"id": staged_id, "engine": engine, "report": report})
-        return proposal_view(w, staging(w).get(staged_id))
+                continue
+            if staged_id is None:
+                results.append({"chunk": chunk, "id": None, "engine": engine, "report": report})
+                continue
+            w.put("proposal", staged_id, {"id": staged_id, "engine": engine, "report": report})
+            results.append(proposal_view(w, staging(w).get(staged_id)))
+    return {
+        "source_id": source_id,
+        "chunks": list(chunks),
+        "staged": sum(1 for row in results if row["id"]),
+        "empty": sum(1 for row in results if not row["id"] and not row.get("failed")),
+        "failed": sum(1 for row in results if row.get("failed")),
+        "results": results,
+    }
 
 
 def proposal_view(w, record) -> dict:
@@ -460,6 +573,7 @@ def proposal_view(w, record) -> dict:
         "release_id": candidates.operation.profile.ontology_release,
         "subject_text": subject.text,
         "subject_span": subject.span,
+        "chunk_index": _chunk_index(w, subject),
         "snapshot": candidates.operation.exposure.scope.snapshot,
         "entities": candidates.entities,
         "relations": candidates.relations,
@@ -467,6 +581,16 @@ def proposal_view(w, record) -> dict:
         "reviews": record["reviews"],
         "published": any(row["id"] == handle for row in w.rows("receipt")),
     }
+
+
+def _chunk_index(w, subject) -> int | None:
+    """Locate the staged subject inside the captured source's own chunk list."""
+    try:
+        source = w.get("source", subject.revision.revision_id)
+    except Missing:
+        return None
+    span = subject.span.model_dump(mode="json")
+    return next((i for i, row in enumerate(source["chunks"]) if row["span"] == span), None)
 
 
 def review(w, staged_id, *, status, rationale):

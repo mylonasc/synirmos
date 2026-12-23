@@ -261,6 +261,7 @@ async function refresh(prefer = {}) {
   options("source-view-select", sources, sources.length ? null : "No captured sources", prefer.source);
   $("load-source").disabled = !sources.length;
   options("extract-source", sources, sources.length ? null : "No captured sources", prefer.source);
+  options("batch-source", sources, sources.length ? null : "No captured sources", prefer.source);
   options("induction-source", sources, sources.length ? null : "No captured sources", prefer.source);
   options("pin", state.pins.map((p) => [p.id, p.label]), "Current graph", prefer.pin);
   options("index-pin", state.pins.map((p) => [p.id, p.label]), "Choose a saved snapshot", prefer.pin || pin() || undefined);
@@ -279,6 +280,7 @@ async function refresh(prefer = {}) {
     $("samples").append(button);
   }
   updateChunks(Boolean(prefer.source));
+  updateBatchControls(Boolean(prefer.source));
   updateInductionChunks(Boolean(prefer.source));
   showModelSettings();
   showWorkflowStatus();
@@ -286,21 +288,28 @@ async function refresh(prefer = {}) {
   else await render();
 }
 
-function updateChunks(reset = false) {
-  const source = state.sources.find((s) => s.id === $("extract-source").value);
-  options("chunk", Array.from({length: source?.chunks ?? 0}, (_, i) => [String(i), passageLabel(source, i)]), null, reset ? "0" : undefined);
+const BATCH_LIMIT = 8;
+
+function engineOptions(source) {
   const {capabilities, settings} = state.models;
   const configuredChat = chatProviders().map((item) => [
     `llm:${item.id}`,
     `JERE · ${item.name} (${item.kind} · ${item.chat_model})`,
   ]);
-  const live = [
+  return [
+    ...(source?.sample ? [["jere", "JERE · scripted sample"]] : []),
     ...(capabilities.gliner ? [["gliner", "GLiNER2.5 · real CPU model"]] : []),
     ...(capabilities["gliner-relex"] ? [["gliner-relex", "GLiNER-Relex · real CPU model"]] : []),
     ...configuredChat,
     ...(capabilities.ollama && settings.ollama_model ? [["ollama", `JERE · local Ollama (${settings.ollama_model})`]] : []),
+    ["lexical", "Lexical fixture"],
   ];
-  options("engine", [...(source?.sample ? [["jere", "JERE · scripted sample"]] : []), ...live, ["lexical", "Lexical fixture"]], null, reset ? "" : undefined);
+}
+
+function updateChunks(reset = false) {
+  const source = state.sources.find((s) => s.id === $("extract-source").value);
+  options("chunk", Array.from({length: source?.chunks ?? 0}, (_, i) => [String(i), passageLabel(source, i)]), null, reset ? "0" : undefined);
+  options("engine", engineOptions(source), null, reset ? "" : undefined);
   if (reset) {
     $("share-passage").checked = false;
     $("share-context").checked = false;
@@ -321,6 +330,55 @@ function updateModelConsent() {
   } else if (selected === "ollama") {
     $("share-passage-label").textContent = "Send this passage to my local Ollama server";
   }
+}
+
+function updateBatchControls(reset = false) {
+  const source = state.sources.find((s) => s.id === $("batch-source").value);
+  options("batch-engine", engineOptions(source), null, reset ? "" : undefined);
+  updateBatchConsent();
+  const passages = source?.chunks ?? 0;
+  $("stage-batch").disabled = !passages || passages > BATCH_LIMIT;
+  $("batch-status").textContent = !passages
+    ? "Capture a source to stage all of its passages in one bounded run."
+    : passages > BATCH_LIMIT
+      ? `This source has ${passages} passages; one run stages at most ${BATCH_LIMIT}. Stage the rest one at a time.`
+      : `Stages ${passages} passage(s) as separate proposals from one read point. Nothing is approved, published or merged, and passages in one run cannot reuse each other's individuals.`;
+}
+
+function updateBatchConsent() {
+  const selected = $("batch-engine").value;
+  const live = selected === "ollama" || selected.startsWith("llm:");
+  $("batch-consent").hidden = !live;
+  $("share-batch").required = live;
+  const label = $("share-batch-label");
+  if (label) {
+    if (selected.startsWith("llm:")) {
+      const provider = findProvider(selected.slice(4));
+      label.textContent = provider
+        ? `Send every listed passage to ${provider.name} (${provider.base_url})`
+        : "Send every listed passage to the selected LLM provider";
+    } else if (selected === "ollama") {
+      label.textContent = "Send every listed passage to my local Ollama server";
+    }
+  }
+}
+
+function showBatchResults(run) {
+  const source = state.sources.find((row) => row.id === run.source_id);
+  const cards = run.results.map((row) => {
+    const index = row.chunk ?? row.chunk_index ?? 0;
+    if (!row.id) {
+      return card(`${passageLabel(source, index)} · nothing staged`,
+        el("p", row.report?.reason || "No candidates"),
+        ...(row.failed ? [el("small", "The proposer failed on this passage. Earlier passages stay staged for review.")] : []));
+    }
+    return card(`${passageLabel(source, index)} · proposal …${row.id.slice(-8)}`,
+      el("p", `${row.entities.length} admitted entities · ${row.relations.length} admitted relations · ${row.gaps.length} validation gaps · ${row.reviews.at(-1)?.status ?? "awaiting review"}`),
+      el("small", `Subject bytes ${row.subject_span.start}–${row.subject_span.end} (end exclusive)`));
+  });
+  $("batch-view").replaceChildren(card(`Batch staging · ${sourceLabel(run.source_id)}`,
+    el("p", `${run.staged} staged · ${run.empty} without candidates · ${run.failed} failed. Review and publish each proposal separately.`),
+    ...cards));
 }
 
 function updateInductionChunks(reset = false) {
@@ -649,8 +707,8 @@ function showProposal() {
   const linkSummary = linkingReport
     ? ` · ${linkedTotal} linked · ${ambiguousTotal} ambiguous · ${Math.max(0, p.entities.length - linkedTotal - ambiguousTotal)} new`
     : "";
-
-  output.append(card([sourceLabel(p.source_id), chapterForSpan(p.subject_span), p.published ? "published" : status].filter(Boolean).join(" · "),
+  const passage = p.chunk_index == null ? null : `Chunk ${p.chunk_index + 1}`;
+  output.append(card([sourceLabel(p.source_id), passage, chapterForSpan(p.subject_span), p.published ? "published" : status].filter(Boolean).join(" · "),
     el("blockquote", p.subject_text), stamp(p.snapshot),
     el("p", `${p.entities.length} admitted entities · ${p.relations.length} admitted relations · ${p.gaps.length} validation gaps${linkSummary}`),
     details("Proposer report and scoped context", p.report), details("Review history", p.reviews)));
@@ -846,13 +904,59 @@ function editVersion(title, path, item) {
   form.addEventListener("submit", (event) => {
     event.preventDefault();
     run(async () => {
-      await api(path, {version_id: item.version_id, rationale: reason.value});
-      $("reason-view").replaceChildren();
-      await refresh();
-      return "Reviewed change appended. Saved snapshots are unchanged.";
+      try {
+        await api(path, {version_id: item.version_id, rationale: reason.value});
+        return "Reviewed change appended. Saved snapshots are unchanged.";
+      } finally {
+        // A rejected stale target still needs the current graph and targets on screen.
+        $("reason-view").replaceChildren();
+        await refresh();
+      }
     });
   });
   return form;
+}
+
+let decisionTargets = [];
+
+const decisionKey = (left, right) => [left, right].sort().join("::");
+
+function currentDecision(left, right) {
+  if (!left || !right || left === right) return null;
+  return decisionTargets.find((item) => {
+    const decision = item.properties.decision;
+    return decisionKey(decision.left_id, decision.right_id) === decisionKey(left, right);
+  }) ?? null;
+}
+
+function identityGroups(decisions) {
+  const parent = new Map();
+  const root = (id) => {
+    while (parent.get(id) !== id) id = parent.get(id);
+    return id;
+  };
+  for (const item of decisions) {
+    const {left_id: left, right_id: right} = item.properties.decision;
+    for (const id of [left, right]) if (!parent.has(id)) parent.set(id, id);
+    const [first, second] = [root(left), root(right)];
+    if (first !== second) parent.set(first, second);
+  }
+  const groups = new Map();
+  for (const id of parent.keys()) groups.set(root(id), [...(groups.get(root(id)) ?? []), id]);
+  return [...groups.values()].filter((members) => members.length > 1);
+}
+
+function updateMergeTarget() {
+  const left = $("left").value;
+  const right = $("right").value;
+  const target = currentDecision(left, right);
+  $("merge").dataset.entity = target?.entity_id ?? "";
+  $("merge").dataset.version = target?.version_id ?? "";
+  $("merge-submit").textContent = target ? "Revise approved identity decision" : "Approve same identity";
+  if (!left || !right) return $("merge-target").textContent = "Choose two individuals to compare them.";
+  if (left === right) return $("merge-target").textContent = "Choose two different individuals; one individual is never its own duplicate.";
+  if (!target) return $("merge-target").textContent = "No approved decision covers this pair. Approving creates a new decision record.";
+  $("merge-target").textContent = `This pair already has an approved decision: record ${target.entity_id}, version ${target.version_id}. Approving again replaces that exact version; undo it first to separate the individuals again.`;
 }
 
 async function showGraph(maintain = false) {
@@ -870,11 +974,21 @@ async function showGraph(maintain = false) {
     el("p", `${graph.entities.length} individuals · ${statements.size} statements · ${graph.supports.length} independent supports`)));
   if (graph.gaps.length) output.append(details("Read gaps", graph.gaps));
   if (maintain) {
-    const people = graph.entities.map((e) => [e.entity_id, `${nameOf(e)} · ${e.properties.class_id} · ${e.entity_id.slice(-6)}`]);
+    decisionTargets = graph.identity_decisions;
+    const people = graph.entities.map((e) => [e.entity_id, `${nameOf(e)} · ${e.properties.class_id} · ${e.entity_id}`]);
     options("left", people, "Choose an individual");
     options("right", people, "Choose an individual");
+    updateMergeTarget();
+    const groups = identityGroups(graph.identity_decisions);
+    if (groups.length) output.append(card("Reviewed identity groups",
+      el("p", "Approved equality decisions group these individuals for reading. Observed records and their evidence stay separate."),
+      ...groups.map((members) => el("p", members.map((id) => `${names.get(id) || id} · ${id}`).join(" = ")))));
     for (const item of graph.identity_decisions) {
-      output.append(card("Active identity decision", details("Decision audit", item.properties),
+      const decision = item.properties.decision;
+      output.append(card(`Active identity decision · ${names.get(decision.left_id) || decision.left_id} = ${names.get(decision.right_id) || decision.right_id}`,
+        el("small", `Record ${item.entity_id} · version ${item.version_id}`),
+        el("p", `${decision.actor_id} decided at ${decision.decided_at}: ${decision.rationale}`),
+        details("Decision audit", item.properties),
         editVersion("Undo identity decision", `/identity/${enc(item.entity_id)}/unmerge`, item)));
     }
   } else {
@@ -1065,6 +1179,35 @@ action("propose", "submit", async () => {
   await refresh({proposal: p.id});
   return p.id ? "Staged for human review. No candidates have been published." : `Nothing staged: ${p.report.reason || "no candidates"}.`;
 });
+action("batch-source", "change", async () => {
+  $("batch-view").replaceChildren();
+  updateBatchControls(true);
+});
+action("batch-engine", "change", updateBatchConsent);
+action("propose-batch", "submit", async () => {
+  const source = state.sources.find((row) => row.id === $("batch-source").value);
+  if (!source) throw new Error("Choose a captured source to stage its passages");
+  if (source.chunks > BATCH_LIMIT) throw new Error(`One bounded run stages at most ${BATCH_LIMIT} passages`);
+  const selected = $("batch-engine").value;
+  const isConfigured = selected.startsWith("llm:");
+  const live = selected === "ollama" || isConfigured;
+  const run = await api("/proposals/batch", {
+    source_id: source.id,
+    chunks: Array.from({length: source.chunks}, (_, i) => i),
+    activation: activation(),
+    engine: isConfigured ? "llm" : selected,
+    provider_id: isConfigured ? selected.slice(4) : null,
+    consent: live && $("share-batch").checked,
+    share_context: live && $("share-batch-context").checked,
+  });
+  $("share-batch").checked = false;
+  $("share-batch-context").checked = false;
+  showBatchResults(run);
+  await refresh({proposal: run.results.filter((row) => row.id).at(-1)?.id});
+  const counts = [[run.staged, "staged"], [run.empty, "without candidates"], [run.failed, "failed"]]
+    .filter(([count]) => count).map(([count, text]) => `${count} ${text}`).join(" · ");
+  return `${counts}. Each proposal needs its own review and publication.`;
+});
 action("save-pin", "submit", async (e) => {
   const saved = await api("/pins", {...formData(e.target), activation: activation()});
   e.target.reset();
@@ -1248,17 +1391,47 @@ action("model-catalog", "click", async () => {
   $("model-view").firstChild.open = true;
   return `${models.length} installed models listed. No inference ran.`;
 });
+for (const id of ["left", "right"]) $(id).addEventListener("change", updateMergeTarget);
 action("merge", "submit", async (e) => {
-  await api("/identity/merge", {...formData(e.target), left: $("left").value, right: $("right").value});
-  e.target.reset();
-  $("reason-view").replaceChildren();
-  await refresh();
-  return "Reviewed identity decision added. Observed records are unchanged.";
+  const body = {...formData(e.target), left: $("left").value, right: $("right").value};
+  if (body.left === body.right) throw new Error("Choose two different individuals for an identity decision");
+  const entity = $("merge").dataset.entity, version = $("merge").dataset.version;
+  if (entity) body.revision = {entity_id: entity, version_id: version};
+  try {
+    const result = await api("/identity/merge", body);
+    e.target.elements.namedItem("rationale").value = "";
+    return result.revised
+      ? "Reviewed identity decision revised. The superseded version stays in history."
+      : "Reviewed identity decision added. Observed records are unchanged.";
+  } finally {
+    // Keep the current decision targets on screen whether this succeeded or was rejected.
+    $("reason-view").replaceChildren();
+    await refresh();
+  }
 });
+function list(items) {
+  const node = el("ul");
+  node.append(...items.map((item) => el("li", item)));
+  return node;
+}
+function equalityCards(equality, name) {
+  if (!equality) return [];
+  const classes = equality.classes.map((group) =>
+    card(`Identity class · ${group.members.length} individuals`, list(group.members.map(name))));
+  const supports = equality.supports.map((support) => card(`Decision used by this evaluation · ${name(support.decision.left_id)} = ${name(support.decision.right_id)}`,
+    el("small", `Record ${support.record_id} · version ${support.version_id}`),
+    el("p", `${support.decision.actor_id} decided at ${support.decision.decided_at}: ${support.decision.rationale}`)));
+  return [...classes, ...supports];
+}
 async function showReasoning(output, params = "") {
+  // One request at a time: the demo workspace serves a single transaction.
   const result = await api(`/reason?${params}`);
+  const graph = await api(`/graph?${params}`);
+  const names = new Map(graph.entities.map((e) => [e.entity_id, nameOf(e)]));
+  const name = (id) => `${names.get(id) || id} · ${id}`;
   $(output).replaceChildren(card(`Reasoning · ${result.complete ? "complete" : "partial"}`,
     el("p", `${result.equality?.classes.length ?? 0} reviewed equivalence classes · ${result.inferred.length} inferred facts`),
+    ...equalityCards(result.equality, name),
     details("Identity classes and decisions", result.equality), details("Inferred facts and source proofs", result.inferred), details("Gaps", result.gaps)));
 }
 action("reason", "click", () => showReasoning("reason-view"));
