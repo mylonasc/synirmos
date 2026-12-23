@@ -68,6 +68,11 @@ Requested overlap is an adapter policy: partition at most
 characters. This yields exact reproducible overlap and bounded character length
 without assuming the library guarantees exact overlap at recursive boundaries.
 Headings and whitespace remain in original text, not transformed loader output.
+Opt in to section alignment with `LangChainChunker(settings, section_parser=TextParser())`.
+The recursive split and overlap restart at each parsed heading/section start;
+no chunk straddles two sections. The parse must be complete and the chunk
+artifact binds the parser fingerprint. With no `section_parser`, defaults and
+existing chunk identities are unchanged. Existing captures are not re-chunked.
 Chunk identity fingerprints adapter/library version, settings, separators,
 overlap/source-map algorithm and absence of a tokenizer. Changing any of these
 requires new artifacts; occurrence identity additionally binds revision/span.
@@ -125,7 +130,7 @@ The [staff notes example](../examples/onto_kg/notebooks/custom_parser.ipynb) tur
 | --- | --- |
 | How bytes arrive | Capture an explicit selection with `DocumentSource`. |
 | What counts as a section | Implement `DocumentParser.parse(revision, data) → ParsedDocument` from `synirmos.core.ports.documents`. |
-| Which passages to search or extract | Supply a `DocumentChunker`. It receives the captured bytes independently of the parser. A section boundary does not force a chunk boundary. |
+| Which passages to search or extract | Supply a `DocumentChunker`. Choose section alignment explicitly when you need each chunk to belong to a single section. |
 | Which relationships to propose | Compile an [ontology](ONTOLOGY_COMPILATION.md) and select an [extractor](EXTRACTION_BOUNDARY.md). |
 
 `KnowledgeStore.ingest_text` uses the built-in parser and chunker. To supply your own, call the ports directly and pass the results to `DocumentMapper.project`. Bound input size before decoding and record the parser version and settings. `decode_utf8` maps decoded positions to byte spans, including after a leading BOM. Avoid searching for each quote in the whole document: duplicates are ambiguous and repeated scans add work.

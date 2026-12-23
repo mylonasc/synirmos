@@ -12,17 +12,18 @@ from synirmos.core.contracts import SourceKey
 from synirmos.core.documents import ChunkOccurrence, DocumentLimitError, TextDocument
 from synirmos.core.temporal import RevisionTiming, ValidInterval
 from synirmos.parsing.chunking import ChunkingSettings, LangChainChunker
-from synirmos.parsing.text import decode_utf8
+from synirmos.parsing.text import ParsingSettings, TextParser, decode_utf8
 from synirmos.sources.text_document import capture_bytes
 
 NOW = datetime(2026, 11, 28, tzinfo=UTC)
 
 
-def capture(data, key="one"):
+def capture(data, key="one", *, media_type="text/plain"):
     return capture_bytes(
         data,
         document=TextDocument(key=SourceKey(source_instance="text:test", native_key=key)),
         timing=RevisionTiming(valid=ValidInterval(start=NOW), observed_at=NOW, info_horizon=NOW),
+        media_type=media_type,
     )
 
 
@@ -71,6 +72,44 @@ def test_chunk_content_reuses_across_origins_but_occurrences_do_not():
     changed = LangChainChunker(ChunkingSettings(chunk_characters=1300))
     assert changed.artifact != chunker.artifact
     assert list(changed.chunk(one.revision, one.data))[0].chunk.chunk_id != a[0].chunk.chunk_id
+
+
+def test_section_aligned_chunking_resets_overlap_and_keeps_exact_bytes():
+    captured = capture(
+        ("\ufeffPréface\r\n\r\n# Héading\r\n" + "same β " * 10 + "\r\n# Two\r\nβ").encode(),
+        media_type="text/markdown",
+    )
+    parser = TextParser()
+    parsed = parser.parse(captured.revision, captured.data)
+    settings = ChunkingSettings(chunk_characters=32, overlap_characters=5)
+    chunker = LangChainChunker(settings, section_parser=parser)
+    chunks = list(chunker.chunk(captured.revision, captured.data))
+    assert len(parsed.sections) == 3
+    assert chunks == list(chunker.chunk(captured.revision, captured.data))
+    assert chunks[0].chunk.chunker != LangChainChunker(settings).artifact
+    for section in parsed.sections:
+        group = [c for c in chunks if section.span.start <= c.span.start < section.span.end]
+        cursor = section.span.start
+        assert group[0].span.start == cursor
+        rebuilt = b""
+        for chunk in group:
+            assert chunk.span.start <= cursor < chunk.span.end <= section.span.end
+            chunk.chunk.content.verify(chunk.span.extract(captured.data))
+            rebuilt += captured.data[cursor : chunk.span.end]
+            cursor = chunk.span.end
+        assert rebuilt == section.span.extract(captured.data)
+    with pytest.raises(ValueError, match="complete parse"):
+        next(
+            LangChainChunker(section_parser=TextParser(ParsingSettings(max_sections=1))).chunk(
+                captured.revision, captured.data
+            )
+        )
+    with pytest.raises(DocumentLimitError, match="max_chunks"):
+        next(
+            LangChainChunker(ChunkingSettings(max_chunks=2), section_parser=parser).chunk(
+                captured.revision, captured.data
+            )
+        )
 
 
 def test_library_version_participates_in_artifact_identity(monkeypatch):
