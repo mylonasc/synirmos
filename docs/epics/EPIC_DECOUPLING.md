@@ -73,6 +73,16 @@ both LanceDB strategies, exact-pin isolation and local Ollama test transport
 workspace with the extras; original KG Studio was not restarted. Next: review
 PR #117, noting the shared adapter code also present in #115.
 
+Feedback arrows follow-up (#116 / PR #117): make the existing loops explicit
+in the workflow map. Separate opt-in graph context for JERE from manual
+selection of cited source passages for extraction or ontology evolution.
+Reviewed releases feed the compiled extraction schema. No search-result
+transfer, automatic rerun, or backend behavior changed. The Chromium walkthrough
+verified the three new arrows, accessible labels, and unobstructed routes at
+desktop and 360 px; all nine app API tests passed. Refresh the existing app to
+load the versioned assets; no service restart or migration is needed. Next:
+review PR #117.
+
 [PR #91](https://github.com/mylonasc/synirmos/pull/91) squash-merged at `a08b122`,
 raising the backend floor to GestaltDB 0.18.1 and adding cited temporal reasoning,
 support revision, opt-in equality and inferred retrieval, and reviewed synthesis.

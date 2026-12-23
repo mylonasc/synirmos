@@ -1,5 +1,5 @@
 import {turtleEditor} from "./turtle-editor.js";
-import {connectWorkflow} from "./workflow-map.js?v=4";
+import {connectWorkflow} from "./workflow-map.js?v=5";
 
 const $ = (id) => document.getElementById(id);
 const draftInput = $("turtle-draft");

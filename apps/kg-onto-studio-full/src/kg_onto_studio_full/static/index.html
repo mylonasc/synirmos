@@ -4,8 +4,8 @@
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
   <title>KG Onto Studio Full</title>
-  <link rel="stylesheet" href="/static/studio.css?v=4">
-  <script type="module" src="/static/studio.js?v=4"></script>
+  <link rel="stylesheet" href="/static/studio.css?v=5">
+  <script type="module" src="/static/studio.js?v=5"></script>
 </head>
 <body>
   <header>
@@ -19,6 +19,7 @@
       <h2 id="workflow-title">Workflow map</h2>
       <ul class="workflow-key" aria-label="Arrow legend">
         <li>Stage transition</li><li class="feedback">Reviewed update</li><li class="configuration">Configures</li>
+        <li class="context">Optional JERE context</li><li class="manual">Manual evidence selection</li>
       </ul>
     </div>
     <div class="workflow-map" id="workflow-map">
@@ -35,7 +36,13 @@
       <button data-pane="models" class="configuration" aria-controls="models" aria-labelledby="step-models" aria-describedby="status-models"><span id="step-models">Model settings</span><small id="status-models">CPU backends</small></button>
       <button data-pane="index-config" class="configuration" aria-controls="index-config" aria-labelledby="step-index" aria-describedby="status-index"><span id="step-index">Index settings</span><small id="status-index">LanceDB</small></button>
     </div>
-    <p id="workflow-description">Ontology and source evidence feed extraction; approved candidates can be published to the graph. Evolution feeds back new releases and maintenance updates the current graph. Model settings configure extraction and suggestions; Index settings configures search on approved snapshots.</p>
+    <p id="workflow-description">Ontology and source evidence feed extraction; approved candidates can be published to the graph. Maintenance updates the current graph. Model settings configure extraction and suggestions; Index settings configures search on approved snapshots.</p>
+    <ul class="workflow-feedback" aria-label="Feedback paths">
+      <li class="context"><strong>Graph → Extract &amp; review.</strong> With consent, JERE reads approved individuals directly from the graph, not the index.</li>
+      <li class="manual"><strong>Graph &amp; search → Extract &amp; review or Evolve ontology.</strong> Use search citations to find and manually select original passages for another extraction run or for ontology suggestions.</li>
+      <li class="feedback"><strong>Evolve ontology → Ontology → Extract &amp; review.</strong> Review and publish a new vocabulary release. Its compiled schema guides the next extraction run.</li>
+    </ul>
+    <p class="workflow-note">LanceDB searches a saved snapshot. Building or querying the index does not trigger extraction or change the ontology.</p>
   </nav>
   <main>
     <p id="notice" role="status" aria-live="polite">Loading workspace…</p>

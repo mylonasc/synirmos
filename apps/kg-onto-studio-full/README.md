@@ -23,10 +23,11 @@ Restart with the same path to reopen the workspace. Use a new directory for a
 clean demo; do not point the app at an existing Synirmos or KG Studio store.
 
 Use the **Workflow map** to open any of the six stages and see their status.
-Solid arrows show processing handoffs and reviewed updates. Dashed arrows
-connect **Model settings** to extraction and ontology suggestions, and **Index
-settings** to **Graph & search**.
-The arrows are not automatic actions: approval and publication remain separate.
+The map distinguishes processing handoffs, settings, and feedback. JERE can
+read approved individuals directly from the graph with consent. Search citations
+can guide manual passage selection for re-extraction or ontology suggestions.
+A reviewed ontology release then supplies the compiled extraction schema.
+Building or querying a LanceDB index does not trigger any of those actions.
 
 ## Walkthrough: North Observatory
 

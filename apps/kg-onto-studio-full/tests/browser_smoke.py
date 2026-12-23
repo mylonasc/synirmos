@@ -24,25 +24,43 @@ def verify_workflow_map(page):
     expect(nav.locator("#status-ontology")).to_have_text("No release yet")
     expect(nav.locator("#status-review")).to_have_text("Needs inputs")
     expected = {
-        ("ontology", "review"),
-        ("sources", "review"),
-        ("sources", "evolve"),
-        ("models", "review"),
-        ("models", "evolve"),
-        ("evolve", "ontology"),
-        ("review", "graph"),
-        ("index-config", "graph"),
-        ("graph", "maintain"),
-        ("maintain", "graph"),
+        ("ontology", "review", None),
+        ("sources", "review", None),
+        ("sources", "evolve", None),
+        ("models", "review", "configuration"),
+        ("models", "evolve", "configuration"),
+        ("evolve", "ontology", "feedback"),
+        ("review", "graph", None),
+        ("graph", "review", "context"),
+        ("graph", "review", "manual"),
+        ("graph", "evolve", "manual"),
+        ("index-config", "graph", "configuration"),
+        ("graph", "maintain", None),
+        ("maintain", "graph", "feedback"),
     }
-    lines = nav.locator("#workflow-edges line")
+    lines = nav.locator("#workflow-edges polyline")
     expect(lines).to_have_count(len(expected))
     assert {
-        (line.get_attribute("data-from"), line.get_attribute("data-to")) for line in lines.all()
+        (
+            line.get_attribute("data-from"),
+            line.get_attribute("data-to"),
+            line.get_attribute("class"),
+        )
+        for line in lines.all()
     } == expected
-    model_line = lines.and_(nav.locator('line.configuration[data-from="models"][data-to="review"]'))
+    model_line = lines.and_(
+        nav.locator('polyline.configuration[data-from="models"][data-to="review"]')
+    )
     expect(model_line).to_have_attribute("marker-end", "url(#workflow-tip)")
     expect(model_line).not_to_have_css("stroke-dasharray", "none")
+    expect(lines.and_(nav.locator(".context"))).to_have_css("stroke-dasharray", "7px, 3px")
+    for line in lines.and_(nav.locator(".manual")).all():
+        expect(line).to_have_css("stroke-dasharray", "1px, 4px")
+    feedback = nav.get_by_role("list", name="Feedback paths")
+    expect(feedback).to_contain_text("not the index")
+    expect(feedback).to_contain_text("manually select original passages")
+    expect(feedback).to_contain_text("compiled schema guides the next extraction run")
+    expect(nav).to_contain_text("does not trigger extraction or change the ontology")
     for width in (1100, 360):
         page.set_viewport_size({"width": width, "height": 850})
         page.wait_for_function("""() => {
@@ -52,12 +70,23 @@ def verify_workflow_map(page):
             const separated = boxes.every((a, i) => boxes.slice(i + 1).every(b =>
                 a.right <= b.left || b.right <= a.left || a.bottom <= b.top || b.bottom <= a.top));
             return separated && diagram.scrollWidth <= diagram.clientWidth &&
-                [...diagram.querySelectorAll('line')].every(line => {
-                    const node = diagram.querySelector(`[data-pane="${line.dataset.to}"]`);
-                    const {left, right, top, bottom} = node.getBoundingClientRect();
-                    const x = line.x2.baseVal.value + map.left;
-                    const y = line.y2.baseVal.value + map.top;
-                    return x >= left - 4 && x <= right + 4 && y >= top - 4 && y <= bottom + 4;
+                [...diagram.querySelectorAll('polyline')].every(line => {
+                    if (line.points.numberOfItems < 2) return false;
+                    function near(point, pane) {
+                        const node = diagram.querySelector(`[data-pane="${pane}"]`);
+                        const {left, right, top, bottom} = node.getBoundingClientRect();
+                        const x = point.x + map.left, y = point.y + map.top;
+                        return x >= left - 4 && x <= right + 4 && y >= top - 4 && y <= bottom + 4;
+                    }
+                    if (!near(line.points.getItem(0), line.dataset.from) ||
+                        !near(line.points.getItem(line.points.numberOfItems - 1), line.dataset.to)) return false;
+                    const length = line.getTotalLength();
+                    for (let d = 0; d <= length; d += 3) {
+                        const point = line.getPointAtLength(d);
+                        const x = point.x + map.left, y = point.y + map.top;
+                        if (boxes.some(box => x > box.left && x < box.right && y > box.top && y < box.bottom)) return false;
+                    }
+                    return true;
                 });
         }""")
     page.set_viewport_size({"width": 1100, "height": 850})
