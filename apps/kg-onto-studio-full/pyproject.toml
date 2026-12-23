@@ -10,6 +10,7 @@ indexed = ["synirmos[rag]"]
 gliner = ["synirmos[gliner]"]
 gliner-relex = ["synirmos[gliner-relex]"]
 ollama = ["synirmos[ollama]"]
+openai = ["synirmos[openai]"]
 
 [project.scripts]
 kg-onto-studio-full = "kg_onto_studio_full.main:main"

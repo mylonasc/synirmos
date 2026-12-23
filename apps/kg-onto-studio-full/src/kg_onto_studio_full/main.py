@@ -2,7 +2,7 @@
 
 import argparse
 import os
-from collections.abc import Iterator
+from collections.abc import Iterator, Mapping
 from pathlib import Path
 from typing import Annotated, Literal
 
@@ -13,14 +13,17 @@ from pydantic import BaseModel, ConfigDict, Field, StringConstraints
 from starlette.middleware.trustedhost import TrustedHostMiddleware
 
 from synirmos.core.limits import ReadLimitError
+from synirmos.core.logging import get_logger, log_stage
 from synirmos.processing.ontology.compiler import compile_schema
 from synirmos.processing.ontology.induction_review import TermDecision
 from synirmos.processing.ontology.models import OntologyClass, OntologyProperty
 from synirmos.storage.errors import GraphError
 
-from . import demo, indexed, maintenance, models, turtle, workflow
+from . import demo, indexed, logs, maintenance, models, turtle, workflow
 from .structure import passage_tags
 from .workspace import Missing, Workbench, Workspace, point
+
+_LOGGER = get_logger("kg_onto_studio_full.api")
 
 STATIC = Path(__file__).with_name("static")
 Short = Annotated[str, StringConstraints(strip_whitespace=True, min_length=1, max_length=240)]
@@ -58,7 +61,8 @@ class Propose(Command):
     source_id: Short
     chunk: int = Field(default=0, ge=0, le=64)
     activation: Short | None = None
-    engine: Literal["jere", "lexical", "ollama", "gliner", "gliner-relex"] = "jere"
+    engine: Literal["jere", "lexical", "ollama", "llm", "gliner", "gliner-relex"] = "jere"
+    provider_id: models.ProviderId | None = None
     consent: bool = False
     share_context: bool = False
 
@@ -68,7 +72,8 @@ def _source_view(row: dict) -> dict:
 
 
 class Induce(Command):
-    engine: Literal["fixture", "ollama"] = "fixture"
+    engine: Literal["fixture", "ollama", "llm"] = "fixture"
+    provider_id: models.ProviderId | None = None
     consent: bool = False
     brief: Annotated[str, StringConstraints(strip_whitespace=True, max_length=1000)] = ""
     chunks: list[Annotated[int, Field(ge=0, le=64)]] = Field(
@@ -84,6 +89,10 @@ class Review(Command):
 class Selection(Command):
     entity_keys: list[Short] = Field(min_length=1, max_length=32)
     relation_keys: list[Short] = Field(max_length=48)
+
+
+class EntityLinks(Command):
+    links: dict[Short, Short | None] = Field(min_length=1, max_length=32)
 
 
 class SavePin(Command):
@@ -121,10 +130,29 @@ class Revise(Command):
     rationale: Rationale
 
 
-def create_app(root: Path) -> FastAPI:
+class WorkspaceReset(Command):
+    confirm: bool = False
+
+
+class LogLevelUpdate(Command):
+    level: Literal["DEBUG", "INFO", "WARNING", "ERROR"]
+
+
+def create_app(root: Path, *, env: Mapping[str, str] | None = None) -> FastAPI:
     app = FastAPI(title="KG Onto Studio Full")
     app.add_middleware(TrustedHostMiddleware, allowed_hosts=["localhost", "127.0.0.1"])
-    workspace = Workspace(root)
+    log_buffer = logs.install_app_logging(env=env)
+    workspace = Workspace(root, env=env)
+    with log_stage("studio.startup"), workspace.transaction() as w:
+        seeded = models.bootstrap_env_providers(w)
+        if seeded is not None:
+            _LOGGER.info(
+                "Auto-configured OpenAI provider from environment (base_url=%s, chat=%s, embedding=%s)",
+                seeded["base_url"],
+                seeded["chat_model"] or "unset",
+                seeded["embedding_model"] or "unset",
+            )
+        _LOGGER.info("KG Onto Studio ready (log_level=%s)", logs.get_log_level())
 
     @app.middleware("http")
     async def local_json(request: Request, call_next):
@@ -157,6 +185,16 @@ def create_app(root: Path) -> FastAPI:
     register_build_routes(app, workbench)
     register_read_and_maintenance_routes(app, workbench)
     register_model_routes(app, workbench)
+    register_log_routes(app, log_buffer)
+
+    @app.post("/api/workspace/reset")
+    def reset_workspace(data: WorkspaceReset):
+        if not data.confirm:
+            raise ValueError("Confirm full workspace reset with confirm=true")
+        with log_stage("studio.reset"):
+            result = workspace.reset()
+            _LOGGER.info("Workspace reset completed")
+            return result
 
     @app.get("/", include_in_schema=False)
     def index():
@@ -176,6 +214,7 @@ def register_build_routes(app, workbench):
             "turtle_template": turtle.template(),
             "models": {
                 "settings": models.get(w),
+                "providers": models.list_providers(w),
                 "capabilities": models.capabilities(),
                 "fields": models.configuration_schema(),
             },
@@ -267,6 +306,10 @@ def register_build_routes(app, workbench):
     def select_candidates(handle: str, data: Selection, w: W):
         return workflow.select_candidates(w, handle, **data.model_dump())
 
+    @app.post("/api/proposals/{handle}/links", status_code=201)
+    def update_proposal_links(handle: str, data: EntityLinks, w: W):
+        return workflow.update_links(w, handle, links=data.links)
+
     @app.post("/api/proposals/{handle}/publish")
     def publish(handle: str, w: W):
         return workflow.publish(w, handle)
@@ -282,6 +325,48 @@ def register_model_routes(app, workbench):
     @app.post("/api/models/ollama/catalog")
     def model_catalog(w: W):
         return {"models": models.installed_models(models.get(w))}
+
+    @app.post("/api/models/providers", status_code=201)
+    def save_provider(data: models.ProviderProfileInput, w: W):
+        return models.save_provider(w, data)
+
+    @app.post("/api/models/providers/catalog")
+    def probe_provider_catalog(data: models.ProviderCatalogProbe, w: W):
+        return {"models": models.probe_provider_models(w, data)}
+
+    @app.post("/api/models/providers/{provider_id}/delete")
+    def delete_provider(provider_id: str, w: W):
+        return models.delete_provider(w, provider_id)
+
+    @app.post("/api/models/providers/{provider_id}/catalog")
+    def provider_catalog(provider_id: str, w: W):
+        with log_stage("studio.provider.catalog", provider_id=provider_id):
+            items = models.discover_provider_models(w, provider_id)
+            _LOGGER.info("Fetched %d model(s) for provider %s", len(items), provider_id)
+            return {"models": items}
+
+
+def register_log_routes(app: FastAPI, log_buffer: logs.LogBufferHandler) -> None:
+    @app.get("/api/logs")
+    def list_logs(
+        limit: int = 200,
+        level: str | None = None,
+        stage: str | None = None,
+        since: int | None = None,
+    ):
+        return log_buffer.query(limit=limit, level=level, stage=stage, since=since)
+
+    @app.post("/api/logs/level")
+    def update_log_level(data: LogLevelUpdate):
+        active = logs.set_app_log_level(data.level)
+        with log_stage("studio.logging"):
+            _LOGGER.info("Log level updated to %s", active)
+        return {"level": active}
+
+    @app.post("/api/logs/clear")
+    def clear_logs():
+        cleared = log_buffer.clear()
+        return {"cleared": cleared, "level": logs.get_log_level()}
 
 
 def register_read_and_maintenance_routes(app, workbench):

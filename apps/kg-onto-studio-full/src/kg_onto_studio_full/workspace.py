@@ -7,8 +7,10 @@ source inputs, artifact exports, and saved read handles; it is not a graph store
 from __future__ import annotations
 
 import json
+import os
+import shutil
 import sqlite3
-from collections.abc import Iterator
+from collections.abc import Iterator, Mapping
 from contextlib import closing, contextmanager
 from datetime import UTC, datetime
 from fcntl import LOCK_EX, LOCK_NB, flock
@@ -71,8 +73,47 @@ class Missing(ValueError):
 
 
 class Workspace:
-    def __init__(self, root: Path) -> None:
+    def __init__(self, root: Path, *, env: Mapping[str, str] | None = None) -> None:
         self.root = root
+        self._env = env
+
+    def reset(self) -> dict[str, object]:
+        """Delete all graph data, staged proposals, caches, pins, indexes, and sources.
+
+        Preserves configured LLM providers, saved API keys, and model settings
+        so the user can start fresh without re-entering credentials.
+        """
+        self.root.mkdir(parents=True, exist_ok=True)
+        with (self.root / "workspace.lock").open("a") as lock:
+            try:
+                flock(lock, LOCK_EX | LOCK_NB)
+            except BlockingIOError as exc:
+                raise GraphError(
+                    "Workspace is busy; retry after the other request finishes"
+                ) from exc
+            for folder in ("graph", "index", "artifacts"):
+                target = self.root / folder
+                if target.exists():
+                    shutil.rmtree(target)
+            for filename in ("staging.jsonl", "agent-cache.json"):
+                (self.root / filename).unlink(missing_ok=True)
+            with closing(
+                sqlite3.connect(self.root / "catalog.sqlite3", check_same_thread=False)
+            ) as db:
+                db.execute(
+                    "CREATE TABLE IF NOT EXISTS catalog ("
+                    "kind TEXT, id TEXT, data TEXT, PRIMARY KEY (kind, id))"
+                )
+                with db:
+                    db.execute(
+                        "DELETE FROM catalog WHERE kind NOT IN (?, ?, ?)",
+                        ("settings", "provider", "provider_secret"),
+                    )
+            with open_graph_store(
+                self.root / "graph", profile=ontology_bundle_profile(), run_id=RUN, reopen=True
+            ):
+                pass
+        return {"reset": True, "preserved": ["settings", "providers"]}
 
     @contextmanager
     def transaction(self) -> Iterator[Workbench]:
@@ -95,15 +136,23 @@ class Workspace:
                 with open_graph_store(
                     self.root / "graph", profile=ontology_bundle_profile(), run_id=RUN, reopen=True
                 ) as store:
-                    yield Workbench(self.root, db, KnowledgeStore(store, run_id=RUN), store)
+                    yield Workbench(
+                        self.root, db, KnowledgeStore(store, run_id=RUN), store, env=self._env
+                    )
 
 
 class Workbench:
-    def __init__(self, root, db, kg, store) -> None:
+    def __init__(self, root, db, kg, store, *, env: Mapping[str, str] | None = None) -> None:
         self.root: Path = root
         self.db: sqlite3.Connection = db
         self.kg: KnowledgeStore = kg
         self.store = store
+        self._env = env
+
+    @property
+    def env(self) -> Mapping[str, str]:
+        """Return the process environment (or injected test environment)."""
+        return os.environ if self._env is None else self._env
 
     def rows(self, kind: str) -> list[dict]:
         return [
@@ -177,6 +226,13 @@ class Workbench:
         data = text.encode("utf-8")
         if not text.strip() or len(data) > TEXT_LIMIT:
             raise ValueError(f"Capture requires nonblank text of at most {TEXT_LIMIT} UTF-8 bytes")
+        for existing in self.rows("source"):
+            if (
+                existing["title"] == title
+                and existing["media_type"] == media_type
+                and existing["text"] == text
+            ):
+                return existing
         self.require_room("source")
         at = now()
         parser = TextParser()

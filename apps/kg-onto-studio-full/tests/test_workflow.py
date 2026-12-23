@@ -7,8 +7,8 @@ from fastapi.testclient import TestClient
 from kg_onto_studio_full.main import create_app
 
 
-def client(root):
-    return TestClient(create_app(root), base_url="http://localhost")
+def client(root, *, env=None):
+    return TestClient(create_app(root, env={} if env is None else env), base_url="http://localhost")
 
 
 def get(c, path, **params):
@@ -77,6 +77,11 @@ def test_field_report_combines_structure_extraction_and_cross_chapter_reuse(tmp_
         assert graph["status"] == "complete", graph["gaps"]
         assert len(graph["entities"]) == 7 and len(graph["supports"]) == 12
         assert graph["structure"]["edges"] == edges
+        assert graph["structure"]["mentions"]
+        assert {item["id"]: item["name"] for item in graph["classes"]}["onto:person"] == "Person"
+        assert any(item["id"] == "onto:develops" for item in graph["predicates"])
+        viz_asset = c.get("/static/graph-viz.js")
+        assert viz_asset.status_code == 200 and "mountGraphSourcesViz" in viz_asset.text
         by_name = {e["properties"]["name"]: e["entity_id"] for e in graph["entities"]}
         links = {row["entity_id"]: row["sections"] for row in graph["structure"]["cross_chapter"]}
         assert set(links[by_name["Aurora method"]]) == {section["id"] for section in sections[1:]}
@@ -538,3 +543,721 @@ def test_ollama_index_consent_and_digest(tmp_path, local_chat_server):
         embeddings["digest"] = "c" * 64
         post(c, "/api/retrieve", {**params, "mode": "vector", "consent": True}, expected=400)
         assert len(embeddings["requests"]) == call_count + 1
+
+
+@pytest.fixture
+def local_openai_server():
+    secret = "sk-strata-secret-token"
+    records = {"auth": [], "models": 0, "chat": [], "embeddings": []}
+
+    class Handler(BaseHTTPRequestHandler):
+        def log_message(self, *_args):
+            pass
+
+        def _reply(self, payload, status=200):
+            body = json.dumps(payload).encode()
+            self.send_response(status)
+            self.send_header("Content-Type", "application/json")
+            self.send_header("Content-Length", str(len(body)))
+            self.end_headers()
+            self.wfile.write(body)
+
+        def _check_auth(self):
+            header = self.headers.get("Authorization")
+            records["auth"].append(header)
+            if header != f"Bearer {secret}":
+                self._reply({"error": {"message": "Unauthorized"}}, status=401)
+                return False
+            return True
+
+        def do_GET(self):
+            if not self._check_auth():
+                return
+            if self.path.endswith("/models"):
+                records["models"] += 1
+                self._reply(
+                    {
+                        "object": "list",
+                        "data": [
+                            {"id": "strata-chat", "object": "model"},
+                            {"id": "strata-embed", "object": "model"},
+                        ],
+                    }
+                )
+            else:
+                self.send_error(404)
+
+        def do_POST(self):
+            if not self._check_auth():
+                return
+            request = json.loads(self.rfile.read(int(self.headers["Content-Length"])))
+            if self.path.endswith("/embeddings"):
+                records["embeddings"].append(request)
+                dim = int(request.get("dimensions", 8))
+                raw_input = request["input"]
+                inputs = [raw_input] if isinstance(raw_input, str) else list(raw_input)
+                self._reply(
+                    {
+                        "object": "list",
+                        "data": [
+                            {
+                                "object": "embedding",
+                                "index": idx,
+                                "embedding": [1.0] + [0.0] * (dim - 1),
+                            }
+                            for idx in range(len(inputs))
+                        ],
+                        "model": request["model"],
+                        "usage": {"prompt_tokens": len(inputs), "total_tokens": len(inputs)},
+                    }
+                )
+                return
+            if self.path.endswith("/chat/completions"):
+                records["chat"].append(request)
+                if request.get("response_format", {}).get("type") == "json_object":
+                    payload = {
+                        "proposals": [
+                            {
+                                "kind": "class",
+                                "name": "Station",
+                                "definition": "An observing location.",
+                                "citations": [{"passage": 0, "quote": "polar station"}],
+                            }
+                        ]
+                    }
+                    message = {"role": "assistant", "content": json.dumps(payload)}
+                    finish_reason = "stop"
+                elif not any(m.get("role") == "tool" for m in request.get("messages", [])):
+                    message = {
+                        "role": "assistant",
+                        "content": None,
+                        "tool_calls": [
+                            {
+                                "id": "call_strata_1",
+                                "type": "function",
+                                "function": {
+                                    "name": "search_subject_text",
+                                    "arguments": json.dumps({"query": "Mira Chen"}),
+                                },
+                            }
+                        ],
+                    }
+                    finish_reason = "tool_calls"
+                else:
+                    payload = {
+                        "entities": [
+                            {
+                                "key": "p",
+                                "name": "Mira Chen",
+                                "class_id": "onto:person",
+                                "evidence_quotes": ["Mira Chen"],
+                            }
+                        ],
+                        "relations": [],
+                    }
+                    message = {"role": "assistant", "content": json.dumps(payload)}
+                    finish_reason = "stop"
+                self._reply(
+                    {
+                        "id": f"chatcmpl-strata-{len(records['chat'])}",
+                        "object": "chat.completion",
+                        "created": 1700000000,
+                        "model": request["model"],
+                        "choices": [
+                            {"index": 0, "message": message, "finish_reason": finish_reason}
+                        ],
+                        "usage": {"prompt_tokens": 10, "completion_tokens": 10, "total_tokens": 20},
+                    }
+                )
+                return
+            self.send_error(404)
+
+    with ThreadingHTTPServer(("127.0.0.1", 0), Handler) as server:
+        runner = Thread(target=server.serve_forever, daemon=True)
+        runner.start()
+        try:
+            yield server.server_port, secret, records
+        finally:
+            server.shutdown()
+            runner.join()
+
+
+def test_configured_openai_provider_strata_jere_induction_and_indexing(
+    tmp_path, local_openai_server
+):
+    pytest.importorskip("langchain_openai")
+    pytest.importorskip("lancedb")
+    port, secret, records = local_openai_server
+    base_url = f"http://127.0.0.1:{port}/v1"
+
+    with client(tmp_path) as c:
+        author(c)
+        # Probe available models from the form BEFORE saving the provider.
+        post(
+            c,
+            "/api/models/providers/catalog",
+            {"kind": "openai", "base_url": base_url, "api_key": "wrong-key"},
+            expected=400,
+        )
+        probed = post(
+            c,
+            "/api/models/providers/catalog",
+            {"kind": "openai", "base_url": base_url, "api_key": secret},
+        )
+        assert [m["name"] for m in probed["models"]] == ["strata-chat", "strata-embed"]
+        assert secret not in json.dumps(probed)
+        assert records["models"] == 1
+
+        saved = post(
+            c,
+            "/api/models/providers",
+            {
+                "id": "strata",
+                "name": "Strata",
+                "kind": "openai",
+                "base_url": base_url,
+                "api_key": secret,
+                "chat_model": "strata-chat",
+                "embedding_model": "strata-embed",
+                "supports_chat": True,
+                "supports_embeddings": True,
+                "check_embedding_ctx_length": False,
+            },
+        )
+        assert saved["id"] == "strata" and saved["has_api_key"] is True
+        assert "api_key" not in saved
+        state = get(c, "/api/state")
+        assert secret not in json.dumps(state)
+        assert state["models"]["providers"][0]["has_api_key"] is True
+
+        # Editing probe reuses the stored API key via provider_id without re-sending it.
+        reprobed = post(
+            c,
+            "/api/models/providers/catalog",
+            {"kind": "openai", "base_url": base_url, "provider_id": "strata"},
+        )
+        assert [m["name"] for m in reprobed["models"]] == ["strata-chat", "strata-embed"]
+        assert records["models"] == 2
+
+        # Editing without passing api_key preserves the saved secret.
+        updated = post(
+            c,
+            "/api/models/providers",
+            {
+                "id": "strata",
+                "name": "Strata Local",
+                "kind": "openai",
+                "base_url": base_url,
+                "chat_model": "strata-chat",
+                "embedding_model": "strata-embed",
+                "supports_chat": True,
+                "supports_embeddings": True,
+                "check_embedding_ctx_length": False,
+            },
+        )
+        assert updated["name"] == "Strata Local" and updated["has_api_key"] is True
+
+        catalog = post(c, "/api/models/providers/strata/catalog", {})
+        assert [m["name"] for m in catalog["models"]] == ["strata-chat", "strata-embed"]
+        assert records["models"] == 3
+
+        source = post(
+            c,
+            "/api/sources",
+            {"title": "Strata field note", "text": "Mira Chen visited the polar station."},
+        )
+        # JERE via configured OpenAI-compatible provider requires consent.
+        post(
+            c,
+            "/api/proposals",
+            {"source_id": source["id"], "engine": "llm", "provider_id": "strata"},
+            expected=400,
+        )
+        assert not records["chat"]
+        proposal = post(
+            c,
+            "/api/proposals",
+            {
+                "source_id": source["id"],
+                "engine": "llm",
+                "provider_id": "strata",
+                "consent": True,
+            },
+        )
+        assert proposal["report"]["provider_id"] == "strata"
+        assert proposal["report"]["provider_kind"] == "openai"
+        assert proposal["report"]["model"] == "strata-chat"
+        assert proposal["report"]["tool_steps"] == 1
+        assert proposal["entities"][0]["name"] == "Mira Chen"
+        assert secret not in json.dumps(proposal)
+        approve(c, proposal)
+
+        # Ontology induction via Strata requires consent and grounds proposals.
+        post(
+            c,
+            f"/api/induction/{source['id']}",
+            {"engine": "llm", "provider_id": "strata"},
+            expected=400,
+        )
+        staged = post(
+            c,
+            f"/api/induction/{source['id']}",
+            {"engine": "llm", "provider_id": "strata", "consent": True, "chunks": [0]},
+        )
+        assert staged["stage"]["run"]["proposals"][0]["name"] == "Station"
+
+        # LanceDB index build + search via Strata OpenAI-compatible embeddings.
+        pin = post(c, "/api/pins", {"label": "Strata indexed"})["id"]
+        recipe = {
+            "provider": "openai",
+            "provider_id": "strata",
+            "model": "strata-embed",
+            "dimension": 8,
+        }
+        post(c, f"/api/pins/{pin}/index", recipe, expected=422)
+        built = post(c, f"/api/pins/{pin}/index", {**recipe, "consent": True})
+        assert built["recipe"]["provider"] == "openai"
+        assert built["recipe"]["provider_id"] == "strata"
+        assert secret not in json.dumps(built)
+        for manifest in (tmp_path / "index").rglob("generation.json"):
+            assert secret not in manifest.read_text(encoding="utf-8")
+
+        embed_calls = len(records["embeddings"])
+        assert embed_calls > 0
+        search_params = {"query": "polar station", "pin": pin, "generation": built["generation"]}
+        post(c, "/api/retrieve", {**search_params, "mode": "hybrid"}, expected=400)
+        assert post(c, "/api/retrieve", {**search_params, "mode": "lexical"})["chunk_ids"]
+        assert len(records["embeddings"]) == embed_calls
+        result = post(c, "/api/retrieve", {**search_params, "mode": "hybrid", "consent": True})
+        assert result["chunk_ids"]
+        assert len(records["embeddings"]) == embed_calls + 1
+        assert records["auth"][0] == "Bearer wrong-key"
+        assert all(auth == f"Bearer {secret}" for auth in records["auth"][1:])
+
+        # Clearing API key and deleting provider removes credentials cleanly.
+        cleared = post(
+            c,
+            "/api/models/providers",
+            {
+                "id": "strata",
+                "name": "Strata Local",
+                "kind": "openai",
+                "base_url": base_url,
+                "supports_chat": True,
+                "supports_embeddings": False,
+                "clear_api_key": True,
+            },
+        )
+        assert cleared["has_api_key"] is False
+        deleted = post(c, "/api/models/providers/strata/delete", {})
+        assert deleted == {"deleted": "strata"}
+        assert get(c, "/api/state")["models"]["providers"] == []
+
+
+def test_configured_ollama_provider_for_jere_and_indexing(tmp_path, local_chat_server):
+    pytest.importorskip("langchain_ollama")
+    pytest.importorskip("lancedb")
+    port, chat_requests, embeddings = local_chat_server
+
+    with client(tmp_path) as c:
+        author(c)
+        post(
+            c,
+            "/api/models/providers",
+            {
+                "id": "ollama-cpu",
+                "name": "Local Ollama CPU",
+                "kind": "ollama",
+                "base_url": f"http://127.0.0.1:{port}",
+                "chat_model": "studio-test",
+                "embedding_model": "studio-embed",
+                "supports_chat": True,
+                "supports_embeddings": True,
+                "num_gpu": 0,
+                "keep_alive": 0,
+            },
+        )
+        catalog = post(c, "/api/models/providers/ollama-cpu/catalog", {})
+        assert any(m["name"] == "studio-test:latest" for m in catalog["models"])
+
+        source = post(
+            c,
+            "/api/sources",
+            {"title": "Ollama note", "text": "Mira Chen visited the polar station."},
+        )
+        proposal = post(
+            c,
+            "/api/proposals",
+            {
+                "source_id": source["id"],
+                "engine": "llm",
+                "provider_id": "ollama-cpu",
+                "consent": True,
+            },
+        )
+        assert proposal["report"]["provider_id"] == "ollama-cpu"
+        assert proposal["entities"][0]["name"] == "Mira Chen"
+        assert len(chat_requests) == 1
+        approve(c, proposal)
+
+        pin = post(c, "/api/pins", {"label": "Ollama provider pin"})["id"]
+        built = post(
+            c,
+            f"/api/pins/{pin}/index",
+            {
+                "provider": "ollama",
+                "provider_id": "ollama-cpu",
+                "dimension": 8,
+                "consent": True,
+            },
+        )
+        assert built["recipe"]["provider_id"] == "ollama-cpu"
+        assert built["recipe"]["model"] == "studio-embed:latest"
+        assert built["recipe"]["digest"] == embeddings["digest"]
+        result = post(
+            c,
+            "/api/retrieve",
+            {
+                "query": "polar station",
+                "pin": pin,
+                "generation": built["generation"],
+                "mode": "hybrid",
+                "consent": True,
+            },
+        )
+        assert result["chunk_ids"]
+
+
+def test_startup_auto_configures_openai_from_env(tmp_path, local_openai_server):
+    pytest.importorskip("langchain_openai")
+    pytest.importorskip("lancedb")
+    port, secret, records = local_openai_server
+    base_url = f"http://127.0.0.1:{port}/v1"
+
+    # 1. Default hosted OpenAI endpoint when only OPENAI_API_KEY is present in env.
+    hosted_root = tmp_path / "hosted"
+    with client(hosted_root, env={"OPENAI_API_KEY": secret}) as c:
+        providers = get(c, "/api/state")["models"]["providers"]
+        assert len(providers) == 1
+        oa = providers[0]
+        assert oa["id"] == "openai"
+        assert oa["name"] == "OpenAI"
+        assert oa["base_url"] == "https://api.openai.com/v1"
+        assert oa["chat_model"] == "gpt-4.1-mini"
+        assert oa["embedding_model"] == "text-embedding-3-small"
+        assert oa["supports_chat"] is True and oa["supports_embeddings"] is True
+        assert oa["has_api_key"] is True and oa["api_key_source"] == "environment"
+        assert secret not in json.dumps(providers)
+    # Environment secret is never written into workspace SQLite.
+    assert secret.encode("utf-8") not in (hosted_root / "catalog.sqlite3").read_bytes()
+
+    # 2. Custom OpenAI-compatible endpoint + key at startup enables catalog, JERE, and LanceDB.
+    env = {
+        "OPENAI_API_KEY": secret,
+        "OPENAI_BASE_URL": base_url,
+        "OPENAI_CHAT_MODEL": "strata-chat",
+        "OPENAI_EMBEDDING_MODEL": "strata-embed",
+    }
+    local_root = tmp_path / "local-env"
+    with client(local_root, env=env) as c:
+        author(c)
+        providers = get(c, "/api/state")["models"]["providers"]
+        assert len(providers) == 1 and providers[0]["id"] == "openai"
+        assert providers[0]["base_url"] == base_url
+        assert providers[0]["api_key_source"] == "environment"
+        assert not records["auth"]  # Startup never probes the endpoint.
+
+        catalog = post(c, "/api/models/providers/openai/catalog", {})
+        assert [m["name"] for m in catalog["models"]] == ["strata-chat", "strata-embed"]
+
+        source = post(
+            c,
+            "/api/sources",
+            {"title": "Env note", "text": "Mira Chen visited the polar station."},
+        )
+        proposal = post(
+            c,
+            "/api/proposals",
+            {"source_id": source["id"], "engine": "llm", "provider_id": "openai", "consent": True},
+        )
+        assert proposal["entities"][0]["name"] == "Mira Chen"
+        approve(c, proposal)
+
+        pin = post(c, "/api/pins", {"label": "Env indexed"})["id"]
+        built = post(
+            c,
+            f"/api/pins/{pin}/index",
+            {"provider": "openai", "provider_id": "openai", "dimension": 8, "consent": True},
+        )
+        assert built["recipe"]["provider_id"] == "openai"
+        assert built["recipe"]["model"] == "strata-embed"
+        result = post(
+            c,
+            "/api/retrieve",
+            {
+                "query": "polar station",
+                "pin": pin,
+                "generation": built["generation"],
+                "mode": "hybrid",
+                "consent": True,
+            },
+        )
+        assert result["chunk_ids"]
+        assert all(auth == f"Bearer {secret}" for auth in records["auth"])
+        assert secret.encode("utf-8") not in (local_root / "catalog.sqlite3").read_bytes()
+
+        # Deleting the auto-configured provider persists dismissal across restarts.
+        post(c, "/api/models/providers/openai/delete", {})
+        assert get(c, "/api/state")["models"]["providers"] == []
+
+    with client(local_root, env=env) as reopened:
+        assert get(reopened, "/api/state")["models"]["providers"] == []
+
+
+def test_structure_kinds_deduplicated_captures_and_full_reset(tmp_path):
+    with client(tmp_path) as c:
+        author(c)
+        # Configure a provider and custom settings that must survive full reset.
+        post(
+            c,
+            "/api/models/providers",
+            {
+                "id": "strata",
+                "name": "Strata",
+                "kind": "openai",
+                "base_url": "http://127.0.0.1:8080/v1",
+                "api_key": "sk-keep-me",
+                "chat_model": "strata-chat",
+                "supports_chat": True,
+                "supports_embeddings": False,
+            },
+        )
+        post(c, "/api/models", {"gliner_threshold": 0.42})
+
+        # Capturing identical text twice reuses the same revision and never duplicates chunks.
+        s1 = post(c, "/api/samples/roster")
+        s2 = post(
+            c,
+            "/api/sources",
+            {"title": s1["title"], "text": s1["text"], "media_type": s1["media_type"]},
+        )
+        assert s1["id"] == s2["id"]
+        approve(c, propose(c, "roster"))
+
+        graph = get(c, "/api/graph")
+        kinds = [node["kind"] for node in graph["structure"]["nodes"]]
+        assert kinds.count("Document") == 1
+        assert kinds.count("Section") == 1
+        assert kinds.count("Chunk") == 1
+        assert "text" not in kinds
+        doc = next(n for n in graph["structure"]["nodes"] if n["kind"] == "Document")
+        sec = next(n for n in graph["structure"]["nodes"] if n["kind"] == "Section")
+        assert doc["document_kind"] == "text"
+        assert sec["revision_id"] == s1["id"]
+
+        # Reset requires explicit confirmation.
+        post(c, "/api/workspace/reset", {"confirm": False}, expected=400)
+        assert len(get(c, "/api/graph")["entities"]) == 2
+
+        # Full reset wipes entities, relations, proposals, sources, releases, and cache
+        # while keeping configured LLM providers, saved API keys, and model settings.
+        result = post(c, "/api/workspace/reset", {"confirm": True})
+        assert result["reset"] is True
+        assert not (tmp_path / "staging.jsonl").exists()
+        assert not (tmp_path / "agent-cache.json").exists()
+        state = get(c, "/api/state")
+        assert state["releases"] == []
+        assert state["sources"] == []
+        assert state["proposals"] == []
+        assert state["pins"] == []
+        assert state["indexes"] == []
+        assert state["models"]["settings"]["gliner_threshold"] == 0.42
+        assert len(state["models"]["providers"]) == 1
+        assert state["models"]["providers"][0]["id"] == "strata"
+        assert state["models"]["providers"][0]["has_api_key"] is True
+
+        # Starting fresh works cleanly after full reset.
+        author(c)
+        assert get(c, "/api/graph")["entities"] == []
+        assert get(c, "/api/graph")["supports"] == []
+
+
+def test_backend_logs_api_stage_filtering_env_level_and_jere_defaults(tmp_path):
+    with client(tmp_path, env={"SYNIRMOS_LOG_LEVEL": "DEBUG"}) as c:
+        state = get(c, "/api/state")
+        jere_settings = state["models"]["settings"]["jere"]
+        assert jere_settings["max_tool_steps"] == 10
+        assert jere_settings["request_timeout_seconds"] == 30.0
+
+        initial_logs = get(c, "/api/logs")
+        assert initial_logs["level"] == "DEBUG"
+        assert initial_logs["env_var"] == "SYNIRMOS_LOG_LEVEL"
+        assert any(entry["stage"] == "studio.startup" for entry in initial_logs["entries"])
+
+        author(c)
+        # Save a provider with a secret and ensure it never appears in backend logs.
+        secret = "sk-log-redaction-secret-999"
+        post(
+            c,
+            "/api/models/providers",
+            {
+                "id": "strata",
+                "name": "Strata",
+                "kind": "openai",
+                "base_url": "http://127.0.0.1:8080/v1",
+                "api_key": secret,
+                "chat_model": "strata-chat",
+                "supports_chat": True,
+                "supports_embeddings": False,
+            },
+        )
+        proposal = propose(c, "roster")
+        approve(c, proposal)
+
+        all_logs = get(c, "/api/logs", limit=250)
+        assert secret not in json.dumps(all_logs)
+        stages = set(all_logs["stages"])
+        assert "studio.propose" in stages
+        assert any(s.startswith("studio.propose.extraction") for s in stages)
+        assert "studio.publish" in stages
+
+        filtered = get(c, "/api/logs", stage="studio.propose")
+        assert filtered["entries"]
+        assert all(
+            e["stage"] == "studio.propose" or e["stage"].startswith("studio.propose.")
+            for e in filtered["entries"]
+        )
+
+        # Update backend log level via API and clear buffer.
+        updated = post(c, "/api/logs/level", {"level": "WARNING"})
+        assert updated == {"level": "WARNING"}
+        assert get(c, "/api/logs")["level"] == "WARNING"
+
+        cleared = post(c, "/api/logs/clear", {})
+        assert cleared["cleared"] > 0
+        assert get(c, "/api/logs")["entries"] == []
+
+
+def test_pipeline_entity_linking_auto_links_exact_and_allows_review_overrides(
+    tmp_path, local_openai_server
+):
+    pytest.importorskip("langchain_openai")
+    port, secret, _ = local_openai_server
+    base_url = f"http://127.0.0.1:{port}/v1"
+
+    with client(tmp_path) as c:
+        author(c)
+        post(
+            c,
+            "/api/models/providers",
+            {
+                "id": "strata",
+                "name": "Strata",
+                "kind": "openai",
+                "base_url": base_url,
+                "api_key": secret,
+                "chat_model": "strata-chat",
+                "supports_chat": True,
+                "supports_embeddings": False,
+            },
+        )
+        # 1. Capture a 2-chapter document mentioning Mira Chen in both chapters.
+        doc = post(
+            c,
+            "/api/sources",
+            {
+                "title": "Expedition diary",
+                "text": (
+                    "# Chapter 1\n\nMira Chen arrived at the polar station.\n\n"
+                    "# Chapter 2\n\nMira Chen reviewed the polar station telemetry.\n"
+                ),
+                "media_type": "text/markdown",
+            },
+        )
+        assert len(doc["chunks"]) == 2
+
+        # Extract Chapter 1 via Strata (share_context=False; LLM never sets reuse_entity_id).
+        p1 = post(
+            c,
+            "/api/proposals",
+            {
+                "source_id": doc["id"],
+                "chunk": 0,
+                "engine": "llm",
+                "provider_id": "strata",
+                "consent": True,
+                "share_context": False,
+            },
+        )
+        assert len(p1["entities"]) == 1 and p1["entities"][0]["reuse_entity_id"] is None
+        approve(c, p1)
+        graph_after_ch1 = get(c, "/api/graph")
+        assert len(graph_after_ch1["entities"]) == 1
+        mira_id = graph_after_ch1["entities"][0]["entity_id"]
+
+        # 2. Extract Chapter 2 via Strata with share_context=False:
+        # Even though the LLM didn't see graph context or return "reuse",
+        # the pipeline EntityLinker automatically links Chapter 2's Mira Chen -> Chapter 1!
+        p2 = post(
+            c,
+            "/api/proposals",
+            {
+                "source_id": doc["id"],
+                "chunk": 1,
+                "engine": "llm",
+                "provider_id": "strata",
+                "consent": True,
+                "share_context": False,
+            },
+        )
+        assert p2["entities"][0]["reuse_entity_id"] == mira_id
+        lp2 = p2["report"]["linking"]["proposals"][0]
+        assert lp2["status"] == "linked"
+        assert lp2["strategy"] == "exact_name"
+        assert lp2["target_entity_id"] == mira_id
+        approve(c, p2)
+
+        # Graph STILL has only 1 canonical Mira Chen, now linked across both chapters!
+        graph_after_ch2 = get(c, "/api/graph")
+        assert len(graph_after_ch2["entities"]) == 1
+        cross = next(
+            row
+            for row in graph_after_ch2["structure"]["cross_chapter"]
+            if row["entity_id"] == mira_id
+        )
+        assert len(cross["sections"]) == 2
+
+        # 3. Publish roster ("Ada Vale"), then propose alias ("A. Vale"):
+        # Fuzzy linker surfaces Ada Vale as AMBIGUOUS (not silently auto-merged),
+        # and reviewer accepts the link via POST /api/proposals/{id}/links.
+        approve(c, propose(c, "roster"))
+        ada_id = next(
+            e["entity_id"]
+            for e in get(c, "/api/graph")["entities"]
+            if e["properties"]["name"] == "Ada Vale"
+        )
+        alias_prop = propose(c, "alias")
+        a_vale_cand = next(e for e in alias_prop["entities"] if e["name"] == "A. Vale")
+        assert a_vale_cand["reuse_entity_id"] is None
+        a_vale_link = next(
+            lp
+            for lp in alias_prop["report"]["linking"]["proposals"]
+            if lp["local_key"] == a_vale_cand["local_key"]
+        )
+        assert a_vale_link["status"] == "ambiguous"
+        assert a_vale_link["candidates"][0]["entity_id"] == ada_id
+
+        linked_prop = post(
+            c,
+            f"/api/proposals/{alias_prop['id']}/links",
+            {"links": {a_vale_cand["local_key"]: ada_id}},
+        )
+        updated_cand = next(
+            e for e in linked_prop["entities"] if e["local_key"] == a_vale_cand["local_key"]
+        )
+        assert updated_cand["reuse_entity_id"] == ada_id
+        approve(c, linked_prop)
+
+        # No duplicate "A. Vale" entity created; total entities stay 3 (Mira, Ada, North Obs).
+        graph_final = get(c, "/api/graph")
+        assert len(graph_final["entities"]) == 3

@@ -63,6 +63,11 @@ def approved_structure(result, individuals):
         for source, predicate, target in edges
         if predicate == PART_OF and nodes[source][0] == "Chunk" and nodes[target][0] == "Section"
     }
+    doc_by_section = {
+        source: target
+        for source, predicate, target in edges
+        if predicate == PART_OF and nodes[source][0] == "Section" and nodes[target][0] == "Document"
+    }
     groups = defaultdict(lambda: defaultdict(set))
     for edge in mentions:
         chunk, individual = edge.source_id, edge.target_id
@@ -70,12 +75,24 @@ def approved_structure(result, individuals):
         fields = nodes[chunk][1]
         if section and nodes[section][1].get("heading") and fields.get("revision_id"):
             groups[individual, fields["revision_id"]][section].add(chunk)
+
+    projected_nodes = []
+    for key, (kind, fields) in nodes.items():
+        node = {k: v for k, v in fields.items() if k != "text"}
+        if kind == "Document" and "kind" in node:
+            node["document_kind"] = node.pop("kind")
+        if kind == "Section" and "revision_id" not in node:
+            doc_id = doc_by_section.get(key)
+            if doc_id and doc_id in nodes and nodes[doc_id][1].get("revision_id"):
+                node["revision_id"] = nodes[doc_id][1]["revision_id"]
+        node["id"] = key
+        node["kind"] = kind
+        projected_nodes.append(node)
+
     return {
-        "nodes": [
-            {"id": key, "kind": kind, **{k: v for k, v in fields.items() if k != "text"}}
-            for key, (kind, fields) in nodes.items()
-        ],
+        "nodes": projected_nodes,
         "edges": edges,
+        "mentions": [[edge.source_id, edge.target_id] for edge in mentions],
         "cross_chapter": [
             {
                 "entity_id": entity,
