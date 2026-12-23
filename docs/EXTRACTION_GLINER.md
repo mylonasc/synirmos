@@ -15,6 +15,12 @@ downstream exactly as for every other implementer. Its relation-first sibling,
 - Tests: `tests/test_gliner_extractor.py` and
   `tests/test_gliner_relex_extractor.py` (offline stub backends by default;
   real checkpoints opt-in, CPU-pinned).
+- Multi-chunk benchmark:
+  [examples/onto_kg/extraction_benchmark/README.md](../examples/onto_kg/extraction_benchmark/README.md)
+  compares `lexical`, `gliner2.5-small-v1`, `gliner2.5-multi-v1`,
+  `gliner-relex-base-v1.0` (across thresholds), and JERE (`strata-qwen`,
+  `gpt-4.1`) on the 4-chapter Aurora field report with accuracy, latency, and
+  pipeline loss diagnostics.
 - Notebook: `examples/onto_kg/notebooks/08_gliner_extractor.ipynb` runs the
   real 74M checkpoint on CPU. In environments without the extra (the offline
   notebook gate), the cells detect the missing package and print installation
