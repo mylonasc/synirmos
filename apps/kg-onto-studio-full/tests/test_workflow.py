@@ -1564,6 +1564,40 @@ def test_batch_auto_approve_feeds_progressive_context_across_chapters(tmp_path):
         assert len({chunk_id for chunk_id, _ in graph["structure"]["mentions"]}) == 4
         assert len(graph["structure"]["cross_chapter"]) == 7
 
+        # Every linked entity must carry ALL chapters' mention evidence (not only the latest
+        # chapter's publication) and every entity/support/MENTIONS evidence_id must exist in
+        # graph["evidence"] so the Source Evidence Reader stays 1-to-1 with the graph.
+        ev_by_id = {ev["evidence_id"]: ev for ev in graph["evidence"]}
+        mention_ev = graph["structure"]["mention_evidence"]
+        assert len(mention_ev) == len(graph["structure"]["mentions"])
+        for eids in mention_ev.values():
+            assert eids
+            assert all(eid in ev_by_id for eid in eids)
+        for sup in graph["supports"]:
+            assert sup["evidence_ids"]
+            assert all(eid in ev_by_id for eid in sup["evidence_ids"])
+
+        by_name = {e["properties"]["name"]: e for e in graph["entities"]}
+        # Ada Vale appears in Ch1 (2x), Ch2 (1x), Ch4 (1x) -> 4 distinct spans across 3 chapters.
+        ada_spans = {
+            (ev_by_id[eid]["span"]["start"], ev_by_id[eid]["span"]["end"])
+            for eid in by_name["Ada Vale"]["evidence_ids"]
+        }
+        assert len(ada_spans) == 4
+        # Aurora method appears in Ch2 (3x), Ch3 (1x), Ch4 (1x) -> 5 distinct spans across 3 chapters.
+        aurora_spans = {
+            (ev_by_id[eid]["span"]["start"], ev_by_id[eid]["span"]["end"])
+            for eid in by_name["Aurora method"]["evidence_ids"]
+        }
+        assert len(aurora_spans) == 5
+        # Every single entity must have spans from at least 2 distinct chapters.
+        for name, entity in by_name.items():
+            spans = {
+                (ev_by_id[eid]["span"]["start"], ev_by_id[eid]["span"]["end"])
+                for eid in entity["evidence_ids"]
+            }
+            assert len(spans) >= 2, f"Expected multi-chapter spans for {name}, got {spans}"
+
         # Single-chunk auto-approve also publishes immediately.
         roster = post(c, "/api/samples/roster", {})
         single = post(
