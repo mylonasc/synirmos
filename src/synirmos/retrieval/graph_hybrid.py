@@ -25,12 +25,31 @@ from ..embeddings.hybrid import (
 )
 
 GraphRecord = EntityRecord | RelationshipRecord
-_PROJECTION = "graph-hybrid-v4"
+_PROJECTION = "graph-hybrid-v5"
 DEFAULT_PROJECTION = ArtifactSpec(
     implementation="synirmos.retrieval.graph_hybrid:default",
-    implementation_version="4",
+    implementation_version="5",
     config_fingerprint=json_fingerprint({}),
 )
+
+_NON_DOMAIN_NODE_LABELS: frozenset[str] = frozenset(
+    {
+        "Document",
+        "Section",
+        "Evidence",
+        "OntologyRelease",
+        "OntologyClass",
+        "OntologyProperty",
+        "OntologyArtifact",
+        "OntologyBundle",
+        "OntologyBundleChunk",
+        "ReviewedSameAs",
+        "ReviewedSynthesis",
+        "RulePack",
+        "WorldAccessibility",
+    }
+)
+_STRUCTURAL_PREDICATES: frozenset[str] = frozenset({"PART_OF", "NEXT_CHUNK"})
 
 
 @dataclass(frozen=True)
@@ -64,6 +83,9 @@ class GraphCandidate:
     score: float
     lexical_rank: int | None
     vector_rank: int | None
+    source_id: str | None = None
+    target_id: str | None = None
+    predicate_id: str | None = None
 
 
 @dataclass(frozen=True)
@@ -111,27 +133,101 @@ def _text_fields(record: GraphRecord, *fields: str) -> list[str]:
     return [value for key in fields if isinstance(value := props.get(key), str) and value.strip()]
 
 
+def _same_as_groups(
+    entities: tuple[EntityRecord, ...],
+) -> tuple[dict[str, tuple[str, ...]], dict[str, tuple[str, ...]]]:
+    """Compute per-entity ReviewedSameAs peer IDs and decision record IDs."""
+    parent: dict[str, str] = {}
+    decisions_by_pair: list[tuple[str, str, str]] = []
+
+    def find(node: str) -> str:
+        parent.setdefault(node, node)
+        while parent[node] != node:
+            parent[node] = parent[parent[node]]
+            node = parent[node]
+        return node
+
+    for entity in entities:
+        if "ReviewedSameAs" not in entity.labels:
+            continue
+        raw = entity.properties.to_dict().get("decision")
+        if not isinstance(raw, dict):
+            continue
+        left, right = raw.get("left_id"), raw.get("right_id")
+        if isinstance(left, str) and isinstance(right, str) and left and right:
+            decisions_by_pair.append((left, right, entity.entity_id))
+            rl, rr = find(left), find(right)
+            if rl != rr:
+                if rl < rr:
+                    parent[rr] = rl
+                else:
+                    parent[rl] = rr
+
+    if not decisions_by_pair:
+        return {}, {}
+
+    members_by_root: dict[str, set[str]] = {}
+    decision_ids_by_root: dict[str, set[str]] = {}
+    for left, right, dec_id in decisions_by_pair:
+        root = find(left)
+        members_by_root.setdefault(root, set()).update((left, right))
+        decision_ids_by_root.setdefault(root, set()).add(dec_id)
+
+    peers: dict[str, tuple[str, ...]] = {}
+    decision_ids: dict[str, tuple[str, ...]] = {}
+    for root, members in members_by_root.items():
+        dec_tuple = tuple(sorted(decision_ids_by_root.get(root, ())))
+        for member in members:
+            others = tuple(sorted(m for m in members if m != member))
+            if others:
+                peers[member] = others
+                decision_ids[member] = dec_tuple
+    return peers, decision_ids
+
+
 def _project(context: ContextResult) -> dict[str, tuple[IndexItem, GraphRecord]]:
     entities = {entity.entity_id: entity for entity in context.entities}
-    projected = {}
+    same_as_peers, same_as_decisions = _same_as_groups(context.entities)
+    projected: dict[str, tuple[IndexItem, GraphRecord]] = {}
+    projected_node_ids: set[str] = set()
+
     for entity in context.entities:
-        kind = "chunk" if "Chunk" in entity.labels else "entity"
+        is_chunk = "Chunk" in entity.labels
+        if not is_chunk and any(label in _NON_DOMAIN_NODE_LABELS for label in entity.labels):
+            continue
+        kind = "chunk" if is_chunk else "entity"
         fields = (
             _text_fields(entity, "text")
             if kind == "chunk"
             else _text_fields(entity, "name", "class_id", "description")
         )
+        peers = same_as_peers.get(entity.entity_id, ())
         key = contract_id("hybrid-item", "node", entity.entity_id)
-        metadata = {
+        metadata: dict[str, object] = {
             "record_type": kind,
             "graph_id": entity.entity_id,
             "graph_version": entity.version_id,
             "labels": list(entity.labels),
             "evidence_ids": list(entity.evidence_ids),
         }
+        if kind == "entity":
+            class_id = entity.properties.to_dict().get("class_id")
+            if isinstance(class_id, str) and class_id:
+                metadata["class_id"] = class_id
+            if peers:
+                metadata["equivalent_ids"] = list(peers)
+                metadata["identity_decision_ids"] = list(
+                    same_as_decisions.get(entity.entity_id, ())
+                )
         text = "\n".join([*fields, *entity.labels]) or entity.entity_id
         projected[key] = (IndexItem(item_id=key, kind=kind, text=text, metadata=metadata), entity)
+        projected_node_ids.add(entity.entity_id)
+
     for edge in context.relationships:
+        if edge.predicate_id in _STRUCTURAL_PREDICATES:
+            continue
+        if edge.source_id not in projected_node_ids or edge.target_id not in projected_node_ids:
+            continue
         source = entities[edge.source_id]
         target = entities[edge.target_id]
         source_label = (_text_fields(source, "name") or [source.entity_id])[0]

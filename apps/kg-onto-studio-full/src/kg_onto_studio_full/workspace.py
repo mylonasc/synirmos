@@ -55,7 +55,7 @@ AUTHORITY = {
         _identity.collection_id,
     ),
 }
-ACCESS = TrustedAccess(**AUTHORITY, limits=ReadLimits(max_results=256, max_output_bytes=512_000))
+ACCESS = TrustedAccess(**AUTHORITY, limits=ReadLimits(max_results=4096, max_output_bytes=8_388_608))
 POLICY = WritePolicy(**AUTHORITY, approvals=(APPROVED,))
 
 

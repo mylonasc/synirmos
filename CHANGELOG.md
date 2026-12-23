@@ -57,6 +57,29 @@ available on PyPI.
   per-request wall-clock enforcement, and omitted graph lookup tools
   (`search_entities`, `get_entity`, `list_relations`, `neighbors`,
   `find_relations`) when no `known_entities`/`known_relationships` are supplied.
+- LanceDB hybrid projection & indexed retrieval (`graph-hybrid-v5`, #124):
+  `GraphHybridIndexer` now excludes non-domain bookkeeping nodes (`Document`,
+  `Section`, `Evidence`, `OntologyRelease`, `OntologyClass`, `OntologyProperty`,
+  `OntologyArtifact`, `OntologyBundle`, `OntologyBundleChunk`, `ReviewedSameAs`,
+  `ReviewedSynthesis`, `RulePack`, `WorldAccessibility`) and structural edges
+  (`PART_OF`, `NEXT_CHUNK`) from the sidecar projection, keeping `Chunk`,
+  domain `Entity`, `MENTIONS`, and domain relations. `retrieve_indexed()` now
+  seeds across `seed_kinds=("chunk", "entity", "relation")` by default (strictly
+  checking allowed predicates and positive world claims before hydrating
+  relations), bridges active `ReviewedSameAs` equivalence groups when
+  `include_inferred=True`, and reuses a single query embedding per search across
+  all channels in `LanceDBHybridIndex`.
+
+### Fixed
+
+- KG Onto Studio Full LanceDB indexing UX & embedding dimensions (#123):
+  **Index settings** now allows 1-click snapshot + index builds directly from
+  the current graph when no snapshot exists (and preserves an actionable target
+  when viewing `Current graph`), raises the workspace read-limit ceiling for
+  multi-chapter graphs, auto-detects the model's native embedding dimension
+  when the dimension input is left blank for OpenAI-compatible/Ollama providers
+  (clearing the `32` hash default automatically), and surfaces concrete,
+  secret-redacted error details on embedding failures and dimension mismatches.
 
 ### Fixed
 

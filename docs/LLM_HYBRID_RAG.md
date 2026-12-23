@@ -205,8 +205,21 @@ Chunks contain no vector or embedding model properties. The generation/item IDs
 form the link to LanceDB independently of graph writes, so one chunk can belong
 to multiple recipe/scope generations without mutating its graph record.
 
-The projection uses chunk text, selected entity text fields and labels, and
-relation predicates with endpoint names or IDs. It records graph/version and
+The projection (`graph-hybrid-v5`, `DEFAULT_PROJECTION` v5) indexes only
+`Chunk` text, domain `Entity` text fields/labels, `MENTIONS`, and domain
+relations (predicate plus endpoint names/IDs). Non-domain bookkeeping nodes
+(`Document`, `Section`, `Evidence`, `OntologyRelease`, `OntologyClass`,
+`OntologyProperty`, `OntologyArtifact`, `OntologyBundle`, `OntologyBundleChunk`,
+`ReviewedSameAs`, `ReviewedSynthesis`, `RulePack`, `WorldAccessibility`) and
+structural edges (`PART_OF`, `NEXT_CHUNK`) are excluded so they do not bloat
+embedding calls or pollute top-k rankings. Active `ReviewedSameAs` equivalence
+peer/decision IDs are attached in domain entity metadata (without modifying
+observed text) so `retrieve_indexed(..., include_inferred=True)` can
+authenticate and bridge merged individuals at the pinned snapshot.
+`retrieve_indexed()` seeds across `seed_kinds=("chunk", "entity", "relation")`
+by default while `LanceDBHybridIndex` caches the last query embedding per
+instance so multi-channel vector/hybrid queries embed `query_text` only once.
+It records graph/version and
 evidence IDs; it does not independently embed attached evidence quotes or
 serialize arbitrary graph properties into the model input. A search reopens
 only the generation matching the current pin, grant, exact admitted context,

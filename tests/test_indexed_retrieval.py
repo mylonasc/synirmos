@@ -108,3 +108,143 @@ def test_indexed_retrieval_loads_only_selected_ids_and_cites_old_pin(
                 ontology=GraphOntologyContextProvider(),
                 mode="lexical",
             )
+
+
+def test_projection_excludes_bookkeeping_and_multichannel_reuses_single_query_embedding(
+    graph_store, tmp_path
+):
+    pytest.importorskip("lancedb")
+    release, mapper, unpinned = curated_graph(
+        graph_store, OntologyBundleMapper(max_chunk_bytes=512), with_denials=True
+    )
+    scope = _pin(graph_store, unpinned, mapper.release_id(release.version))
+    model = HashModel()
+    owner = HybridVectorGraphStore(graph_store, tmp_path, _indexer(model))
+    ledger = BudgetLedger(Budgets())
+    key = owner.build(scope, ledger).generation_id
+
+    # Ontology bundle/release/class/property records must not bloat projected items.
+    with owner.open_candidates(scope, key, ledger=ledger) as candidates:
+        assert not any(
+            lbl.startswith("Ontology")
+            for row in candidates._index.entity_metadata()
+            for lbl in row.get("labels", ())
+        )
+        # Direct entity/relation query seeds cleanly even without chunk matches.
+        model.queries.clear()
+        res = retrieve_indexed(
+            "Acme",
+            candidates=candidates,
+            ontology=GraphOntologyContextProvider(),
+            mode="hybrid",
+            seed_kinds=("chunk", "entity", "relation"),
+        )
+        assert "acme" in res["matched_entity_ids"]
+        assert "works" in res["matched_relation_ids"]
+        assert ("ada", "onto:works_for", "acme") in [tuple(t) for t in res["traversed"]]
+        # Multi-channel hybrid search embeds the query exactly once!
+        assert len(model.queries) == 1
+
+
+def test_indexed_retrieval_bridges_reviewed_same_as_when_inferred(graph_store, tmp_path):
+    pytest.importorskip("lancedb")
+    from datetime import UTC, datetime
+
+    from synirmos.core.graph import EntityWrite, Properties, Visibility
+    from synirmos.core.supports import ReviewedSameAs
+    from synirmos.core.temporal import RevisionTiming, ValidInterval
+    from synirmos.storage.mappings.equality import EqualityMapper
+
+    release, mapper, unpinned = curated_graph(graph_store)
+    t = unpinned.snapshot.point.valid_time
+    timing = RevisionTiming(valid=ValidInterval(start=t), observed_at=t, info_horizon=t)
+    # Add alias entity "a_vale" and a ReviewedSameAs decision merging it with "ada".
+    alias_vis = Visibility(
+        source_instance=unpinned.source_instances[0],
+        collection_ids=(unpinned.collection_ids[0],),
+        approval=unpinned.approvals[0],
+        timing=timing,
+    )
+    eq_mapper = EqualityMapper(source_instance=unpinned.source_instances[0])
+    decision = ReviewedSameAs(
+        left_id="ada",
+        right_id="a_vale",
+        decision_id="rev:same-as-1",
+        actor_id="reviewer",
+        rationale="Verified alias",
+        decided_at=datetime(2026, 1, 1, tzinfo=UTC),
+    )
+    eq_write = eq_mapper.project(decision, timing).model_copy(
+        update={
+            "visibility": alias_vis,
+        }
+    )
+    # Write directly into the curated test store using its open writer policy.
+    from synirmos.core.contracts import json_fingerprint
+    from synirmos.core.graph import ApprovalStatus, GraphWriteBatch, VersionIntent
+    from synirmos.storage.document import document_profile
+    from synirmos.storage.write_policy import WritePolicy
+
+    merged_policy = WritePolicy(
+        principal_id="test",
+        authorization_fingerprint=json_fingerprint("p"),
+        source_instances=unpinned.source_instances,
+        collection_ids=unpinned.collection_ids,
+        approvals=(ApprovalStatus.APPROVED,),
+    )
+    profile = document_profile().model_copy(
+        update={
+            "labels": ("Chunk", "Entity", "ReviewedSameAs"),
+            "predicates": ("MENTIONS", "onto:works_for"),
+        }
+    )
+    writer = graph_store.writer(profile=profile, policy=merged_policy)
+    writer.write(
+        GraphWriteBatch(
+            context=eq_mapper.context(run_id="t", record_id="alias-and-merge").model_copy(
+                update={"profile_fingerprint": profile.fingerprint, "mapping": profile.mapping}
+            ),
+            entities=(
+                EntityWrite(
+                    entity_id="a_vale",
+                    labels=("Entity",),
+                    visibility=alias_vis,
+                    properties=Properties({"name": "A. Vale", "class_id": "onto:person"}),
+                    evidence_ids=("ev",),
+                    intent=VersionIntent(version_key="a_vale"),
+                ),
+                eq_write,
+            ),
+        )
+    )
+    graph_store.prepare_reads()
+    scope = _pin(graph_store, unpinned, mapper.release_id(release.version))
+    owner = HybridVectorGraphStore(graph_store, tmp_path, _indexer(HashModel()))
+    ledger = BudgetLedger(Budgets())
+    key = owner.build(scope, ledger).generation_id
+
+    with owner.open_candidates(scope, key, ledger=ledger) as candidates:
+        # Without include_inferred, "A. Vale" matches only the alias entity itself.
+        direct = retrieve_indexed(
+            "A. Vale",
+            candidates=candidates,
+            ontology=GraphOntologyContextProvider(),
+            mode="lexical",
+            include_inferred=False,
+            seed_kinds=("entity",),
+        )
+        assert "a_vale" in direct["entity_ids"]
+        assert ("ada", "onto:works_for", "acme") not in [tuple(t) for t in direct["traversed"]]
+
+        # With include_inferred=True, ReviewedSameAs bridges "a_vale" -> "ada" -> works_for -> "acme"!
+        inferred = retrieve_indexed(
+            "A. Vale",
+            candidates=candidates,
+            ontology=GraphOntologyContextProvider(),
+            mode="lexical",
+            include_inferred=True,
+            seed_kinds=("entity",),
+        )
+        assert "a_vale" in inferred["entity_ids"]
+        assert "ada" in inferred["inference"]["equivalent_entity_ids"]
+        assert ("ada", "onto:works_for", "acme") in [tuple(t) for t in inferred["traversed"]]

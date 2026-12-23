@@ -194,17 +194,24 @@ Start with `CUDA_VISIBLE_DEVICES="" uv run --locked --extra indexed kg-onto-stud
 adding `--extra openai` and/or `--extra ollama` for semantic embeddings. The
 index is a derived read path, not part of extraction or publication:
 
-1. In **Graph & search**, save a snapshot of approved records.
-2. Open **Index settings**. Pick that snapshot and **Exact cosine** or
-   **Approximate (IVF_FLAT)**. Choose offline hash fixture vectors, a configured
-   OpenAI-compatible or Ollama embedding provider from **Model settings**, or
-   the legacy loopback Ollama port, along with a compatible vector dimension.
-   Build explicitly. For live embedding providers, confirm sharing the
-   snapshot's indexed text with the selected server. A recipe's revision/digest
-   and pin bind the generation; changing a recipe builds a new generation
-   instead of overwriting the old one.
-3. Back in **Graph & search**, pick an index generation and BM25, vector, or
-   BM25 + vector (reciprocal-rank fusion). Expand **Ranking and traversal
+1. Open **Index settings** (from the Workflow map or **Graph & search**). Pick
+   an existing saved snapshot or **Current graph (save snapshot & build)** to
+   automatically capture a snapshot and index it in one step. Choose **Exact
+   cosine** or **Approximate (IVF_FLAT)**, then select offline hash fixture
+   vectors (`32D`), a configured OpenAI-compatible or Ollama embedding provider
+   from **Model settings**, or the legacy loopback Ollama port. For live
+   embedding providers, leave **Vector dimension** blank to auto-detect the
+   model's native dimension, or enter an explicit dimension if your model
+   supports truncation. Build explicitly. For live embedding providers, confirm
+   sharing the snapshot's indexed text with the selected server. A recipe's
+   revision/digest and pin bind the generation; changing a recipe builds a new
+   generation instead of overwriting the old one.
+2. Back in **Graph & search**, pick an index generation and BM25, vector, or
+   BM25 + vector (reciprocal-rank fusion). Multi-channel indexed retrieval seeds
+   across passages, domain entities, and domain relations (reporting matched
+   passages, entities, and relations in the search summary) and bridges active
+   `ReviewedSameAs` merges when **Include declared inference** is enabled.
+   Expand **Ranking and traversal
    limits** to tune result count, hybrid candidates per leg, hops and fanout.
    BM25 never calls the embedding server; vector and hybrid queries against a
    live embedding generation require separate consent (and verify installed

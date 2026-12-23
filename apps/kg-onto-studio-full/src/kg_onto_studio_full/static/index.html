@@ -5,7 +5,7 @@
   <meta name="viewport" content="width=device-width, initial-scale=1">
   <title>KG Onto Studio Full</title>
   <link rel="stylesheet" href="/static/studio.css?v=11">
-  <script type="module" src="/static/studio.js?v=14"></script>
+  <script type="module" src="/static/studio.js?v=15"></script>
 </head>
 <body>
   <header>
@@ -230,12 +230,12 @@
           <label>Snapshot to index<select id="index-pin" required></select></label>
           <label>Vector strategy<select name="vector_search"><option value="exact">Exact cosine</option><option value="ann">Approximate · IVF_FLAT</option></select></label>
           <label>Embeddings<select name="provider" id="embedding-provider"><option value="hash">Offline hash fixture (not semantic)</option><option value="ollama">Local Ollama (loopback port)</option></select></label>
-          <label>Vector dimension<input name="dimension" type="number" value="32" min="8" max="4096" required></label>
+          <label>Vector dimension<input name="dimension" type="number" value="32" min="8" max="4096" placeholder="Auto (model native)"></label>
         </div>
         <fieldset id="embedding-provider-fields" hidden disabled><legend id="embedding-provider-legend">Configured embedding provider</legend>
           <div class="toolbar"><label>Embedding model ID<input name="model" list="provider-models" maxlength="120" placeholder="e.g. text-embedding-3-small or nomic-embed-text" required></label><label id="embedding-port-row">Embedding server port<input name="port" type="number" min="1024" max="65535" value="11434" required></label></div>
           <label class="check"><input name="consent" type="checkbox" required> <span id="index-consent-label">Send the approved snapshot's indexed text to the selected embedding server</span></label>
-          <small>Configure named OpenAI-compatible or Ollama providers under Model settings. Set a dimension the selected model supports. Vector and hybrid queries require separate consent.</small>
+          <small>Leave Vector dimension blank to auto-detect the model's native dimension, or enter an explicit dimension if your model supports truncation. Vector and hybrid queries require separate consent.</small>
         </fieldset>
         <p>Both strategies build BM25. Approximate search requires at least two indexed rows and can miss vector matches. Exact search is the default for small snapshots.</p>
         <button class="primary" id="build-index" disabled>Build index for this snapshot</button>

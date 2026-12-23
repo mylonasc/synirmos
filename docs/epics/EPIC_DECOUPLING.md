@@ -5,8 +5,35 @@ The baseline used GestaltDB 0.17.0 on LMDB.
 
 ## Execution status — update during delivery
 
+**LanceDB hybrid projection, multi-channel indexed retrieval, and Studio indexing
+fixes (`fix/lancedb-hybrid-search-ui`, [#123](https://github.com/mylonasc/synirmos/issues/123),
+[#124](https://github.com/mylonasc/synirmos/issues/124)).**
+- **Core LanceDB & hybrid/graph search (#124):** Upgraded projection to
+  `graph-hybrid-v5` excluding non-domain bookkeeping nodes and structural edges
+  (`PART_OF`/`NEXT_CHUNK`), attached `ReviewedSameAs` equivalence peer/decision
+  IDs in entity metadata (keeping indexed text strictly observed), upgraded
+  `retrieve_indexed()` to multi-channel seeding (`chunk`, `entity`, `relation`)
+  with strict relation policy gating and `include_inferred=True` `ReviewedSameAs`
+  bridging, added single-query embedding caching per search on
+  `LanceDBHybridIndex`, and improved vector dimension mismatch diagnostics.
+- **KG Onto Studio Full indexing UX & native dimensions (#123):** Enabled 1-click
+  auto-snapshot + build from `Current graph` in **Index settings**, fixed
+  `#index-pin` / `#index-status` synchronization, raised workspace `ReadLimits`
+  for multi-chapter graphs, made `BuildRecipe.dimension` optional with native
+  dimension auto-detection for OpenAI-compatible/Ollama providers, redacted &
+  surfaced concrete embedding error details, and displayed matched entity and
+  relation counts in search summaries.
+- **Verification (verified locally on `fix/lancedb-hybrid-search-ui`):**
+  `ruff format --check .` & `ruff check .` (374 files), `node --check` on
+  `studio.js` & `graph-viz.js`, `scripts/metrics.py --check`, `uv lock --check --offline`
+  (all 3 lockfiles), `uv build` + `scripts/check_package.py` + Studio wheel
+  assets check, core library `1,324 passed, 2 skipped` (**92.58% branch
+  coverage**), Studio `20 passed`, examples `41 passed, 1 skipped`, and real
+  Chromium Playwright verification (`browser_smoke.py` + 1-click auto-snapshot
+  / auto-dimension / hybrid search walkthrough).
+
 **Interchangeable LLM providers, JERE hardening, stage logging, and pipeline
-entity linking (`feat/llm-provider-factory`, [#121](https://github.com/mylonasc/synirmos/issues/121)).**
+entity linking (`feat/llm-provider-factory` — merged in PR #122 `11a8afe`, [#121](https://github.com/mylonasc/synirmos/issues/121)).**
 Implemented on branch `feat/llm-provider-factory` (worktree):
 - **OOP LLM provider seam & factory (`synirmos.integrations.llm_providers`):**
   `LLMProvider[ConfigT]`, typed `ProviderConfig`/`ChatModelConfig`/`EmbeddingModelConfig`/`ModelDescriptor`,

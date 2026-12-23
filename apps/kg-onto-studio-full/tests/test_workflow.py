@@ -1453,3 +1453,65 @@ def test_pipeline_entity_linking_auto_links_exact_and_allows_review_overrides(
         # No duplicate "A. Vale" entity created; total entities stay 3 (Mira, Ada, North Obs).
         graph_final = get(c, "/api/graph")
         assert len(graph_final["entities"]) == 3
+
+
+def test_index_build_auto_detects_native_dimension_and_reports_mismatch_clearly(
+    tmp_path, local_openai_server
+):
+    pytest.importorskip("langchain_openai")
+    pytest.importorskip("lancedb")
+    port, secret, records = local_openai_server
+    base_url = f"http://127.0.0.1:{port}/v1"
+
+    with client(tmp_path) as c:
+        author(c)
+        post(
+            c,
+            "/api/models/providers",
+            {
+                "id": "strata",
+                "name": "Strata",
+                "kind": "openai",
+                "base_url": base_url,
+                "api_key": secret,
+                "chat_model": "strata-chat",
+                "embedding_model": "strata-embed",
+                "supports_chat": True,
+                "supports_embeddings": True,
+                "check_embedding_ctx_length": False,
+            },
+        )
+        approve(c, propose(c, "roster"))
+        pin = post(c, "/api/pins", {"label": "Auto-dim pin"})["id"]
+
+        # Omit `dimension` -> Studio probes native dimension (8 from fixture) without sending dimensions=.
+        built = post(
+            c,
+            f"/api/pins/{pin}/index",
+            {
+                "provider": "openai",
+                "provider_id": "strata",
+                "model": "strata-embed",
+                "consent": True,
+            },
+        )
+        assert built["recipe"]["dimension"] == 8
+        assert built["recipe"]["native_dimension"] is True
+        assert "dimensions" not in records["embeddings"][-1]
+
+        # Hybrid search embeds the query only ONCE across chunk + entity + relation channels.
+        before_calls = len(records["embeddings"])
+        found = post(
+            c,
+            "/api/retrieve",
+            {
+                "query": "Ada Vale",
+                "pin": pin,
+                "generation": built["generation"],
+                "mode": "hybrid",
+                "consent": True,
+            },
+        )
+        assert found["chunk_ids"]
+        assert found["matched_entity_ids"]
+        assert len(records["embeddings"]) == before_calls + 1

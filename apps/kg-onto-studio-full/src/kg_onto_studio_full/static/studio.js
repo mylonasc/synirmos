@@ -187,11 +187,21 @@ function setIndexControls(preferred) {
   options("generation", rows.map((row) => [row.generation, `${recipeLabel(row)} · ${row.generation.slice(-8)}`]), null, preferred);
   options("search-mode", [["reference", "Exact phrase · reference"], ...(rows.length && state.index_available
     ? [["lexical", "LanceDB · BM25"], ["vector", "LanceDB · vector"], ["hybrid", "LanceDB · BM25 + vector (RRF)"]] : [])]);
-  $("index-status").textContent = rows.length ? `${rows.length} index generation(s) for this snapshot` : pin()
-    ? "No index built for this snapshot" : "Save a snapshot to enable LanceDB indexing";
+  $("index-status").textContent = rows.length
+    ? `${rows.length} index generation(s) for this snapshot`
+    : pin()
+      ? "No index built for this snapshot yet"
+      : state.pins.length
+        ? `Viewing current graph · ${state.pins.length} saved snapshot(s) (${state.indexes.length} index generation(s)) — choose a Read point to run LanceDB search`
+        : "No snapshot saved yet — open Index settings to snapshot & index the current graph";
   $("status-index").textContent = state.index_available ? "LanceDB available" : "Optional extra";
-  $("index-setup").textContent = !state.index_available ? 'Install the indexed extra, then restart: uv sync --locked --extra indexed.'
-    : state.pins.length ? "" : "Save a snapshot in Graph & search before building an index.";
+  $("index-setup").textContent = !state.index_available
+    ? 'Install the indexed extra, then restart: uv sync --locked --extra indexed.'
+    : !state.releases.length
+      ? "Publish an ontology release before saving a snapshot and building an index."
+      : state.pins.length
+        ? ""
+        : "No snapshot saved yet — clicking Build will save a snapshot of the current approved graph and index it automatically.";
   const embeddingChoices = [
     ["hash", "Offline hash fixture (not semantic)"],
     ...embeddingProviders().map((item) => [
@@ -221,6 +231,14 @@ function updateIndexBuild() {
   portInput.disabled = !isLegacyOllama;
   portInput.required = isLegacyOllama;
   const modelInput = $("index-build").elements.namedItem("model");
+  const dimInput = $("index-build").elements.namedItem("dimension");
+  if (isHash) {
+    dimInput.placeholder = "32";
+    if (!dimInput.value) dimInput.value = "32";
+  } else {
+    dimInput.placeholder = "Auto (model native)";
+    if (dimInput.value === "32") dimInput.value = "";
+  }
   if (configured) {
     $("embedding-provider-legend").textContent = `${configured.name} (${configured.kind} · ${configured.base_url})`;
     $("index-consent-label").textContent = `Send the approved snapshot's indexed text to ${configured.name} (${configured.base_url})`;
@@ -232,7 +250,8 @@ function updateIndexBuild() {
   $("index-build").elements.namedItem("consent").checked = false;
   const target = $("index-pin").value;
   $("build-index").disabled = !state.index_available || !target;
-  $("index-view").replaceChildren(...indexRows(target).map((row) => card(recipeLabel(row), el("code", row.generation), details("Saved recipe", row.recipe ?? {provider: "hash", dimension: 32, vector_search: "exact"}))));
+  const pinRows = target && target !== "__current__" ? indexRows(target) : [];
+  $("index-view").replaceChildren(...pinRows.map((row) => card(recipeLabel(row), el("code", row.generation), details("Saved recipe", row.recipe ?? {provider: "hash", dimension: 32, vector_search: "exact"}))));
 }
 
 function showWorkflowStatus() {
@@ -264,7 +283,12 @@ async function refresh(prefer = {}) {
   options("batch-source", sources, sources.length ? null : "No captured sources", prefer.source);
   options("induction-source", sources, sources.length ? null : "No captured sources", prefer.source);
   options("pin", state.pins.map((p) => [p.id, p.label]), "Current graph", prefer.pin);
-  options("index-pin", state.pins.map((p) => [p.id, p.label]), "Choose a saved snapshot", prefer.pin || pin() || undefined);
+  const indexPinOptions = [
+    ...state.pins.map((p) => [p.id, p.label]),
+    ...(state.releases.length ? [["__current__", "Current graph (save snapshot & build)"]] : []),
+  ];
+  const preferredIndexPin = prefer.pin || pin() || state.pins[0]?.id || (state.releases.length ? "__current__" : "");
+  options("index-pin", indexPinOptions, indexPinOptions.length ? null : "Publish a release first", preferredIndexPin);
   setIndexControls(prefer.generation);
   options("induction", state.induction.map((row) => [row.id, `${row.release_id ? "Released" : "Pending"} · ${row.id.slice(-8)}`]), null, prefer.induction);
   options("staged", [...state.proposals].reverse().map((p) => [p.id, `${sourceLabel(p.source_id)} · ${p.published ? "published" : (p.reviews.at(-1)?.status ?? "staged")} · ${p.id.slice(-8)}`]), null, prefer.proposal);
@@ -1219,7 +1243,7 @@ action("save-pin", "submit", async (e) => {
 action("pin", "change", async () => {
   $("search-view").replaceChildren();
   $("reason-pin-view").replaceChildren();
-  $("index-pin").value = pin() || "";
+  if (pin()) $("index-pin").value = pin();
   setIndexControls();
   showWorkflowStatus();
   await showGraph();
@@ -1239,9 +1263,16 @@ action("embedding-provider", "change", () => {
 action("search-mode", "change", updateSearchMode);
 action("generation", "change", updateSearchMode);
 action("index-build", "submit", async (event) => {
-  const selected = $("index-pin").value;
+  let selected = $("index-pin").value;
   const {dimension, port, consent, provider, ...data} = formData(event.target);
   $("index-build").elements.namedItem("consent").checked = false;
+  if (selected === "__current__") {
+    const release = activation() ? state.releases.find((r) => r.id === activation()) : state.releases[0];
+    const label = `Snapshot ${state.pins.length + 1}${release ? ` (${release.version})` : ""}`;
+    const saved = await api("/pins", {label, activation: activation()});
+    selected = saved.id;
+  }
+  const parsedDimension = dimension !== "" && dimension != null ? Number(dimension) : null;
   let payload;
   if (provider.startsWith("provider:")) {
     const configured = findProvider(provider.slice(9));
@@ -1250,14 +1281,14 @@ action("index-build", "submit", async (event) => {
       ...data,
       provider: configured.kind,
       provider_id: configured.id,
-      dimension: Number(dimension),
+      ...(parsedDimension != null ? {dimension: parsedDimension} : {}),
       consent: !!consent,
     };
   } else {
     payload = {
       ...data,
       provider,
-      dimension: Number(dimension),
+      ...(parsedDimension != null ? {dimension: parsedDimension} : {}),
       ...(port ? {port: Number(port), consent: !!consent} : {}),
     };
   }
@@ -1267,7 +1298,7 @@ action("index-build", "submit", async (event) => {
   await refresh({pin: selected, generation: row.generation});
   $("search-mode").value = "hybrid";
   updateSearchMode();
-  return "Snapshot index ready. Open Graph & search to compare rankings.";
+  return `Snapshot index ready (${recipeLabel(row)}). Open Graph & search to compare rankings.`;
 });
 action("search", "submit", async (e) => {
   const data = formData(e.target);
@@ -1277,9 +1308,14 @@ action("search", "submit", async (e) => {
     top_k: Number(data.top_k), max_hops: Number(data.max_hops), max_fanout: Number(data.max_fanout),
     candidate_k: data.mode === "hybrid" && data.candidate_k ? Number(data.candidate_k) : null});
   const output = $("search-view");
+  const matchedExtras = [
+    result.matched_entity_ids?.length ? `${result.matched_entity_ids.length} matched entities` : null,
+    result.matched_relation_ids?.length ? `${result.matched_relation_ids.length} matched relations` : null,
+  ].filter(Boolean);
+  const matchedSummary = matchedExtras.length ? ` · ${matchedExtras.join(" · ")}` : "";
   output.replaceChildren(card(`Search · ${result.status} · ${result.release}`, stamp(result.snapshot),
     el("small", result.generation ? `Indexed generation ${result.generation} · ${recipeLabel(result)}` : "Reference search"),
-    el("p", `${result.chunk_ids.length} matched passages · ${result.traversed.length} observed edges · ${result.derived.length} derived edges`),
+    el("p", `${result.chunk_ids.length} matched passages${matchedSummary} · ${result.traversed.length} observed edges · ${result.derived.length} derived edges`),
     ...result.citations.map(evidence), details("Observed edges", result.traversed), details("Derived edges and supporting record IDs", result.derived), details("Read status and gaps", result.gaps)));
 });
 action("induce", "click", async () => {
