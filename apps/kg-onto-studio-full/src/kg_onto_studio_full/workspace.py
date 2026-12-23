@@ -44,7 +44,7 @@ ACTOR = "local-reviewer"
 RUN = "kg-onto-studio-full"
 APPROVED = ApprovalStatus.APPROVED
 TEXT_LIMIT = 24_000
-CATALOG_LIMIT = 64
+CATALOG_LIMIT = 256
 _identity = EqualityMapper()
 AUTHORITY = {
     "principal_id": ACTOR,
@@ -55,7 +55,7 @@ AUTHORITY = {
         _identity.collection_id,
     ),
 }
-ACCESS = TrustedAccess(**AUTHORITY, limits=ReadLimits(max_results=256, max_output_bytes=512_000))
+ACCESS = TrustedAccess(**AUTHORITY, limits=ReadLimits(max_results=4096, max_output_bytes=8_388_608))
 POLICY = WritePolicy(**AUTHORITY, approvals=(APPROVED,))
 
 

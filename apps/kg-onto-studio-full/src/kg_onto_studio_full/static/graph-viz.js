@@ -650,7 +650,7 @@ export function mountGraphSourcesViz({ graph, sources, fetchSource }) {
   function iconBtn(label, title, onClick) {
     const btn = h("button", label, "viz-icon-btn");
     btn.type = "button";
-    btn.title = title;
+    btn.dataset.tip = title;
     btn.setAttribute("aria-label", title);
     btn.addEventListener("click", onClick);
     return btn;
@@ -679,17 +679,17 @@ export function mountGraphSourcesViz({ graph, sources, fetchSource }) {
     typeLabelToggle,
     edgeLabelToggle,
     spacingLabel,
-    iconBtn("+", "Zoom in", () => zoomBy(1.2)),
-    iconBtn("−", "Zoom out", () => zoomBy(0.83)),
-    iconBtn("⤢", "Fit graph to view", () => {
+    iconBtn("+", "Zoom in on the knowledge graph canvas", () => zoomBy(1.2)),
+    iconBtn("−", "Zoom out on the knowledge graph canvas", () => zoomBy(0.83)),
+    iconBtn("⤢", "Fit all visible graph and source nodes into the viewport", () => {
       view = fitView(positions);
       renderSvg();
     }),
-    iconBtn("↻", "Unpin & reheat force layout", () => {
+    iconBtn("↻", "Unpin dragged nodes and re-run the force-directed layout simulation", () => {
       pinned = new Set();
       rebuildGraph(true);
     }),
-    iconBtn("⌂", "Reset zoom", () => {
+    iconBtn("⌂", "Reset pan and zoom to 100%", () => {
       view = { x: 0, y: 0, k: 1 };
       renderSvg();
     }),
@@ -791,7 +791,9 @@ export function mountGraphSourcesViz({ graph, sources, fetchSource }) {
       const chip = h("button", null, `viz-chip${hidden ? " muted-chip" : ""}`);
       chip.type = "button";
       chip.setAttribute("aria-pressed", String(!hidden));
-      chip.title = cls.definition ? `${cls.name} (${cls.id}): ${cls.definition}` : `${cls.name} (${cls.id})`;
+      chip.dataset.tip = cls.definition
+        ? `Toggle ${cls.name} (${cls.id}) nodes in the graph: ${cls.definition}`
+        : `Toggle visibility of ${cls.name} (${cls.id}) nodes in the graph.`;
       const dot = h("span", null, "viz-swatch-circle");
       dot.style.background = cls.color;
       chip.append(
@@ -922,6 +924,7 @@ export function mountGraphSourcesViz({ graph, sources, fetchSource }) {
     const header = h("div", null, "viz-inspector-head");
     const clearBtn = h("button", "Clear selection", "viz-clear-btn");
     clearBtn.type = "button";
+    clearBtn.dataset.tip = "Clears the current node or edge selection and removes highlight focus in the graph and source reader.";
     clearBtn.addEventListener("click", () => selectItem(null, { scrollSource: false }));
 
     if (selection.kind === "node") {

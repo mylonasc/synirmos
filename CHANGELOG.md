@@ -7,6 +7,32 @@ available on PyPI.
 
 ### Added
 
+- Ontology-grounded neuro-symbolic post-extraction correction (#127, refs #126):
+  neutral `synirmos.extraction.correction` (`CorrectionPolicy`,
+  `CorrectionAction`, `CorrectionReport`, `correct_candidates`, and composable
+  `CorrectingExtractor` port decorator) plus
+  `canonical_inverse_pairs`/`correction_policy_for_release` in
+  `synirmos.processing.ontology.compiler` to align recurring entity classes from
+  unambiguous approved KG priors, fold declared inverse predicates while
+  preserving verbatim evidence spans, and optionally repair/prune invalid
+  endpoint pairs before closed-world validation.
+- GLiNER2.5 & GLiNER-Relex calibration and gating (#127): added decoupled
+  `relation_threshold`, co-occurring-span `max_sentence_distance`
+  (`dropped_distant_sentence`), `enforce_schema_endpoints`
+  (`dropped_schema_mismatch`), and deterministic span-containment /
+  article-stripped `_endpoint()` matching in `GlinerExtractor` and
+  `GlinerRelexExtractor` (lifting `gliner2.5-small-v1` Aurora Relation F1 from
+  `0.59 → 0.91` at `66 ms/ch` CPU and doubling `gliner-relex` Relation
+  Precision from `0.35 → 0.78` with `0` schema gaps).
+- JERE `v4` inline progressive KG working-set context & resilient
+  multi-occurrence grounding (#128, refs #126): added `locate_all_quotes` /
+  `evidence_spans_for`, `JereLimits.inline_known_entities` (default `32`),
+  `JereLimits.enable_graph_tools` (default `True`), and
+  `JereLimits.allow_repeated_entity_quotes` (default `True`), plus
+  `render_known_entities` and verified reused-entity hydration in
+  `JereExtractor` (eliminating `gpt-4.1` isolated Ch2 abstention `0.86 → 1.00`
+  Rel F1 and cutting Strata-Qwen tool calls `24 → 2`, or `0` with `1.78×`
+  speedup under `enable_graph_tools=False`), wired into KG Onto Studio Full.
 - Object-oriented interchangeable LLM provider seam and factory
   (`synirmos.integrations.llm_providers`): abstract `LLMProvider[ConfigT]`,
   typed `ProviderConfig`/`ChatModelConfig`/`EmbeddingModelConfig`/`ModelDescriptor`
@@ -57,6 +83,41 @@ available on PyPI.
   per-request wall-clock enforcement, and omitted graph lookup tools
   (`search_entities`, `get_entity`, `list_relations`, `neighbors`,
   `find_relations`) when no `known_entities`/`known_relationships` are supplied.
+- LanceDB hybrid projection & indexed retrieval (`graph-hybrid-v5`, #124):
+  `GraphHybridIndexer` now excludes non-domain bookkeeping nodes (`Document`,
+  `Section`, `Evidence`, `OntologyRelease`, `OntologyClass`, `OntologyProperty`,
+  `OntologyArtifact`, `OntologyBundle`, `OntologyBundleChunk`, `ReviewedSameAs`,
+  `ReviewedSynthesis`, `RulePack`, `WorldAccessibility`) and structural edges
+  (`PART_OF`, `NEXT_CHUNK`) from the sidecar projection, keeping `Chunk`,
+  domain `Entity`, `MENTIONS`, and domain relations, and projects humanized
+  ontology predicate/class terms (e.g. `Ada Vale works for North Observatory`)
+  alongside raw IRIs. `retrieve_indexed()` now seeds across
+  `seed_kinds=("chunk", "entity", "relation")` by default (strictly checking
+  allowed predicates and positive world claims before hydrating relations),
+  bridges active `ReviewedSameAs` equivalence groups when
+  `include_inferred=True`, reuses a single query embedding per search across
+  all channels in `LanceDBHybridIndex`, and returns unified, relevance-ranked
+  `ranked_results` (with normalized `[0, 1]` scores, graph-corroboration
+  bonuses, multi-support statement grouping, hop decay, and relevance-ordered
+  `citations`, also available in `retrieve()`).
+
+### Fixed
+
+- KG Onto Studio Full LanceDB indexing UX, embedding dimensions, & search UI (#123):
+  **Index settings** now allows 1-click snapshot + index builds directly from
+  the current graph when no snapshot exists (and preserves an actionable target
+  when viewing `Current graph`), raises the workspace read-limit ceiling for
+  multi-chapter graphs, auto-detects the model's native embedding dimension
+  when the dimension input is left blank for OpenAI-compatible/Ollama providers
+  (clearing the `32` hash default automatically), surfaces concrete,
+  secret-redacted error details on embedding failures and dimension mismatches,
+  and upgrades **Graph & search** results to a compact, scrollable ranked item
+  list with kind filters, top-level title/hop/score badges, and click-to-expand
+  citations; adds a demo fast-iteration **Auto-approve & publish** default for
+  single-passage and sequential multi-chapter extraction (opening a fresh read
+  session after each chapter so progressive graph context and entity linking
+  flow automatically across chapters, up to 32 chunks per run); and adds
+  tutorial hover/focus tooltips (`data-tip`) to every action button in the UI.
 
 ### Fixed
 

@@ -40,6 +40,7 @@ class ScopedGraphCandidates:
         self._closed = False
         self._links: dict[str, list[GraphLink]] | None = None
         self._inlinks: dict[str, list[GraphLink]] | None = None
+        self._equivalents: dict[str, tuple[tuple[str, ...], tuple[str, ...]]] | None = None
 
     def close(self) -> None:
         """Invalidate this borrowed candidate session once its scope exits."""
@@ -79,6 +80,9 @@ class ScopedGraphCandidates:
                 hit.score,
                 hit.lexical_rank,
                 hit.vector_rank,
+                source_id=hit.item.metadata.get("source_id"),
+                target_id=hit.item.metadata.get("target_id"),
+                predicate_id=hit.item.metadata.get("predicate_id"),
             )
             for hit in hits
         )
@@ -151,6 +155,36 @@ class ScopedGraphCandidates:
         )
         self._ensure()
         return selected
+
+    def equivalent_members(
+        self, entity_ids: tuple[str, ...]
+    ) -> tuple[tuple[str, ...], tuple[str, ...]]:
+        """Return ReviewedSameAs peer entity IDs and decision IDs from the sealed sidecar."""
+        self._ensure()
+        if not entity_ids:
+            return (), ()
+        if self._equivalents is None:
+            mapping: dict[str, tuple[tuple[str, ...], tuple[str, ...]]] = {}
+            for row in self._index.entity_metadata():
+                graph_id = row.get("graph_id")
+                peers = row.get("equivalent_ids")
+                dec_ids = row.get("identity_decision_ids")
+                if isinstance(graph_id, str) and isinstance(peers, list) and peers:
+                    mapping[graph_id] = (
+                        tuple(str(item) for item in peers),
+                        tuple(str(item) for item in (dec_ids or ())),
+                    )
+            self._equivalents = mapping
+        peers_out: set[str] = set()
+        decisions_out: set[str] = set()
+        for entity_id in entity_ids:
+            entry = self._equivalents.get(entity_id)
+            if entry is not None:
+                peers_out.update(entry[0])
+                decisions_out.update(entry[1])
+        peers_out.difference_update(entity_ids)
+        self._ensure()
+        return tuple(sorted(peers_out)), tuple(sorted(decisions_out))
 
 
 class HybridVectorGraphStore:

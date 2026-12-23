@@ -4,15 +4,15 @@
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
   <title>KG Onto Studio Full</title>
-  <link rel="stylesheet" href="/static/studio.css?v=11">
-  <script type="module" src="/static/studio.js?v=14"></script>
+  <link rel="stylesheet" href="/static/studio.css?v=13">
+  <script type="module" src="/static/studio.js?v=17"></script>
 </head>
 <body>
   <header>
     <div class="eyebrow">SYNIRMOS / WORKFLOW DEMO</div>
     <h1>KG Onto Studio Full</h1>
     <p>From ontology and source evidence to a reviewed, queryable graph.</p>
-    <div class="toolbar"><span class="tag">Local workspace</span><label>Working release <select id="release"></select></label><button type="button" id="full-reset" class="danger" title="Delete all extracted entities, relations, proposals, sources, pins, indexes, and releases while keeping configured LLM providers and model settings">Full reset</button></div>
+    <div class="toolbar"><span class="tag">Local workspace</span><label>Working release <select id="release"></select></label><button type="button" id="full-reset" class="danger" data-tip="Wipes all extracted entities, relation supports, staged proposals, captured sources, saved pins, LanceDB indexes, and ontology releases from this demo workspace while keeping configured LLM providers and model settings.">Full reset</button></div>
   </header>
   <nav class="workflow" aria-labelledby="workflow-title" aria-describedby="workflow-description">
     <div class="workflow-header">
@@ -27,14 +27,14 @@
         <defs><marker id="workflow-tip" orient="auto" markerWidth="8" markerHeight="8" refX="7" refY="4" markerUnits="userSpaceOnUse"><path d="M 0 0 L 8 4 L 0 8 Z" fill="context-stroke"/></marker></defs>
         <g id="workflow-edges"></g>
       </svg>
-      <button data-pane="ontology" aria-controls="ontology" aria-current="step" aria-labelledby="step-ontology" aria-describedby="status-ontology"><span id="step-ontology">1 · Ontology</span><small id="status-ontology"></small></button>
-      <button data-pane="sources" aria-controls="sources" aria-labelledby="step-sources" aria-describedby="status-sources"><span id="step-sources">2 · Sources</span><small id="status-sources"></small></button>
-      <button data-pane="review" aria-controls="review" aria-labelledby="step-review" aria-describedby="status-review"><span id="step-review">3 · Extract &amp; review</span><small id="status-review"></small></button>
-      <button data-pane="graph" aria-controls="graph" aria-labelledby="step-graph" aria-describedby="status-graph"><span id="step-graph">4 · Graph &amp; search</span><small id="status-graph"></small></button>
-      <button data-pane="evolve" aria-controls="evolve" aria-labelledby="step-evolve" aria-describedby="status-evolve"><span id="step-evolve">5 · Evolve ontology</span><small id="status-evolve"></small></button>
-      <button data-pane="maintain" aria-controls="maintain" aria-labelledby="step-maintain" aria-describedby="status-maintain"><span id="step-maintain">6 · Maintain</span><small id="status-maintain"></small></button>
-      <button data-pane="models" class="configuration" aria-controls="models" aria-labelledby="step-models" aria-describedby="status-models"><span id="step-models">Model settings</span><small id="status-models">Backends &amp; LLM</small></button>
-      <button data-pane="index-config" class="configuration" aria-controls="index-config" aria-labelledby="step-index" aria-describedby="status-index"><span id="step-index">Index settings</span><small id="status-index">LanceDB</small></button>
+      <button data-pane="ontology" aria-controls="ontology" aria-current="step" aria-labelledby="step-ontology" aria-describedby="status-ontology" data-tip="Author, validate, and publish immutable RDFS/OWL Turtle ontology releases that compile into the extraction and traversal schema."><span id="step-ontology">1 · Ontology</span><small id="status-ontology"></small></button>
+      <button data-pane="sources" aria-controls="sources" aria-labelledby="step-sources" aria-describedby="status-sources" data-tip="Capture immutable UTF-8 source text and deterministically parse/chunk it into Document, Section, and Chunk nodes with exact byte spans."><span id="step-sources">2 · Sources</span><small id="status-sources"></small></button>
+      <button data-pane="review" aria-controls="review" aria-labelledby="step-review" aria-describedby="status-review" data-tip="Run extractors (JERE, GLiNER, or fixtures), validate candidates against the compiled schema and verbatim quotes, run pipeline Entity Linking, and approve/publish to GestaltDB."><span id="step-review">3 · Extract &amp; review</span><small id="status-review"></small></button>
+      <button data-pane="graph" aria-controls="graph" aria-labelledby="step-graph" aria-describedby="status-graph" data-tip="Explore the interactive Graph + Sources visualizer, freeze bitemporal snapshot pins, and run cited Reference or LanceDB hybrid search and point reasoning."><span id="step-graph">4 · Graph &amp; search</span><small id="status-graph"></small></button>
+      <button data-pane="evolve" aria-controls="evolve" aria-labelledby="step-evolve" aria-describedby="status-evolve" data-tip="Propose grounded new ontology classes and properties from source passages, review every term against verbatim quotes, and publish a superseding release."><span id="step-evolve">5 · Evolve ontology</span><small id="status-evolve"></small></button>
+      <button data-pane="maintain" aria-controls="maintain" aria-labelledby="step-maintain" aria-describedby="status-maintain" data-tip="Record or undo reversible ReviewedSameAs identity merges and retract individual relation supports without rewriting historical snapshots."><span id="step-maintain">6 · Maintain</span><small id="status-maintain"></small></button>
+      <button data-pane="models" class="configuration" aria-controls="models" aria-labelledby="step-models" aria-describedby="status-models" data-tip="Configure interchangeable OpenAI-compatible (e.g. Strata, OpenAI) and Ollama LLM providers, local GLiNER checkpoints, and JERE execution limits."><span id="step-models">Model settings</span><small id="status-models">Backends &amp; LLM</small></button>
+      <button data-pane="index-config" class="configuration" aria-controls="index-config" aria-labelledby="step-index" aria-describedby="status-index" data-tip="Build scoped LanceDB BM25 + vector sidecar indexes (graph-hybrid-v5) over immutable graph snapshots using offline hash or live embedding models."><span id="step-index">Index settings</span><small id="status-index">LanceDB</small></button>
     </div>
     <p id="workflow-description">Ontology and source passages feed extraction. Capture adds document structure to the graph independently; domain facts are added only after review and publication. Maintenance updates the current graph. Model settings configure extraction and suggestions; Index settings configures search on approved snapshots.</p>
     <ul class="workflow-feedback" aria-label="Feedback paths">
@@ -61,8 +61,8 @@
           <small>Detach a manifest to edit the Turtle independently. Manifest-only settings will not carry over unless you supply a matching manifest.</small>
         </details>
         <label class="check"><input type="checkbox" id="supersedes"> Mark working release as superseded</label>
-        <button type="button" id="preview-turtle">Preview mapped JSON</button>
-        <button class="primary">Publish immutable release</button>
+        <button type="button" id="preview-turtle" data-tip="Runs Synirmos's strict offline RDFS/OWL Turtle importer and compiles the extraction schema without writing anything to GestaltDB.">Preview mapped JSON</button>
+        <button class="primary" data-tip="Exports the verified Turtle + policy artifact pair and writes an immutable OntologyRelease + compiled schema into GestaltDB.">Publish immutable release</button>
       </form>
       <div id="draft-preview"></div>
       <div id="ontology-view"></div>
@@ -72,31 +72,41 @@
       <p>Choose a demo sample to capture it and load its text, or paste or open your own text. Selecting a previously captured source reloads its text into the editor without changing the saved revision.</p>
       <p>Try the <strong>Aurora field report</strong> with the bundled Turtle ontology. Inspect its four chapters, then extract and publish one chapter at a time in reading order. Scripted JERE offers a repeatable offline walkthrough; GLiNER or local Ollama JERE can propose their own candidates from the same passages.</p>
       <div class="toolbar" id="samples"></div>
-      <div class="toolbar source-picker"><label>Captured source<select id="source-view-select"></select></label><button type="button" id="load-source" disabled>Load captured text</button></div>
+      <div class="toolbar source-picker"><label>Captured source<select id="source-view-select"></select></label><button type="button" id="load-source" disabled data-tip="Loads the already-captured immutable source text back into the editor and selects it downstream without creating a duplicate revision.">Load captured text</button></div>
       <form id="capture">
         <label>Open UTF-8 text file<input type="file" id="source-file" accept=".txt,.md,.markdown,text/plain,text/markdown"></label>
         <label>Title<input name="title" required maxlength="240"></label>
         <label>Format<select name="media_type"><option value="text/plain">Plain text</option><option value="text/markdown">Markdown</option></select></label>
         <label>Original text<textarea name="text" rows="5" required maxlength="24000"></textarea></label>
-        <button class="primary">Capture text</button>
+        <button class="primary" data-tip="Commits immutable UTF-8 source bytes to GestaltDB and runs deterministic parsing & section-aligned chunking (Document → Section → Chunk with PART_OF and NEXT_CHUNK edges).">Capture text</button>
       </form>
       <div id="source-view"></div>
     </section>
     <section id="review" class="pane" hidden>
       <h2>Propose, validate, then review</h2>
-      <p>Run a local model on your documents or choose a labeled demo fixture. Model results are proposals; only a reviewer can approve and publish them.</p>
-      <button type="button" id="open-models">Configure extractors</button>
-      <form id="propose" class="toolbar">
-        <label>Source<select id="extract-source" required></select></label><label>Chunk<select id="chunk" required></select></label>
-        <label>Proposer<select id="engine"></select></label>
-        <div id="extraction-consent" hidden><label class="check"><input type="checkbox" id="share-passage"> <span id="share-passage-label">Send this passage to the configured LLM provider</span></label><label class="check"><input type="checkbox" id="share-context"> Also expose up to 16 approved individuals</label></div>
-        <button class="primary">Stage proposal</button>
+      <p>Run a local model on your documents or choose a labeled demo fixture. Every candidate is schema-validated, evidence-checked against verbatim source bytes, and passed through pipeline Entity Linking. Keep <strong>Auto-approve &amp; publish</strong> checked for fast demo iteration with progressive cross-chapter context, or uncheck it to inspect and review every staged proposal manually.</p>
+      <button type="button" id="open-models" data-tip="Opens Model & provider settings to configure OpenAI-compatible (Strata, OpenAI), Ollama, or local CPU GLiNER extractors and JERE limits.">Configure extractors</button>
+      <form id="propose">
+        <div class="toolbar">
+          <label>Source<select id="extract-source" required></select></label><label>Chunk<select id="chunk" required></select></label>
+          <label>Proposer<select id="engine"></select></label>
+          <button id="stage-single" class="primary" data-tip="Runs the selected extractor on this passage, validates candidates against the compiled ontology schema and UTF-8 spans, links mentions against approved graph entities, and stages (or auto-approves & publishes) the result.">Extract &amp; publish passage</button>
+        </div>
+        <div class="batch-form-options">
+          <label class="check"><input type="checkbox" id="single-auto-approve" checked> Auto-approve &amp; publish immediately (demo fast mode)</label>
+        </div>
+        <div id="extraction-consent" hidden><label class="check"><input type="checkbox" id="share-passage"> <span id="share-passage-label">Send this passage to the configured LLM provider</span></label><label class="check"><input type="checkbox" id="share-context" checked> Also expose up to 48 approved individuals as progressive graph context</label></div>
       </form>
-      <form id="propose-batch" class="toolbar">
-        <label>Source for every passage<select id="batch-source" required></select></label>
-        <label>Proposer<select id="batch-engine" required></select></label>
-        <div id="batch-consent" hidden><label class="check"><input type="checkbox" id="share-batch"> <span id="share-batch-label">Send every listed passage to the configured LLM provider</span></label><label class="check"><input type="checkbox" id="share-batch-context"> Also expose up to 16 approved individuals to each run</label></div>
-        <button id="stage-batch">Stage every chapter</button>
+      <form id="propose-batch">
+        <div class="toolbar">
+          <label>Source for every passage<select id="batch-source" required></select></label>
+          <label>Proposer<select id="batch-engine" required></select></label>
+          <button id="stage-batch" class="primary" data-tip="Processes every passage of the selected source in reading order. With Auto-approve enabled, each passage is validated, entity-linked, approved, and published before the next passage runs so subsequent chapters automatically receive progressive graph context.">Extract &amp; publish every chapter</button>
+        </div>
+        <div class="batch-form-options">
+          <label class="check"><input type="checkbox" id="batch-auto-approve" checked> Auto-approve &amp; publish each passage in order (feeds progressive graph context to subsequent passages)</label>
+        </div>
+        <div id="batch-consent" hidden><label class="check"><input type="checkbox" id="share-batch"> <span id="share-batch-label">Send every listed passage to the configured LLM provider</span></label><label class="check"><input type="checkbox" id="share-batch-context" checked> Also expose up to 48 approved individuals from earlier chapters as progressive context</label></div>
       </form>
       <p id="batch-status"></p>
       <div id="batch-view"></div>
@@ -106,15 +116,15 @@
     <section id="graph" class="pane" hidden>
       <h2>Read the approved graph</h2>
       <p>Inspect published supports, then search the same scope for cited passages. Saving a pin freezes both the native commit and information horizon.</p>
-      <form id="save-pin" class="toolbar"><label>Snapshot label<input name="label" placeholder="Before retraction" required maxlength="240"></label><button>Save current snapshot</button></form>
+      <form id="save-pin" class="toolbar"><label>Snapshot label<input name="label" placeholder="Before retraction" required maxlength="240"></label><button data-tip="Freezes an immutable bitemporal read pin (GestaltDB commit horizon, valid time, information horizon, and ontology release) for reproducible replay and LanceDB indexing.">Save current snapshot</button></form>
       <label>Read point<select id="pin"></select></label>
-      <div class="toolbar"><button type="button" id="open-index">Open index settings</button><small id="index-status"></small></div>
+      <div class="toolbar"><button type="button" id="open-index" data-tip="Opens LanceDB index settings to build a scoped BM25 + vector sidecar generation for a saved snapshot.">Open index settings</button><small id="index-status"></small></div>
       <div id="graph-view"></div>
       <form id="search"><div class="toolbar"><label>Search text<input name="query" value="Ada Vale works for" required maxlength="1000"></label>
         <label>Mode<select id="search-mode" name="mode"></select></label>
         <label id="generation-control" hidden>Index generation<select id="generation" name="generation"></select></label>
         <label class="check" id="query-consent" hidden><input type="checkbox" name="consent"> <span id="query-consent-label">Send this query to the configured embedding server</span></label>
-        <label class="check"><input type="checkbox" name="include_inferred"> Include declared inference</label><button class="primary">Search</button></div>
+        <label class="check"><input type="checkbox" name="include_inferred"> Include declared inference</label><button class="primary" data-tip="Runs same-pin cited retrieval (Reference or multi-channel LanceDB BM25/vector/hybrid), ranks relations, passages, entities, and graph expansions with cross-channel corroboration, and attaches verbatim source citations.">Search</button></div>
         <details><summary>Ranking and traversal limits</summary><div class="toolbar">
           <label>Top results<input name="top_k" type="number" value="3" min="1" max="25" required></label>
           <label id="hybrid-depth" hidden>Hybrid candidates per leg<input name="candidate_k" type="number" min="1" max="100" placeholder="Auto: 4 × top results"></label>
@@ -123,7 +133,7 @@
         </div></details>
       </form>
       <div id="search-view"></div>
-      <button id="reason-pin">Evaluate inference at this read point</button>
+      <button id="reason-pin" data-tip="Runs native GestaltDB point reasoning at this exact read pin to compute ReviewedSameAs equivalence classes and entailed facts with source proofs.">Evaluate inference at this read point</button>
       <div id="reason-pin-view"></div>
     </section>
     <section id="evolve" class="pane" hidden>
@@ -133,10 +143,10 @@
         <div class="toolbar"><label>LLM provider<select id="induction-provider"></select></label><label>Source for suggestions<select id="induction-source" required></select></label><label>Passages (up to eight)<select id="induction-chunks" multiple size="4" required></select></label></div>
         <label>What should the model look for? <input id="induction-brief" maxlength="1000" placeholder="For example: missing roles or relationships"></label>
         <label class="check"><input type="checkbox" id="share-induction" required> <span id="share-induction-label">Send these passages and the ontology vocabulary to the selected LLM provider</span></label>
-        <button id="suggest-live" class="primary">Suggest terms with LLM</button>
+        <button id="suggest-live" class="primary" data-tip="Sends the selected passages and active ontology vocabulary to your configured LLM provider to propose grounded new classes/properties verified against verbatim source quotes.">Suggest terms with LLM</button>
       </form>
       <p id="induction-setup"></p>
-      <button id="induce" class="primary">Capture Research note and suggest terms</button>
+      <button id="induce" class="primary" data-tip="Captures the bundled Research note and runs Synirmos's offline ontology induction fixture to stage grounded Date and proposed_in term proposals for review.">Capture Research note and suggest terms</button>
       <small>Offline fixture · bundled Research note only</small>
       <label>Staged changes<select id="induction"></select></label>
       <div id="evolution-view"></div>
@@ -145,10 +155,10 @@
       <h2>Maintain approved knowledge</h2>
       <p>These decisions target the current graph and require a rationale. Save a pin first to compare. Reversible identity decisions do not rewrite observed supports. Choosing a pair that already has a decision shows its exact record and version, so a reviewed update replaces that version instead of a stale one.</p>
       <form id="merge" class="toolbar"><label>First individual<select id="left" required></select></label><label>Second individual<select id="right" required></select></label>
-        <label>Rationale<input name="rationale" required maxlength="1000"></label><button class="primary" id="merge-submit">Approve same identity</button></form>
+        <label>Rationale<input name="rationale" required maxlength="1000"></label><button class="primary" id="merge-submit" data-tip="Records (or revises) a reversible ReviewedSameAs identity decision in GestaltDB linking the two individuals without rewriting their observed supports or historical snapshots.">Approve same identity</button></form>
       <p id="merge-target" aria-live="polite"></p>
       <div id="maintenance-view"></div>
-      <button id="reason">Evaluate current identity and inferred facts</button>
+      <button id="reason" data-tip="Evaluates current ReviewedSameAs equivalence classes and declared ontology entailments in GestaltDB, returning every inferred fact with its supporting source proofs.">Evaluate current identity and inferred facts</button>
       <div id="reason-view"></div>
     </section>
     <section id="models" class="pane" hidden>
@@ -169,13 +179,13 @@
             <label>Base URL<input name="base_url" type="url" required maxlength="300" placeholder="http://127.0.0.1:8080/v1 or https://api.openai.com/v1"></label>
             <label data-provider-kind="openai">API key<input name="api_key" type="password" autocomplete="off" maxlength="512" placeholder="Optional; leave blank to keep saved key"></label>
             <label data-provider-kind="openai">Organization (optional)<input name="organization" maxlength="120" placeholder="Optional"></label>
-            <button type="button" id="provider-fetch-models">Fetch available models</button>
+            <button type="button" id="provider-fetch-models" data-tip="Explicitly queries the provider's catalog endpoint (GET /models for OpenAI-compatible or GET /api/tags for Ollama) without running any inference.">Fetch available models</button>
           </div>
           <label class="check" id="clear-api-key-row" hidden><input name="clear_api_key" type="checkbox"> Clear saved API key for this provider</label>
           <div id="provider-fetched-models" class="toolbar" hidden>
             <label>Available models from API<select id="provider-model-picker"></select></label>
-            <button type="button" id="provider-use-chat">Use as chat model</button>
-            <button type="button" id="provider-use-embedding">Use as embedding model</button>
+            <button type="button" id="provider-use-chat" data-tip="Sets the selected catalog model as this provider's chat model for JERE extraction and ontology induction.">Use as chat model</button>
+            <button type="button" id="provider-use-embedding" data-tip="Sets the selected catalog model as this provider's embedding model for LanceDB vector and hybrid indexing.">Use as embedding model</button>
           </div>
           <div class="toolbar">
             <label>Chat model ID<input name="chat_model" list="provider-models" maxlength="120" placeholder="e.g. strata-chat or qwen3:8b"></label>
@@ -192,8 +202,8 @@
           <label class="check"><input name="supports_embeddings" type="checkbox"> Enable for embeddings (LanceDB index)</label>
           <label class="check" data-provider-kind="openai"><input name="check_embedding_ctx_length" type="checkbox"> Enable client-side tiktoken length check (leave unchecked for local/offline OpenAI-compatible servers)</label>
           <div class="toolbar">
-            <button class="primary">Save LLM provider</button>
-            <button type="button" id="provider-reset">Reset form</button>
+            <button class="primary" data-tip="Saves this provider profile for Synirmos's LLMProviderFactory (API keys are stored separately and never returned in API responses or manifests).">Save LLM provider</button>
+            <button type="button" id="provider-reset" data-tip="Clears the provider editor fields without modifying any saved provider profiles.">Reset form</button>
           </div>
         </form>
       </details>
@@ -213,11 +223,11 @@
         <datalist id="ollama-models"></datalist>
         <p>Chat decoding options below apply to JERE and ontology induction across configured LLM providers. JERE requires a model with tool calling.</p>
         <div class="grid model-options" data-options="ollama"></div>
-        <button id="model-catalog" type="button">List installed models using saved loopback port</button>
+        <button id="model-catalog" type="button" data-tip="Queries GET /api/tags on the saved loopback Ollama port to inspect installed model tags, digests, and capabilities without running inference.">List installed models using saved loopback port</button>
         </details>
         <details><summary>Live JERE proposal limits</summary><div class="grid model-options" data-options="jere"></div></details>
         <details><summary>Candidate and evidence limits</summary><div class="grid model-options" data-options="candidates"></div></details>
-        <button class="primary">Save model settings</button>
+        <button class="primary" data-tip="Saves local GLiNER, chat decoding, JERE tool/timeout limits, and candidate evidence limits to this workspace without contacting any model.">Save model settings</button>
       </form>
       <div id="model-view"></div>
     </section>
@@ -230,16 +240,16 @@
           <label>Snapshot to index<select id="index-pin" required></select></label>
           <label>Vector strategy<select name="vector_search"><option value="exact">Exact cosine</option><option value="ann">Approximate · IVF_FLAT</option></select></label>
           <label>Embeddings<select name="provider" id="embedding-provider"><option value="hash">Offline hash fixture (not semantic)</option><option value="ollama">Local Ollama (loopback port)</option></select></label>
-          <label>Vector dimension<input name="dimension" type="number" value="32" min="8" max="4096" required></label>
+          <label>Vector dimension<input name="dimension" type="number" value="32" min="8" max="4096" placeholder="Auto (model native)"></label>
         </div>
         <fieldset id="embedding-provider-fields" hidden disabled><legend id="embedding-provider-legend">Configured embedding provider</legend>
           <div class="toolbar"><label>Embedding model ID<input name="model" list="provider-models" maxlength="120" placeholder="e.g. text-embedding-3-small or nomic-embed-text" required></label><label id="embedding-port-row">Embedding server port<input name="port" type="number" min="1024" max="65535" value="11434" required></label></div>
           <label class="check"><input name="consent" type="checkbox" required> <span id="index-consent-label">Send the approved snapshot's indexed text to the selected embedding server</span></label>
-          <small>Configure named OpenAI-compatible or Ollama providers under Model settings. Set a dimension the selected model supports. Vector and hybrid queries require separate consent.</small>
+          <small>Leave Vector dimension blank to auto-detect the model's native dimension, or enter an explicit dimension if your model supports truncation. Vector and hybrid queries require separate consent.</small>
         </fieldset>
         <p>Both strategies build BM25. Approximate search requires at least two indexed rows and can miss vector matches. Exact search is the default for small snapshots.</p>
-        <button class="primary" id="build-index" disabled>Build index for this snapshot</button>
-        <button type="button" id="open-index-search">Back to Graph &amp; search</button>
+        <button class="primary" id="build-index" disabled data-tip="Projects approved Chunk, domain Entity, MENTIONS, and domain relation records (graph-hybrid-v5) from the chosen snapshot into an immutable LanceDB BM25 + vector sidecar. Auto-saves a snapshot first if Current graph is selected.">Build index for this snapshot</button>
+        <button type="button" id="open-index-search" data-tip="Returns to Graph & search so you can run BM25, vector, or hybrid queries against your built LanceDB generation.">Back to Graph &amp; search</button>
       </form>
       <div id="index-view"></div>
     </section>
@@ -266,8 +276,8 @@
               <option value="">All stages</option>
             </select>
           </label>
-          <button type="button" id="logs-refresh">Refresh</button>
-          <button type="button" id="logs-clear">Clear</button>
+          <button type="button" id="logs-refresh" data-tip="Fetches the latest stage-contextualized backend log entries from /api/logs.">Refresh</button>
+          <button type="button" id="logs-clear" data-tip="Clears the in-memory Studio log ring buffer without affecting stored graph or workspace data.">Clear</button>
           <label class="check"><input id="log-auto" type="checkbox" checked> Auto-refresh after actions</label>
         </div>
         <p class="logs-hint">Stage-contextualized backend logs from <code>synirmos</code> and Studio. Startup default is controlled by <code>SYNIRMOS_LOG_LEVEL</code>.</p>
@@ -275,5 +285,6 @@
       </div>
     </details>
   </main>
+  <div id="tutorial-tooltip" class="tutorial-tooltip" role="tooltip" hidden></div>
 </body>
 </html>

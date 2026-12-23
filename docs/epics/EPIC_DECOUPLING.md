@@ -5,8 +5,63 @@ The baseline used GestaltDB 0.17.0 on LMDB.
 
 ## Execution status — update during delivery
 
+**Ontology-guided GLiNER/Relex calibration, neuro-symbolic post-extraction
+correction, and JERE inline progressive KG context (consolidated onto
+`fix/lancedb-hybrid-search-ui` / [PR #125](https://github.com/mylonasc/synirmos/pull/125),
+[#127](https://github.com/mylonasc/synirmos/issues/127),
+[#128](https://github.com/mylonasc/synirmos/issues/128),
+refs [#126](https://github.com/mylonasc/synirmos/issues/126)).**
+- **Pillar 1 (#127):** Added decoupled `relation_threshold`, co-occurring-span
+  `max_sentence_distance`, `enforce_schema_endpoints`, and deterministic
+  span-containment/article-stripped `_endpoint()` matching to
+  `GlinerExtractor` and `GlinerRelexExtractor`; added neutral
+  `synirmos.extraction.correction` (`CorrectionPolicy`, `CorrectionReport`,
+  `correct_candidates`, `CorrectingExtractor`) and
+  `canonical_inverse_pairs`/`correction_policy_for_release` in
+  `processing.ontology.compiler`.
+- **Pillar 2 (#128):** Upgraded `JereExtractor` to `JERE_PROMPT_VERSION = "v4"`
+  with `inline_known_entities`, `enable_graph_tools`,
+  `allow_repeated_entity_quotes`, `evidence_spans_for`/`locate_all_quotes`,
+  `render_known_entities`, and verified reused-entity hydration; wired Pillar 1
+  & 2 controls and `CorrectingExtractor` into KG Onto Studio Full.
+- **Measured Aurora 4-chapter benchmark results:** `gliner-small-refined`
+  `0.59 → 0.91` Rel F1 (`1.00` Ent F1, `66 ms/ch`, `0` gaps);
+  `gliner-relex-strict` `0.35 → 0.78` Rel Precision (`10 → 0` schema gaps);
+  `jere-strata-inline` `24 → 2` tool steps (`1.00/1.00` F1) and
+  `jere-strata-notools` `53.4s → 29.9s` (`1.78×` speedup, `1.00/1.00` F1);
+  `jere-gpt41-inline` `14.5s → 11.6s` (`1.00/1.00` F1) and
+  `jere-gpt41-isolated` `0.88/0.86 → 1.00/1.00` (`9.5s`, Ch2 abstention
+  eliminated).
+
+**LanceDB hybrid projection, multi-channel indexed retrieval, and Studio indexing
+fixes (`fix/lancedb-hybrid-search-ui`, [#123](https://github.com/mylonasc/synirmos/issues/123),
+[#124](https://github.com/mylonasc/synirmos/issues/124)).**
+- **Core LanceDB & hybrid/graph search (#124):** Upgraded projection to
+  `graph-hybrid-v5` excluding non-domain bookkeeping nodes and structural edges
+  (`PART_OF`/`NEXT_CHUNK`), attached `ReviewedSameAs` equivalence peer/decision
+  IDs in entity metadata (keeping indexed text strictly observed), upgraded
+  `retrieve_indexed()` to multi-channel seeding (`chunk`, `entity`, `relation`)
+  with strict relation policy gating and `include_inferred=True` `ReviewedSameAs`
+  bridging, added single-query embedding caching per search on
+  `LanceDBHybridIndex`, and improved vector dimension mismatch diagnostics.
+- **KG Onto Studio Full indexing UX & native dimensions (#123):** Enabled 1-click
+  auto-snapshot + build from `Current graph` in **Index settings**, fixed
+  `#index-pin` / `#index-status` synchronization, raised workspace `ReadLimits`
+  for multi-chapter graphs, made `BuildRecipe.dimension` optional with native
+  dimension auto-detection for OpenAI-compatible/Ollama providers, redacted &
+  surfaced concrete embedding error details, and displayed matched entity and
+  relation counts in search summaries.
+- **Verification (verified locally on `fix/lancedb-hybrid-search-ui`):**
+  `ruff format --check .` & `ruff check .` (374 files), `node --check` on
+  `studio.js` & `graph-viz.js`, `scripts/metrics.py --check`, `uv lock --check --offline`
+  (all 3 lockfiles), `uv build` + `scripts/check_package.py` + Studio wheel
+  assets check, core library `1,324 passed, 2 skipped` (**92.58% branch
+  coverage**), Studio `20 passed`, examples `41 passed, 1 skipped`, and real
+  Chromium Playwright verification (`browser_smoke.py` + 1-click auto-snapshot
+  / auto-dimension / hybrid search walkthrough).
+
 **Interchangeable LLM providers, JERE hardening, stage logging, and pipeline
-entity linking (`feat/llm-provider-factory`, [#121](https://github.com/mylonasc/synirmos/issues/121)).**
+entity linking (`feat/llm-provider-factory` — merged in PR #122 `11a8afe`, [#121](https://github.com/mylonasc/synirmos/issues/121)).**
 Implemented on branch `feat/llm-provider-factory` (worktree):
 - **OOP LLM provider seam & factory (`synirmos.integrations.llm_providers`):**
   `LLMProvider[ConfigT]`, typed `ProviderConfig`/`ChatModelConfig`/`EmbeddingModelConfig`/`ModelDescriptor`,

@@ -18,6 +18,7 @@ Run `uv run --with jupyter jupyter lab examples/onto_kg/notebooks/` from the che
 
 - How does a tool-using extractor fit into publication? [Extract a link with a chat model](notebooks/07_jere_to_kg.ipynb)
 - Can I propose links without a chat service? [Extract with a local GLiNER model](notebooks/08_gliner_extractor.ipynb)
+- How do GLiNER2.5, GLiNER-Relex, and LLM JERE compare on multi-chapter extraction? [Multi-chunk extraction strategy benchmark](extraction_benchmark/README.md)
 - How can a second passage refer to someone already mentioned? [Reuse an entity in the next passage](notebooks/13_discourse_context.ipynb)
 
 ## Search and reason

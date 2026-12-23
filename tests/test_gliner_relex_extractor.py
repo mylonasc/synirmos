@@ -396,6 +396,70 @@ def test_long_subject_windows_with_globally_remapped_spans():
         assert len(window.split()) <= 5
 
 
+def test_relex_sentence_distance_and_schema_endpoint_gating():
+    schema = compile_schema(release_v1())
+    text = "Ada works for Acme. Later, Bob joined North."
+    ada_s = text.index("Ada")
+    acme_s = text.index("Acme")
+    bob_s = text.index("Bob")
+    north_s = text.index("North")
+
+    entities = [
+        {"start": ada_s, "end": ada_s + 3, "text": "Ada", "label": "person", "score": 0.9},
+        {"start": acme_s, "end": acme_s + 4, "text": "Acme", "label": "organization", "score": 0.9},
+        {"start": bob_s, "end": bob_s + 3, "text": "Bob", "label": "person", "score": 0.9},
+        {
+            "start": north_s,
+            "end": north_s + 5,
+            "text": "North",
+            "label": "organization",
+            "score": 0.9,
+        },
+    ]
+    relations = [
+        # Same sentence, valid domain/range
+        {
+            "head": {"start": ada_s, "end": ada_s + 3, "text": "Ada"},
+            "tail": {"start": acme_s, "end": acme_s + 4, "text": "Acme"},
+            "relation": "works_for",
+            "score": 0.85,
+        },
+        # Cross-sentence (distance 1 > 0)
+        {
+            "head": {"start": ada_s, "end": ada_s + 3, "text": "Ada"},
+            "tail": {"start": north_s, "end": north_s + 5, "text": "North"},
+            "relation": "works_for",
+            "score": 0.80,
+        },
+        # Reversed domain/range (organization -> person)
+        {
+            "head": {"start": acme_s, "end": acme_s + 4, "text": "Acme"},
+            "tail": {"start": ada_s, "end": ada_s + 3, "text": "Ada"},
+            "relation": "works_for",
+            "score": 0.82,
+        },
+    ]
+
+    class _StaticRelex:
+        def inference(self, texts, **kwargs):
+            return [entities], [relations]
+
+    extractor = GlinerRelexExtractor(
+        schema,
+        device="cpu",
+        backend=_StaticRelex(),
+        threshold=0.5,
+        relation_threshold=0.65,
+        max_sentence_distance=0,
+        enforce_schema_endpoints=True,
+    )
+    op, _ = _operation(text, schema)
+    candidates = extractor.propose(op, run_id="run:relex-gate")
+    assert len(candidates.relations) == 1
+    assert extractor.report.dropped_distant_sentence == 1
+    assert extractor.report.dropped_schema_mismatch == 1
+
+
 @pytest.mark.model
 @pytest.mark.skipif(
     os.environ.get("SYNIRMOS_MODEL_TESTS") != "1",

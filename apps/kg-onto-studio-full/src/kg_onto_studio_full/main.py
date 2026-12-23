@@ -67,16 +67,18 @@ class Propose(Command):
     provider_id: models.ProviderId | None = None
     consent: bool = False
     share_context: bool = False
+    auto_approve: bool = False
 
 
 class ProposeBatch(Command):
     source_id: Short
-    chunks: list[ChunkIndex] = Field(min_length=1, max_length=8)
+    chunks: list[ChunkIndex] = Field(min_length=1, max_length=32)
     activation: Short | None = None
     engine: Literal["jere", "lexical", "ollama", "llm", "gliner", "gliner-relex"] = "jere"
     provider_id: models.ProviderId | None = None
     consent: bool = False
     share_context: bool = False
+    auto_approve: bool = False
 
 
 def _source_view(row: dict) -> dict:
@@ -247,7 +249,7 @@ def register_build_routes(app, workbench):
             "indexes": w.rows("index"),
             "induction": w.rows("induction"),
             "proposals": [
-                workflow.proposal_view(w, row) for row in workflow.staging(w).list(limit=64)[0]
+                workflow.proposal_view(w, row) for row in workflow.staging(w).list(limit=256)[0]
             ],
         }
 

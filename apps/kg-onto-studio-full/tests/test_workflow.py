@@ -290,7 +290,7 @@ def test_batch_staging_is_bounded_and_keeps_every_chunk_separate(tmp_path, local
         batch = "/api/proposals/batch"
         base = {"source_id": source["id"], "engine": "jere"}
         post(c, batch, {**base, "chunks": []}, expected=422)
-        post(c, batch, {**base, "chunks": list(range(9))}, expected=422)
+        post(c, batch, {**base, "chunks": list(range(33))}, expected=422)
         post(c, batch, {**base, "chunks": [0, 0]}, expected=400)
         post(c, batch, {**base, "chunks": [0, 9]}, expected=400)
         post(c, batch, {**base, "chunks": [0], "source_id": "revision:missing"}, expected=404)
@@ -1453,3 +1453,123 @@ def test_pipeline_entity_linking_auto_links_exact_and_allows_review_overrides(
         # No duplicate "A. Vale" entity created; total entities stay 3 (Mira, Ada, North Obs).
         graph_final = get(c, "/api/graph")
         assert len(graph_final["entities"]) == 3
+
+
+def test_index_build_auto_detects_native_dimension_and_reports_mismatch_clearly(
+    tmp_path, local_openai_server
+):
+    pytest.importorskip("langchain_openai")
+    pytest.importorskip("lancedb")
+    port, secret, records = local_openai_server
+    base_url = f"http://127.0.0.1:{port}/v1"
+
+    with client(tmp_path) as c:
+        author(c)
+        post(
+            c,
+            "/api/models/providers",
+            {
+                "id": "strata",
+                "name": "Strata",
+                "kind": "openai",
+                "base_url": base_url,
+                "api_key": secret,
+                "chat_model": "strata-chat",
+                "embedding_model": "strata-embed",
+                "supports_chat": True,
+                "supports_embeddings": True,
+                "check_embedding_ctx_length": False,
+            },
+        )
+        approve(c, propose(c, "roster"))
+        pin = post(c, "/api/pins", {"label": "Auto-dim pin"})["id"]
+
+        # Omit `dimension` -> Studio probes native dimension (8 from fixture) without sending dimensions=.
+        built = post(
+            c,
+            f"/api/pins/{pin}/index",
+            {
+                "provider": "openai",
+                "provider_id": "strata",
+                "model": "strata-embed",
+                "consent": True,
+            },
+        )
+        assert built["recipe"]["dimension"] == 8
+        assert built["recipe"]["native_dimension"] is True
+        assert "dimensions" not in records["embeddings"][-1]
+
+        # Hybrid search embeds the query only ONCE across chunk + entity + relation channels.
+        before_calls = len(records["embeddings"])
+        found = post(
+            c,
+            "/api/retrieve",
+            {
+                "query": "Ada Vale",
+                "pin": pin,
+                "generation": built["generation"],
+                "mode": "hybrid",
+                "consent": True,
+            },
+        )
+        assert found["chunk_ids"]
+        assert found["matched_entity_ids"]
+        assert len(records["embeddings"]) == before_calls + 1
+
+
+def test_batch_auto_approve_feeds_progressive_context_across_chapters(tmp_path):
+    """Auto-approve batch runs sequentially so each chapter sees earlier published entities."""
+    with client(tmp_path) as c:
+        author(c)
+        report = post(c, "/api/samples/field-report", {})
+        assert len(report["chunks"]) == 4
+
+        run = post(
+            c,
+            "/api/proposals/batch",
+            {
+                "source_id": report["id"],
+                "chunks": [0, 1, 2, 3],
+                "engine": "jere",
+                "auto_approve": True,
+            },
+        )
+        assert run["auto_approved"] is True
+        assert run["staged"] == 4
+        assert run["published"] == 4
+        assert run["failed"] == 0
+        assert all(row["published"] for row in run["results"])
+
+        # Chapter 1 has no prior entities; Chapters 2-4 progressively receive and link earlier entities!
+        def linked_count(row):
+            return sum(
+                1
+                for item in row["report"]["linking"]["proposals"]
+                if item["status"] in {"linked", "preserved"}
+            )
+
+        assert linked_count(run["results"][0]) == 0
+        assert linked_count(run["results"][1]) >= 2
+        assert linked_count(run["results"][2]) >= 4
+        assert linked_count(run["results"][3]) >= 4
+
+        graph = get(c, "/api/graph")
+        assert len(graph["entities"]) == 7
+        assert len(graph["supports"]) == 12
+        by_kind = {
+            k: sum(1 for n in graph["structure"]["nodes"] if n["kind"] == k)
+            for k in ("Document", "Section", "Chunk")
+        }
+        assert by_kind == {"Document": 1, "Section": 4, "Chunk": 4}
+        assert len({chunk_id for chunk_id, _ in graph["structure"]["mentions"]}) == 4
+        assert len(graph["structure"]["cross_chapter"]) == 7
+
+        # Single-chunk auto-approve also publishes immediately.
+        roster = post(c, "/api/samples/roster", {})
+        single = post(
+            c,
+            "/api/proposals",
+            {"source_id": roster["id"], "chunk": 0, "engine": "jere", "auto_approve": True},
+        )
+        assert single["published"] is True
+        assert len(get(c, "/api/graph")["supports"]) == 13

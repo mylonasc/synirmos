@@ -84,7 +84,7 @@ def _schema(pa: pa, dimension: int) -> pa.Schema:
 
 def _normalized(vector: Sequence[float], dimension: int) -> list[float]:
     if len(vector) != dimension:
-        raise ValueError("embedding dimension mismatch")
+        raise ValueError(f"embedding dimension mismatch: got {len(vector)}, expected {dimension}")
     norm = math.hypot(*vector)
     if not math.isfinite(norm) or norm == 0:
         raise ValueError("embedding must have a finite, nonzero norm")
@@ -178,6 +178,7 @@ class LanceDBHybridIndex(HybridIndex):
         self._identity = identity
         self._embedder = embedder
         self._count = count
+        self._last_query_embedding: tuple[str, list[float]] | None = None
 
     @classmethod
     def create_indexer(
@@ -411,6 +412,19 @@ class LanceDBHybridIndex(HybridIndex):
         )
         return tuple(json.loads(row["metadata"]) for row in rows)
 
+    def entity_metadata(self) -> tuple[dict, ...]:
+        """Read projected entity metadata (including ReviewedSameAs pointers) from the sidecar."""
+        if not self._count:
+            return ()
+        rows = (
+            self._table.search()
+            .where(_KIND_FILTERS["entity"])
+            .select(["metadata"])
+            .limit(self._count)
+            .to_list()
+        )
+        return tuple(json.loads(row["metadata"]) for row in rows)
+
     def _prefilter(
         self, kind: ItemKind | None, metadata_filter: MetadataFilter | None
     ) -> str | None:
@@ -484,7 +498,13 @@ class LanceDBHybridIndex(HybridIndex):
                     self._table.search(MatchQuery(text, "text")), prefilter, limit, "_score"
                 )
             if mode != "lexical":
-                embedding = _normalized(self._embedder.embed_query(text), self._identity.dimension)
+                if self._last_query_embedding is not None and self._last_query_embedding[0] == text:
+                    embedding = self._last_query_embedding[1]
+                else:
+                    embedding = _normalized(
+                        self._embedder.embed_query(text), self._identity.dimension
+                    )
+                    self._last_query_embedding = (text, embedding)
                 query = self._table.search(embedding).distance_type("cosine")
                 query = (
                     query.nprobes(1)

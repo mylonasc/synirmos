@@ -13,6 +13,7 @@ from ..core.limits import ReadLimitError
 from ..processing.ontology.context import OntologyContextProvider
 from .common import citations as collect_citations
 from .common import positive_edge, require_arguments
+from .ranking import build_ranked_results, humanize_term, token_overlap_score
 from .rules import contextual_predicates, derived_facts, rule_declarations, traversal_rules
 
 __all__ = ["contextual_predicates", "retrieve"]
@@ -91,9 +92,9 @@ def _traverse(context, seeds, allowed, max_hops: int, max_fanout: int, rules=Non
                 forward.setdefault(rel.source_id, []).append((rel, fact))
             elif fact[1] == rel.target_id:
                 backward.setdefault(rel.target_id, []).append((rel, fact))
-    visited, frontier, traversed = set(seeds), seeds, {}
+    visited, frontier, traversed, hop_by_edge = set(seeds), seeds, {}, {}
     derived: dict[tuple[str, str, str, str], set[str]] = {}
-    for _ in range(max_hops):
+    for hop in range(1, max_hops + 1):
         next_frontier = []
         for entity in sorted(frontier)[:max_fanout]:
             entries = sorted(
@@ -102,6 +103,7 @@ def _traverse(context, seeds, allowed, max_hops: int, max_fanout: int, rules=Non
             )[:max_fanout]
             for rel, fact in entries:
                 traversed[rel.relationship_id] = rel
+                hop_by_edge.setdefault(rel.relationship_id, hop)
                 if fact is None:
                     reached = rel.target_id
                 else:
@@ -113,7 +115,7 @@ def _traverse(context, seeds, allowed, max_hops: int, max_fanout: int, rules=Non
         frontier = next_frontier
         if not frontier:
             break
-    return visited, traversed, derived
+    return visited, traversed, derived, hop_by_edge
 
 
 def retrieve(
@@ -146,14 +148,55 @@ def retrieve(
     entities = {e.entity_id: e for e in context.entities}
     chunks, chunk_ids, mentions = _lexical_chunks(context, query_text, top_k)
     seeds = sorted({r.target_id for r in mentions})
-    visited, traversed, derived = _traverse(context, seeds, allowed, max_hops, max_fanout, rules)
+    visited, traversed, derived, hop_by_edge = _traverse(
+        context, seeds, allowed, max_hops, max_fanout, rules
+    )
     selected = [*chunks, *(entities[i] for i in sorted(visited)), *mentions, *traversed.values()]
     citations, missing = collect_citations(selected, context.evidence)
+    chunk_scores = {
+        c.entity_id: max(
+            0.2, token_overlap_score(query_text, str(c.properties.to_dict().get("text", "")))
+        )
+        for c in chunks
+    }
+    entity_scores = {
+        eid: score
+        for eid in seeds
+        if (
+            score := token_overlap_score(
+                query_text, str(entities[eid].properties.to_dict().get("name", eid))
+            )
+        )
+        > 0.0
+    }
+    relation_scores: dict[str, float] = {}
+    for rel_id, rel in traversed.items():
+        src = str(entities[rel.source_id].properties.to_dict().get("name", rel.source_id))
+        dst = str(entities[rel.target_id].properties.to_dict().get("name", rel.target_id))
+        rel_text = f"{src} {humanize_term(rel.predicate_id)} {dst}"
+        rel_score = token_overlap_score(query_text, rel_text)
+        if rel_score >= 0.45:
+            relation_scores[rel_id] = rel_score
+            hop_by_edge[rel_id] = 0
+    ranked_results, citations = build_ranked_results(
+        mode="reference",
+        entities=entities,
+        edges={r.relationship_id: r for r in (*mentions, *traversed.values())},
+        citations=citations,
+        chunk_scores=chunk_scores,
+        entity_scores=entity_scores,
+        relation_scores=relation_scores,
+        mentions=tuple((r.source_id, r.target_id) for r in mentions),
+        traversed_ids=tuple(traversed.keys()),
+        hop_by_edge=hop_by_edge,
+        derived=derived,
+    )
     return {
         "query": query_text,
         "status": "partial" if missing else "complete",
         "chunk_ids": sorted(chunk_ids),
         "entity_ids": seeds,
+        "ranked_results": ranked_results,
         "traversed": [(r.source_id, r.predicate_id, r.target_id) for r in traversed.values()],
         "derived": [
             {

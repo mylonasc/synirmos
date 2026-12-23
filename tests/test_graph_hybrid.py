@@ -71,7 +71,7 @@ def test_pinned_graph_roundtrip_returns_native_records_and_evidence(graph_store,
     assert identity.configuration == indexer.config
     assert type(descriptor).model_validate_json(descriptor.model_dump_json()) == descriptor
     assert owner.build(scope, ledger) == descriptor and ledger.llm_requests == 1
-    exact_fixture_query = "ada\nonto:works_for\nacme"
+    exact_fixture_query = "ada works for acme\nonto:works_for"
     hits = owner.search(
         scope, key, exact_fixture_query, ledger=ledger, mode="vector", kind="relation", top_k=1
     )

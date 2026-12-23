@@ -174,3 +174,41 @@ a { color: var(--accent); }
 .link-pill-new { background: #eef3f7; color: #365063; border-color: #c7d6e2; }
 .link-select-label { display: block; margin: .4rem 0 .5rem; }
 .link-select-label select { width: 100%; max-width: 560px; }
+
+/* Compact scrollable search results */
+.search-card { padding: .85rem; }
+.search-header { display: flex; flex-wrap: wrap; justify-content: space-between; align-items: baseline; gap: .35rem .75rem; margin-bottom: .35rem; }
+.search-header h3 { margin: 0; font-size: 1rem; }
+.search-meta-line { font-size: .82rem; color: var(--muted); margin: 0 0 .55rem; }
+.search-filters { display: flex; flex-wrap: wrap; gap: .35rem; margin: 0 0 .55rem; }
+.search-filter-btn { padding: .18rem .55rem; font-size: .78rem; border-radius: 999px; background: #101820; color: var(--muted); border: 1px solid var(--edge); }
+.search-filter-btn[aria-pressed="true"] { background: var(--accent); color: #10241d; border-color: transparent; font-weight: 700; }
+.search-results-list { max-height: 24rem; overflow-y: auto; border: 1px solid var(--edge); border-radius: 8px; background: #101820; padding: .2rem; display: flex; flex-direction: column; gap: .25rem; }
+.search-item { margin: 0; border: 1px solid rgba(55, 80, 92, 0.55); border-radius: 6px; background: #142129; }
+.search-item[open] { border-color: var(--accent); }
+.search-item-summary { display: flex; align-items: center; gap: .5rem; padding: .42rem .6rem; list-style: none; cursor: pointer; min-width: 0; }
+.search-item-summary::-webkit-details-marker { display: none; }
+.search-item-summary::before { content: "▸"; color: var(--muted); font-size: .75rem; flex: 0 0 auto; }
+.search-item[open] > .search-item-summary::before { content: "▾"; color: var(--accent); }
+.search-rank { font-size: .75rem; font-weight: 700; color: var(--muted); min-width: 1.5rem; flex: 0 0 auto; font-variant-numeric: tabular-nums; }
+.search-kind { font-size: .7rem; font-weight: 700; padding: .08rem .42rem; border-radius: 999px; text-transform: uppercase; letter-spacing: .03em; flex: 0 0 auto; }
+.search-kind-relation { background: #183649; color: #85dbff; border: 1px solid #2b6080; }
+.search-kind-chunk { background: #133b39; color: #99efcd; border: 1px solid #2a6e66; }
+.search-kind-entity { background: #2c2747; color: #c6b9ff; border: 1px solid #524885; }
+.search-kind-derived { background: #423217; color: #ffcf8d; border: 1px solid #7a5c28; }
+.search-title { flex: 1 1 auto; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: .9rem; color: #edf5f4; }
+.search-hop { font-size: .72rem; color: var(--muted); padding: .06rem .38rem; border-radius: 4px; background: #101820; border: 1px solid rgba(55, 80, 92, 0.7); flex: 0 0 auto; }
+.search-score { font-size: .78rem; font-weight: 700; font-variant-numeric: tabular-nums; padding: .1rem .46rem; border-radius: 999px; flex: 0 0 auto; border: 1px solid var(--edge); }
+.search-score-high { background: #133b39; color: #99efcd; border-color: #2e7c6d; }
+.search-score-mid { background: #1b3042; color: #9ad1ff; border-color: #365f82; }
+.search-score-low { background: #1c242b; color: #aebfc5; border-color: #37505c; }
+.search-item-body { padding: .45rem .7rem .65rem 1.85rem; border-top: 1px solid rgba(55, 80, 92, 0.5); font-size: .86rem; }
+.search-item-meta { display: flex; flex-wrap: wrap; gap: .35rem .8rem; font-size: .78rem; color: var(--muted); margin-bottom: .4rem; }
+.search-empty { padding: .75rem; color: var(--muted); font-size: .88rem; }
+.search-footer-details { display: flex; flex-wrap: wrap; gap: .4rem 1rem; margin-top: .55rem; font-size: .84rem; }
+.search-footer-details details { margin: 0; }
+
+/* Tutorial floating tooltip for action buttons */
+.tutorial-tooltip { position: fixed; z-index: 9999; max-width: 24rem; padding: .48rem .68rem; border-radius: 8px; background: #0d171f; color: #edf5f4; border: 1px solid var(--accent); box-shadow: 0 8px 24px rgba(0, 0, 0, 0.55); font-size: .8rem; line-height: 1.42; pointer-events: none; }
+.tutorial-tooltip strong { color: var(--accent); }
+.batch-form-options { display: flex; flex-wrap: wrap; gap: .35rem 1rem; align-items: center; margin: .35rem 0 .25rem; }

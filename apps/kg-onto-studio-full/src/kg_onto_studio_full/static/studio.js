@@ -1,4 +1,4 @@
-import {buildClassPalette, mountGraphSourcesViz} from "./graph-viz.js?v=3";
+import {buildClassPalette, mountGraphSourcesViz} from "./graph-viz.js?v=4";
 import {turtleEditor} from "./turtle-editor.js";
 import {connectWorkflow} from "./workflow-map.js?v=5";
 
@@ -26,6 +26,77 @@ function el(tag, text, cls) {
   if (cls) node.className = cls;
   return node;
 }
+
+function tip(node, text) {
+  if (text) {
+    node.dataset.tip = text;
+    node.setAttribute("aria-description", text);
+  }
+  return node;
+}
+
+function initTutorialTooltips() {
+  const box = $("tutorial-tooltip");
+  if (!box) return;
+  let timer = null;
+  let anchor = null;
+
+  const hide = () => {
+    if (timer) {
+      clearTimeout(timer);
+      timer = null;
+    }
+    anchor = null;
+    box.hidden = true;
+  };
+
+  const position = (target) => {
+    const rect = target.getBoundingClientRect();
+    box.hidden = false;
+    const tipRect = box.getBoundingClientRect();
+    const pad = 10;
+    let top = rect.top - tipRect.height - 8;
+    if (top < pad) top = rect.bottom + 8;
+    let left = rect.left + (rect.width - tipRect.width) / 2;
+    left = Math.max(pad, Math.min(window.innerWidth - tipRect.width - pad, left));
+    box.style.top = `${Math.round(top)}px`;
+    box.style.left = `${Math.round(left)}px`;
+  };
+
+  const schedule = (target, delay) => {
+    const text = target?.dataset?.tip;
+    if (!text) return;
+    if (timer) clearTimeout(timer);
+    anchor = target;
+    timer = setTimeout(() => {
+      if (anchor !== target) return;
+      box.textContent = text;
+      position(target);
+    }, delay);
+  };
+
+  document.addEventListener("pointerover", (event) => {
+    const target = event.target?.closest?.("[data-tip]");
+    if (target && target !== anchor) schedule(target, 200);
+  });
+  document.addEventListener("pointerout", (event) => {
+    if (!anchor) return;
+    const next = event.relatedTarget?.closest?.("[data-tip]");
+    if (next !== anchor) hide();
+  });
+  document.addEventListener("focusin", (event) => {
+    const target = event.target?.closest?.("[data-tip]");
+    if (target) schedule(target, 120);
+  });
+  document.addEventListener("focusout", hide);
+  document.addEventListener("pointerdown", hide);
+  document.addEventListener("keydown", (event) => {
+    if (event.key === "Escape") hide();
+  });
+  window.addEventListener("scroll", hide, true);
+}
+
+initTutorialTooltips();
 
 function card(title, ...children) {
   const node = el("article", null, "card");
@@ -187,11 +258,21 @@ function setIndexControls(preferred) {
   options("generation", rows.map((row) => [row.generation, `${recipeLabel(row)} · ${row.generation.slice(-8)}`]), null, preferred);
   options("search-mode", [["reference", "Exact phrase · reference"], ...(rows.length && state.index_available
     ? [["lexical", "LanceDB · BM25"], ["vector", "LanceDB · vector"], ["hybrid", "LanceDB · BM25 + vector (RRF)"]] : [])]);
-  $("index-status").textContent = rows.length ? `${rows.length} index generation(s) for this snapshot` : pin()
-    ? "No index built for this snapshot" : "Save a snapshot to enable LanceDB indexing";
+  $("index-status").textContent = rows.length
+    ? `${rows.length} index generation(s) for this snapshot`
+    : pin()
+      ? "No index built for this snapshot yet"
+      : state.pins.length
+        ? `Viewing current graph · ${state.pins.length} saved snapshot(s) (${state.indexes.length} index generation(s)) — choose a Read point to run LanceDB search`
+        : "No snapshot saved yet — open Index settings to snapshot & index the current graph";
   $("status-index").textContent = state.index_available ? "LanceDB available" : "Optional extra";
-  $("index-setup").textContent = !state.index_available ? 'Install the indexed extra, then restart: uv sync --locked --extra indexed.'
-    : state.pins.length ? "" : "Save a snapshot in Graph & search before building an index.";
+  $("index-setup").textContent = !state.index_available
+    ? 'Install the indexed extra, then restart: uv sync --locked --extra indexed.'
+    : !state.releases.length
+      ? "Publish an ontology release before saving a snapshot and building an index."
+      : state.pins.length
+        ? ""
+        : "No snapshot saved yet — clicking Build will save a snapshot of the current approved graph and index it automatically.";
   const embeddingChoices = [
     ["hash", "Offline hash fixture (not semantic)"],
     ...embeddingProviders().map((item) => [
@@ -221,6 +302,14 @@ function updateIndexBuild() {
   portInput.disabled = !isLegacyOllama;
   portInput.required = isLegacyOllama;
   const modelInput = $("index-build").elements.namedItem("model");
+  const dimInput = $("index-build").elements.namedItem("dimension");
+  if (isHash) {
+    dimInput.placeholder = "32";
+    if (!dimInput.value) dimInput.value = "32";
+  } else {
+    dimInput.placeholder = "Auto (model native)";
+    if (dimInput.value === "32") dimInput.value = "";
+  }
   if (configured) {
     $("embedding-provider-legend").textContent = `${configured.name} (${configured.kind} · ${configured.base_url})`;
     $("index-consent-label").textContent = `Send the approved snapshot's indexed text to ${configured.name} (${configured.base_url})`;
@@ -232,7 +321,8 @@ function updateIndexBuild() {
   $("index-build").elements.namedItem("consent").checked = false;
   const target = $("index-pin").value;
   $("build-index").disabled = !state.index_available || !target;
-  $("index-view").replaceChildren(...indexRows(target).map((row) => card(recipeLabel(row), el("code", row.generation), details("Saved recipe", row.recipe ?? {provider: "hash", dimension: 32, vector_search: "exact"}))));
+  const pinRows = target && target !== "__current__" ? indexRows(target) : [];
+  $("index-view").replaceChildren(...pinRows.map((row) => card(recipeLabel(row), el("code", row.generation), details("Saved recipe", row.recipe ?? {provider: "hash", dimension: 32, vector_search: "exact"}))));
 }
 
 function showWorkflowStatus() {
@@ -264,13 +354,21 @@ async function refresh(prefer = {}) {
   options("batch-source", sources, sources.length ? null : "No captured sources", prefer.source);
   options("induction-source", sources, sources.length ? null : "No captured sources", prefer.source);
   options("pin", state.pins.map((p) => [p.id, p.label]), "Current graph", prefer.pin);
-  options("index-pin", state.pins.map((p) => [p.id, p.label]), "Choose a saved snapshot", prefer.pin || pin() || undefined);
+  const indexPinOptions = [
+    ...state.pins.map((p) => [p.id, p.label]),
+    ...(state.releases.length ? [["__current__", "Current graph (save snapshot & build)"]] : []),
+  ];
+  const preferredIndexPin = prefer.pin || pin() || state.pins[0]?.id || (state.releases.length ? "__current__" : "");
+  options("index-pin", indexPinOptions, indexPinOptions.length ? null : "Publish a release first", preferredIndexPin);
   setIndexControls(prefer.generation);
   options("induction", state.induction.map((row) => [row.id, `${row.release_id ? "Released" : "Pending"} · ${row.id.slice(-8)}`]), null, prefer.induction);
   options("staged", [...state.proposals].reverse().map((p) => [p.id, `${sourceLabel(p.source_id)} · ${p.published ? "published" : (p.reviews.at(-1)?.status ?? "staged")} · ${p.id.slice(-8)}`]), null, prefer.proposal);
   $("samples").replaceChildren();
   for (const [sample, title] of Object.entries(state.samples)) {
-    const button = el("button", title);
+    const button = tip(
+      el("button", title),
+      `Captures the bundled "${title}" sample as an immutable UTF-8 source revision, parses its document structure (Document → Section → Chunk), and loads it into the editor.`,
+    );
     button.addEventListener("click", () => run(async () => {
       const source = await api(`/samples/${enc(sample)}`, {});
       fillSourceDraft(source);
@@ -288,7 +386,7 @@ async function refresh(prefer = {}) {
   else await render();
 }
 
-const BATCH_LIMIT = 8;
+const BATCH_LIMIT = 32;
 
 function engineOptions(source) {
   const {capabilities, settings} = state.models;
@@ -312,9 +410,16 @@ function updateChunks(reset = false) {
   options("engine", engineOptions(source), null, reset ? "" : undefined);
   if (reset) {
     $("share-passage").checked = false;
-    $("share-context").checked = false;
+    $("share-context").checked = true;
   }
   updateModelConsent();
+  updateSingleAutoApproveLabel();
+}
+
+function updateSingleAutoApproveLabel() {
+  const auto = Boolean($("single-auto-approve")?.checked);
+  const btn = $("stage-single");
+  if (btn) btn.textContent = auto ? "Extract & publish passage" : "Stage proposal";
 }
 
 function updateModelConsent() {
@@ -335,14 +440,22 @@ function updateModelConsent() {
 function updateBatchControls(reset = false) {
   const source = state.sources.find((s) => s.id === $("batch-source").value);
   options("batch-engine", engineOptions(source), null, reset ? "" : undefined);
+  if (reset) {
+    $("share-batch").checked = false;
+    $("share-batch-context").checked = true;
+  }
   updateBatchConsent();
+  const auto = Boolean($("batch-auto-approve")?.checked);
   const passages = source?.chunks ?? 0;
   $("stage-batch").disabled = !passages || passages > BATCH_LIMIT;
+  $("stage-batch").textContent = auto ? "Extract & publish every chapter" : "Stage every chapter";
   $("batch-status").textContent = !passages
-    ? "Capture a source to stage all of its passages in one bounded run."
+    ? "Capture a source to process all of its passages in one bounded run."
     : passages > BATCH_LIMIT
-      ? `This source has ${passages} passages; one run stages at most ${BATCH_LIMIT}. Stage the rest one at a time.`
-      : `Stages ${passages} passage(s) as separate proposals from one read point. Nothing is approved, published or merged, and passages in one run cannot reuse each other's individuals.`;
+      ? `This source has ${passages} passages; one run processes at most ${BATCH_LIMIT}. Process the rest one at a time.`
+      : auto
+        ? `Extracts, links, auto-approves, and publishes ${passages} passage(s) sequentially so each chapter automatically receives approved graph context from earlier chapters.`
+        : `Stages ${passages} passage(s) as separate proposals from one read point. Nothing is approved, published or merged, and passages in one run cannot reuse each other's individuals.`;
 }
 
 function updateBatchConsent() {
@@ -370,14 +483,24 @@ function showBatchResults(run) {
     if (!row.id) {
       return card(`${passageLabel(source, index)} · nothing staged`,
         el("p", row.report?.reason || "No candidates"),
-        ...(row.failed ? [el("small", "The proposer failed on this passage. Earlier passages stay staged for review.")] : []));
+        ...(row.failed ? [el("small", "The proposer failed on this passage. Earlier passages stay saved.")] : []));
     }
+    const proposals = row.report?.linking?.proposals ?? [];
+    const linkedCount = proposals.filter((item) => item.status === "linked" || item.status === "preserved").length;
+    const ambiguousCount = proposals.filter((item) => item.status === "ambiguous").length;
+    const linkInfo = proposals.length
+      ? ` · ${linkedCount} linked${ambiguousCount ? ` · ${ambiguousCount} ambiguous` : ""}`
+      : "";
+    const statusLabel = row.published ? "published" : (row.reviews.at(-1)?.status ?? "awaiting review");
     return card(`${passageLabel(source, index)} · proposal …${row.id.slice(-8)}`,
-      el("p", `${row.entities.length} admitted entities · ${row.relations.length} admitted relations · ${row.gaps.length} validation gaps · ${row.reviews.at(-1)?.status ?? "awaiting review"}`),
+      el("p", `${row.entities.length} admitted entities · ${row.relations.length} admitted relations${linkInfo} · ${row.gaps.length} validation gaps · ${statusLabel}`),
       el("small", `Subject bytes ${row.subject_span.start}–${row.subject_span.end} (end exclusive)`));
   });
-  $("batch-view").replaceChildren(card(`Batch staging · ${sourceLabel(run.source_id)}`,
-    el("p", `${run.staged} staged · ${run.empty} without candidates · ${run.failed} failed. Review and publish each proposal separately.`),
+  const summaryLine = run.auto_approved
+    ? `${run.published ?? 0} published (${run.staged} staged) · ${run.empty} without candidates · ${run.failed} failed. Each chapter received progressive graph context from earlier chapters.`
+    : `${run.staged} staged · ${run.empty} without candidates · ${run.failed} failed. Review and publish each proposal separately.`;
+  $("batch-view").replaceChildren(card(`Batch extraction · ${sourceLabel(run.source_id)}`,
+    el("p", summaryLine),
     ...cards));
 }
 
@@ -519,17 +642,17 @@ function renderProviders() {
       ...(!caps[item.kind] ? [`missing ${item.kind} extra`] : []),
     ];
     const actions = el("div", null, "toolbar");
-    const edit = el("button", "Edit");
+    const edit = tip(el("button", "Edit"), `Loads ${item.name}'s settings into the form below so you can change its URL, models, or API key.`);
     edit.type = "button";
     edit.addEventListener("click", () => populateProviderForm(item));
-    const listModels = el("button", "List models");
+    const listModels = tip(el("button", "List models"), `Queries ${item.name}'s model catalog API (GET /models or GET /api/tags) without running inference.`);
     listModels.type = "button";
     listModels.addEventListener("click", () => run(async () => {
       const {models} = await api(`/models/providers/${enc(item.id)}/catalog`, {});
       showFetchedProviderModels(item.name, models);
       return `${models.length} model(s) listed from ${item.name}. No inference ran.`;
     }));
-    const remove = el("button", "Delete");
+    const remove = tip(el("button", "Delete"), `Removes ${item.name} and its saved secret from this workspace.`);
     remove.type = "button";
     remove.addEventListener("click", () => run(async () => {
       await api(`/models/providers/${enc(item.id)}/delete`, {});
@@ -606,7 +729,10 @@ async function showOntology() {
   const grid = el("div", null, "grid");
   for (const c of release.classes) grid.append(card(c.name, el("code", c.class_id), el("p", c.definition)));
   for (const p of release.properties) grid.append(card(p.name, el("code", p.property_id), el("p", p.definition), el("small", `${p.domains.join(" | ") || "Any class"} → ${p.ranges.join(" | ") || "Any class"}${p.contextualizing ? " · traversal enabled" : ""}`)));
-  const edit = el("button", "Copy release into draft");
+  const edit = tip(
+    el("button", "Copy release into draft"),
+    "Loads this release's verified Turtle and companion policy JSON into the editor so you can author a superseding immutable release.",
+  );
   edit.addEventListener("click", () => run(async () => {
     const artifact = (kind) => fetch(`/api/ontology/${enc(id)}/artifact/${kind}`);
     const [doc, policy] = await Promise.all([artifact("ttl"), artifact("policy")]);
@@ -663,7 +789,10 @@ function drawSource(source) {
       const passage = source.passages[i];
       const inspect = details(`${passageLabel(source, i)} · bytes ${chunk.span.start}–${chunk.span.end}`, chunk.text);
       inspect.append(el("p", `Previous: ${labelById.get(passage.previous) ?? "—"} · Next: ${labelById.get(passage.next) ?? "—"}`));
-      const extract = el("button", "Select this passage for extraction");
+      const extract = tip(
+        el("button", "Select this passage for extraction"),
+        "Opens 3 · Extract & review pre-targeted at this exact chunk's UTF-8 byte span.",
+      );
       extract.addEventListener("click", () => {
         $("extract-source").value = source.id;
         updateChunks(true);
@@ -788,7 +917,10 @@ function showProposal() {
     reason.required = true;
     reason.maxLength = 1000;
     label.append(reason);
-    const saveLinksBtn = el("button", "Apply link changes");
+    const saveLinksBtn = tip(
+      el("button", "Apply link changes"),
+      "Applies your canonical-entity link overrides via apply_link_proposals() with verified exposure receipts before approval.",
+    );
     saveLinksBtn.type = "button";
     saveLinksBtn.hidden = !linkSelects.size;
     saveLinksBtn.addEventListener("click", () => {
@@ -806,8 +938,14 @@ function showProposal() {
         return `Updated ${Object.keys(overrides).length} entity link(s). Review and approve to publish.`;
       });
     });
-    const approve = el("button", "Approve candidates");
-    const reject = el("button", "Reject proposal");
+    const approve = tip(
+      el("button", "Approve candidates"),
+      "Records an auditable ReviewDecision(APPROVED) in the staging journal (staging.jsonl). Nothing is written to the graph until you publish.",
+    );
+    const reject = tip(
+      el("button", "Reject proposal"),
+      "Records an auditable ReviewDecision(REJECTED) in the staging journal. Rejected candidates are never written to the graph.",
+    );
     reject.value = "rejected";
     approve.value = "approved";
     if (status === "rejected") reject.disabled = true;
@@ -847,7 +985,10 @@ function showProposal() {
     });
     output.append(form);
   } else {
-    const button = el("button", p.published ? "Retry publication (idempotent)" : "Publish approved candidates", "primary");
+    const button = tip(
+      el("button", p.published ? "Retry publication (idempotent)" : "Publish approved candidates", "primary"),
+      "Idempotently publishes the approved entities, independent relation supports, MENTIONS edges, and byte-span evidence into GestaltDB.",
+    );
     button.disabled = !p.entities.length && !p.relations.length;
     button.addEventListener("click", () => run(async () => {
       await api(`/proposals/${enc(p.id)}/publish`, {});
@@ -900,7 +1041,10 @@ function editVersion(title, path, item) {
   reason.required = true;
   reason.maxLength = 1000;
   label.append(reason);
-  form.append(label, el("button", title));
+  const tipText = path.includes("/unmerge")
+    ? "Appends a reversible unmerge decision for this exact ReviewedSameAs version without modifying observed supports or historical snapshots."
+    : "Retracts this single independent relation support at the current valid time while preserving other supports and saved snapshots.";
+  form.append(label, tip(el("button", title), tipText));
   form.addEventListener("submit", (event) => {
     event.preventDefault();
     run(async () => {
@@ -1057,7 +1201,13 @@ function showEvolution() {
   version.required = true;
   version.value = "v2";
   label.append(version);
-  form.append(label, el("button", "Publish reviewed release", "primary"));
+  form.append(
+    label,
+    tip(
+      el("button", "Publish reviewed release", "primary"),
+      "Publishes approved induced classes and properties as a new immutable OntologyRelease superseding the previous one without altering old snapshot pins.",
+    ),
+  );
   form.addEventListener("submit", (event) => {
     event.preventDefault();
     run(async () => {
@@ -1161,10 +1311,13 @@ action("induction-source", "change", () => updateInductionChunks(true));
 action("induction-provider", "change", updateInductionProviderState);
 action("staged", "change", showProposal);
 action("induction", "change", showEvolution);
+action("single-auto-approve", "change", updateSingleAutoApproveLabel);
+action("batch-auto-approve", "change", () => updateBatchControls(false));
 action("propose", "submit", async () => {
   const selected = $("engine").value;
   const isConfigured = selected.startsWith("llm:");
   const live = selected === "ollama" || isConfigured;
+  const autoApprove = Boolean($("single-auto-approve")?.checked);
   const p = await api("/proposals", {
     source_id: $("extract-source").value,
     activation: activation(),
@@ -1173,11 +1326,14 @@ action("propose", "submit", async () => {
     provider_id: isConfigured ? selected.slice(4) : null,
     consent: live && $("share-passage").checked,
     share_context: live && $("share-context").checked,
+    auto_approve: autoApprove,
   });
   $("share-passage").checked = false;
-  $("share-context").checked = false;
   await refresh({proposal: p.id});
-  return p.id ? "Staged for human review. No candidates have been published." : `Nothing staged: ${p.report.reason || "no candidates"}.`;
+  if (!p.id) return `Nothing staged: ${p.report.reason || "no candidates"}.`;
+  return p.published
+    ? "Extracted, auto-approved, and published to the graph. Open Graph & search to inspect."
+    : "Staged for human review. No candidates have been published.";
 });
 action("batch-source", "change", async () => {
   $("batch-view").replaceChildren();
@@ -1187,10 +1343,11 @@ action("batch-engine", "change", updateBatchConsent);
 action("propose-batch", "submit", async () => {
   const source = state.sources.find((row) => row.id === $("batch-source").value);
   if (!source) throw new Error("Choose a captured source to stage its passages");
-  if (source.chunks > BATCH_LIMIT) throw new Error(`One bounded run stages at most ${BATCH_LIMIT} passages`);
+  if (source.chunks > BATCH_LIMIT) throw new Error(`One bounded run processes at most ${BATCH_LIMIT} passages`);
   const selected = $("batch-engine").value;
   const isConfigured = selected.startsWith("llm:");
   const live = selected === "ollama" || isConfigured;
+  const autoApprove = Boolean($("batch-auto-approve")?.checked);
   const run = await api("/proposals/batch", {
     source_id: source.id,
     chunks: Array.from({length: source.chunks}, (_, i) => i),
@@ -1199,14 +1356,18 @@ action("propose-batch", "submit", async () => {
     provider_id: isConfigured ? selected.slice(4) : null,
     consent: live && $("share-batch").checked,
     share_context: live && $("share-batch-context").checked,
+    auto_approve: autoApprove,
   });
   $("share-batch").checked = false;
-  $("share-batch-context").checked = false;
   showBatchResults(run);
   await refresh({proposal: run.results.filter((row) => row.id).at(-1)?.id});
-  const counts = [[run.staged, "staged"], [run.empty, "without candidates"], [run.failed, "failed"]]
-    .filter(([count]) => count).map(([count, text]) => `${count} ${text}`).join(" · ");
-  return `${counts}. Each proposal needs its own review and publication.`;
+  const counts = autoApprove
+    ? [[run.published, "published"], [run.empty, "without candidates"], [run.failed, "failed"]]
+    : [[run.staged, "staged"], [run.empty, "without candidates"], [run.failed, "failed"]];
+  const summary = counts.filter(([count]) => count).map(([count, text]) => `${count} ${text}`).join(" · ");
+  return autoApprove
+    ? `${summary} with progressive cross-chapter context. Open Graph & search to inspect.`
+    : `${summary}. Each proposal needs its own review and publication.`;
 });
 action("save-pin", "submit", async (e) => {
   const saved = await api("/pins", {...formData(e.target), activation: activation()});
@@ -1219,7 +1380,7 @@ action("save-pin", "submit", async (e) => {
 action("pin", "change", async () => {
   $("search-view").replaceChildren();
   $("reason-pin-view").replaceChildren();
-  $("index-pin").value = pin() || "";
+  if (pin()) $("index-pin").value = pin();
   setIndexControls();
   showWorkflowStatus();
   await showGraph();
@@ -1239,9 +1400,16 @@ action("embedding-provider", "change", () => {
 action("search-mode", "change", updateSearchMode);
 action("generation", "change", updateSearchMode);
 action("index-build", "submit", async (event) => {
-  const selected = $("index-pin").value;
+  let selected = $("index-pin").value;
   const {dimension, port, consent, provider, ...data} = formData(event.target);
   $("index-build").elements.namedItem("consent").checked = false;
+  if (selected === "__current__") {
+    const release = activation() ? state.releases.find((r) => r.id === activation()) : state.releases[0];
+    const label = `Snapshot ${state.pins.length + 1}${release ? ` (${release.version})` : ""}`;
+    const saved = await api("/pins", {label, activation: activation()});
+    selected = saved.id;
+  }
+  const parsedDimension = dimension !== "" && dimension != null ? Number(dimension) : null;
   let payload;
   if (provider.startsWith("provider:")) {
     const configured = findProvider(provider.slice(9));
@@ -1250,14 +1418,14 @@ action("index-build", "submit", async (event) => {
       ...data,
       provider: configured.kind,
       provider_id: configured.id,
-      dimension: Number(dimension),
+      ...(parsedDimension != null ? {dimension: parsedDimension} : {}),
       consent: !!consent,
     };
   } else {
     payload = {
       ...data,
       provider,
-      dimension: Number(dimension),
+      ...(parsedDimension != null ? {dimension: parsedDimension} : {}),
       ...(port ? {port: Number(port), consent: !!consent} : {}),
     };
   }
@@ -1267,8 +1435,142 @@ action("index-build", "submit", async (event) => {
   await refresh({pin: selected, generation: row.generation});
   $("search-mode").value = "hybrid";
   updateSearchMode();
-  return "Snapshot index ready. Open Graph & search to compare rankings.";
+  return `Snapshot index ready (${recipeLabel(row)}). Open Graph & search to compare rankings.`;
 });
+function formatScore(value) {
+  return typeof value === "number" && Number.isFinite(value) ? value.toFixed(2) : "—";
+}
+
+function scoreTierClass(score) {
+  if (typeof score !== "number") return "search-score-low";
+  if (score >= 0.75) return "search-score-high";
+  if (score >= 0.45) return "search-score-mid";
+  return "search-score-low";
+}
+
+function renderSearchResultItem(item, index) {
+  const kindLabels = {relation: "Relation", chunk: "Passage", entity: "Entity", derived: "Derived"};
+  const row = el("details", null, "search-item");
+  row.dataset.kind = item.kind;
+  const summary = el("summary", null, "search-item-summary");
+  const rank = el("span", `#${index + 1}`, "search-rank");
+  const kind = el("span", kindLabels[item.kind] ?? item.kind, `search-kind search-kind-${item.kind}`);
+  const title = el("span", item.title || item.record_id, "search-title");
+  title.title = item.title || item.record_id;
+  const hopLabel = item.kind === "derived"
+    ? "Inferred"
+    : item.hop === 0
+      ? (item.corroborated ? "Direct ★" : "Direct")
+      : `${item.hop}-hop`;
+  const hop = el("span", hopLabel, "search-hop");
+  const scoreBadge = el("span", formatScore(item.score), `search-score ${scoreTierClass(item.score)}`);
+  scoreBadge.title = item.raw_score != null
+    ? `Relevance ${item.score.toFixed(4)} (backend raw score: ${item.raw_score.toFixed(4)})`
+    : `Relevance ${item.score.toFixed(4)} (${item.match_source})`;
+  summary.append(rank, kind, title, hop, scoreBadge);
+
+  const body = el("div", null, "search-item-body");
+  const meta = el("div", null, "search-item-meta");
+  meta.append(
+    el("span", item.subtitle || item.kind),
+    el("span", `Source: ${item.match_source}`),
+    el("span", `ID: ${item.record_id}`),
+  );
+  if (item.raw_score != null) meta.append(el("span", `Raw score: ${item.raw_score.toFixed(4)}`));
+  body.append(meta);
+  if (item.kind === "chunk" && item.details?.text && item.details.text !== item.title) {
+    body.append(el("blockquote", item.details.text));
+  }
+  const cites = item.citations ?? [];
+  if (cites.length) {
+    for (const cite of cites) body.append(evidence(cite));
+  } else {
+    body.append(el("small", "No separate span citation attached to this record."));
+  }
+  row.append(summary, body);
+  return row;
+}
+
+function renderSearchResults(result) {
+  const output = $("search-view");
+  const wrapper = el("article", null, "card search-card");
+  const header = el("div", null, "search-header");
+  header.append(
+    el("h3", `Search · ${result.status} · ${result.release}`),
+    stamp(result.snapshot),
+  );
+  const modeLine = el(
+    "p",
+    result.generation ? `Indexed generation ${result.generation} · ${recipeLabel(result)}` : "Reference search",
+    "search-meta-line",
+  );
+  const ranked = Array.isArray(result.ranked_results) ? result.ranked_results : [];
+  const matchedExtras = [
+    result.matched_entity_ids?.length ? `${result.matched_entity_ids.length} matched entities` : null,
+    result.matched_relation_ids?.length ? `${result.matched_relation_ids.length} matched relations` : null,
+  ].filter(Boolean);
+  const matchedSummary = matchedExtras.length ? ` · ${matchedExtras.join(" · ")}` : "";
+  const stats = el(
+    "p",
+    `${ranked.length} ranked item(s) · ${result.chunk_ids.length} matched passages${matchedSummary} · ${result.traversed.length} observed edges · ${result.derived.length} derived edges`,
+    "search-meta-line",
+  );
+  wrapper.append(header, modeLine, stats);
+
+  if (ranked.length) {
+    const counts = {all: ranked.length, relation: 0, chunk: 0, entity: 0, derived: 0};
+    for (const item of ranked) counts[item.kind] = (counts[item.kind] ?? 0) + 1;
+    const filters = el("div", null, "search-filters");
+    const listBox = el("div", null, "search-results-list");
+    listBox.setAttribute("role", "region");
+    listBox.setAttribute("aria-label", "Ranked search results");
+    const rows = ranked.map((item, idx) => renderSearchResultItem(item, idx));
+    listBox.append(...rows);
+
+    const filterDefs = [
+      ["all", "All"],
+      ["relation", "Relations"],
+      ["chunk", "Passages"],
+      ["entity", "Entities"],
+      ["derived", "Derived"],
+    ];
+    for (const [key, label] of filterDefs) {
+      if (key !== "all" && !counts[key]) continue;
+      const btn = tip(
+        el("button", `${label} (${counts[key]})`, "search-filter-btn"),
+        key === "all"
+          ? "Show all ranked relations, passages, entities, and derived facts."
+          : `Filter the scrollable results list to only ${label.toLowerCase()}.`,
+      );
+      btn.type = "button";
+      btn.setAttribute("aria-pressed", key === "all" ? "true" : "false");
+      btn.addEventListener("click", () => {
+        for (const sibling of filters.querySelectorAll("button")) {
+          sibling.setAttribute("aria-pressed", sibling === btn ? "true" : "false");
+        }
+        for (const r of rows) r.hidden = key !== "all" && r.dataset.kind !== key;
+      });
+      filters.append(btn);
+    }
+    wrapper.append(filters, listBox);
+  } else if (result.citations?.length) {
+    const listBox = el("div", null, "search-results-list");
+    for (const cite of result.citations) listBox.append(evidence(cite));
+    wrapper.append(listBox);
+  } else {
+    wrapper.append(el("p", "No matching passages, entities, or relations found for this query.", "search-empty"));
+  }
+
+  const footer = el("div", null, "search-footer-details");
+  footer.append(
+    details(`Observed edges (${result.traversed.length})`, result.traversed),
+    details(`Derived edges (${result.derived.length})`, result.derived),
+    details(`Read status & gaps (${result.gaps.length})`, result.gaps),
+  );
+  wrapper.append(footer);
+  output.replaceChildren(wrapper);
+}
+
 action("search", "submit", async (e) => {
   const data = formData(e.target);
   $("search").elements.namedItem("consent").checked = false;
@@ -1276,11 +1578,7 @@ action("search", "submit", async (e) => {
     generation: data.mode === "reference" ? null : data.generation, consent: !!data.consent,
     top_k: Number(data.top_k), max_hops: Number(data.max_hops), max_fanout: Number(data.max_fanout),
     candidate_k: data.mode === "hybrid" && data.candidate_k ? Number(data.candidate_k) : null});
-  const output = $("search-view");
-  output.replaceChildren(card(`Search · ${result.status} · ${result.release}`, stamp(result.snapshot),
-    el("small", result.generation ? `Indexed generation ${result.generation} · ${recipeLabel(result)}` : "Reference search"),
-    el("p", `${result.chunk_ids.length} matched passages · ${result.traversed.length} observed edges · ${result.derived.length} derived edges`),
-    ...result.citations.map(evidence), details("Observed edges", result.traversed), details("Derived edges and supporting record IDs", result.derived), details("Read status and gaps", result.gaps)));
+  renderSearchResults(result);
 });
 action("induce", "click", async () => {
   const source = await api("/samples/method", {});

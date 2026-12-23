@@ -40,7 +40,7 @@ class BuildRecipe(Options):
     vector_search: Literal["exact", "ann"] = "exact"
     provider: Literal["hash", "ollama", "openai"] = "hash"
     provider_id: ProviderId | None = None
-    dimension: int = Field(32, ge=8, le=4096)
+    dimension: int | None = Field(default=None, ge=8, le=4096)
     model: ChatTag = ""
     port: int | None = Field(default=None, ge=1024, le=65535)
     consent: bool = False
@@ -110,7 +110,7 @@ class ProviderEmbeddings:
         provider = self._provider or _provider_for_recipe(self._w, self._recipe)
         embed_config = EmbeddingModelConfig(
             model=self._recipe["model"],
-            dimensions=self._recipe["dimension"],
+            dimensions=None if self._recipe.get("native_dimension") else self._recipe["dimension"],
         )
         self._backend = provider.build_embedding_model(embed_config)
         return self._backend
@@ -123,9 +123,10 @@ class ProviderEmbeddings:
         except ValueError:
             raise
         except Exception as exc:
+            detail = _safe_error_detail(exc)
             raise ValueError(
-                f"Embedding request to {provider_label} failed; check the server, credentials, "
-                "model, and dimension"
+                f"Embedding request to {provider_label} failed ({detail}); check the server, "
+                "credentials, model, and dimension"
             ) from exc
 
     def embed_documents(self, texts: list[str]) -> list[list[float]]:
@@ -133,6 +134,43 @@ class ProviderEmbeddings:
 
     def embed_query(self, text: str) -> list[float]:
         return self._embed([text])[0]
+
+
+def _safe_error_detail(exc: Exception) -> str:
+    """Return a concise, secret-free diagnostic summary of a provider error."""
+    import re
+
+    raw = f"{type(exc).__name__}: {exc}".strip()
+    redacted = re.sub(r"(Bearer\s+\S+|sk-[A-Za-z0-9_\-]+)", "***", raw)
+    return redacted[:220]
+
+
+def _probe_native_dimension(w: Workbench, recipe: dict[str, Any]) -> int:
+    """Probe the configured embedding model once to observe its native vector dimension."""
+    provider = _provider_for_recipe(w, recipe)
+    embedder = provider.build_embedding_model(EmbeddingModelConfig(model=recipe["model"]))
+    provider_label = recipe.get("provider_name") or recipe["provider"]
+    try:
+        vector = embedder.embed_query("synirmos dimension probe")
+    except Exception as exc:
+        detail = _safe_error_detail(exc)
+        raise ValueError(
+            f"Could not detect embedding dimension from {provider_label} ({detail}); "
+            "check the server, credentials, and embedding model"
+        ) from exc
+    dim = len(vector)
+    if not 8 <= dim <= 4096:
+        raise ValueError(
+            f"Embedding model {recipe['model']!r} returned unsupported dimension {dim} "
+            "(supported range: 8..4096)"
+        )
+    _LOGGER.info(
+        "Detected native embedding dimension %d for %s (%s)",
+        dim,
+        recipe["model"],
+        provider_label,
+    )
+    return dim
 
 
 def available() -> bool:
@@ -207,7 +245,7 @@ def _owner(
     provider = _provider_for_recipe(w, recipe)
     embed_config = EmbeddingModelConfig(
         model=recipe["model"],
-        dimensions=recipe["dimension"],
+        dimensions=None if recipe.get("native_dimension") else recipe["dimension"],
     )
     revision = recipe.get("digest") or recipe.get("revision") or recipe["model"]
     descriptor = ModelDescriptor(
@@ -218,6 +256,7 @@ def _owner(
     built_indexer = LanceDBHybridIndex.create_indexer(
         provider,
         embed_config,
+        dimension=recipe["dimension"],
         descriptor=descriptor,
         projection=DEFAULT_PROJECTION,
         vector_search=recipe["vector_search"],
@@ -238,18 +277,12 @@ def build(w: Workbench, pin: str, data: BuildRecipe) -> dict[str, Any]:
         log_stage("studio.index.build", pin=pin, provider=data.provider),
         w.replay(pin) as (session, _),
     ):
-        _LOGGER.info(
-            "Building index for pin=%s provider=%s dim=%d vector_search=%s",
-            pin,
-            data.provider,
-            data.dimension,
-            data.vector_search,
-        )
         if not available():
             raise ValueError("Indexed search requires the indexed extra: uv sync --extra indexed")
         if data.provider == "hash":
             recipe.pop("port", None)
             recipe.pop("provider_id", None)
+            recipe["dimension"] = data.dimension or 32
         elif data.provider_id:
             profile = models.get_provider(w, data.provider_id)
             if not profile.supports_embeddings:
@@ -284,13 +317,26 @@ def build(w: Workbench, pin: str, data: BuildRecipe) -> dict[str, Any]:
                 recipe.update(model=selected.name, digest=selected.digest, revision=selected.digest)
             else:
                 recipe.update(revision=model_name)
+            if data.dimension is None:
+                recipe["native_dimension"] = True
+                recipe["dimension"] = _probe_native_dimension(w, recipe)
         else:
             # Legacy loopback Ollama recipe without a named provider profile.
             models.require_adapter("ollama")
             port = data.port or 11434
             selected = select_model(Settings(ollama_port=port), data.model, capability="embedding")
             recipe.update(port=port, model=selected.name, digest=selected.digest)
+            if data.dimension is None:
+                recipe["native_dimension"] = True
+                recipe["dimension"] = _probe_native_dimension(w, recipe)
 
+        _LOGGER.info(
+            "Building index for pin=%s provider=%s dim=%d vector_search=%s",
+            pin,
+            data.provider,
+            recipe["dimension"],
+            data.vector_search,
+        )
         owner = _owner(w, recipe, resolved=True)
         generation = owner.build(session.scope, BudgetLedger(Budgets()))
     identifier = generation.generation_id

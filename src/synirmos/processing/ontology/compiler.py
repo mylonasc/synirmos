@@ -2,10 +2,54 @@
 
 from __future__ import annotations
 
+from ...extraction.correction import CorrectionPolicy
 from ...extraction.schema import AttributeRule, ExtractionSchema
 from .artifacts import validate_release
 from .models import OntologyRelease
 from .registry import OntologyRegistry
+
+
+def canonical_inverse_pairs(release: OntologyRelease) -> tuple[tuple[str, str], ...]:
+    """Derive ``(non_contextualizing_inverse, canonical_predicate)`` pairs from a release.
+
+    When property ``Q`` is active and contextualizing and declares
+    ``entailment.inverse_of == P`` where ``P`` is non-contextualizing (for
+    example ``onto:works_for`` with inverse ``onto:employs``), folding raw
+    ``(s, P, t)`` extractions into ``(t, Q, s)`` preserves the canonical
+    retrieval direction without losing provenance.
+    """
+    from .models import OntologyStatus
+
+    active = {p.property_id: p for p in release.properties if p.status is OntologyStatus.ACTIVE}
+    pairs: list[tuple[str, str]] = []
+    for prop in active.values():
+        inverse_id = None if prop.entailment is None else prop.entailment.inverse_of
+        if not inverse_id or inverse_id not in active:
+            continue
+        other = active[inverse_id]
+        if prop.contextualizing and not other.contextualizing:
+            pairs.append((other.property_id, prop.property_id))
+        elif other.contextualizing and not prop.contextualizing:
+            pairs.append((prop.property_id, other.property_id))
+    return tuple(sorted(set(pairs)))
+
+
+def correction_policy_for_release(
+    release: OntologyRelease,
+    *,
+    align_known_classes: bool = True,
+    canonicalize_inverses: bool = True,
+    repair_reversed_endpoints: bool = False,
+    drop_unrepairable_relations: bool = False,
+) -> CorrectionPolicy:
+    """Build a :class:`CorrectionPolicy` populated with the release's canonical inverses."""
+    return CorrectionPolicy(
+        align_known_classes=align_known_classes,
+        canonicalize_inverses=canonicalize_inverses,
+        repair_reversed_endpoints=repair_reversed_endpoints,
+        drop_unrepairable_relations=drop_unrepairable_relations,
+        canonical_inverses=canonical_inverse_pairs(release),
+    )
 
 
 def compile_schema(release: OntologyRelease) -> ExtractionSchema:
