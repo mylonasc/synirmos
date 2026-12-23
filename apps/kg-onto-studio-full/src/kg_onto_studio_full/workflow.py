@@ -250,7 +250,7 @@ def _jere(
         available = context(session)
         ids = tuple(
             e.entity_id for e in available.entities if e.visibility.source_instance == RESOLVED
-        )[:16]
+        )[:48]
         known = context(session, KnowledgeQuery(entity_ids=ids, relationship_ids=()))
     exposed = known.entities if known else ()
     report = {
@@ -443,6 +443,34 @@ def _stage_candidates(
         return staged_id, report
 
 
+def _auto_approve_and_publish(w: Workbench, staged_id: str, *, source: dict, ontology) -> bool:
+    """Record an explicit demo auto-review decision and publish admitted candidates."""
+    ledger = staging(w)
+    record = ledger.get(staged_id)
+    candidates = record["candidates"]
+    if not (candidates.entities or candidates.relations):
+        return False
+    decision = ReviewDecision(
+        decision_id=f"review:auto:{uuid4().hex}",
+        actor_id=f"{ACTOR} (auto)",
+        decided_at=now(),
+        status=APPROVED,
+        rationale="Auto-approved in Studio fast-iteration mode.",
+    )
+    ledger.review(staged_id, decision)
+    publisher = w.kg.publisher(ontology=ontology, policy=POLICY, staging_path=ledger.path)
+    trace = publisher.publish(staged_id, decision=decision, original=source["text"].encode("utf-8"))
+    w.store.prepare_reads()
+    w.put("receipt", staged_id, {"id": staged_id, **asdict(trace)})
+    _LOGGER.info(
+        "Auto-approved and published proposal %s: entities=%d relations=%d",
+        staged_id[:16],
+        len(candidates.entities),
+        len(candidates.relations),
+    )
+    return True
+
+
 def propose(
     w: Workbench,
     *,
@@ -453,6 +481,7 @@ def propose(
     provider_id=None,
     consent=False,
     share_context=False,
+    auto_approve=False,
 ) -> dict:
     _require_consented(w, engine, consent, provider_id=provider_id)
     w.require_room("proposal")
@@ -473,9 +502,56 @@ def propose(
             share_context=share_context,
             config=config,
         )
+        if staged_id is None:
+            return {"id": None, "engine": engine, "report": report}
+        w.put("proposal", staged_id, {"id": staged_id, "engine": engine, "report": report})
+        if auto_approve:
+            _auto_approve_and_publish(w, staged_id, source=source, ontology=ontology)
+    return proposal_view(w, staging(w).get(staged_id))
+
+
+def _stage_one_batch_chunk(
+    w: Workbench,
+    session,
+    ontology,
+    *,
+    source: dict,
+    chunk: int,
+    engine: str,
+    provider_id: str | None,
+    share_context: bool,
+    config,
+    auto_approve: bool,
+) -> dict:
+    subject, raw = w.subject(source, chunk)
+    try:
+        staged_id, report = _stage_candidates(
+            w,
+            session,
+            ontology,
+            source=source,
+            chunk=chunk,
+            subject=subject,
+            raw=raw,
+            engine=engine,
+            provider_id=provider_id,
+            share_context=share_context,
+            config=config,
+        )
+    except ValueError as exc:
+        # Earlier passages stay durable; report this one honestly.
+        return {
+            "chunk": chunk,
+            "id": None,
+            "engine": engine,
+            "report": {"reason": str(exc)},
+            "failed": True,
+        }
     if staged_id is None:
-        return {"id": None, "engine": engine, "report": report}
+        return {"chunk": chunk, "id": None, "engine": engine, "report": report}
     w.put("proposal", staged_id, {"id": staged_id, "engine": engine, "report": report})
+    if auto_approve:
+        _auto_approve_and_publish(w, staged_id, source=source, ontology=ontology)
     return proposal_view(w, staging(w).get(staged_id))
 
 
@@ -489,15 +565,17 @@ def propose_batch(
     provider_id=None,
     consent=False,
     share_context=False,
+    auto_approve=False,
 ) -> dict:
-    """Stage one independent proposal per chunk in a single bounded read session.
+    """Stage (and optionally auto-approve & publish) one proposal per chunk.
 
-    Every chunk keeps its own subject, span and evidence, and every proposal still
-    needs its own review before publication. Nothing is approved, published or
-    merged here: because all chunks are read from the same snapshot, a chapter
-    staged in this run cannot reuse an individual staged (but not published) by
-    another chapter. Cross-chapter reuse needs an earlier publication or a
-    reviewed identity decision in Maintain.
+    When ``auto_approve=False`` (explicit review mode), all chunks are read from
+    a single snapshot and nothing is written to the graph until reviewed.
+
+    When ``auto_approve=True`` (demo fast-iteration mode), chunks are processed
+    sequentially in reading order, opening a fresh read session for each chunk
+    after publishing the previous one so progressive graph context and entity
+    linking automatically carry across chapters.
     """
     _require_consented(w, engine, consent, provider_id=provider_id, plural=True)
     if len(set(chunks)) != len(chunks):
@@ -509,44 +587,46 @@ def propose_batch(
     w.require_room("proposal", needed=len(chunks))
     config = models.get(w)
     results = []
-    with w.session(activation) as (session, ontology):
+    if auto_approve:
         for chunk in chunks:
-            subject, raw = w.subject(source, chunk)
-            try:
-                staged_id, report = _stage_candidates(
-                    w,
-                    session,
-                    ontology,
-                    source=source,
-                    chunk=chunk,
-                    subject=subject,
-                    raw=raw,
-                    engine=engine,
-                    provider_id=provider_id,
-                    share_context=share_context,
-                    config=config,
-                )
-            except ValueError as exc:
-                # An earlier chapter's proposal stays durable; report this one honestly.
+            with w.session(activation) as (session, ontology):
                 results.append(
-                    {
-                        "chunk": chunk,
-                        "id": None,
-                        "engine": engine,
-                        "report": {"reason": str(exc)},
-                        "failed": True,
-                    }
+                    _stage_one_batch_chunk(
+                        w,
+                        session,
+                        ontology,
+                        source=source,
+                        chunk=chunk,
+                        engine=engine,
+                        provider_id=provider_id,
+                        share_context=share_context,
+                        config=config,
+                        auto_approve=True,
+                    )
                 )
-                continue
-            if staged_id is None:
-                results.append({"chunk": chunk, "id": None, "engine": engine, "report": report})
-                continue
-            w.put("proposal", staged_id, {"id": staged_id, "engine": engine, "report": report})
-            results.append(proposal_view(w, staging(w).get(staged_id)))
+    else:
+        with w.session(activation) as (session, ontology):
+            for chunk in chunks:
+                results.append(
+                    _stage_one_batch_chunk(
+                        w,
+                        session,
+                        ontology,
+                        source=source,
+                        chunk=chunk,
+                        engine=engine,
+                        provider_id=provider_id,
+                        share_context=share_context,
+                        config=config,
+                        auto_approve=False,
+                    )
+                )
     return {
         "source_id": source_id,
         "chunks": list(chunks),
+        "auto_approved": bool(auto_approve),
         "staged": sum(1 for row in results if row["id"]),
+        "published": sum(1 for row in results if row.get("published")),
         "empty": sum(1 for row in results if not row["id"] and not row.get("failed")),
         "failed": sum(1 for row in results if row.get("failed")),
         "results": results,
@@ -730,6 +810,7 @@ def publish(w, staged_id) -> dict:
         trace = publisher.publish(
             staged_id, decision=reviews[-1], original=source["text"].encode("utf-8")
         )
+        w.store.prepare_reads()
         _LOGGER.info("Published staged proposal %s", staged_id[:16])
         return w.put("receipt", staged_id, {"id": staged_id, **asdict(trace)})
 

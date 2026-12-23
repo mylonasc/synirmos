@@ -52,22 +52,26 @@ Building or querying a LanceDB index does not trigger any of those actions.
    span, and its previous/next passage. These records already exist before
    extraction as `Document`, `Section`, `Chunk`, `PART_OF` and `NEXT_CHUNK`.
    Newly captured Markdown uses section alignment; saved revisions are unchanged.
-3. Select **JERE · scripted sample**, then stage, review and publish chapters
-   1–4 in order. The offline fixture yields seven individuals and twelve domain
-   supports in a fresh workspace. Or choose CPU GLiNER, GLiNER-Relex, or a
-   configured LLM provider (OpenAI-compatible such as local Strata, hosted
-   OpenAI, or Ollama) to make actual predictions from the same chapter text.
-   None of those models generates the structural tags. Live results vary and
-   require review. **Stage every chapter** stages all four passages as separate
-   proposals in one bounded run from a single read point (each chapter still
-   needs its own review and publication). After *every* extractor runs,
-   Synirmos's local **Entity Linking** pipeline (`ExactNameEntityLinker` +
-   `FuzzyNameEntityLinker`) automatically proposes canonical links to
-   already-approved entities in scope: exact same-class matches (such as
-   *Ada Vale* in chapter 2 → chapter 1) are pre-linked, while fuzzy aliases
-   (such as *A. Vale*) surface as **Ambiguous** with ranked suggestions so you
-   can confirm or override each entity's link in **Extract & review** before
-   approving.
+3. Select **JERE · scripted sample**, then click **Extract & publish every
+   chapter** (with **Auto-approve & publish each passage in order** checked by
+   default for fast demo iteration). Each passage is validated, entity-linked,
+   auto-approved with an explicit audit decision, and published sequentially so
+   chapters 2–4 automatically receive progressive graph context and link
+   canonical individuals from earlier chapters. The offline fixture yields seven
+   individuals and twelve domain supports across all four chapters in a fresh
+   workspace. Uncheck **Auto-approve & publish** at any time to inspect, edit
+   links, and manually approve/publish each staged proposal individually. Or
+   choose CPU GLiNER, GLiNER-Relex, or a configured LLM provider
+   (OpenAI-compatible such as local Strata, hosted OpenAI, or Ollama) to make
+   actual predictions from the same chapter text. Hover or focus any action
+   button in the UI to read a tutorial tooltip explaining what Synirmos does
+   under the hood. After *every* extractor runs, Synirmos's local **Entity
+   Linking** pipeline (`ExactNameEntityLinker` + `FuzzyNameEntityLinker`)
+   automatically proposes canonical links to already-approved entities in scope:
+   exact same-class matches (such as *Ada Vale* in chapter 2 → chapter 1) are
+   pre-linked, while fuzzy aliases (such as *A. Vale*) surface as **Ambiguous**
+   with ranked suggestions so you can confirm or override each entity's link in
+   **Extract & review** before approving.
 4. In **Graph & search**, explore the interactive **Graph + Sources**
    visualization (color- and shape-coded ontology classes, clickable class
    filter legend, flexible force-directed layout with a **Spread** slider, and

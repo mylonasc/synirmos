@@ -139,6 +139,8 @@ def stage_and_publish(page, sample):
     expect(page.locator("#capture").get_by_label("Title")).to_have_value(sample)
     assert page.get_by_label("Original text").input_value()
     click(page, "3 · Extract & review")
+    if page.locator("#single-auto-approve").is_checked():
+        page.locator("#single-auto-approve").uncheck()
     click(page, "Stage proposal")
     expect(page.locator("#status-review")).to_have_text("1 to review")
     page.get_by_label("Review rationale").fill("Verified in the sample source")
@@ -157,13 +159,11 @@ def verify_chapter_report(page):
     expect(panel).to_contain_text("Next: Chunk 2 · Chapter 2 — Method development")
     panel.get_by_role("button", name="Select this passage for extraction").click()
     await_idle(page)
-    for i in range(4):
-        page.locator("#chunk").select_option(str(i))
-        click(page, "Stage proposal")
-        expect(page.locator("#proposal-view")).to_contain_text(f"Chapter {i + 1}")
-        page.get_by_label("Review rationale").fill("Verified in the field report")
-        click(page, "Approve candidates")
-        click(page, "Publish approved candidates")
+    # Use the default auto-approve & publish batch flow with progressive cross-chapter context.
+    assert page.locator("#batch-auto-approve").is_checked()
+    click(page, "Extract & publish every chapter")
+    expect(page.locator("#batch-view")).to_contain_text("4 published")
+    expect(page.locator("#batch-view")).to_contain_text("progressive graph context")
     click(page, "4 · Graph & search")
     page.locator("#pin").select_option("")
     await_idle(page)
@@ -257,6 +257,8 @@ def verify_batch_staging(page):
     ).to_be_visible()
     click(page, "3 · Extract & review")
     page.locator("#batch-source").select_option(label="Batch notes.md")
+    if page.locator("#batch-auto-approve").is_checked():
+        page.locator("#batch-auto-approve").uncheck()
     expect(page.locator("#batch-status")).to_contain_text(
         "Stages 2 passage(s) as separate proposals"
     )
@@ -270,6 +272,11 @@ def verify_batch_staging(page):
     # Bounded staging writes nothing to the graph: the published view is unchanged.
     click(page, "4 · Graph & search")
     expect(page.locator("#graph-view")).to_contain_text("14 independent supports")
+    # Verify every button in the DOM carries a tutorial tooltip (data-tip).
+    missing_tips = page.evaluate(
+        "() => [...document.querySelectorAll('button')].filter(b => !b.dataset.tip).map(b => b.textContent.trim())"
+    )
+    assert not missing_tips, f"Buttons missing data-tip tooltips: {missing_tips}"
 
 
 def verify(url):

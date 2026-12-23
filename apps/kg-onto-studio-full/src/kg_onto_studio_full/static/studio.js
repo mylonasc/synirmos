@@ -1,4 +1,4 @@
-import {buildClassPalette, mountGraphSourcesViz} from "./graph-viz.js?v=3";
+import {buildClassPalette, mountGraphSourcesViz} from "./graph-viz.js?v=4";
 import {turtleEditor} from "./turtle-editor.js";
 import {connectWorkflow} from "./workflow-map.js?v=5";
 
@@ -26,6 +26,77 @@ function el(tag, text, cls) {
   if (cls) node.className = cls;
   return node;
 }
+
+function tip(node, text) {
+  if (text) {
+    node.dataset.tip = text;
+    node.setAttribute("aria-description", text);
+  }
+  return node;
+}
+
+function initTutorialTooltips() {
+  const box = $("tutorial-tooltip");
+  if (!box) return;
+  let timer = null;
+  let anchor = null;
+
+  const hide = () => {
+    if (timer) {
+      clearTimeout(timer);
+      timer = null;
+    }
+    anchor = null;
+    box.hidden = true;
+  };
+
+  const position = (target) => {
+    const rect = target.getBoundingClientRect();
+    box.hidden = false;
+    const tipRect = box.getBoundingClientRect();
+    const pad = 10;
+    let top = rect.top - tipRect.height - 8;
+    if (top < pad) top = rect.bottom + 8;
+    let left = rect.left + (rect.width - tipRect.width) / 2;
+    left = Math.max(pad, Math.min(window.innerWidth - tipRect.width - pad, left));
+    box.style.top = `${Math.round(top)}px`;
+    box.style.left = `${Math.round(left)}px`;
+  };
+
+  const schedule = (target, delay) => {
+    const text = target?.dataset?.tip;
+    if (!text) return;
+    if (timer) clearTimeout(timer);
+    anchor = target;
+    timer = setTimeout(() => {
+      if (anchor !== target) return;
+      box.textContent = text;
+      position(target);
+    }, delay);
+  };
+
+  document.addEventListener("pointerover", (event) => {
+    const target = event.target?.closest?.("[data-tip]");
+    if (target && target !== anchor) schedule(target, 200);
+  });
+  document.addEventListener("pointerout", (event) => {
+    if (!anchor) return;
+    const next = event.relatedTarget?.closest?.("[data-tip]");
+    if (next !== anchor) hide();
+  });
+  document.addEventListener("focusin", (event) => {
+    const target = event.target?.closest?.("[data-tip]");
+    if (target) schedule(target, 120);
+  });
+  document.addEventListener("focusout", hide);
+  document.addEventListener("pointerdown", hide);
+  document.addEventListener("keydown", (event) => {
+    if (event.key === "Escape") hide();
+  });
+  window.addEventListener("scroll", hide, true);
+}
+
+initTutorialTooltips();
 
 function card(title, ...children) {
   const node = el("article", null, "card");
@@ -294,7 +365,10 @@ async function refresh(prefer = {}) {
   options("staged", [...state.proposals].reverse().map((p) => [p.id, `${sourceLabel(p.source_id)} · ${p.published ? "published" : (p.reviews.at(-1)?.status ?? "staged")} · ${p.id.slice(-8)}`]), null, prefer.proposal);
   $("samples").replaceChildren();
   for (const [sample, title] of Object.entries(state.samples)) {
-    const button = el("button", title);
+    const button = tip(
+      el("button", title),
+      `Captures the bundled "${title}" sample as an immutable UTF-8 source revision, parses its document structure (Document → Section → Chunk), and loads it into the editor.`,
+    );
     button.addEventListener("click", () => run(async () => {
       const source = await api(`/samples/${enc(sample)}`, {});
       fillSourceDraft(source);
@@ -312,7 +386,7 @@ async function refresh(prefer = {}) {
   else await render();
 }
 
-const BATCH_LIMIT = 8;
+const BATCH_LIMIT = 32;
 
 function engineOptions(source) {
   const {capabilities, settings} = state.models;
@@ -336,9 +410,16 @@ function updateChunks(reset = false) {
   options("engine", engineOptions(source), null, reset ? "" : undefined);
   if (reset) {
     $("share-passage").checked = false;
-    $("share-context").checked = false;
+    $("share-context").checked = true;
   }
   updateModelConsent();
+  updateSingleAutoApproveLabel();
+}
+
+function updateSingleAutoApproveLabel() {
+  const auto = Boolean($("single-auto-approve")?.checked);
+  const btn = $("stage-single");
+  if (btn) btn.textContent = auto ? "Extract & publish passage" : "Stage proposal";
 }
 
 function updateModelConsent() {
@@ -359,14 +440,22 @@ function updateModelConsent() {
 function updateBatchControls(reset = false) {
   const source = state.sources.find((s) => s.id === $("batch-source").value);
   options("batch-engine", engineOptions(source), null, reset ? "" : undefined);
+  if (reset) {
+    $("share-batch").checked = false;
+    $("share-batch-context").checked = true;
+  }
   updateBatchConsent();
+  const auto = Boolean($("batch-auto-approve")?.checked);
   const passages = source?.chunks ?? 0;
   $("stage-batch").disabled = !passages || passages > BATCH_LIMIT;
+  $("stage-batch").textContent = auto ? "Extract & publish every chapter" : "Stage every chapter";
   $("batch-status").textContent = !passages
-    ? "Capture a source to stage all of its passages in one bounded run."
+    ? "Capture a source to process all of its passages in one bounded run."
     : passages > BATCH_LIMIT
-      ? `This source has ${passages} passages; one run stages at most ${BATCH_LIMIT}. Stage the rest one at a time.`
-      : `Stages ${passages} passage(s) as separate proposals from one read point. Nothing is approved, published or merged, and passages in one run cannot reuse each other's individuals.`;
+      ? `This source has ${passages} passages; one run processes at most ${BATCH_LIMIT}. Process the rest one at a time.`
+      : auto
+        ? `Extracts, links, auto-approves, and publishes ${passages} passage(s) sequentially so each chapter automatically receives approved graph context from earlier chapters.`
+        : `Stages ${passages} passage(s) as separate proposals from one read point. Nothing is approved, published or merged, and passages in one run cannot reuse each other's individuals.`;
 }
 
 function updateBatchConsent() {
@@ -394,14 +483,24 @@ function showBatchResults(run) {
     if (!row.id) {
       return card(`${passageLabel(source, index)} · nothing staged`,
         el("p", row.report?.reason || "No candidates"),
-        ...(row.failed ? [el("small", "The proposer failed on this passage. Earlier passages stay staged for review.")] : []));
+        ...(row.failed ? [el("small", "The proposer failed on this passage. Earlier passages stay saved.")] : []));
     }
+    const proposals = row.report?.linking?.proposals ?? [];
+    const linkedCount = proposals.filter((item) => item.status === "linked" || item.status === "preserved").length;
+    const ambiguousCount = proposals.filter((item) => item.status === "ambiguous").length;
+    const linkInfo = proposals.length
+      ? ` · ${linkedCount} linked${ambiguousCount ? ` · ${ambiguousCount} ambiguous` : ""}`
+      : "";
+    const statusLabel = row.published ? "published" : (row.reviews.at(-1)?.status ?? "awaiting review");
     return card(`${passageLabel(source, index)} · proposal …${row.id.slice(-8)}`,
-      el("p", `${row.entities.length} admitted entities · ${row.relations.length} admitted relations · ${row.gaps.length} validation gaps · ${row.reviews.at(-1)?.status ?? "awaiting review"}`),
+      el("p", `${row.entities.length} admitted entities · ${row.relations.length} admitted relations${linkInfo} · ${row.gaps.length} validation gaps · ${statusLabel}`),
       el("small", `Subject bytes ${row.subject_span.start}–${row.subject_span.end} (end exclusive)`));
   });
-  $("batch-view").replaceChildren(card(`Batch staging · ${sourceLabel(run.source_id)}`,
-    el("p", `${run.staged} staged · ${run.empty} without candidates · ${run.failed} failed. Review and publish each proposal separately.`),
+  const summaryLine = run.auto_approved
+    ? `${run.published ?? 0} published (${run.staged} staged) · ${run.empty} without candidates · ${run.failed} failed. Each chapter received progressive graph context from earlier chapters.`
+    : `${run.staged} staged · ${run.empty} without candidates · ${run.failed} failed. Review and publish each proposal separately.`;
+  $("batch-view").replaceChildren(card(`Batch extraction · ${sourceLabel(run.source_id)}`,
+    el("p", summaryLine),
     ...cards));
 }
 
@@ -543,17 +642,17 @@ function renderProviders() {
       ...(!caps[item.kind] ? [`missing ${item.kind} extra`] : []),
     ];
     const actions = el("div", null, "toolbar");
-    const edit = el("button", "Edit");
+    const edit = tip(el("button", "Edit"), `Loads ${item.name}'s settings into the form below so you can change its URL, models, or API key.`);
     edit.type = "button";
     edit.addEventListener("click", () => populateProviderForm(item));
-    const listModels = el("button", "List models");
+    const listModels = tip(el("button", "List models"), `Queries ${item.name}'s model catalog API (GET /models or GET /api/tags) without running inference.`);
     listModels.type = "button";
     listModels.addEventListener("click", () => run(async () => {
       const {models} = await api(`/models/providers/${enc(item.id)}/catalog`, {});
       showFetchedProviderModels(item.name, models);
       return `${models.length} model(s) listed from ${item.name}. No inference ran.`;
     }));
-    const remove = el("button", "Delete");
+    const remove = tip(el("button", "Delete"), `Removes ${item.name} and its saved secret from this workspace.`);
     remove.type = "button";
     remove.addEventListener("click", () => run(async () => {
       await api(`/models/providers/${enc(item.id)}/delete`, {});
@@ -630,7 +729,10 @@ async function showOntology() {
   const grid = el("div", null, "grid");
   for (const c of release.classes) grid.append(card(c.name, el("code", c.class_id), el("p", c.definition)));
   for (const p of release.properties) grid.append(card(p.name, el("code", p.property_id), el("p", p.definition), el("small", `${p.domains.join(" | ") || "Any class"} → ${p.ranges.join(" | ") || "Any class"}${p.contextualizing ? " · traversal enabled" : ""}`)));
-  const edit = el("button", "Copy release into draft");
+  const edit = tip(
+    el("button", "Copy release into draft"),
+    "Loads this release's verified Turtle and companion policy JSON into the editor so you can author a superseding immutable release.",
+  );
   edit.addEventListener("click", () => run(async () => {
     const artifact = (kind) => fetch(`/api/ontology/${enc(id)}/artifact/${kind}`);
     const [doc, policy] = await Promise.all([artifact("ttl"), artifact("policy")]);
@@ -687,7 +789,10 @@ function drawSource(source) {
       const passage = source.passages[i];
       const inspect = details(`${passageLabel(source, i)} · bytes ${chunk.span.start}–${chunk.span.end}`, chunk.text);
       inspect.append(el("p", `Previous: ${labelById.get(passage.previous) ?? "—"} · Next: ${labelById.get(passage.next) ?? "—"}`));
-      const extract = el("button", "Select this passage for extraction");
+      const extract = tip(
+        el("button", "Select this passage for extraction"),
+        "Opens 3 · Extract & review pre-targeted at this exact chunk's UTF-8 byte span.",
+      );
       extract.addEventListener("click", () => {
         $("extract-source").value = source.id;
         updateChunks(true);
@@ -812,7 +917,10 @@ function showProposal() {
     reason.required = true;
     reason.maxLength = 1000;
     label.append(reason);
-    const saveLinksBtn = el("button", "Apply link changes");
+    const saveLinksBtn = tip(
+      el("button", "Apply link changes"),
+      "Applies your canonical-entity link overrides via apply_link_proposals() with verified exposure receipts before approval.",
+    );
     saveLinksBtn.type = "button";
     saveLinksBtn.hidden = !linkSelects.size;
     saveLinksBtn.addEventListener("click", () => {
@@ -830,8 +938,14 @@ function showProposal() {
         return `Updated ${Object.keys(overrides).length} entity link(s). Review and approve to publish.`;
       });
     });
-    const approve = el("button", "Approve candidates");
-    const reject = el("button", "Reject proposal");
+    const approve = tip(
+      el("button", "Approve candidates"),
+      "Records an auditable ReviewDecision(APPROVED) in the staging journal (staging.jsonl). Nothing is written to the graph until you publish.",
+    );
+    const reject = tip(
+      el("button", "Reject proposal"),
+      "Records an auditable ReviewDecision(REJECTED) in the staging journal. Rejected candidates are never written to the graph.",
+    );
     reject.value = "rejected";
     approve.value = "approved";
     if (status === "rejected") reject.disabled = true;
@@ -871,7 +985,10 @@ function showProposal() {
     });
     output.append(form);
   } else {
-    const button = el("button", p.published ? "Retry publication (idempotent)" : "Publish approved candidates", "primary");
+    const button = tip(
+      el("button", p.published ? "Retry publication (idempotent)" : "Publish approved candidates", "primary"),
+      "Idempotently publishes the approved entities, independent relation supports, MENTIONS edges, and byte-span evidence into GestaltDB.",
+    );
     button.disabled = !p.entities.length && !p.relations.length;
     button.addEventListener("click", () => run(async () => {
       await api(`/proposals/${enc(p.id)}/publish`, {});
@@ -924,7 +1041,10 @@ function editVersion(title, path, item) {
   reason.required = true;
   reason.maxLength = 1000;
   label.append(reason);
-  form.append(label, el("button", title));
+  const tipText = path.includes("/unmerge")
+    ? "Appends a reversible unmerge decision for this exact ReviewedSameAs version without modifying observed supports or historical snapshots."
+    : "Retracts this single independent relation support at the current valid time while preserving other supports and saved snapshots.";
+  form.append(label, tip(el("button", title), tipText));
   form.addEventListener("submit", (event) => {
     event.preventDefault();
     run(async () => {
@@ -1081,7 +1201,13 @@ function showEvolution() {
   version.required = true;
   version.value = "v2";
   label.append(version);
-  form.append(label, el("button", "Publish reviewed release", "primary"));
+  form.append(
+    label,
+    tip(
+      el("button", "Publish reviewed release", "primary"),
+      "Publishes approved induced classes and properties as a new immutable OntologyRelease superseding the previous one without altering old snapshot pins.",
+    ),
+  );
   form.addEventListener("submit", (event) => {
     event.preventDefault();
     run(async () => {
@@ -1185,10 +1311,13 @@ action("induction-source", "change", () => updateInductionChunks(true));
 action("induction-provider", "change", updateInductionProviderState);
 action("staged", "change", showProposal);
 action("induction", "change", showEvolution);
+action("single-auto-approve", "change", updateSingleAutoApproveLabel);
+action("batch-auto-approve", "change", () => updateBatchControls(false));
 action("propose", "submit", async () => {
   const selected = $("engine").value;
   const isConfigured = selected.startsWith("llm:");
   const live = selected === "ollama" || isConfigured;
+  const autoApprove = Boolean($("single-auto-approve")?.checked);
   const p = await api("/proposals", {
     source_id: $("extract-source").value,
     activation: activation(),
@@ -1197,11 +1326,14 @@ action("propose", "submit", async () => {
     provider_id: isConfigured ? selected.slice(4) : null,
     consent: live && $("share-passage").checked,
     share_context: live && $("share-context").checked,
+    auto_approve: autoApprove,
   });
   $("share-passage").checked = false;
-  $("share-context").checked = false;
   await refresh({proposal: p.id});
-  return p.id ? "Staged for human review. No candidates have been published." : `Nothing staged: ${p.report.reason || "no candidates"}.`;
+  if (!p.id) return `Nothing staged: ${p.report.reason || "no candidates"}.`;
+  return p.published
+    ? "Extracted, auto-approved, and published to the graph. Open Graph & search to inspect."
+    : "Staged for human review. No candidates have been published.";
 });
 action("batch-source", "change", async () => {
   $("batch-view").replaceChildren();
@@ -1211,10 +1343,11 @@ action("batch-engine", "change", updateBatchConsent);
 action("propose-batch", "submit", async () => {
   const source = state.sources.find((row) => row.id === $("batch-source").value);
   if (!source) throw new Error("Choose a captured source to stage its passages");
-  if (source.chunks > BATCH_LIMIT) throw new Error(`One bounded run stages at most ${BATCH_LIMIT} passages`);
+  if (source.chunks > BATCH_LIMIT) throw new Error(`One bounded run processes at most ${BATCH_LIMIT} passages`);
   const selected = $("batch-engine").value;
   const isConfigured = selected.startsWith("llm:");
   const live = selected === "ollama" || isConfigured;
+  const autoApprove = Boolean($("batch-auto-approve")?.checked);
   const run = await api("/proposals/batch", {
     source_id: source.id,
     chunks: Array.from({length: source.chunks}, (_, i) => i),
@@ -1223,14 +1356,18 @@ action("propose-batch", "submit", async () => {
     provider_id: isConfigured ? selected.slice(4) : null,
     consent: live && $("share-batch").checked,
     share_context: live && $("share-batch-context").checked,
+    auto_approve: autoApprove,
   });
   $("share-batch").checked = false;
-  $("share-batch-context").checked = false;
   showBatchResults(run);
   await refresh({proposal: run.results.filter((row) => row.id).at(-1)?.id});
-  const counts = [[run.staged, "staged"], [run.empty, "without candidates"], [run.failed, "failed"]]
-    .filter(([count]) => count).map(([count, text]) => `${count} ${text}`).join(" · ");
-  return `${counts}. Each proposal needs its own review and publication.`;
+  const counts = autoApprove
+    ? [[run.published, "published"], [run.empty, "without candidates"], [run.failed, "failed"]]
+    : [[run.staged, "staged"], [run.empty, "without candidates"], [run.failed, "failed"]];
+  const summary = counts.filter(([count]) => count).map(([count, text]) => `${count} ${text}`).join(" · ");
+  return autoApprove
+    ? `${summary} with progressive cross-chapter context. Open Graph & search to inspect.`
+    : `${summary}. Each proposal needs its own review and publication.`;
 });
 action("save-pin", "submit", async (e) => {
   const saved = await api("/pins", {...formData(e.target), activation: activation()});
@@ -1399,7 +1536,12 @@ function renderSearchResults(result) {
     ];
     for (const [key, label] of filterDefs) {
       if (key !== "all" && !counts[key]) continue;
-      const btn = el("button", `${label} (${counts[key]})`, "search-filter-btn");
+      const btn = tip(
+        el("button", `${label} (${counts[key]})`, "search-filter-btn"),
+        key === "all"
+          ? "Show all ranked relations, passages, entities, and derived facts."
+          : `Filter the scrollable results list to only ${label.toLowerCase()}.`,
+      );
       btn.type = "button";
       btn.setAttribute("aria-pressed", key === "all" ? "true" : "false");
       btn.addEventListener("click", () => {

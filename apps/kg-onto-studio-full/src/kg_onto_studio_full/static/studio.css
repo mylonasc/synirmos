@@ -207,3 +207,8 @@ a { color: var(--accent); }
 .search-empty { padding: .75rem; color: var(--muted); font-size: .88rem; }
 .search-footer-details { display: flex; flex-wrap: wrap; gap: .4rem 1rem; margin-top: .55rem; font-size: .84rem; }
 .search-footer-details details { margin: 0; }
+
+/* Tutorial floating tooltip for action buttons */
+.tutorial-tooltip { position: fixed; z-index: 9999; max-width: 24rem; padding: .48rem .68rem; border-radius: 8px; background: #0d171f; color: #edf5f4; border: 1px solid var(--accent); box-shadow: 0 8px 24px rgba(0, 0, 0, 0.55); font-size: .8rem; line-height: 1.42; pointer-events: none; }
+.tutorial-tooltip strong { color: var(--accent); }
+.batch-form-options { display: flex; flex-wrap: wrap; gap: .35rem 1rem; align-items: center; margin: .35rem 0 .25rem; }

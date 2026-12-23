@@ -44,7 +44,7 @@ ACTOR = "local-reviewer"
 RUN = "kg-onto-studio-full"
 APPROVED = ApprovalStatus.APPROVED
 TEXT_LIMIT = 24_000
-CATALOG_LIMIT = 64
+CATALOG_LIMIT = 256
 _identity = EqualityMapper()
 AUTHORITY = {
     "principal_id": ACTOR,

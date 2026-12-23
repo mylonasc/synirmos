@@ -87,7 +87,11 @@ available on PyPI.
   secret-redacted error details on embedding failures and dimension mismatches,
   and upgrades **Graph & search** results to a compact, scrollable ranked item
   list with kind filters, top-level title/hop/score badges, and click-to-expand
-  citations.
+  citations; adds a demo fast-iteration **Auto-approve & publish** default for
+  single-passage and sequential multi-chapter extraction (opening a fresh read
+  session after each chapter so progressive graph context and entity linking
+  flow automatically across chapters, up to 32 chunks per run); and adds
+  tutorial hover/focus tooltips (`data-tip`) to every action button in the UI.
 
 ### Fixed
 
