@@ -85,3 +85,5 @@ small { color: var(--muted); }
 a { color: var(--accent); }
 #notice { min-height: 1.5em; }
 #notice.error { color: #ffc5a9; }
+#merge-target, #batch-status { font-size: .9rem; }
+#stage-batch:disabled { cursor: not-allowed; }
