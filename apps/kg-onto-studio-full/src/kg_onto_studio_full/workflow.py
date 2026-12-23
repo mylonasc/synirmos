@@ -176,62 +176,153 @@ def _jere(w, publisher, session, source, subject, *, live, share_context, config
     )
 
 
+def _require_consented(engine: str, consent: bool, *, plural: bool = False) -> None:
+    if engine == "ollama" and not consent:
+        raise ValueError(
+            "Confirm sharing the selected passages with the local Ollama server"
+            if plural
+            else "Confirm sharing the selected passage with the local Ollama server"
+        )
+
+
+def _stage_candidates(
+    w, session, ontology, *, source, subject, raw, engine, share_context, config
+) -> tuple[str | None, dict]:
+    """Run one proposer over one chunk and stage what it admits. Nothing is approved."""
+    publisher = w.kg.publisher(ontology=ontology, policy=POLICY, staging_path=staging(w).path)
+    exposure = ExposureSet(scope=session.scope)
+    report: dict = {}
+    if engine in {"jere", "ollama"}:
+        extractor, exposure, report = _jere(
+            w,
+            publisher,
+            session,
+            source,
+            subject,
+            live=engine == "ollama",
+            share_context=share_context,
+            config=config,
+        )
+    elif engine in {"gliner", "gliner-relex"}:
+        extractor = models.local_gliner(config, ontology.release, engine)
+        report = {
+            "model": extractor.model_id,
+            "device": "cpu",
+            "threshold": extractor.threshold,
+            "decoding": config.relex.model_dump()
+            if engine == "gliner-relex"
+            else config.gliner.model_dump(),
+        }
+    else:
+        extractor = CapitalizedMentionFake(publisher.schema)
+    # Global LangChain tracing must not send source text or graph context elsewhere.
+    with tracing_context(enabled=False):
+        result = publisher.propose(
+            subject,
+            extractor,
+            original=raw,
+            session=session,
+            exposure=exposure,
+            limits=ExtractionLimits(**config.candidates.model_dump()),
+            run_id=f"proposal:{uuid4().hex}",
+        )
+    if engine != "lexical":
+        report.update(asdict(extractor.report))
+        if extractor.report.abstained:
+            return None, report
+    if not (result.candidates.entities or result.candidates.relations or result.gaps):
+        return None, {**report, "reason": "No candidates"}
+    return publisher.stage(result), report
+
+
 def propose(
     w: Workbench, *, source_id, chunk, activation, engine, consent=False, share_context=False
 ) -> dict:
-    if engine == "ollama" and not consent:
-        raise ValueError("Confirm sharing the selected passage with the local Ollama server")
+    _require_consented(engine, consent)
     w.require_room("proposal")
     source = w.get("source", source_id)
     subject, raw = w.subject(source, chunk)
-    report = {}
     config = models.get(w)
     with w.session(activation) as (session, ontology):
-        publisher = w.kg.publisher(ontology=ontology, policy=POLICY, staging_path=staging(w).path)
-        exposure = ExposureSet(scope=session.scope)
-        if engine in {"jere", "ollama"}:
-            extractor, exposure, report = _jere(
-                w,
-                publisher,
-                session,
-                source,
-                subject,
-                live=engine == "ollama",
-                share_context=share_context,
-                config=config,
-            )
-        elif engine in {"gliner", "gliner-relex"}:
-            extractor = models.local_gliner(config, ontology.release, engine)
-            report = {
-                "model": extractor.model_id,
-                "device": "cpu",
-                "threshold": extractor.threshold,
-                "decoding": config.relex.model_dump()
-                if engine == "gliner-relex"
-                else config.gliner.model_dump(),
-            }
-        else:
-            extractor = CapitalizedMentionFake(publisher.schema)
-        # Global LangChain tracing must not send source text or graph context elsewhere.
-        with tracing_context(enabled=False):
-            result = publisher.propose(
-                subject,
-                extractor,
-                original=raw,
-                session=session,
-                exposure=exposure,
-                limits=ExtractionLimits(**config.candidates.model_dump()),
-                run_id=f"proposal:{uuid4().hex}",
-            )
-        if engine != "lexical":
-            report.update(asdict(extractor.report))
-            if extractor.report.abstained:
-                return {"id": None, "engine": engine, "report": report}
-        if not (result.candidates.entities or result.candidates.relations or result.gaps):
-            return {"id": None, "engine": engine, "report": {**report, "reason": "No candidates"}}
-        staged_id = publisher.stage(result)
+        staged_id, report = _stage_candidates(
+            w,
+            session,
+            ontology,
+            source=source,
+            subject=subject,
+            raw=raw,
+            engine=engine,
+            share_context=share_context,
+            config=config,
+        )
+    if staged_id is None:
+        return {"id": None, "engine": engine, "report": report}
     w.put("proposal", staged_id, {"id": staged_id, "engine": engine, "report": report})
     return proposal_view(w, staging(w).get(staged_id))
+
+
+def propose_batch(
+    w: Workbench, *, source_id, chunks, activation, engine, consent=False, share_context=False
+) -> dict:
+    """Stage one independent proposal per chunk in a single bounded read session.
+
+    Every chunk keeps its own subject, span and evidence, and every proposal still
+    needs its own review before publication. Nothing is approved, published or
+    merged here: because all chunks are read from the same snapshot, a chapter
+    staged in this run cannot reuse an individual staged (but not published) by
+    another chapter. Cross-chapter reuse needs an earlier publication or a
+    reviewed identity decision in Maintain.
+    """
+    _require_consented(engine, consent, plural=True)
+    if len(set(chunks)) != len(chunks):
+        raise ValueError("Choose distinct chunks for the batch run")
+    source = w.get("source", source_id)
+    for chunk in chunks:
+        if not 0 <= chunk < len(source["chunks"]):
+            raise ValueError("Choose existing source chunks")
+    w.require_room("proposal", needed=len(chunks))
+    config = models.get(w)
+    results = []
+    with w.session(activation) as (session, ontology):
+        for chunk in chunks:
+            subject, raw = w.subject(source, chunk)
+            try:
+                staged_id, report = _stage_candidates(
+                    w,
+                    session,
+                    ontology,
+                    source=source,
+                    subject=subject,
+                    raw=raw,
+                    engine=engine,
+                    share_context=share_context,
+                    config=config,
+                )
+            except ValueError as exc:
+                # An earlier chapter's proposal stays durable; report this one honestly.
+                results.append(
+                    {
+                        "chunk": chunk,
+                        "id": None,
+                        "engine": engine,
+                        "report": {"reason": str(exc)},
+                        "failed": True,
+                    }
+                )
+                continue
+            if staged_id is None:
+                results.append({"chunk": chunk, "id": None, "engine": engine, "report": report})
+                continue
+            w.put("proposal", staged_id, {"id": staged_id, "engine": engine, "report": report})
+            results.append(proposal_view(w, staging(w).get(staged_id)))
+    return {
+        "source_id": source_id,
+        "chunks": list(chunks),
+        "staged": sum(1 for row in results if row["id"]),
+        "empty": sum(1 for row in results if not row["id"] and not row.get("failed")),
+        "failed": sum(1 for row in results if row.get("failed")),
+        "results": results,
+    }
 
 
 def proposal_view(w, record) -> dict:
@@ -254,6 +345,7 @@ def proposal_view(w, record) -> dict:
         "release_id": candidates.operation.profile.ontology_release,
         "subject_text": subject.text,
         "subject_span": subject.span,
+        "chunk_index": _chunk_index(w, subject),
         "snapshot": candidates.operation.exposure.scope.snapshot,
         "entities": candidates.entities,
         "relations": candidates.relations,
@@ -261,6 +353,16 @@ def proposal_view(w, record) -> dict:
         "reviews": record["reviews"],
         "published": any(row["id"] == handle for row in w.rows("receipt")),
     }
+
+
+def _chunk_index(w, subject) -> int | None:
+    """Locate the staged subject inside the captured source's own chunk list."""
+    try:
+        source = w.get("source", subject.revision.revision_id)
+    except Missing:
+        return None
+    span = subject.span.model_dump(mode="json")
+    return next((i for i, row in enumerate(source["chunks"]) if row["span"] == span), None)
 
 
 def review(w, staged_id, *, status, rationale):

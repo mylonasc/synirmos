@@ -13,6 +13,7 @@ from pydantic import BaseModel, ConfigDict, Field, StringConstraints
 from starlette.middleware.trustedhost import TrustedHostMiddleware
 
 from synirmos.core.limits import ReadLimitError
+from synirmos.core.supports import PublishedEqualityRef
 from synirmos.processing.ontology.compiler import compile_schema
 from synirmos.processing.ontology.induction_review import TermDecision
 from synirmos.processing.ontology.models import OntologyClass, OntologyProperty
@@ -26,6 +27,7 @@ STATIC = Path(__file__).with_name("static")
 Short = Annotated[str, StringConstraints(strip_whitespace=True, min_length=1, max_length=240)]
 Rationale = Annotated[str, StringConstraints(strip_whitespace=True, min_length=1, max_length=1000)]
 Version = Annotated[str, StringConstraints(pattern=r"^[A-Za-z0-9][A-Za-z0-9._-]{0,39}$")]
+ChunkIndex = Annotated[int, Field(ge=0, le=64)]
 
 
 class Command(BaseModel):
@@ -63,6 +65,15 @@ class Propose(Command):
     share_context: bool = False
 
 
+class ProposeBatch(Command):
+    source_id: Short
+    chunks: list[ChunkIndex] = Field(min_length=1, max_length=8)
+    activation: Short | None = None
+    engine: Literal["jere", "lexical", "ollama", "gliner", "gliner-relex"] = "jere"
+    consent: bool = False
+    share_context: bool = False
+
+
 def _source_view(row: dict) -> dict:
     return {**row, "passages": passage_tags(row)}
 
@@ -71,9 +82,7 @@ class Induce(Command):
     engine: Literal["fixture", "ollama"] = "fixture"
     consent: bool = False
     brief: Annotated[str, StringConstraints(strip_whitespace=True, max_length=1000)] = ""
-    chunks: list[Annotated[int, Field(ge=0, le=64)]] = Field(
-        default_factory=lambda: [0], min_length=1, max_length=8
-    )
+    chunks: list[ChunkIndex] = Field(default_factory=lambda: [0], min_length=1, max_length=8)
 
 
 class Review(Command):
@@ -114,6 +123,7 @@ class Merge(Command):
     left: Short
     right: Short
     rationale: Rationale
+    revision: PublishedEqualityRef | None = None
 
 
 class Revise(Command):
@@ -258,6 +268,10 @@ def register_build_routes(app, workbench):
     @app.post("/api/proposals", status_code=201)
     def propose(data: Propose, w: W):
         return workflow.propose(w, **data.model_dump())
+
+    @app.post("/api/proposals/batch", status_code=201)
+    def propose_batch(data: ProposeBatch, w: W):
+        return workflow.propose_batch(w, **data.model_dump())
 
     @app.post("/api/proposals/{handle}/review")
     def review(handle: str, data: Review, w: W):
