@@ -12,8 +12,24 @@ pushed, [PR #139](https://github.com/mylonasc/synirmos/pull/139) open and not
 merged. Slices A–C are implemented and pushed as open PRs
 [#136](https://github.com/mylonasc/synirmos/pull/136),
 [#137](https://github.com/mylonasc/synirmos/pull/137),
-[#138](https://github.com/mylonasc/synirmos/pull/138); this branch is based on
-`main` and overlaps them only in the Studio UI files).**
+[#138](https://github.com/mylonasc/synirmos/pull/138). The four branches are
+based on `main` and touch shared Studio code, tests and execution notes.**
+- **Four-slice review (#131, PRs #136–#139):** fixed stale preset draft
+  options; verified every Baskerville chunk and returned chapter handles
+  instead of copying the whole novel to the browser; raised review-list
+  coverage to match the staging budget. Jobs now lock in their activation
+  and live target, preserve the in-flight checkpoint on Stop, and recover an
+  already-staged job proposal even if its catalog checkpoint was interrupted.
+  RulePack evaluation preserves the saved history prefix and activation;
+  citation jumps visibly open the matching passage in Sources.
+- **Combined checks:** in a disposable worktree with the four branches
+  integrated, app tests passed (36 passed, 4 optional-backend skips) and the
+  Chromium walkthrough passed (including progress bar and proof citation
+  jump). A native Drammar preset + scripted publication probe produced two
+  conflict derivations with zero uncited; the built wheel includes both
+  ontology files, the novel and both rule presets. No PR was merged. Reconcile
+  shared app/epic files as the PRs land, then run the outstanding live
+  CPU-GLiNER full-novel stop/resume acceptance for #131.
 - Backend: new `rules.py` seam — static Drammar preset assets
   (`presets/drammar-{narrative,alibi}-rules-v1.json`, exported verbatim from
   the `examples/drammar_sherlock` builders, version + rules only; the app
@@ -41,7 +57,7 @@ merged. Slices A–C are implemented and pushed as open PRs
   test that the preset assets equal the example builders. Gates: app suite
   `20 passed / 4 extras-skipped` on this branch base (includes the 3 new
   rule-pack tests), ruff clean, `node --check` on both JS files;
-  browser smoke updated (9 nav buttons, 14 workflow edges) pending live run.
+  browser smoke updated (9 nav buttons, 14 workflow edges).
 
 **KG Onto Studio Full source-text entity & relation annotation sync (`fix/studio-source-annotations`).**
 - Fixed `workflow.py:graph_view()` & `structure.py:approved_structure()` to union

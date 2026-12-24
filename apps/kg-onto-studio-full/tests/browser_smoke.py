@@ -99,7 +99,7 @@ def verify_workflow_map(page):
     expect(models).to_have_attribute("aria-current", "true")
     expect(page.get_by_role("heading", name="Model and provider settings")).to_be_visible()
     page.get_by_text("GLiNER-Relex · joint entity and relation extraction", exact=True).click()
-    relex = page.get_by_label("Relation threshold", exact=False)
+    relex = page.locator('[name="relex.relation_threshold"]')
     relex.fill("0.45")
     click(page, "Save model settings")
     expect(relex).to_have_value("0.45")
