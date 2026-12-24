@@ -496,6 +496,22 @@ function updateJobConsent() {
   }
 }
 
+function proposerModelHint(report) {
+  // Distinguish "the model abstained per-label" from "the gates dropped
+  // candidates" (Refs #119/#149): relations_seen=0 with zero drop counters
+  // means label shape or thresholds, not the pipeline, produced no edges.
+  if (!report || report.abstained || typeof report.entities_seen !== "number") return "";
+  if (report.entities_seen > 0 && report.relations_seen === 0) {
+    const drops = (report.dropped_off_schema ?? 0) + (report.dropped_low_confidence ?? 0)
+      + (report.dropped_dangling ?? 0) + (report.dropped_distant_sentence ?? 0)
+      + (report.dropped_schema_mismatch ?? 0);
+    if (!drops) {
+      return " · the model proposed no raw relations — relation labels/thresholds, not pipeline gates, are the bottleneck";
+    }
+  }
+  return "";
+}
+
 function passageResultCard(source, row) {
   const index = row.chunk ?? row.chunk_index ?? 0;
   if (!row.id) {
@@ -515,7 +531,7 @@ function passageResultCard(source, row) {
     : "";
   const statusLabel = row.published ? "published" : (row.reviews?.at(-1)?.status ?? "awaiting review");
   return card(`${passageLabel(source, index)} · proposal …${row.id.slice(-8)}`,
-    el("p", `${row.entities.length} admitted entities · ${row.relations.length} admitted relations${linkInfo} · ${row.gaps.length} validation gaps · ${statusLabel}`),
+    el("p", `${row.entities.length} admitted entities · ${row.relations.length} admitted relations${linkInfo} · ${row.gaps.length} validation gaps · ${statusLabel}${proposerModelHint(row.report)}`),
     el("small", `Subject bytes ${row.subject_span.start}–${row.subject_span.end} (end exclusive)`));
 }
 
@@ -933,7 +949,7 @@ function showProposal() {
   const passage = p.chunk_index == null ? null : `Chunk ${p.chunk_index + 1}`;
   output.append(card([sourceLabel(p.source_id), passage, chapterForSpan(p.subject_span), p.published ? "published" : status].filter(Boolean).join(" · "),
     el("blockquote", p.subject_text), stamp(p.snapshot),
-    el("p", `${p.entities.length} admitted entities · ${p.relations.length} admitted relations · ${p.gaps.length} validation gaps${linkSummary}`),
+    el("p", `${p.entities.length} admitted entities · ${p.relations.length} admitted relations · ${p.gaps.length} validation gaps${linkSummary}${proposerModelHint(p.report)}`),
     details("Proposer report and scoped context", p.report), details("Review history", p.reviews)));
   const candidates = new Map(p.entities.map((item) => [item.local_key, item.name]));
   const pickedEntities = new Map();

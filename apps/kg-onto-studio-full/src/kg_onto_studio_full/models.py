@@ -114,16 +114,29 @@ class GlinerOptions(Windows):
 
 
 class RelexOptions(Windows):
+    """Relation-first relex decoding gates, calibrated for natural-phrase labels.
+
+    Measured on the bundled Drammar + Baskerville preset (Refs #119/#149):
+    relation scores for projected natural-phrase labels cluster ~0.4-0.76 for
+    genuinely supported edges, while camelCase label variants score below any
+    sane gate. The entity gate is the binding constraint on relations, because
+    a raw relation survives only when both endpoints match grouped entity
+    mentions; sentence distance 2 recovers narrative cross-sentence edges
+    without the noise of 3.
+    """
+
     model_id: Checkpoint = Field(DEFAULT_RELEX_MODEL_ID, title="Relex checkpoint")
-    threshold: Probability = Field(0.5, title="Entity threshold")
+    threshold: Probability = Field(0.4, title="Entity threshold")
     relation_threshold: Probability | None = Field(
-        0.65, title="Relation threshold", description="Blank uses the entity threshold."
+        0.35,
+        title="Relation threshold",
+        description="Blank uses the entity threshold; supported edges score ~0.4-0.76 on this checkpoint.",
     )
     adjacency_threshold: Probability | None = Field(
-        0.55, title="Adjacency threshold", description="Blank uses the entity threshold."
+        None, title="Adjacency threshold", description="Blank uses the entity threshold."
     )
     max_sentence_distance: int | None = Field(
-        1,
+        2,
         ge=0,
         le=20,
         title="Relex maximum sentence distance",
@@ -475,7 +488,15 @@ def delete_provider(w: Workbench, provider_id: str) -> dict[str, str]:
 
 
 def local_gliner(settings: Settings, release, engine: str):
-    """Build a CPU-pinned GLiNER2.5 or GLiNER-Relex extractor for ``release``."""
+    """Build a CPU-pinned GLiNER2.5 or GLiNER-Relex extractor for ``release``.
+
+    Both engines consume release names projected to natural-phrase labels
+    (``holdsAsset`` -> ``holds asset``) with definitions as entity-label
+    descriptions; the checkpoints are trained on natural-word vocabularies
+    and camelCase compounds collapse their scores (Refs #119/#149). Saved
+    thresholds apply as configured; the relex stage gates are documented on
+    :class:`RelexOptions` and in ``synirmos.extraction.gliner_relex``.
+    """
     if not capabilities()[engine]:
         raise ValueError(f"This extractor requires the {engine} extra: uv sync --extra {engine}")
     if engine == "gliner-relex":

@@ -369,7 +369,9 @@ def test_stage_review_and_gliner_release_binding(inputs, tmp_path):
             item.class_id for item in valid.entities if item.class_id != "onto:method"
         ] == expected
         if expected:
-            assert backend.last_schema.entities_arg["Date"] == "Calendar year or date"
+            # Labels are the projected natural phrases (Refs #149); the backend
+            # payload's capitalized label still round-trips through the casefolded map.
+            assert backend.last_schema.entities_arg["date"] == "Calendar year or date"
             assert backend.last_schema.relations_arg["proposed in"] == "When proposed"
             assert [relation.predicate_id for relation in valid.relations] == ["onto:proposed_in"]
         else:
