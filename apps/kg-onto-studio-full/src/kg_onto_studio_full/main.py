@@ -92,6 +92,14 @@ def _source_view(row: dict) -> dict:
     return {**row, "passages": passage_tags(row)}
 
 
+def _staged_proposals(w):
+    ledger = workflow.staging(w)
+    offset = 0
+    while offset is not None:
+        page, offset = ledger.list(limit=1000, offset=offset)
+        yield from (workflow.proposal_view(w, row) for row in page)
+
+
 class Induce(Command):
     engine: Literal["fixture", "ollama", "llm"] = "fixture"
     provider_id: models.ProviderId | None = None
@@ -239,7 +247,8 @@ def register_build_routes(app, workbench, jobs_api):
                 "capabilities": models.capabilities(),
                 "fields": models.configuration_schema(),
             },
-            "samples": {key: title for key, (title, _) in demo.SAMPLES.items()},
+            "samples": {key: title for key, (title, _) in demo.SAMPLES.items()}
+            | {demo.HOUND_SAMPLE: demo.HOUND_TITLE},
             "releases": w.rows("release"),
             "sources": [
                 {
@@ -256,9 +265,7 @@ def register_build_routes(app, workbench, jobs_api):
             "index_available": indexed.available(),
             "indexes": w.rows("index"),
             "induction": w.rows("induction"),
-            "proposals": [
-                workflow.proposal_view(w, row) for row in workflow.staging(w).list(limit=256)[0]
-            ],
+            "proposals": list(_staged_proposals(w)),
             "jobs": jobs_api.recent(),
         }
 
@@ -273,6 +280,10 @@ def register_build_routes(app, workbench, jobs_api):
     @app.post("/api/ontology/turtle", status_code=201)
     def publish_turtle(data: TurtleDraft, w: W):
         return turtle.draft(w, data, publish=True)
+
+    @app.get("/api/ontology/template/drammar")
+    def drammar_template():
+        return turtle.drammar_template()
 
     @app.get("/api/ontology/{activation}")
     def ontology(activation: str, w: W):
@@ -300,6 +311,18 @@ def register_build_routes(app, workbench, jobs_api):
     @app.post("/api/sources", status_code=201)
     def capture(data: Capture, w: W):
         return _source_view(w.capture(**data.model_dump()))
+
+    @app.post("/api/samples/hound", status_code=201)
+    def sample_hound(w: W):
+        rows = [
+            w.capture(title=title, text=text, media_type="text/markdown", sample=sample)
+            for sample, title, text in demo.hound_chapters()
+        ]
+        chapters = [
+            {"id": row["id"], "title": row["title"], "chunk_count": len(row["chunks"])}
+            for row in rows
+        ]
+        return {"title": demo.HOUND_TITLE, "chapters": chapters}
 
     @app.post("/api/samples/{sample}", status_code=201)
     def sample_source(sample: str, w: W):

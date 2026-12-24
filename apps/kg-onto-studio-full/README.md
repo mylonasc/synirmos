@@ -89,6 +89,21 @@ Building or querying a LanceDB index does not trigger any of those actions.
    their byte spans. This is shared-entity traversal, not automatic `NEXT_CHUNK`
    expansion, same-name merging, or synthesis of a new fact across chapters.
 
+### Full-length extraction: the Baskerville sample
+
+Sources also offers **Hound of the Baskervilles (15 chapters)**: the complete
+public-domain novel (pinned SHA-256; see
+`src/kg_onto_studio_full/assets/HOUND.md`) is captured **server-side** as 15
+Markdown chapter sources — 430 chunks with exact byte spans (16–47 per
+chapter). The capture response returns only chapter IDs, titles and chunk
+counts; the reader fetches the selected chapter on demand. Chapter capture needs
+the raised server-side capture budget (`TEXT_LIMIT = 48_000` UTF-8 bytes; the
+paste editor stays at 24,000 characters) and the proposal catalog now allows
+1,024 staged proposals so the whole novel can be staged. These are demo
+budgets, not scale claims. Pick any chapter in the **Captured source** picker
+and run CPU GLiNER, GLiNER-Relex or a configured LLM over it. The scripted
+JERE fixture is available only for the fictional samples.
+
 ## Walkthrough: North Observatory
 
 1. **Ontology.** Preview and publish the prefilled Turtle `v1` draft. Inspect the mapped JSON and compiled
@@ -144,6 +159,17 @@ Building or querying a LanceDB index does not trigger any of those actions.
    original released pair is never altered. Use **Traversal predicate IDs**
    for predicates the app should follow during cited retrieval. Publishing is
    a separate action from preview.
+
+   **Drammar narrative preset:** the Ontology pane's **Load Drammar narrative
+   (Sherlock)** button fills the editor with the bundled canonical Turtle +
+   verified manifest pair of the `drammar-sherlock-v2` narrative ontology
+   (22 intentional-agent classes, 33 properties with transitive `precedes`,
+   symmetric `inConflictWith`, inverse pairs and the `intendsPlan` property
+   chain) used by the [Drammar + Sherlock example](../../examples/drammar_sherlock/README.md).
+   The manifest also restores the example's traversal (`contextualizing`)
+   flags; leave **Traversal predicate IDs** blank to keep them. Preview, then
+   publish it like any other release. The assets and their regeneration
+   recipe live in `src/kg_onto_studio_full/assets/README.md`.
 2. **Sources:** paste or open a local UTF-8 `.txt` or `.md` file and capture it.
    Unedited files retain their line-ending bytes. Select the captured source
    and a chunk under **Extract & review**.

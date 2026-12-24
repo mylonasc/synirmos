@@ -36,7 +36,7 @@ from synirmos.resolution import (
 from synirmos.staging.store import StagingStore
 
 from . import models
-from .demo import CHAPTERS, METHOD, ORG, PERSON, REPORT_SAMPLE, WORKS
+from .demo import CHAPTERS, METHOD, ORG, PERSON, REPORT_SAMPLE, SAMPLES, WORKS
 from .structure import approved_structure
 from .workspace import ACTOR, APPROVED, POLICY, RESOLVED, Missing, Workbench, now, point
 
@@ -294,8 +294,8 @@ def _jere(
             jere=config.jere.model_dump(),
         )
     else:
-        if not source["sample"]:
-            raise ValueError("The scripted JERE model only understands the bundled sources")
+        if source["sample"] not in SAMPLES:
+            raise ValueError("Scripted JERE is only available for the fictional demo samples")
         script = _script(source["sample"], publisher.schema, exposed, subject.text)
         chat = scripted_chat_model(script)
         settings = LLMSettings(provider="offline-fixture", model="studio-script", max_attempts=1)

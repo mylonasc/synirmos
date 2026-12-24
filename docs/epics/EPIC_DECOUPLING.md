@@ -8,17 +8,17 @@ The baseline used GestaltDB 0.17.0 on LMDB.
 **KG Onto Studio Full demo — Drammar preset, full-novel capture and resumable
 extraction jobs ([#131](https://github.com/mylonasc/synirmos/issues/131);
 slices [#132](https://github.com/mylonasc/synirmos/issues/132)–[#135](https://github.com/mylonasc/synirmos/issues/135)).**
-- **Slice A (#132, [PR #136](https://github.com/mylonasc/synirmos/pull/136)):**
+- **Slice A (#132, [PR #136](https://github.com/mylonasc/synirmos/pull/136), merged):**
   Drammar ontology preset (`drammar.ttl` + companion policy asset),
   `turtle.drammar_template()`, `GET /api/ontology/template/drammar`, UI preset
   button, byte-exact drift test against the `examples/drammar_sherlock` artifact.
-- **Slice B (#133, [PR #137](https://github.com/mylonasc/synirmos/pull/137)):**
+- **Slice B (#133, [PR #137](https://github.com/mylonasc/synirmos/pull/137), merged):**
   complete *Hound of the Baskervilles* asset (SHA-256 pinned) captured
   server-side as 15 Markdown chapter sources via `POST /api/samples/hound`;
   `TEXT_LIMIT` raised to 48,000 chars with `CATALOG_LIMITS` proposal widening;
   430-chunk capture regression table.
-- **Slice C (#134, [PR #138](https://github.com/mylonasc/synirmos/pull/138);
-  implemented, pushed, not merged):** durable resumable extraction jobs
+- **Slice C (#134, [PR #138](https://github.com/mylonasc/synirmos/pull/138)):**
+  durable resumable extraction jobs
   (`jobs.py`, catalog kind `job`) replace synchronous batch staging:
   per-passage checkpoints, stop honored between passages, resume from the
   persisted staging journal (recovered rows, retryable failed gaps), orphan
@@ -30,8 +30,10 @@ slices [#132](https://github.com/mylonasc/synirmos/issues/132)–[#135](https://
   per-passage cards. Offline gates: app suite 24 passed / 4 extras-skipped,
   ruff clean; browser smoke updated to exercise the progress bar (live run
   pending).
-- **Remaining:** merge #136/#137/#138 (independent branches, disjoint files);
-  Slice D (#135) RulePack reasoning pane from current `main`.
+- **Integration:** #136 and #137 landed first; #138 reconciles their expanded
+  proposal list with the new job status. Next: reconcile the RulePack pane
+  (#135, [PR #139](https://github.com/mylonasc/synirmos/pull/139)) and keep the
+  live full-novel CPU GLiNER stop/resume acceptance open under #131.
 
 **KG Onto Studio Full source-text entity & relation annotation sync (`fix/studio-source-annotations`).**
 - Fixed `workflow.py:graph_view()` & `structure.py:approved_structure()` to union
@@ -49,6 +51,16 @@ slices [#132](https://github.com/mylonasc/synirmos/issues/132)–[#135](https://
   Playwright checks on both fresh 4-chapter Aurora (`24` entity marks + `12`
   relation pills) and legacy sentence-span (`14` entity marks + `9` relation
   pills) workspaces.
+
+**Baskerville UI handoff — [#132](https://github.com/mylonasc/synirmos/issues/132)
+and [#133](https://github.com/mylonasc/synirmos/issues/133).** The bundled
+Drammar preset is in [PR #136](https://github.com/mylonasc/synirmos/pull/136);
+the novel sample is in [PR #137](https://github.com/mylonasc/synirmos/pull/137).
+Both PRs are open. A disposable preview combining them passed Chromium:
+**Ontology → Load Drammar narrative (Sherlock) → Preview mapped JSON →
+Publish immutable release** published `drammar-sherlock-v2`; **Sources →
+Hound of the Baskervilles (15 chapters)** then populated all 15 chapters
+in the same workspace. No feature flag or manual file upload is needed.
 
 **Ontology-guided GLiNER/Relex calibration, neuro-symbolic post-extraction
 correction, and JERE inline progressive KG context (consolidated onto

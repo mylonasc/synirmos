@@ -367,12 +367,16 @@ async function refresh(prefer = {}) {
   for (const [sample, title] of Object.entries(state.samples)) {
     const button = tip(
       el("button", title),
-      `Captures the bundled "${title}" sample as an immutable UTF-8 source revision, parses its document structure (Document → Section → Chunk), and loads it into the editor.`,
+      sample === "hound"
+        ? "Captures the bundled pinned public-domain novel as 15 immutable chapter sources (Markdown, each within the capture budget), parses each into Document → Section → Chunk with exact byte spans, and loads Chapter 1 into the editor."
+        : `Captures the bundled "${title}" sample as an immutable UTF-8 source revision, parses its document structure (Document → Section → Chunk), and loads it into the editor.`,
     );
     button.addEventListener("click", () => run(async () => {
       const source = await api(`/samples/${enc(sample)}`, {});
-      fillSourceDraft(source);
-      await refresh({source: source.id, sourceRecord: source});
+      const first = source.chapters ? await fetchSourceCached(source.chapters[0].id) : source;
+      fillSourceDraft(first);
+      await refresh({source: first.id, sourceRecord: first});
+      if (source.chapters) return `${source.title}: captured ${source.chapters.length} chapter sources with byte-aligned chunks; loaded "${first.title}". Pick any chapter with the Captured source picker.`;
       return `Source ready: ${source.title}.`;
     }));
     $("samples").append(button);
@@ -399,7 +403,7 @@ function engineOptions(source) {
     `JERE · ${item.name} (${item.kind} · ${item.chat_model})`,
   ]);
   return [
-    ...(source?.sample ? [["jere", "JERE · scripted sample"]] : []),
+    ...(source?.sample && Object.hasOwn(state.samples, source.sample) ? [["jere", "JERE · scripted sample"]] : []),
     ...(capabilities.gliner ? [["gliner", "GLiNER2.5 · real CPU model"]] : []),
     ...(capabilities["gliner-relex"] ? [["gliner-relex", "GLiNER-Relex · real CPU model"]] : []),
     ...configuredChat,
@@ -1347,6 +1351,17 @@ action("policy-file", "change", async (e) => {
   $("base-iri").value = manifest.base_iri;
   $("traversal").value = "";
   return "Policy loaded. Preview to check that it matches the Turtle file.";
+});
+action("template-drammar", "click", async () => {
+  const preset = await api("/ontology/template/drammar");
+  setTurtle(preset.text);
+  $("base-iri").value = preset.base_iri;
+  $("version").value = preset.version_hint || "v1";
+  $("policy").value = JSON.stringify(preset.manifest, null, 2);
+  $("traversal").value = "";
+  $("supersedes").checked = false;
+  $("draft-preview").replaceChildren();
+  return "Drammar narrative ontology loaded with its verified manifest. Preview the mapped JSON, then publish it as an immutable release.";
 });
 action("author", "submit", async () => {
   const r = await api("/ontology/turtle", turtleDraft());
