@@ -17,6 +17,15 @@ job lifecycle. No runtime change or live-provider test in this review. Next:
 use #134 for passage progress, then prototype a slow fake-provider job with
 durable task events and responsive Stop in #140. Shared spending and
 continuation recovery remains owned by #16 under #73.
+- **Live diagnostic, read-only:** Studio showed zero proposals for a 16-passage
+  Strata run and logged `model returned no final answer`. Correlated provider
+  logs showed all 16 completions stopped at the configured 1,800-token cap
+  with reason `length`; thinking used about 1,300 tokens before the JSON answer.
+  Earlier 401s and a separate 30-second timeout were not the last run's cause.
+  Mitigation to verify on one passage: give the answer more tokens and/or use
+  lower thinking effort. In #140, surface sanitized provider finish reasons
+  and usage where available so truncation, timeout and empty valid proposals
+  are distinct. No settings or provider state changed during diagnosis.
 
 **KG Onto Studio Full source-text entity & relation annotation sync (`fix/studio-source-annotations`).**
 - Fixed `workflow.py:graph_view()` & `structure.py:approved_structure()` to union
