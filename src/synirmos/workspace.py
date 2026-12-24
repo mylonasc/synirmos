@@ -1,0 +1,178 @@
+"""Single-owner local acquisition. Shared applications use the trusted host facade."""
+
+from __future__ import annotations
+
+from collections.abc import Iterator
+from contextlib import contextmanager
+from dataclasses import dataclass
+from datetime import UTC, datetime
+from pathlib import Path
+from typing import Self
+from uuid import UUID, uuid4
+
+from .core.context import ContextRequest, KnowledgeQuery, ResultStatus
+from .core.contracts import SourceKey, json_fingerprint
+from .core.documents import ContentReference
+from .core.graph import ApprovalStatus
+from .core.primitives import ensure_utc
+from .core.temporal import ReadPoint, RevisionTiming, ValidInterval
+from .facade import KnowledgeStore, Synirmos, TrustedAccess
+from .storage.write_policy import WritePolicy
+
+
+@dataclass(frozen=True)
+class LocalDocument:
+    """Summary of one unreviewed local observation, without the captured bytes."""
+
+    document_id: str
+    revision_id: str
+    content_digest: str
+    byte_length: int
+    valid_from: datetime
+    observed_at: datetime
+    approval: ApprovalStatus
+
+
+@dataclass(frozen=True)
+class IngestReport:
+    document: LocalDocument
+    chunks: int
+    sections: int
+    diagnostics: tuple[str, ...]
+
+
+class KnowledgeBase:
+    """An isolated local workspace; the caller owns and trusts the directory."""
+
+    def __init__(self, store: KnowledgeStore, identity: UUID) -> None:
+        self._store = store
+        self._source = f"local:{identity}"
+        self._policy = WritePolicy(
+            principal_id="local",
+            authorization_fingerprint=json_fingerprint([self._source, "local-v1"]),
+            source_instances=(self._source,),
+            collection_ids=store.collections_for(self._source, include_ontology=False),
+            approvals=(ApprovalStatus.PROPOSED,),
+        )
+
+    @classmethod
+    @contextmanager
+    def open(cls, path: str | Path) -> Iterator[Self]:
+        """Create in an empty directory or reopen a known local workspace only."""
+        root = Path(path)
+        if root.is_symlink():
+            raise ValueError("Expected a local workspace directory, not a symlink")
+        root.mkdir(mode=0o700, parents=True, exist_ok=True)
+        graph = root / "graph"
+        manifest = root / ".synirmos-local-v1"
+        marker = graph / ".synirmos-local-v1"
+        fresh = not any(root.iterdir())
+        if fresh:
+            identity = uuid4()
+            graph.mkdir(mode=0o700)
+        else:
+            if (
+                graph.is_symlink()
+                or not graph.is_dir()
+                or marker.is_symlink()
+                or not marker.is_file()
+                or marker.stat().st_size != 32
+                or manifest.is_symlink()
+                or not manifest.is_file()
+                or manifest.stat().st_size != 32
+                or manifest.read_bytes() != marker.read_bytes()
+            ):
+                raise ValueError("Expected an empty directory or an intact local workspace")
+            identity = UUID(hex=marker.read_text(encoding="ascii"))
+        with Synirmos.open(graph, run_id="local") as store:
+            if fresh:
+                for target in (marker, manifest):
+                    with target.open("x", encoding="ascii") as file:
+                        file.write(identity.hex)
+            yield cls(store, identity)
+
+    def document(self, key: str, *, at: datetime | None = None) -> LocalDocument | None:
+        """Read one document at an instant, using that instant as the knowledge cutoff."""
+        instant = datetime.now(UTC) if at is None else ensure_utc(at)
+        identifier = SourceKey(source_instance=self._source, native_key=key).identifier("document")
+        policy = self._policy
+        access = TrustedAccess(
+            principal_id=policy.principal_id,
+            authorization_fingerprint=policy.authorization_fingerprint,
+            source_instances=policy.source_instances,
+            collection_ids=policy.collection_ids,
+            approvals=policy.approvals,
+        )
+        with self._store._scoped_read(
+            activation_id=None,
+            access=access,
+            ontology_profile=None,
+            known_at=ReadPoint(valid_time=instant, info_horizon=instant),
+        ) as session:
+            result = session.reader.read(
+                ContextRequest(
+                    scope=session.scope,
+                    subject_id=identifier,
+                    query=KnowledgeQuery(entity_ids=(identifier,), relationship_ids=()),
+                )
+            )
+        if result.status != ResultStatus.COMPLETE or result.gaps:
+            raise RuntimeError("Incomplete local document read")
+        if not result.entities:
+            return None
+        (entity,) = result.entities
+        props = entity.properties.to_dict()
+        timing = entity.visibility.timing
+        return LocalDocument(
+            entity.entity_id,
+            props["revision_id"],
+            props["content_digest"],
+            props["byte_length"],
+            timing.valid.start,
+            timing.observed_at,
+            entity.visibility.approval,
+        )
+
+    def ingest_text(
+        self, text: str, *, key: str, valid_from: datetime | None = None
+    ) -> IngestReport:
+        """Capture once per key. Reuse the original clock on exact redelivery."""
+        prior = self.document(key)
+        now = datetime.now(UTC)
+        start = ensure_utc(valid_from) if valid_from is not None else now
+        if start > now:
+            raise ValueError("Local capture does not accept future validity")
+        if prior is not None:
+            if prior.content_digest != ContentReference.from_bytes(text.encode()).digest or (
+                valid_from is not None and start != prior.valid_from
+            ):
+                raise ValueError(
+                    "Document key already used; choose a new key for a new observation"
+                )
+            start, now = prior.valid_from, prior.observed_at
+        doc = self._store.ingest_document(
+            key,
+            key,
+            text,
+            media_type="text/plain",
+            source_instance=self._source,
+            policy=self._policy,
+            timing=RevisionTiming(
+                valid=ValidInterval(start=start), observed_at=now, info_horizon=now
+            ),
+        )
+        revision = doc.revision
+        return IngestReport(
+            LocalDocument(
+                doc.document_id,
+                revision.revision_id,
+                revision.content.digest,
+                revision.content.byte_length,
+                start,
+                now,
+                doc.visibility.approval,
+            ),
+            len(doc.chunks),
+            len(doc.parsed.sections),
+            ("parse-truncated",) if doc.parsed.truncated else (),
+        )

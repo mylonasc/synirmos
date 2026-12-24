@@ -48,6 +48,7 @@ if TYPE_CHECKING:
         TrustedAccess,
         ValidatedProposal,
     )
+    from .workspace import KnowledgeBase
 
 _FACADE_EXPORTS = frozenset(
     {
@@ -75,6 +76,7 @@ __all__ = [
     "GraphSettings",
     "IngestEvent",
     "IngestedDocument",
+    "KnowledgeBase",
     "KnowledgePublisher",
     "KnowledgeStore",
     "LOG_LEVEL_ENV",
@@ -101,10 +103,12 @@ __all__ = [
 
 
 def __getattr__(name: str):
+    if name == "KnowledgeBase":
+        return import_module(".workspace", __name__).KnowledgeBase
     if name in _FACADE_EXPORTS:
         return getattr(import_module(".facade", __name__), name)
     raise AttributeError(f"module {__name__!r} has no attribute {name!r}")
 
 
 def __dir__() -> list[str]:
-    return sorted(set(globals()) | _FACADE_EXPORTS)
+    return sorted(set(globals()) | set(__all__))
