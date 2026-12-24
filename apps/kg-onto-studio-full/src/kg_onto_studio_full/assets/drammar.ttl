@@ -1,0 +1,313 @@
+@prefix owl: <http://www.w3.org/2002/07/owl#> .
+@prefix rdfs: <http://www.w3.org/2000/01/rdf-schema#> .
+@prefix xsd: <http://www.w3.org/2001/XMLSchema#> .
+
+<urn:synirmos:drammar> a owl:Ontology ;
+    owl:versionInfo "drammar-sherlock-v2" .
+
+<urn:synirmos:drammar:achieves_goal> a owl:ObjectProperty ;
+    rdfs:label "achievesGoal" ;
+    rdfs:comment "State of affairs that satisfies an agent's goal." ;
+    rdfs:domain <urn:synirmos:drammar:state_of_affairs> ;
+    rdfs:range <urn:synirmos:drammar:goal> .
+
+<urn:synirmos:drammar:bound_to> a owl:ObjectProperty ;
+    rdfs:label "boundTo" ;
+    rdfs:comment "Domestic, familial, or coercive bond tying one agent to another." ;
+    rdfs:domain <urn:synirmos:drammar:agent> ;
+    rdfs:range <urn:synirmos:drammar:agent> .
+
+<urn:synirmos:drammar:chapter_number> a owl:DatatypeProperty ;
+    rdfs:label "chapterNumber" ;
+    rdfs:comment "Discourse chapter index where a dramatic unit unfolds." ;
+    rdfs:domain <urn:synirmos:drammar:unit> ;
+    rdfs:range xsd:integer .
+
+<urn:synirmos:drammar:conflicted_ally> a owl:Class ;
+    rdfs:label "ConflictedAlly" ;
+    rdfs:comment "Agent torn between loyalty or coercion and an endangered moral value." ;
+    rdfs:subClassOf <urn:synirmos:drammar:agent> .
+
+<urn:synirmos:drammar:contradicts_state> a owl:ObjectProperty ;
+    rdfs:label "contradictsState" ;
+    rdfs:comment "Links a belief to an established state of affairs that refutes it." ;
+    rdfs:domain <urn:synirmos:drammar:belief> ;
+    rdfs:range <urn:synirmos:drammar:state_of_affairs> .
+
+<urn:synirmos:drammar:controls_instrument> a owl:ObjectProperty ;
+    rdfs:label "controlsInstrument" ;
+    rdfs:comment "Links an agent to a physical clue or instrument under their control." ;
+    rdfs:domain <urn:synirmos:drammar:agent> ;
+    rdfs:range <urn:synirmos:drammar:physical_clue> .
+
+<urn:synirmos:drammar:deceives> a owl:ObjectProperty ;
+    rdfs:label "deceives" ;
+    rdfs:comment "Deliberately misleads another agent (subproperty of opposesAgent)." ;
+    rdfs:domain <urn:synirmos:drammar:agent> ;
+    rdfs:range <urn:synirmos:drammar:agent> ;
+    rdfs:subPropertyOf <urn:synirmos:drammar:opposes_agent> .
+
+<urn:synirmos:drammar:engages_value> a owl:ObjectProperty ;
+    rdfs:label "engagesValue" ;
+    rdfs:comment "Links an agent to a moral or personal value they uphold." ;
+    rdfs:domain <urn:synirmos:drammar:agent> ;
+    rdfs:range <urn:synirmos:drammar:value> .
+
+<urn:synirmos:drammar:executable_plan> a owl:Class ;
+    rdfs:label "DirectlyExecutablePlan" ;
+    rdfs:comment "Concrete plan directly composed of executable actions on the timeline." ;
+    rdfs:subClassOf <urn:synirmos:drammar:plan> .
+
+<urn:synirmos:drammar:frustrates_goal> a owl:ObjectProperty ;
+    rdfs:label "frustratesGoal" ;
+    rdfs:comment "State of affairs that blocks or defeats an agent's goal." ;
+    rdfs:domain <urn:synirmos:drammar:state_of_affairs> ;
+    rdfs:range <urn:synirmos:drammar:goal> .
+
+<urn:synirmos:drammar:has_effect> a owl:ObjectProperty ;
+    rdfs:label "hasEffect" ;
+    rdfs:comment "World state produced by executing an action." ;
+    rdfs:domain <urn:synirmos:drammar:action> ;
+    rdfs:range <urn:synirmos:drammar:state_of_affairs> .
+
+<urn:synirmos:drammar:has_goal> a owl:ObjectProperty ;
+    rdfs:label "hasGoal" ;
+    rdfs:comment "Links an agent to a desired goal driving their dramatic behavior." ;
+    rdfs:domain <urn:synirmos:drammar:agent> ;
+    rdfs:range <urn:synirmos:drammar:goal> .
+
+<urn:synirmos:drammar:has_plan_step> a owl:ObjectProperty ;
+    rdfs:label "hasPlanStep" ;
+    rdfs:comment "Links a plan to a constituent executable action." ;
+    rdfs:domain <urn:synirmos:drammar:plan> ;
+    rdfs:range <urn:synirmos:drammar:action> .
+
+<urn:synirmos:drammar:has_precondition> a owl:ObjectProperty ;
+    rdfs:label "hasPrecondition" ;
+    rdfs:comment "World or mental state required before a plan or action can succeed." ;
+    rdfs:range <urn:synirmos:drammar:state_of_affairs> .
+
+<urn:synirmos:drammar:holds_asset> a owl:ObjectProperty ;
+    rdfs:label "holdsAsset" ;
+    rdfs:comment "Links an agent to an estate or asset they currently possess." ;
+    rdfs:domain <urn:synirmos:drammar:agent> ;
+    rdfs:range <urn:synirmos:drammar:estate_asset> .
+
+<urn:synirmos:drammar:holds_belief> a owl:ObjectProperty ;
+    rdfs:label "holdsBelief" ;
+    rdfs:comment "Links an agent to a propositional belief they hold." ;
+    rdfs:domain <urn:synirmos:drammar:agent> ;
+    rdfs:range <urn:synirmos:drammar:belief> .
+
+<urn:synirmos:drammar:in_conflict_with> a owl:ObjectProperty,
+        owl:SymmetricProperty ;
+    rdfs:label "inConflictWith" ;
+    rdfs:comment "Dramatic opposition between two competing plans or goals." .
+
+<urn:synirmos:drammar:in_timeline> a owl:ObjectProperty ;
+    rdfs:label "inTimeline" ;
+    rdfs:comment "Assigns a dramatic unit to a narrative timeline." ;
+    rdfs:domain <urn:synirmos:drammar:unit> ;
+    rdfs:range <urn:synirmos:drammar:timeline> .
+
+<urn:synirmos:drammar:investigator> a owl:Class ;
+    rdfs:label "Investigator" ;
+    rdfs:comment "Detective or investigative ally seeking to reconstruct hidden plans and truth." ;
+    rdfs:subClassOf <urn:synirmos:drammar:agent> .
+
+<urn:synirmos:drammar:is_covert> a owl:DatatypeProperty ;
+    rdfs:label "isCovert" ;
+    rdfs:comment "Whether a dramatic plan or action is pursued secretly." ;
+    rdfs:range xsd:boolean .
+
+<urn:synirmos:drammar:is_intended_by> a owl:ObjectProperty ;
+    rdfs:label "isIntendedBy" ;
+    rdfs:comment "Inverse of intendsPlan: links a plan to its intending agent." ;
+    rdfs:domain <urn:synirmos:drammar:plan> ;
+    rdfs:range <urn:synirmos:drammar:agent> ;
+    owl:inverseOf <urn:synirmos:drammar:intends_plan> .
+
+<urn:synirmos:drammar:located_at> a owl:ObjectProperty ;
+    rdfs:label "locatedAt" ;
+    rdfs:comment "Records an agent's observed presence at a location." ;
+    rdfs:domain <urn:synirmos:drammar:agent> ;
+    rdfs:range <urn:synirmos:drammar:location> .
+
+<urn:synirmos:drammar:motivates_plan> a owl:ObjectProperty ;
+    rdfs:label "motivatesPlan" ;
+    rdfs:comment "Links a goal to a plan structured to achieve that goal." ;
+    rdfs:domain <urn:synirmos:drammar:goal> ;
+    rdfs:range <urn:synirmos:drammar:plan> .
+
+<urn:synirmos:drammar:next_heir_of> a owl:ObjectProperty ;
+    rdfs:label "nextHeirOf" ;
+    rdfs:comment "Links an agent in the line of succession to an inheritable estate." ;
+    rdfs:domain <urn:synirmos:drammar:agent> ;
+    rdfs:range <urn:synirmos:drammar:estate_asset> .
+
+<urn:synirmos:drammar:occurs_in_unit> a owl:ObjectProperty ;
+    rdfs:label "occursInUnit" ;
+    rdfs:comment "Places an action or world state inside a dramatic unit." ;
+    rdfs:range <urn:synirmos:drammar:unit> .
+
+<urn:synirmos:drammar:orchestrates> a owl:ObjectProperty ;
+    rdfs:label "orchestrates" ;
+    rdfs:comment "Covertly directs or engineers an action (subproperty of executesAction)." ;
+    rdfs:domain <urn:synirmos:drammar:agent> ;
+    rdfs:range <urn:synirmos:drammar:action> ;
+    rdfs:subPropertyOf <urn:synirmos:drammar:executes_action> .
+
+<urn:synirmos:drammar:precedes> a owl:ObjectProperty,
+        owl:TransitiveProperty ;
+    rdfs:label "precedes" ;
+    rdfs:comment "Chronological/causal precedence between dramatic units on a timeline." ;
+    rdfs:domain <urn:synirmos:drammar:unit> ;
+    rdfs:range <urn:synirmos:drammar:unit> .
+
+<urn:synirmos:drammar:protects> a owl:ObjectProperty ;
+    rdfs:label "protects" ;
+    rdfs:comment "Acts to defend another agent from harm." ;
+    rdfs:domain <urn:synirmos:drammar:agent> ;
+    rdfs:range <urn:synirmos:drammar:agent> .
+
+<urn:synirmos:drammar:region> a owl:DatatypeProperty ;
+    rdfs:label "region" ;
+    rdfs:comment "Geographic region of a physical location (enables cross-region alibi reasoning)." ;
+    rdfs:domain <urn:synirmos:drammar:location> ;
+    rdfs:range xsd:string .
+
+<urn:synirmos:drammar:sibling_of> a owl:ObjectProperty ;
+    rdfs:label "siblingOf" ;
+    rdfs:comment "Claimed or established sibling kinship between two agents (used for epistemic beliefs)." ;
+    rdfs:domain <urn:synirmos:drammar:agent> ;
+    rdfs:range <urn:synirmos:drammar:agent> .
+
+<urn:synirmos:drammar:suspect> a owl:Class ;
+    rdfs:label "Suspect" ;
+    rdfs:comment "Character suspected of pursuing a covert or harmful dramatic plan." ;
+    rdfs:subClassOf <urn:synirmos:drammar:agent> .
+
+<urn:synirmos:drammar:takes_place_at> a owl:ObjectProperty ;
+    rdfs:label "takesPlaceAt" ;
+    rdfs:comment "Locates an action or unit in a physical setting." ;
+    rdfs:range <urn:synirmos:drammar:location> .
+
+<urn:synirmos:drammar:targets_asset> a owl:ObjectProperty ;
+    rdfs:label "targetsAsset" ;
+    rdfs:comment "Links an acquisition goal to the targeted estate asset." ;
+    rdfs:domain <urn:synirmos:drammar:goal> ;
+    rdfs:range <urn:synirmos:drammar:estate_asset> .
+
+<urn:synirmos:drammar:threatens_value> a owl:ObjectProperty ;
+    rdfs:label "threatensValue" ;
+    rdfs:comment "Links a plan to a value that its execution would violate." ;
+    rdfs:domain <urn:synirmos:drammar:plan> ;
+    rdfs:range <urn:synirmos:drammar:value> .
+
+<urn:synirmos:drammar:victim> a owl:Class ;
+    rdfs:label "Victim" ;
+    rdfs:comment "Character targeted by another agent's hostile plan or action." ;
+    rdfs:subClassOf <urn:synirmos:drammar:agent> .
+
+<urn:synirmos:drammar:executes_action> a owl:ObjectProperty ;
+    rdfs:label "executesAction" ;
+    rdfs:comment "Links an agent to an action they perform in the story." ;
+    rdfs:domain <urn:synirmos:drammar:agent> ;
+    rdfs:range <urn:synirmos:drammar:action> .
+
+<urn:synirmos:drammar:intends_plan> a owl:ObjectProperty ;
+    rdfs:label "intendsPlan" ;
+    rdfs:comment "Links an agent to a plan they are committed to executing." ;
+    rdfs:domain <urn:synirmos:drammar:agent> ;
+    rdfs:range <urn:synirmos:drammar:plan> .
+
+<urn:synirmos:drammar:opposes_agent> a owl:ObjectProperty ;
+    rdfs:label "opposesAgent" ;
+    rdfs:comment "Adversarial stance of one agent against another." ;
+    rdfs:domain <urn:synirmos:drammar:agent> ;
+    rdfs:range <urn:synirmos:drammar:agent> .
+
+<urn:synirmos:drammar:physical_clue> a owl:Class ;
+    rdfs:label "PhysicalClue" ;
+    rdfs:comment "Tangible artifact, trace, or instrument serving as narrative evidence or means." ;
+    rdfs:subClassOf <urn:synirmos:drammar:drama_object> .
+
+<urn:synirmos:drammar:timeline> a owl:Class ;
+    rdfs:label "Timeline" ;
+    rdfs:comment "Ordered sequence of narrative units constituting the story progression." ;
+    rdfs:subClassOf <urn:synirmos:drammar:drama_perdurant> .
+
+<urn:synirmos:drammar:belief> a owl:Class ;
+    rdfs:label "Belief" ;
+    rdfs:comment "Proposition assumed true by an agent at a given point in the story." ;
+    rdfs:subClassOf <urn:synirmos:drammar:mental_state> .
+
+<urn:synirmos:drammar:drama_object> a owl:Class ;
+    rdfs:label "DramaObject" ;
+    rdfs:comment "Non-intentional physical or institutional entity participating in a drama." ;
+    rdfs:subClassOf <urn:synirmos:drammar:drama_endurant> .
+
+<urn:synirmos:drammar:value> a owl:Class ;
+    rdfs:label "Value" ;
+    rdfs:comment "Moral, social, or personal principle put at stake (ValueEngaged)." ;
+    rdfs:subClassOf <urn:synirmos:drammar:mental_state> .
+
+<urn:synirmos:drammar:drama_endurant> a owl:Class ;
+    rdfs:label "DramaEndurant" ;
+    rdfs:comment "Persistent participant, object, or setting across narrative time." ;
+    rdfs:subClassOf <urn:synirmos:drammar:drama_entity> .
+
+<urn:synirmos:drammar:estate_asset> a owl:Class ;
+    rdfs:label "EstateAsset" ;
+    rdfs:comment "Inheritable property or title motivating succession plans." ;
+    rdfs:subClassOf <urn:synirmos:drammar:drama_object> .
+
+<urn:synirmos:drammar:location> a owl:Class ;
+    rdfs:label "Location" ;
+    rdfs:comment "Spatial setting where units unfold or agents are physically present." ;
+    rdfs:subClassOf <urn:synirmos:drammar:drama_endurant> .
+
+<urn:synirmos:drammar:mental_state> a owl:Class ;
+    rdfs:label "MentalState" ;
+    rdfs:comment "Propositional or affective attitude held by a dramatic agent." ;
+    rdfs:subClassOf <urn:synirmos:drammar:drama_entity> .
+
+<urn:synirmos:drammar:action> a owl:Class ;
+    rdfs:label "Action" ;
+    rdfs:comment "Deliberate incident executed by an agent as part of a plan inside a unit." ;
+    rdfs:subClassOf <urn:synirmos:drammar:drama_perdurant> .
+
+<urn:synirmos:drammar:drama_entity> a owl:Class ;
+    rdfs:label "DramaEntity" ;
+    rdfs:comment "Top-level narrative element in the Drammar ontology." .
+
+<urn:synirmos:drammar:drama_perdurant> a owl:Class ;
+    rdfs:label "DramaPerdurant" ;
+    rdfs:comment "Temporally extended narrative occurrence, action, unit, or world state." ;
+    rdfs:subClassOf <urn:synirmos:drammar:drama_entity> .
+
+<urn:synirmos:drammar:goal> a owl:Class ;
+    rdfs:label "Goal" ;
+    rdfs:comment "Desired state of affairs motivating an agent's plans and actions." ;
+    rdfs:subClassOf <urn:synirmos:drammar:mental_state> .
+
+<urn:synirmos:drammar:state_of_affairs> a owl:Class ;
+    rdfs:label "StateOfAffairs" ;
+    rdfs:comment "Condition of the story world acting as a precondition, effect, or truth state." ;
+    rdfs:subClassOf <urn:synirmos:drammar:drama_perdurant> .
+
+<urn:synirmos:drammar:unit> a owl:Class ;
+    rdfs:label "Unit" ;
+    rdfs:comment "Actionally bounded dramatic segment (scene or beat) on a timeline." ;
+    rdfs:subClassOf <urn:synirmos:drammar:drama_perdurant> .
+
+<urn:synirmos:drammar:plan> a owl:Class ;
+    rdfs:label "Plan" ;
+    rdfs:comment "Structured intentional course of actions devised to achieve a goal." ;
+    rdfs:subClassOf <urn:synirmos:drammar:drama_entity> .
+
+<urn:synirmos:drammar:agent> a owl:Class ;
+    rdfs:label "Agent" ;
+    rdfs:comment "Intentional character capable of holding mental states and executing plans." ;
+    rdfs:subClassOf <urn:synirmos:drammar:drama_endurant> .
+

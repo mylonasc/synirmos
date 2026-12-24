@@ -1281,6 +1281,15 @@ action("policy-file", "change", async (e) => {
   $("traversal").value = "";
   return "Policy loaded. Preview to check that it matches the Turtle file.";
 });
+action("template-drammar", "click", async () => {
+  const preset = await api("/ontology/template/drammar");
+  setTurtle(preset.text);
+  $("base-iri").value = preset.base_iri;
+  $("version").value = preset.version_hint || "v1";
+  $("policy").value = JSON.stringify(preset.manifest, null, 2);
+  $("traversal").value = "";
+  return "Drammar narrative ontology loaded with its verified manifest. Preview the mapped JSON, then publish it as an immutable release.";
+});
 action("author", "submit", async () => {
   const r = await api("/ontology/turtle", turtleDraft());
   await refresh({release: r.id});

@@ -265,6 +265,10 @@ def register_build_routes(app, workbench):
     def publish_turtle(data: TurtleDraft, w: W):
         return turtle.draft(w, data, publish=True)
 
+    @app.get("/api/ontology/template/drammar")
+    def drammar_template():
+        return turtle.drammar_template()
+
     @app.get("/api/ontology/{activation}")
     def ontology(activation: str, w: W):
         release = w.release(activation, at=point())
