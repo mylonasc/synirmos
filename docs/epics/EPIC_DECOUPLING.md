@@ -5,6 +5,24 @@ The baseline used GestaltDB 0.17.0 on LMDB.
 
 ## Execution status — update during delivery
 
+**Synirmos Job Runtime ([#142](https://github.com/mylonasc/synirmos/issues/142)).**
+- **Slice A (#143):** `synirmos.runtime.jobs` implements a dedicated SQLite
+  queue with versioned immutable plans, delayed readiness, success/output
+  dependencies, serial claims, fenced completion, snapshots and cursor events.
+  The offline `examples/onto_kg/local_job_queue.py` demonstrates the
+  extraction-to-linking handoff with fake data and a database reopen. Use a
+  fresh queue file; neither Studio catalogs nor existing worker envelopes are
+  migrated or reinterpreted in this slice.
+- **Slice A verification (not merged):** 11 focused tests and the offline
+  handoff example passed. The full quality gate with CI extras passed on
+  Python 3.11: 1,345 library tests, 92.60% coverage, example regressions,
+  package build and installed-wheel smoke. Two opt-in model tests were skipped.
+- **Next:** #144 owns the managed worker, intermediate progress, lifecycle
+  controls and interrupted-claim recovery. Reopening the Slice A queue alone
+  does not reclaim running work. #145 adds pinned extraction/linking/staging
+  handlers and artifact/receipt reconciliation. #146 adopts the runtime in
+  Studio; broader lifecycle work remains #140, and live acceptance #131.
+
 **KG Onto Studio Full — Baskerville demo ([#131](https://github.com/mylonasc/synirmos/issues/131)).**
 - **Slice A (#132, [PR #136](https://github.com/mylonasc/synirmos/pull/136)):**
   bundled Drammar Turtle/policy pair, editor preset and explicit publication;
