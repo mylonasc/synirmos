@@ -49,7 +49,10 @@ single implementation [draft PR #148](https://github.com/mylonasc/synirmos/pull/
   never approves or publishes. Subprocess tests stop after candidate or ledger
   persistence and verify restart consumes the saved result without replay or
   duplicate staging. JERE with scripted chat and GLiNER with a stub backend use
-  the same handlers. No Studio wiring, live provider or model test in this checkpoint.
+  the same handlers. The focused runtime/extraction/architecture gate passed
+  129 tests; the Python 3.11 full gate passed 1,369 library tests at 92.59%
+  coverage, the example suites and the installed-wheel smoke. Two opt-in library
+  model tests were skipped. No Studio wiring or live provider run in this checkpoint.
 - **Next:** finish #145's attempt-level progress and executable host example,
   then adopt the runtime in Studio (#146), including releasing the workspace
   write lock before inference and exercising the browser/restart path. Broader
