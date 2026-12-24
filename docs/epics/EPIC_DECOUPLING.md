@@ -5,6 +5,34 @@ The baseline used GestaltDB 0.17.0 on LMDB.
 
 ## Execution status — update during delivery
 
+**KG Onto Studio Full demo — Drammar preset, full-novel capture and resumable
+extraction jobs ([#131](https://github.com/mylonasc/synirmos/issues/131);
+slices [#132](https://github.com/mylonasc/synirmos/issues/132)–[#135](https://github.com/mylonasc/synirmos/issues/135)).**
+- **Slice A (#132, [PR #136](https://github.com/mylonasc/synirmos/pull/136)):**
+  Drammar ontology preset (`drammar.ttl` + companion policy asset),
+  `turtle.drammar_template()`, `GET /api/ontology/template/drammar`, UI preset
+  button, byte-exact drift test against the `examples/drammar_sherlock` artifact.
+- **Slice B (#133, [PR #137](https://github.com/mylonasc/synirmos/pull/137)):**
+  complete *Hound of the Baskervilles* asset (SHA-256 pinned) captured
+  server-side as 15 Markdown chapter sources via `POST /api/samples/hound`;
+  `TEXT_LIMIT` raised to 48,000 chars with `CATALOG_LIMITS` proposal widening;
+  430-chunk capture regression table.
+- **Slice C (#134, [PR #138](https://github.com/mylonasc/synirmos/pull/138);
+  implemented, pushed, not merged):** durable resumable extraction jobs
+  (`jobs.py`, catalog kind `job`) replace synchronous batch staging:
+  per-passage checkpoints, stop honored between passages, resume from the
+  persisted staging journal (recovered rows, retryable failed gaps), orphan
+  `running` reconcile, one job slot claimed before any lock, lock-free job
+  reads so progress/Stop work while a passage holds the workspace transaction.
+  Breaking demo-API change with an explicit version note: `/api/proposals/batch`
+  removed in favor of `/api/extract/jobs*` (no parallel legacy path). UI: job
+  form with passages-per-run budget (1–65), `<progress>` bar, Stop/Resume,
+  per-passage cards. Offline gates: app suite 24 passed / 4 extras-skipped,
+  ruff clean; browser smoke updated to exercise the progress bar (live run
+  pending).
+- **Remaining:** merge #136/#137/#138 (independent branches, disjoint files);
+  Slice D (#135) RulePack reasoning pane from current `main`.
+
 **KG Onto Studio Full source-text entity & relation annotation sync (`fix/studio-source-annotations`).**
 - Fixed `workflow.py:graph_view()` & `structure.py:approved_structure()` to union
   all visible `MENTIONS` edge `evidence_ids` onto each resolved entity, include
