@@ -5,7 +5,11 @@ The baseline used GestaltDB 0.17.0 on LMDB.
 
 ## Execution status — update during delivery
 
-**Synirmos Job Runtime ([#142](https://github.com/mylonasc/synirmos/issues/142)).**
+**Synirmos Job Runtime ([#142](https://github.com/mylonasc/synirmos/issues/142),
+single implementation [draft PR #148](https://github.com/mylonasc/synirmos/pull/148)).**
+- **Integration:** documentation PR #141 merged first, preserving historical
+  Strata findings without treating them as tests of the new runtime. PR #147
+  was closed as superseded; its queue commit and all worker work stay in #148.
 - **Slice A (#143):** `synirmos.runtime.jobs` implements a dedicated SQLite
   queue with versioned immutable plans, delayed readiness, success/output
   dependencies, serial claims, fenced completion, snapshots and cursor events.
@@ -37,8 +41,18 @@ The baseline used GestaltDB 0.17.0 on LMDB.
   original handler. Also verified a real Slice A queue upgrades with completed
   outputs, pending work and events intact. The Python 3.11 library suite with
   CI extras passed 1,360 tests at 92.66% coverage (two model tests skipped).
-- **Next:** #145 adds pinned extraction/linking/staging handlers and real
-  artifact/receipt reconciliation. #146 adopts the runtime in Studio; broader
+- **Slice C checkpoint (#145, not merged):** `runtime/extraction_jobs.py`
+  composes the extraction, linking and staging handlers with a separate bounded
+  local candidate store and the existing staging ledger. The host must reopen
+  the exact authorized source, provider/consent and graph pin; handlers reject
+  drift and use the existing schema, evidence and linking boundaries. Staging
+  never approves or publishes. Subprocess tests stop after candidate or ledger
+  persistence and verify restart consumes the saved result without replay or
+  duplicate staging. JERE with scripted chat and GLiNER with a stub backend use
+  the same handlers. No Studio wiring, live provider or model test in this checkpoint.
+- **Next:** finish #145's attempt-level progress and executable host example,
+  then adopt the runtime in Studio (#146), including releasing the workspace
+  write lock before inference and exercising the browser/restart path. Broader
   lifecycle work remains #140, and live acceptance #131.
 
 **Long-running Studio extraction — [#140](https://github.com/mylonasc/synirmos/issues/140).**
