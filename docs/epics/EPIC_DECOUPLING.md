@@ -17,11 +17,29 @@ The baseline used GestaltDB 0.17.0 on LMDB.
   handoff example passed. The full quality gate with CI extras passed on
   Python 3.11: 1,345 library tests, 92.60% coverage, example regressions,
   package build and installed-wheel smoke. Two opt-in model tests were skipped.
-- **Next:** #144 owns the managed worker, intermediate progress, lifecycle
-  controls and interrupted-claim recovery. Reopening the Slice A queue alone
-  does not reclaim running work. #145 adds pinned extraction/linking/staging
-  handlers and artifact/receipt reconciliation. #146 adopts the runtime in
-  Studio; broader lifecycle work remains #140, and live acceptance #131.
+- **Slice B (#144, not merged):** an application-owned `JobDispatcher` runs
+  typed handlers on one background thread per queue. A local POSIX advisory lock
+  excludes a second dispatcher; its loss is not provider cancellation. Job
+  pause/resume and task/job abort are durable, progress is a bounded stream of
+  stage codes and optional counts, and retry delays and attempt budgets survive
+  reopen. Commit authorization is serialized with abort; it is not atomic
+  with the external write. Startup marks managed orphans interrupted and
+  reconciles only via an explicit handler decision (verified receipt or safe
+  replay); unknown effects never silently retry. Manual claims are not stolen.
+  Stop older clients before opening a v1 queue with Slice B. The queue upgrades
+  its own SQLite schema additively, not Studio's catalog; mixed versions are
+  not supported.
+  Run `uv run python examples/onto_kg/job_worker_lifecycle.py` for the fake
+  provider progress and pause/resume walkthrough.
+- **Slice B verification:** 26 queue/worker tests passed on Python 3.11–3.13.
+  A subprocess exited after writing a fake staging receipt; a replacement
+  worker recovered it and dispatched the consumer without rerunning the
+  original handler. Also verified a real Slice A queue upgrades with completed
+  outputs, pending work and events intact. The Python 3.11 library suite with
+  CI extras passed 1,360 tests at 92.66% coverage (two model tests skipped).
+- **Next:** #145 adds pinned extraction/linking/staging handlers and real
+  artifact/receipt reconciliation. #146 adopts the runtime in Studio; broader
+  lifecycle work remains #140, and live acceptance #131.
 
 **KG Onto Studio Full — Baskerville demo ([#131](https://github.com/mylonasc/synirmos/issues/131)).**
 - **Slice A (#132, [PR #136](https://github.com/mylonasc/synirmos/pull/136)):**

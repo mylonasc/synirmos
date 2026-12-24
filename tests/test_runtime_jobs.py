@@ -180,7 +180,7 @@ def test_contract_and_storage_boundaries(tmp_path):
         queue.finish(claim.model_copy(update={"attempt": 2}), TaskResult())
     with pytest.raises(JobQueueError, match="current running"):
         queue.finish(claim.model_copy(update={"claim_id": "other-claim"}), TaskResult())
-    with pytest.raises(JobQueueError, match="cannot provide"):
+    with pytest.raises(ValidationError, match="cannot provide"):
         queue.finish(claim, TaskResult(output_ref="artifact:1", error_code="failed"))
     assert queue.snapshot("a").tasks[0].status == "running"
 
