@@ -6,6 +6,22 @@ Suppose a staff note says *Ada works for Harbor*. A parser locates the passage. 
 
 ## Start with your data
 
+For an isolated local note, use a new or empty workspace directory:
+
+```python
+from synirmos import KnowledgeBase
+
+with KnowledgeBase.open("./notes") as kb:
+    report = kb.ingest_text("Gateway depends on Keycloak.", key="guide")
+    print(kb.document("guide"), report.chunks)
+```
+
+This [offline example](examples/onto_kg/local_workspace.py) stores proposed text
+and evidence, with no model or ontology required. `document` returns metadata;
+use `at=` with an aware datetime for a historical lookup. Repeating identical
+input reuses the observation. A changed body needs a different key. See the
+[local workspace contract](PROJECT_SPEC.md#local-workspace) before migrating.
+
 | What you have | Where to start |
 | --- | --- |
 | A sentence and a relationship to model | [Build and query your first graph](examples/onto_kg/notebooks/00_quickstart.ipynb) offline. |
