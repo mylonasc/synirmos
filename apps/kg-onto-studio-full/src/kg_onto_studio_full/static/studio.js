@@ -351,7 +351,7 @@ async function refresh(prefer = {}) {
   options("source-view-select", sources, sources.length ? null : "No captured sources", prefer.source);
   $("load-source").disabled = !sources.length;
   options("extract-source", sources, sources.length ? null : "No captured sources", prefer.source);
-  options("batch-source", sources, sources.length ? null : "No captured sources", prefer.source);
+  options("job-source", sources, sources.length ? null : "No captured sources", prefer.source);
   options("induction-source", sources, sources.length ? null : "No captured sources", prefer.source);
   options("pin", state.pins.map((p) => [p.id, p.label]), "Current graph", prefer.pin);
   const indexPinOptions = [
@@ -382,15 +382,19 @@ async function refresh(prefer = {}) {
     $("samples").append(button);
   }
   updateChunks(Boolean(prefer.source));
-  updateBatchControls(Boolean(prefer.source));
+  updateJobControls(Boolean(prefer.source));
   updateInductionChunks(Boolean(prefer.source));
+  renderJobs(state.jobs);
+  if (state.jobs?.live) pollJobs();
   showModelSettings();
   showWorkflowStatus();
   if (active === "sources" && prefer.sourceRecord) drawSource(prefer.sourceRecord);
   else await render();
 }
 
-const BATCH_LIMIT = 32;
+const JOB_BUDGET_LIMIT = 65;
+const LIVE_JOB_STATUSES = ["queued", "running", "stopping"];
+let jobTimer = null;
 
 function engineOptions(source) {
   const {capabilities, settings} = state.models;
@@ -441,33 +445,42 @@ function updateModelConsent() {
   }
 }
 
-function updateBatchControls(reset = false) {
-  const source = state.sources.find((s) => s.id === $("batch-source").value);
-  options("batch-engine", engineOptions(source), null, reset ? "" : undefined);
-  if (reset) {
-    $("share-batch").checked = false;
-    $("share-batch-context").checked = true;
-  }
-  updateBatchConsent();
-  const auto = Boolean($("batch-auto-approve")?.checked);
-  const passages = source?.chunks ?? 0;
-  $("stage-batch").disabled = !passages || passages > BATCH_LIMIT;
-  $("stage-batch").textContent = auto ? "Extract & publish every chapter" : "Stage every chapter";
-  $("batch-status").textContent = !passages
-    ? "Capture a source to process all of its passages in one bounded run."
-    : passages > BATCH_LIMIT
-      ? `This source has ${passages} passages; one run processes at most ${BATCH_LIMIT}. Process the rest one at a time.`
-      : auto
-        ? `Extracts, links, auto-approves, and publishes ${passages} passage(s) sequentially so each chapter automatically receives approved graph context from earlier chapters.`
-        : `Stages ${passages} passage(s) as separate proposals from one read point. Nothing is approved, published or merged, and passages in one run cannot reuse each other's individuals.`;
+function jobEngineChoice() {
+  const selected = $("job-engine").value;
+  const isConfigured = selected.startsWith("llm:");
+  return {
+    engine: isConfigured ? "llm" : selected,
+    provider_id: isConfigured ? selected.slice(4) : null,
+    live: selected === "ollama" || isConfigured,
+  };
 }
 
-function updateBatchConsent() {
-  const selected = $("batch-engine").value;
+function updateJobControls(reset = false) {
+  const source = state.sources.find((s) => s.id === $("job-source").value);
+  options("job-engine", engineOptions(source), null, reset ? "" : undefined);
+  if (reset) {
+    $("share-job").checked = false;
+    $("share-job-context").checked = true;
+  }
+  updateJobConsent();
+  const auto = Boolean($("job-auto-approve")?.checked);
+  const passages = Math.min(source?.chunks ?? 0, JOB_BUDGET_LIMIT);
+  if (reset || !$("job-budget").value || Number($("job-budget").value) > passages) $("job-budget").value = String(passages || 1);
+  $("start-job").disabled = !passages;
+  $("start-job").textContent = auto ? "Extract & publish every passage (job)" : "Stage every passage (job)";
+  $("job-status").textContent = !passages
+    ? "Capture a source to process all of its passages as a resumable job."
+    : auto
+      ? `The job processes ${source.chunks} passage(s) in reading order, at most ${Number($("job-budget").value)} per run, auto-approving and publishing each passage so later passages automatically receive progressive graph context. Stop and Resume work between passages.`
+      : `The job stages ${source.chunks} passage(s) as separate proposals, at most ${Number($("job-budget").value)} per run. Nothing is approved or published until each proposal is reviewed; a stopped run resumes from the passages that have no staged proposal yet.`;
+}
+
+function updateJobConsent() {
+  const selected = $("job-engine").value;
   const live = selected === "ollama" || selected.startsWith("llm:");
-  $("batch-consent").hidden = !live;
-  $("share-batch").required = live;
-  const label = $("share-batch-label");
+  $("job-consent").hidden = !live;
+  $("share-job").required = live;
+  const label = $("share-job-label");
   if (label) {
     if (selected.startsWith("llm:")) {
       const provider = findProvider(selected.slice(4));
@@ -480,32 +493,86 @@ function updateBatchConsent() {
   }
 }
 
-function showBatchResults(run) {
-  const source = state.sources.find((row) => row.id === run.source_id);
-  const cards = run.results.map((row) => {
-    const index = row.chunk ?? row.chunk_index ?? 0;
-    if (!row.id) {
-      return card(`${passageLabel(source, index)} · nothing staged`,
-        el("p", row.report?.reason || "No candidates"),
-        ...(row.failed ? [el("small", "The proposer failed on this passage. Earlier passages stay saved.")] : []));
-    }
-    const proposals = row.report?.linking?.proposals ?? [];
-    const linkedCount = proposals.filter((item) => item.status === "linked" || item.status === "preserved").length;
-    const ambiguousCount = proposals.filter((item) => item.status === "ambiguous").length;
-    const linkInfo = proposals.length
-      ? ` · ${linkedCount} linked${ambiguousCount ? ` · ${ambiguousCount} ambiguous` : ""}`
-      : "";
-    const statusLabel = row.published ? "published" : (row.reviews.at(-1)?.status ?? "awaiting review");
+function passageResultCard(source, row) {
+  const index = row.chunk ?? row.chunk_index ?? 0;
+  if (!row.id) {
+    return card(`${passageLabel(source, index)} · nothing staged`,
+      el("p", row.report?.reason || "No candidates"),
+      ...(row.failed ? [el("small", "The proposer failed on this passage. Earlier passages stay saved; resume retries this gap.")] : []));
+  }
+  if (row.recovered) {
     return card(`${passageLabel(source, index)} · proposal …${row.id.slice(-8)}`,
-      el("p", `${row.entities.length} admitted entities · ${row.relations.length} admitted relations${linkInfo} · ${row.gaps.length} validation gaps · ${statusLabel}`),
-      el("small", `Subject bytes ${row.subject_span.start}–${row.subject_span.end} (end exclusive)`));
-  });
-  const summaryLine = run.auto_approved
-    ? `${run.published ?? 0} published (${run.staged} staged) · ${run.empty} without candidates · ${run.failed} failed. Each chapter received progressive graph context from earlier chapters.`
-    : `${run.staged} staged · ${run.empty} without candidates · ${run.failed} failed. Review and publish each proposal separately.`;
-  $("batch-view").replaceChildren(card(`Batch extraction · ${sourceLabel(run.source_id)}`,
-    el("p", summaryLine),
-    ...cards));
+      el("p", "Reused the proposal already staged for this passage (stop/restart recovery; nothing was extracted twice)."));
+  }
+  const proposals = row.report?.linking?.proposals ?? [];
+  const linkedCount = proposals.filter((item) => item.status === "linked" || item.status === "preserved").length;
+  const ambiguousCount = proposals.filter((item) => item.status === "ambiguous").length;
+  const linkInfo = proposals.length
+    ? ` · ${linkedCount} linked${ambiguousCount ? ` · ${ambiguousCount} ambiguous` : ""}`
+    : "";
+  const statusLabel = row.published ? "published" : (row.reviews?.at(-1)?.status ?? "awaiting review");
+  return card(`${passageLabel(source, index)} · proposal …${row.id.slice(-8)}`,
+    el("p", `${row.entities.length} admitted entities · ${row.relations.length} admitted relations${linkInfo} · ${row.gaps.length} validation gaps · ${statusLabel}`),
+    el("small", `Subject bytes ${row.subject_span.start}–${row.subject_span.end} (end exclusive)`));
+}
+
+function renderJobs(payload, preferred) {
+  const jobs = payload?.jobs ?? state.jobs?.jobs ?? [];
+  const live = jobs.find((row) => LIVE_JOB_STATUSES.includes(row.status));
+  options("recent-job", jobs.map((row) => [row.id, `${row.source_title} · ${row.status} · ${row.id.slice(-8)}`]),
+    jobs.length ? null : "No extraction jobs", live?.id ?? preferred);
+  const job = jobs.find((row) => row.id === $("recent-job").value);
+  $("recent-job").disabled = Boolean(live) || !jobs.length;
+  $("stop-job").hidden = !live || live.status === "stopping";
+  $("resume-job").hidden = !job || ["queued", "running", "stopping", "completed"].includes(job.status);
+  if (!job) {
+    $("job-view").replaceChildren();
+    return;
+  }
+  const source = state.sources.find((row) => row.id === job.source_id)
+    ?? {id: job.source_id, title: job.source_title || "Removed source", chunks: job.total};
+  const progress = el("progress");
+  progress.max = String(job.total);
+  progress.value = String(job.processed);
+  progress.setAttribute("aria-label", `Extraction job progress: ${job.processed} of ${job.total} passages processed`);
+  const counts = [`${job.processed} of ${job.total} passages processed`, `${job.staged} staged`];
+  if (job.auto_approve) counts.push(`${job.published} published`);
+  if (job.empty) counts.push(`${job.empty} without candidates`);
+  if (job.failed) counts.push(`${job.failed} failed`);
+  const provider = job.provider_id ? findProvider(job.provider_id)?.name ?? job.provider_id : null;
+  const children = [
+    progress,
+    el("p", `${job.status.toUpperCase()} · ${counts.join(" · ")}`),
+    ...(job.current_chunk == null ? [] : [el("small", `In flight: ${passageLabel(source, job.current_chunk)}`)]),
+    el("small", `${job.engine}${provider ? ` · ${provider}` : ""} · ${job.auto_approve ? "auto-approve & publish in reading order" : "staged for explicit review"} · budget ${job.budget} passage(s) per run${job.consent_target ? ` · consent for ${job.consent_target} recorded ${job.consent_at}` : ""}`),
+    ...(job.note ? [el("p", job.note)] : []),
+    ...(job.error ? [el("p", `Run error: ${job.error}`)] : []),
+    ...(job.pending?.length
+      ? [el("small", `Not yet processed: ${job.pending.slice(0, 12).map((i) => `#${i + 1}`).join(", ")}${job.pending.length > 12 ? ` … (+${job.pending.length - 12} more)` : ""}`)]
+      : []),
+    ...job.results.map((row) => passageResultCard(source, row)),
+  ];
+  $("job-view").replaceChildren(card(`Extraction job …${job.id.slice(-8)} · ${sourceLabel(job.source_id)}`, ...children));
+}
+
+async function paintJobs(preferred) {
+  const payload = await api("/extract/jobs");
+  state.jobs = payload;
+  renderJobs(payload, preferred);
+  return payload;
+}
+
+function pollJobs() {
+  if (jobTimer) return;
+  jobTimer = setInterval(() => {
+    paintJobs().then((payload) => {
+      if (!payload.live) {
+        clearInterval(jobTimer);
+        jobTimer = null;
+        refresh().catch(() => notice("Job finished, but the workspace view is busy; refresh shortly.", true));
+      }
+    }).catch(() => {});
+  }, 1500);
 }
 
 function updateInductionChunks(reset = false) {
@@ -1327,7 +1394,7 @@ action("induction-provider", "change", updateInductionProviderState);
 action("staged", "change", showProposal);
 action("induction", "change", showEvolution);
 action("single-auto-approve", "change", updateSingleAutoApproveLabel);
-action("batch-auto-approve", "change", () => updateBatchControls(false));
+action("job-auto-approve", "change", () => updateJobControls(false));
 action("propose", "submit", async () => {
   const selected = $("engine").value;
   const isConfigured = selected.startsWith("llm:");
@@ -1350,39 +1417,47 @@ action("propose", "submit", async () => {
     ? "Extracted, auto-approved, and published to the graph. Open Graph & search to inspect."
     : "Staged for human review. No candidates have been published.";
 });
-action("batch-source", "change", async () => {
-  $("batch-view").replaceChildren();
-  updateBatchControls(true);
-});
-action("batch-engine", "change", updateBatchConsent);
-action("propose-batch", "submit", async () => {
-  const source = state.sources.find((row) => row.id === $("batch-source").value);
-  if (!source) throw new Error("Choose a captured source to stage its passages");
-  if (source.chunks > BATCH_LIMIT) throw new Error(`One bounded run processes at most ${BATCH_LIMIT} passages`);
-  const selected = $("batch-engine").value;
-  const isConfigured = selected.startsWith("llm:");
-  const live = selected === "ollama" || isConfigured;
-  const autoApprove = Boolean($("batch-auto-approve")?.checked);
-  const run = await api("/proposals/batch", {
+action("job-source", "change", () => updateJobControls(true));
+action("recent-job", "change", () => renderJobs());
+action("job-engine", "change", updateJobConsent);
+action("start-job", "click", async () => {
+  const source = state.sources.find((row) => row.id === $("job-source").value);
+  if (!source) throw new Error("Choose a captured source to run an extraction job over its passages");
+  const {engine, provider_id, live} = jobEngineChoice();
+  const job = await api("/extract/jobs", {
     source_id: source.id,
-    chunks: Array.from({length: source.chunks}, (_, i) => i),
+    chunks: null,
     activation: activation(),
-    engine: isConfigured ? "llm" : selected,
-    provider_id: isConfigured ? selected.slice(4) : null,
-    consent: live && $("share-batch").checked,
-    share_context: live && $("share-batch-context").checked,
-    auto_approve: autoApprove,
+    engine,
+    provider_id,
+    consent: live && $("share-job").checked,
+    share_context: live && $("share-job-context").checked,
+    auto_approve: Boolean($("job-auto-approve")?.checked),
+    budget: Number($("job-budget").value) || null,
   });
-  $("share-batch").checked = false;
-  showBatchResults(run);
-  await refresh({proposal: run.results.filter((row) => row.id).at(-1)?.id});
-  const counts = autoApprove
-    ? [[run.published, "published"], [run.empty, "without candidates"], [run.failed, "failed"]]
-    : [[run.staged, "staged"], [run.empty, "without candidates"], [run.failed, "failed"]];
-  const summary = counts.filter(([count]) => count).map(([count, text]) => `${count} ${text}`).join(" · ");
-  return autoApprove
-    ? `${summary} with progressive cross-chapter context. Open Graph & search to inspect.`
-    : `${summary}. Each proposal needs its own review and publication.`;
+  $("share-job").checked = false;
+  await paintJobs(job.id);
+  pollJobs();
+  return `Extraction job …${job.id.slice(-8)} started over ${job.total} passage(s), at most ${job.budget} per run. Follow the progress bar; Stop is honored between passages.`;
+});
+action("stop-job", "click", async () => {
+  const current = (state.jobs?.jobs ?? []).find((row) => LIVE_JOB_STATUSES.includes(row.status));
+  if (!current) throw new Error("No extraction job is running");
+  await api(`/extract/jobs/${enc(current.id)}/stop`, {});
+  await paintJobs();
+  pollJobs();
+  return "Stop requested: the in-flight passage finishes first, then the job pauses. Resume continues where it left off.";
+});
+action("resume-job", "click", async () => {
+  const paused = (state.jobs?.jobs ?? []).find((row) => row.id === $("recent-job").value);
+  if (!paused) throw new Error("No stopped or failed extraction job to resume");
+  const live = paused.engine === "ollama" || paused.engine === "llm";
+  const consent = live && window.confirm(`Send the remaining passages of ${paused.source_title} to ${paused.consent_target}${paused.share_context ? " with approved graph context" : ""}?`);
+  if (live && !consent) return "Resume cancelled. No passages were sent.";
+  const job = await api(`/extract/jobs/${enc(paused.id)}/resume`, {consent});
+  await paintJobs();
+  pollJobs();
+  return `Resumed job …${job.id.slice(-8)}: passages that already have a staged proposal are not re-extracted; failed gaps are retried.`;
 });
 action("save-pin", "submit", async (e) => {
   const saved = await api("/pins", {...formData(e.target), activation: activation()});
@@ -1756,7 +1831,11 @@ action("full-reset", "click", async () => {
   if (!ok) return "Reset cancelled.";
   await api("/workspace/reset", {confirm: true});
   sourceCache.clear();
-  for (const id of ["draft-preview", "ontology-view", "source-view", "proposal-view", "graph-view", "search-view", "reason-pin-view", "evolution-view", "maintenance-view", "reason-view", "index-view"]) {
+  if (jobTimer) {
+    clearInterval(jobTimer);
+    jobTimer = null;
+  }
+  for (const id of ["draft-preview", "ontology-view", "source-view", "proposal-view", "graph-view", "search-view", "reason-pin-view", "evolution-view", "maintenance-view", "reason-view", "index-view", "job-view"]) {
     $(id).replaceChildren();
   }
   await refresh();

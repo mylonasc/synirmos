@@ -87,8 +87,9 @@ small { color: var(--muted); }
 a { color: var(--accent); }
 #notice { min-height: 1.5em; }
 #notice.error { color: #ffc5a9; }
-#merge-target, #batch-status { font-size: .9rem; }
-#stage-batch:disabled { cursor: not-allowed; }
+#merge-target, #job-status { font-size: .9rem; }
+#start-job:disabled { cursor: not-allowed; }
+#job-view progress { display: block; width: 100%; height: 14px; margin: .4rem 0 .6rem; }
 
 /* Graph + Sources visualization */
 .viz-shell { background: #142129; padding: 1rem; }

@@ -1,6 +1,8 @@
 import json
+import time
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from threading import Thread
+from time import sleep
 
 import pytest
 from fastapi.testclient import TestClient
@@ -39,6 +41,18 @@ def approve(c, proposal):
     path = f"/api/proposals/{proposal['id']}"
     post(c, path + "/review", {"status": "approved", "rationale": "Verified the source evidence"})
     return post(c, path + "/publish")
+
+
+def wait_job(c, job_id, *, timeout=60.0, terminals=("stopped", "completed", "failed")):
+    """Poll a job until it leaves the queued/running/stopping states."""
+
+    deadline = time.monotonic() + timeout
+    while time.monotonic() < deadline:
+        job = get(c, f"/api/extract/jobs/{job_id}")
+        if job["status"] in terminals:
+            return job
+        sleep(0.05)
+    raise AssertionError(f"job {job_id} never reached a terminal state: {job['status']}")
 
 
 def test_field_report_combines_structure_extraction_and_cross_chapter_reuse(tmp_path):
@@ -281,21 +295,24 @@ def test_identity_revision_targets_the_current_decision_version(tmp_path):
         assert third["version_id"] not in {first["version_id"], second["version_id"]}
 
 
-def test_batch_staging_is_bounded_and_keeps_every_chunk_separate(tmp_path, local_chat_server):
+def test_extraction_job_is_bounded_and_keeps_every_chunk_separate(tmp_path, local_chat_server):
     port, requests, _ = local_chat_server
     with client(tmp_path) as c:
         template = get(c, "/api/state")["turtle_template"]
         post(c, "/api/ontology/turtle", {**template, "version": "batch-v1"})
         source = post(c, "/api/samples/field-report")
-        batch = "/api/proposals/batch"
+        jobs = "/api/extract/jobs"
         base = {"source_id": source["id"], "engine": "jere"}
-        post(c, batch, {**base, "chunks": []}, expected=422)
-        post(c, batch, {**base, "chunks": list(range(33))}, expected=422)
-        post(c, batch, {**base, "chunks": [0, 0]}, expected=400)
-        post(c, batch, {**base, "chunks": [0, 9]}, expected=400)
-        post(c, batch, {**base, "chunks": [0], "source_id": "revision:missing"}, expected=404)
+        post(c, jobs, {**base, "chunks": []}, expected=400)
+        post(c, jobs, {**base, "chunks": list(range(66))}, expected=422)
+        post(c, jobs, {**base, "chunks": [0, 9]}, expected=400)
+        post(c, jobs, {**base, "chunks": [0], "source_id": "revision:missing"}, expected=404)
+        post(c, jobs, {**base, "budget": 0}, expected=422)
+        post(c, jobs, {**base, "budget": 66}, expected=422)
+        assert c.get(f"{jobs}/missing-job").status_code == 404
+        assert c.post(f"{jobs}/missing-job/resume", json={}).status_code == 404
 
-        # Consent is required before any batch passage reaches the local model.
+        # Consent is required before any job passage reaches the local model.
         post(
             c,
             "/api/models",
@@ -305,40 +322,45 @@ def test_batch_staging_is_bounded_and_keeps_every_chunk_separate(tmp_path, local
                 "ollama": {"temperature": 0.2, "num_predict": 512},
             },
         )
-        refused = post(
-            c,
-            batch,
-            {"source_id": source["id"], "engine": "ollama", "chunks": [0, 1]},
-            expected=400,
-        )
+        refused = post(c, jobs, {"source_id": source["id"], "engine": "ollama"}, expected=400)
         assert "passages" in refused["detail"]
         assert not requests
 
-        run = post(c, batch, {**base, "chunks": [0, 1, 2, 3]})
-        assert (run["staged"], run["empty"], run["failed"]) == (4, 0, 0)
-        assert run["chunks"] == [0, 1, 2, 3]
-        for index, row in enumerate(run["results"]):
-            assert row["chunk_index"] == index and row["id"]
+        run = post(c, jobs, {**base, "chunks": [0, 1, 2, 3]})
+        assert run["status"] == "queued"
+        done = wait_job(c, run["id"])
+        assert (done["status"], done["staged"], done["empty"], done["failed"]) == (
+            "completed",
+            4,
+            0,
+            0,
+        )
+        assert done["chunks"] == [0, 1, 2, 3]
+        assert done["pending"] == []
+        for index, row in enumerate(done["results"]):
+            assert row["chunk"] == index and row["chunk_index"] == index and row["id"]
             assert row["subject_span"] == source["chunks"][index]["span"]
             assert row["relations"], row["entities"]
-            # One read point: staged-but-unpublished chapters share no individuals.
+            # Explicit review mode stages nothing published; chunks cannot reuse each other's individuals.
             assert not any(item.get("reuse_entity_id") for item in row["entities"])
         assert not get(c, "/api/graph")["entities"]
         assert not get(c, "/api/graph")["supports"]
-        staged = [row["id"] for row in run["results"]]
+        staged = [row["id"] for row in done["results"]]
         assert len(set(staged)) == 4
         for handle in staged:
             post(c, f"/api/proposals/{handle}/publish", expected=400)
 
-        approve(c, run["results"][0])
+        approve(c, done["results"][0])
         assert len(get(c, "/api/graph")["supports"]) == 4
         views = {row["id"]: row for row in get(c, "/api/state")["proposals"]}
         assert views[staged[0]]["published"]
         assert not any(views[handle]["published"] for handle in staged[1:])
         assert not requests
+        assert [row["status"] for row in get(c, jobs)["jobs"]] == ["completed"]
+        assert get(c, "/api/state")["jobs"]["live"] is False
 
 
-def test_batch_staging_reports_per_chunk_failures_without_losing_earlier_work(
+def test_extraction_job_reports_per_chunk_failures_without_losing_earlier_work(
     tmp_path, monkeypatch
 ):
     original = workflow_module._script
@@ -355,14 +377,24 @@ def test_batch_staging_reports_per_chunk_failures_without_losing_earlier_work(
         source = post(c, "/api/samples/field-report")
         run = post(
             c,
-            "/api/proposals/batch",
+            "/api/extract/jobs",
             {"source_id": source["id"], "engine": "jere", "chunks": [0, 1, 2, 3]},
         )
-        assert (run["staged"], run["empty"], run["failed"]) == (3, 0, 1)
-        failed = run["results"][1]
+        done = wait_job(c, run["id"])
+        # The outage stays a per-passage gap: the run processed the selection and kept earlier work.
+        assert done["status"] == "stopped"
+        assert "1 passage(s) unfinished" in done["note"]
+        assert (done["staged"], done["empty"], done["failed"]) == (3, 0, 1)
+        failed = done["results"][1]
         assert failed["chunk"] == 1 and not failed["id"] and failed["failed"]
         assert "simulated proposer outage" in failed["report"]["reason"]
-        staged = {row["chunk_index"]: row["id"] for row in run["results"] if row["id"]}
+        assert done["pending"] == []
+        # A failed passage is a retryable gap: resume re-attempts it (still failing here).
+        post(c, f"/api/extract/jobs/{run['id']}/resume", {})
+        retried = wait_job(c, run["id"])
+        assert retried["status"] == "stopped" and retried["failed"] == 1
+        assert len([row for row in retried["results"] if row["chunk"] == 1]) == 2
+        staged = {row["chunk_index"]: row["id"] for row in done["results"] if row["id"]}
         assert set(staged) == {0, 2, 3}
         views = {row["id"]: row for row in get(c, "/api/state")["proposals"]}
         for index, handle in staged.items():
@@ -1517,8 +1549,8 @@ def test_index_build_auto_detects_native_dimension_and_reports_mismatch_clearly(
         assert len(records["embeddings"]) == before_calls + 1
 
 
-def test_batch_auto_approve_feeds_progressive_context_across_chapters(tmp_path):
-    """Auto-approve batch runs sequentially so each chapter sees earlier published entities."""
+def test_job_auto_approve_feeds_progressive_context_across_chapters(tmp_path):
+    """Auto-approve jobs run sequentially so each chapter sees earlier published entities."""
     with client(tmp_path) as c:
         author(c)
         report = post(c, "/api/samples/field-report", {})
@@ -1526,7 +1558,7 @@ def test_batch_auto_approve_feeds_progressive_context_across_chapters(tmp_path):
 
         run = post(
             c,
-            "/api/proposals/batch",
+            "/api/extract/jobs",
             {
                 "source_id": report["id"],
                 "chunks": [0, 1, 2, 3],
@@ -1534,11 +1566,13 @@ def test_batch_auto_approve_feeds_progressive_context_across_chapters(tmp_path):
                 "auto_approve": True,
             },
         )
-        assert run["auto_approved"] is True
-        assert run["staged"] == 4
-        assert run["published"] == 4
-        assert run["failed"] == 0
-        assert all(row["published"] for row in run["results"])
+        done = wait_job(c, run["id"])
+        assert done["status"] == "completed"
+        assert done["auto_approve"] is True
+        assert done["staged"] == 4
+        assert done["published"] == 4
+        assert done["failed"] == 0
+        assert all(row["published"] for row in done["results"])
 
         # Chapter 1 has no prior entities; Chapters 2-4 progressively receive and link earlier entities!
         def linked_count(row):
@@ -1548,10 +1582,10 @@ def test_batch_auto_approve_feeds_progressive_context_across_chapters(tmp_path):
                 if item["status"] in {"linked", "preserved"}
             )
 
-        assert linked_count(run["results"][0]) == 0
-        assert linked_count(run["results"][1]) >= 2
-        assert linked_count(run["results"][2]) >= 4
-        assert linked_count(run["results"][3]) >= 4
+        assert linked_count(done["results"][0]) == 0
+        assert linked_count(done["results"][1]) >= 2
+        assert linked_count(done["results"][2]) >= 4
+        assert linked_count(done["results"][3]) >= 4
 
         graph = get(c, "/api/graph")
         assert len(graph["entities"]) == 7
