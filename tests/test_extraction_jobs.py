@@ -261,6 +261,7 @@ def _worker_crash(path, kind):
 
     handlers[kind] = run_then_exit
     JobDispatcher(queue, handlers, recovery=pipeline.recovery(), poll_interval=0.01).start()
+    Event().wait(10)  # Keep the process main thread alive until the simulated crash.
 
 
 def _run(queue, pipeline, expected):

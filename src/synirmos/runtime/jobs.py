@@ -28,7 +28,7 @@ from pydantic import (
 )
 
 _APPLICATION_ID = 0x53594A42  # SYJB
-_SCHEMA_VERSION = 2
+_SCHEMA_VERSION = 3
 _PROGRESS_LIMIT = 256
 _Key = Annotated[str, StringConstraints(min_length=1, max_length=128, pattern=r"^\S+$")]
 _Ref = Annotated[str, StringConstraints(min_length=1, max_length=512, pattern=r"^\S+$")]
@@ -40,6 +40,7 @@ TaskStatus = Literal[
     "blocked",
     "paused",
     "retry-wait",
+    "budget-wait",
     "running",
     "abort-requested",
     "succeeded",
@@ -100,6 +101,7 @@ class JobSpec(_Value):
     job_id: _Key
     tasks: tuple[TaskSpec, ...] = Field(min_length=1, max_length=1024)
     not_before: AwareDatetime | None = None
+    claim_budget: int | None = Field(default=None, ge=1, le=1024)
 
     @field_validator("not_before")
     @classmethod
@@ -179,6 +181,7 @@ class JobSnapshot(_Value):
     tasks: tuple[TaskView, ...]
     event_cursor: int
     control: JobControl
+    remaining_claims: int | None = None
 
 
 class TaskClaim(_Value):
@@ -263,11 +266,19 @@ _LIFECYCLE_SCHEMA = (
     "ALTER TABLE events ADD COLUMN error_code TEXT",
 )
 
+_PARALLEL_SCHEMA = (
+    "DROP INDEX one_running",
+    "CREATE UNIQUE INDEX one_running_per_job ON tasks(job_id) WHERE state = 'running'",
+    "ALTER TABLE jobs ADD COLUMN remaining_claims INTEGER",
+    "CREATE INDEX event_by_job ON events(job_id, cursor)",
+)
+
 _READY = """SELECT t.job_id, t.task_id, t.position, j.spec, t.attempt
 FROM tasks t JOIN jobs j ON j.job_id = t.job_id
 WHERE t.state = 'pending' AND (j.not_before IS NULL OR j.not_before <= ?)
 AND j.control = 'active' AND (t.retry_at IS NULL OR t.retry_at <= ?)
-AND NOT EXISTS (SELECT 1 FROM tasks WHERE state = 'running')
+AND (j.remaining_claims IS NULL OR j.remaining_claims > 0)
+AND NOT EXISTS (SELECT 1 FROM tasks r WHERE r.state = 'running' AND r.job_id = t.job_id)
 AND NOT EXISTS (
     SELECT 1 FROM dependencies d JOIN tasks u
       ON (u.job_id, u.task_id) = (d.upstream_job, d.upstream_task)
@@ -359,9 +370,8 @@ def _progress(raw: str | None) -> TaskProgress | None:
 class SqliteJobQueue:
     """Durable claims, lifecycle controls, and progress for a local queue.
 
-    One claim can be active across all connections. Reopening is read-safe
-    during execution and does not infer that an existing worker died. Only a
-    managed dispatcher with exclusive local ownership can interrupt its orphan.
+    One claim per job can be active. A single managed dispatcher owns the
+    bounded parallel worker pool. Manual claims remain queue-wide serial.
     """
 
     def __init__(self, path: Path, *, clock: Callable[[], datetime] | None = None) -> None:
@@ -372,7 +382,7 @@ class SqliteJobQueue:
             version = db.execute("PRAGMA user_version").fetchone()[0]
             if (app_id, version) == (_APPLICATION_ID, _SCHEMA_VERSION):
                 return
-            if (app_id, version) != (_APPLICATION_ID, 1):
+            if app_id != _APPLICATION_ID or version not in (1, 2):
                 if (
                     app_id
                     or version
@@ -382,7 +392,10 @@ class SqliteJobQueue:
                 for statement in _SCHEMA:
                     db.execute(statement)
                 db.execute(f"PRAGMA application_id = {_APPLICATION_ID}")
-            for statement in _LIFECYCLE_SCHEMA:
+            if version < 2:
+                for statement in _LIFECYCLE_SCHEMA:
+                    db.execute(statement)
+            for statement in _PARALLEL_SCHEMA:
                 db.execute(statement)
             db.execute(f"PRAGMA user_version = {_SCHEMA_VERSION}")
 
@@ -443,8 +456,8 @@ class SqliteJobQueue:
                     raise JobQueueError("job ID reuse with a different plan")
                 return spec.job_id
             db.execute(
-                "INSERT INTO jobs(job_id, spec, not_before) VALUES (?, ?, ?)",
-                (spec.job_id, encoded, due),
+                "INSERT INTO jobs(job_id, spec, not_before, remaining_claims) VALUES (?, ?, ?, ?)",
+                (spec.job_id, encoded, due, spec.claim_budget),
             )
             db.executemany(
                 "INSERT INTO tasks(job_id, task_id, position) VALUES (?, ?, ?)",
@@ -465,13 +478,22 @@ class SqliteJobQueue:
         except DispatcherBusy:
             return None
 
-    def _claim(self, *, managed: bool) -> TaskClaim | None:
+    def _claim(self, *, managed: bool, capacity: int = 1) -> TaskClaim | None:
         with self._transaction(write=True) as db:
+            if (
+                db.execute("SELECT count(*) FROM tasks WHERE state = 'running'").fetchone()[0]
+                >= capacity
+            ):
+                return None
             now = self._now()
             row = db.execute(_READY, (now, now)).fetchone()
             if row is None:
                 return None
             job_id, task_id = row["job_id"], row["task_id"]
+            db.execute(
+                "UPDATE jobs SET remaining_claims = remaining_claims - 1 WHERE job_id = ?",
+                (job_id,),
+            )
             attempt = row["attempt"] + 1
             claim_id = uuid4().hex
             db.execute(
@@ -623,9 +645,21 @@ class SqliteJobQueue:
         """Prevent new claims while allowing the current one to checkpoint."""
         return self._set_paused(job_id, True)
 
-    def resume(self, job_id: str) -> bool:
+    def resume(self, job_id: str, *, claim_budget: int | None = None) -> bool:
         """Make unfinished, eligible tasks claimable; do not reset attempts."""
-        return self._set_paused(job_id, False)
+        if claim_budget is None:
+            return self._set_paused(job_id, False)
+        if type(claim_budget) is not int or not 1 <= claim_budget <= 1024:
+            raise JobQueueError("invalid claim budget")
+        with self._transaction(write=True) as db:
+            if self._control(db, job_id) == "aborted":
+                raise JobQueueError("cannot pause or resume an aborted job")
+            db.execute(
+                "UPDATE jobs SET control = 'active', remaining_claims = ? WHERE job_id = ?",
+                (claim_budget, job_id),
+            )
+            self._event(db, job_id, "resumed", self._now())
+            return True
 
     def abort(self, job_id: str, task_id: str | None = None) -> bool:
         """Abort one task or an entire job. Completed work is not undone."""
@@ -708,28 +742,30 @@ class SqliteJobQueue:
     def _interrupt_orphan(self) -> None:
         """Only a worker holding the queue lock may classify its predecessor's claim."""
         with self._transaction(write=True) as db:
-            row = db.execute("SELECT * FROM tasks WHERE state = 'running'").fetchone()
-            if row is None:
-                return
-            if not row["managed"]:
+            rows = db.execute("SELECT * FROM tasks WHERE state = 'running'").fetchall()
+            if any(not row["managed"] for row in rows):
                 raise JobQueueError("cannot recover an unmanaged running claim")
-            job_id, task_id = row["job_id"], row["task_id"]
-            code = "worker-interrupted"
-            aborted = row["abort_requested"] and not row["commit_authorized"]
-            state = "aborted" if aborted else "interrupted"
-            db.execute(
-                "UPDATE tasks SET state = ?, claim_id = ?, abort_requested = ?, error_code = ? "
-                "WHERE job_id = ? AND task_id = ?",
-                (
-                    state,
-                    None if aborted else row["claim_id"],
-                    0 if aborted else row["abort_requested"],
-                    code,
-                    job_id,
-                    task_id,
-                ),
-            )
-            self._event(db, job_id, state, self._now(), task_id, row["attempt"], error_code=code)
+            for row in rows:
+                self._interrupt_claim(db, row)
+
+    def _interrupt_claim(self, db: sqlite3.Connection, row: sqlite3.Row) -> None:
+        job_id, task_id = row["job_id"], row["task_id"]
+        code = "worker-interrupted"
+        aborted = row["abort_requested"] and not row["commit_authorized"]
+        state = "aborted" if aborted else "interrupted"
+        db.execute(
+            "UPDATE tasks SET state = ?, claim_id = ?, abort_requested = ?, error_code = ? "
+            "WHERE job_id = ? AND task_id = ?",
+            (
+                state,
+                None if aborted else row["claim_id"],
+                0 if aborted else row["abort_requested"],
+                code,
+                job_id,
+                task_id,
+            ),
+        )
+        self._event(db, job_id, state, self._now(), task_id, row["attempt"], error_code=code)
 
     def _interrupted(self) -> Iterator[InterruptedTask]:
         cursor = 0
@@ -746,6 +782,12 @@ class SqliteJobQueue:
                 return
             yield from tasks
             cursor = rows[-1]["scan_cursor"]
+
+    def interrupted_task(self, job_id: str, task_id: str) -> InterruptedTask | None:
+        """Inspect a specific interrupted attempt before applying a verified recovery decision."""
+        with self._transaction(write=False) as db:
+            row, _ = self._task(db, job_id, task_id)
+            return self._interrupted_view(db, row) if row["state"] == "interrupted" else None
 
     @staticmethod
     def _interrupted_view(db: sqlite3.Connection, row: sqlite3.Row) -> InterruptedTask:
@@ -826,7 +868,13 @@ class SqliteJobQueue:
                 tasks.append(
                     TaskView(
                         spec=spec.tasks[row["position"]],
-                        status=_status(row, job["control"], now, scheduled, upstream),
+                        status=(
+                            "budget-wait"
+                            if row["state"] == "pending"
+                            and job["remaining_claims"] == 0
+                            and job["control"] == "active"
+                            else _status(row, job["control"], now, scheduled, upstream)
+                        ),
                         attempt=row["attempt"],
                         output_ref=row["output_ref"],
                         error_code=row["error_code"],
@@ -845,16 +893,25 @@ class SqliteJobQueue:
                 tasks=tuple(tasks),
                 event_cursor=cursor,
                 control=job["control"],
+                remaining_claims=job["remaining_claims"],
             )
 
-    def events(self, *, after: int = 0, limit: int = 100) -> tuple[JobEvent, ...]:
+    def events(
+        self, *, after: int = 0, limit: int = 100, job_id: str | None = None
+    ) -> tuple[JobEvent, ...]:
         """Scan queue-wide events; prerequisite changes can affect another job's status."""
         if not 0 <= after <= 2**63 - 1 or not 1 <= limit <= 1000:
             raise JobQueueError("invalid event cursor or page size")
         with self._transaction(write=False) as db:
-            rows = db.execute(
-                "SELECT * FROM events WHERE cursor > ? ORDER BY cursor LIMIT ?", (after, limit)
-            )
+            if job_id is None:
+                rows = db.execute(
+                    "SELECT * FROM events WHERE cursor > ? ORDER BY cursor LIMIT ?", (after, limit)
+                )
+            else:
+                rows = db.execute(
+                    "SELECT * FROM events WHERE job_id = ? AND cursor > ? ORDER BY cursor LIMIT ?",
+                    (job_id, after, limit),
+                )
             return tuple(
                 JobEvent(
                     **{

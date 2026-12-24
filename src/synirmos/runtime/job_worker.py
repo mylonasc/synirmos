@@ -3,8 +3,9 @@
 from __future__ import annotations
 
 from collections.abc import Callable, Mapping
+from concurrent.futures import FIRST_COMPLETED, ThreadPoolExecutor, wait
 from dataclasses import dataclass
-from threading import Event, Lock, Thread, current_thread
+from threading import Event, Lock, Thread, current_thread, local
 
 from .jobs import (
     InterruptedTask,
@@ -39,7 +40,7 @@ RecoveryHandler = Callable[[InterruptedTask], RecoveryDecision | None]
 
 
 class JobDispatcher:
-    """Run registered handlers serially in an owned, application-managed thread.
+    """Run independent jobs in a bounded, application-managed worker pool.
 
     Callers must stop the dispatcher before closing handler resources. A stop
     timeout does not release ownership or imply that a handler/provider stopped.
@@ -54,13 +55,18 @@ class JobDispatcher:
         *,
         recovery: Mapping[str, RecoveryHandler] | None = None,
         poll_interval: float = 0.25,
+        workers: int = 1,
     ) -> None:
         if not 0 < poll_interval <= 60:
             raise ValueError("poll interval must be positive and at most 60 seconds")
+        if type(workers) is not int or not 1 <= workers <= 16:
+            raise ValueError("workers must be between 1 and 16")
         self._queue = queue
         self._handlers = dict(handlers)
         self._recovery = dict(recovery or {})
         self._poll_interval = poll_interval
+        self._workers = workers
+        self._worker_context = local()
         self._guard = Lock()
         self._stop = Event()
         self._thread: Thread | None = None
@@ -95,7 +101,7 @@ class JobDispatcher:
             thread = self._thread
         if thread is None:
             return True
-        if thread is current_thread():
+        if thread is current_thread() or getattr(self._worker_context, "running", False):
             return False
         thread.join(timeout)
         return not thread.is_alive()
@@ -106,15 +112,7 @@ class JobDispatcher:
                 self._queue._interrupt_orphan()
                 ready.set()
                 self._recover()
-                while True:
-                    with self._guard:
-                        if self._stop.is_set():
-                            return
-                        claim = self._queue._claim(managed=True)
-                    if claim is None:
-                        self._stop.wait(self._poll_interval)
-                    else:
-                        self._execute(claim)
+                self._dispatch()
         except Exception as exc:
             if not ready.is_set():
                 startup_errors.append(exc)
@@ -122,6 +120,36 @@ class JobDispatcher:
                 self._error = "worker-error"
         finally:
             ready.set()
+
+    def _dispatch(self) -> None:
+        with ThreadPoolExecutor(
+            max_workers=self._workers, thread_name_prefix="synirmos-task"
+        ) as pool:
+            active = set()
+            while not self._stop.is_set():
+                while len(active) < self._workers:
+                    with self._guard:
+                        if self._stop.is_set():
+                            return
+                        claim = self._queue._claim(managed=True, capacity=self._workers)
+                        if claim is None:
+                            break
+                        active.add(pool.submit(self._execute_owned, claim))
+                if not active:
+                    self._stop.wait(self._poll_interval)
+                    continue
+                finished, active = wait(
+                    active, timeout=self._poll_interval, return_when=FIRST_COMPLETED
+                )
+                for future in finished:
+                    future.result()
+
+    def _execute_owned(self, claim: TaskClaim) -> None:
+        self._worker_context.running = True
+        try:
+            self._execute(claim)
+        finally:
+            self._worker_context.running = False
 
     def _recover(self) -> None:
         if not self._recovery:

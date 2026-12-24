@@ -193,6 +193,7 @@ def _crash_with_receipt(path):
 
     dispatcher = JobDispatcher(queue, {"stage": stage}, poll_interval=0.01)
     dispatcher.start()
+    Event().wait(10)  # Keep the process main thread alive until the simulated crash.
 
 
 def test_process_death_reconciles_receipt_without_reexecution(tmp_path):
@@ -376,4 +377,49 @@ def test_progress_cap_validation_and_safe_handler_failures(tmp_path):
     assert [e.error_code for e in events if e.kind == "failed"] == [
         "handler-error",
         "unknown-handler",
+    ]
+
+
+def test_parallel_claims_and_orphan_recovery_preserve_dependencies(tmp_path):
+    queue = SqliteJobQueue(tmp_path / "jobs.db")
+    queue.submit(JobSpec(job_id="first", tasks=(task("a1"), task("a2")), claim_budget=1))
+    queue.submit(JobSpec(job_id="second", tasks=(task("b1"),)))
+    queue.submit(
+        JobSpec(
+            job_id="dependent",
+            tasks=(
+                task(
+                    "c1",
+                    depends_on=(Dependency(job_id="first", task_id="a1", requires_output=True),),
+                ),
+            ),
+        )
+    )
+    with queue._worker_lock():
+        first = queue._claim(managed=True, capacity=2)
+        second = queue._claim(managed=True, capacity=2)
+        assert (first.job_id, second.job_id) == ("first", "second")
+        assert queue._claim(managed=True, capacity=2) is None
+    dispatcher = JobDispatcher(queue, {}, workers=2)
+    dispatcher.start()
+    try:
+        assert queue.snapshot("first").tasks[0].status == "interrupted"
+        assert queue.snapshot("first").tasks[1].status == "budget-wait"
+        assert queue.snapshot("second").tasks[0].status == "interrupted"
+        assert queue.snapshot("dependent").tasks[0].status == "blocked"
+        with pytest.raises(JobQueueError, match="current running"):
+            queue.finish(first, TaskResult(output_ref="stale"))
+    finally:
+        assert dispatcher.stop(timeout=5)
+    interrupted = queue.interrupted_task("first", "a1")
+    assert interrupted is not None
+    assert queue.resolve_interrupted(
+        interrupted, RecoveryDecision(outcome="committed", output_ref="artifact:1")
+    )
+    assert queue.claim().job_id == "dependent"
+    assert [e.kind for e in queue.events(job_id="first")] == [
+        "submitted",
+        "started",
+        "interrupted",
+        "reconciled",
     ]
