@@ -413,6 +413,19 @@ def test_native_publication_preserves_old_pin(inputs, tmp_path):
             audit_path=path,
             run_id="t",
         )
+        # base_iri is validated before the audit artifact is written (Refs #119).
+        # An invalid IRI currently surfaces from rdflib serialization as a plain
+        # Exception; the assertion that matters is the absent audit artifact.
+        with pytest.raises(Exception, match="does not look like a valid URI"):
+            publish_induced_release(
+                store,
+                stage,
+                _review(stage),
+                current_scope=head,
+                **{**options, "audit_path": tmp_path / "never-written.json"},
+                base_iri="not an iri",
+            )
+        assert not (tmp_path / "never-written.json").exists()
         reviewed = publish_induced_release(
             store, stage, _review(stage), current_scope=head, **options
         )

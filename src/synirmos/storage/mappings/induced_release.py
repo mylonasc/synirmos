@@ -31,7 +31,9 @@ def publish_induced_release(
 
     An exact historical ontology selection is not a current-head check. The host
     must authenticate a fresh graph pin and hold its writer lock across this call.
-    The audit artifact is written first; it records intent, not proof of activation.
+    All pure validation (including ``base_iri``) runs first; the audit artifact
+    is written only afterwards and records intent, not proof of activation
+    (Refs #119).
     """
     from ...core.graph import ApprovalStatus
 
@@ -61,7 +63,6 @@ def publish_induced_release(
         version=version,
         at=at,
     )
-    write_induction_artifact(reviewed, audit_path)
     document = None
     if base_iri is not None:
         release = reviewed.release
@@ -74,6 +75,7 @@ def publish_induced_release(
             supersedes=release.supersedes,
             base_iri=base_iri,
         )
+    write_induction_artifact(reviewed, audit_path)
     publish_bundle_release(
         store,
         reviewed.release,

@@ -8,8 +8,9 @@ from pathlib import Path
 
 import pytest
 
-from synirmos.core.contracts import SourceKey
+from synirmos.core.contracts import ArtifactSpec, SourceKey, json_fingerprint
 from synirmos.core.documents import ChunkOccurrence, DocumentLimitError, TextDocument
+from synirmos.core.parsing import ParsedDocument, TextSection
 from synirmos.core.temporal import RevisionTiming, ValidInterval
 from synirmos.parsing.chunking import ChunkingSettings, LangChainChunker
 from synirmos.parsing.text import ParsingSettings, TextParser, decode_utf8
@@ -72,6 +73,81 @@ def test_chunk_content_reuses_across_origins_but_occurrences_do_not():
     changed = LangChainChunker(ChunkingSettings(chunk_characters=1300))
     assert changed.artifact != chunker.artifact
     assert list(changed.chunk(one.revision, one.data))[0].chunk.chunk_id != a[0].chunk.chunk_id
+
+
+def test_section_alignment_is_part_of_chunker_identity():
+    """A section-aligned chunker must not collide with the default one (Refs #119).
+
+    Hosts fingerprint runs by ``chunker.artifact``; the bound ``section_parser``
+    changes the emitted partitions, so it belongs in the chunker's own identity.
+    The exact section-parser fingerprint additionally rides on every emitted
+    chunk artifact from ``chunk()``.
+    """
+
+    settings = ChunkingSettings()
+    plain = LangChainChunker(settings)
+    aligned = LangChainChunker(settings, section_parser=TextParser())
+    assert aligned.artifact != plain.artifact
+    captured = capture(
+        b"# One\nfirst section text\n\n# Two\nsecond section text",
+        media_type="text/markdown",
+    )
+    emitted = next(aligned.chunk(captured.revision, captured.data))
+    # Per-chunk artifacts bind the parser fingerprint on top of the chunker spec.
+    assert emitted.chunk.chunker != aligned.artifact
+    assert emitted.chunk.chunker != plain.artifact
+
+
+class _SpanParser:
+    """Custom DocumentParser stub emitting fixed byte-span sections."""
+
+    def __init__(self, spans):
+        self._spans = spans
+
+    def parse(self, revision, data):
+        decoded = decode_utf8(revision, data, max_bytes=256 * 1024)
+        return ParsedDocument(
+            revision_id=revision.revision_id,
+            content=revision.content,
+            parser=ArtifactSpec(
+                implementation="test:span-parser",
+                implementation_version="1",
+                config_fingerprint=json_fingerprint({"spans": [[s, e] for s, e in self._spans]}),
+            ),
+            text=decoded.text,
+            text_span=decoded.span(0, len(decoded.text)),
+            sections=tuple(
+                TextSection(ordinal=i, span=decoded.span(start, end))
+                for i, (start, end) in enumerate(self._spans)
+            ),
+        )
+
+
+@pytest.mark.parametrize(
+    "spans",
+    [
+        ((0, 5), (10, 20)),  # gap: a chunk would straddle the first section end
+        ((0, 12), (10, 20)),  # overlap: starts are not a partition either
+        ((0, 10),),  # tail: text after the last section end
+    ],
+    ids=["gap", "overlap", "tail"],
+)
+def test_section_aligned_chunking_rejects_non_contiguous_parsers(spans):
+    """A chunk must never cross a section end, even for custom parsers (Refs #119)."""
+    captured = capture(b"abcdefghij klmnopqrst", media_type="text/plain")
+    chunker = LangChainChunker(section_parser=_SpanParser(spans))
+    with pytest.raises(ValueError, match="contiguous non-overlapping"):
+        list(chunker.chunk(captured.revision, captured.data))
+
+
+def test_section_aligned_chunking_accepts_a_contiguous_custom_parser():
+    data = b"first section\nsecond section\n"
+    captured = capture(data, media_type="text/plain")
+    chunker = LangChainChunker(
+        ChunkingSettings(), section_parser=_SpanParser([(0, 14), (14, len(data))])
+    )
+    chunks = list(chunker.chunk(captured.revision, captured.data))
+    assert chunks and all(c.chunk.content.byte_length > 0 for c in chunks)
 
 
 def test_section_aligned_chunking_resets_overlap_and_keeps_exact_bytes():
