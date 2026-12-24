@@ -6,13 +6,19 @@
 
 Planning baseline: `9051be9` (Synirmos 0.6.1, GestaltDB 0.18.1). The APIs marked
 **target** are proposals, not installed features. No implementation stage has
-passed acceptance. Start with S0. Update this section with stage, slice, PR,
+passed full acceptance. Update this section with stage, slice, PR,
 evidence, remaining checks and blockers at each handoff. Distinguish implementation,
 verification and merge. An issue closing is not proof of acceptance.
 
 Planning checkpoint: created and verified ten native sub-issues and eleven direct
 blocking relationships under #154. All use `arch-refactor`. No external tracker
-is a blanket prerequisite. Next: #155 slice A, then record baseline measurements.
+is a blanket prerequisite.
+
+**S0A #155 (implemented locally, unmerged):** [three executable fixtures and
+hand-labeled outcomes](S0_REFERENCE_WORKLOADS.md). Focused tests: 3 pass, 2 strict
+expected failures. Second-parent labels (#157) and current visibility after
+same-key append (#158) require follow-up in their owning stages. Next: S0B probes,
+costs, consumer inventory and regression budgets. No S1/S2 acceptance yet.
 
 ## Decision and motivation
 

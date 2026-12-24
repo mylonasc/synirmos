@@ -9,8 +9,9 @@ The baseline used GestaltDB 0.17.0 on LMDB.
 now owns the forward design, stage dependencies and acceptance for acquisition,
 graph reuse and hybrid context. Prior lifecycle and review requirements describe
 the governed path, not mandatory local construction steps. Preserve the history
-below; reconcile affected sections as each replacement is verified. Planning only;
-the next step is the S0 baseline.
+below; reconcile affected sections as each replacement is verified. [S0A #155](../S0_REFERENCE_WORKLOADS.md)
+now records three offline baselines and the comparison/replacement gaps tracked by
+#157 and #158. S0B measurement and migration inventory remain open.
 
 **Synirmos Job Runtime ([#142](https://github.com/mylonasc/synirmos/issues/142),
 single implementation [draft PR #148](https://github.com/mylonasc/synirmos/pull/148)).**

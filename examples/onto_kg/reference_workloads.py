@@ -1,0 +1,205 @@
+"""Offline S0 fixtures. Run with `uv run python -m examples.onto_kg.reference_workloads`."""
+
+import json
+from datetime import UTC, datetime, timedelta
+from pathlib import Path
+from tempfile import TemporaryDirectory
+
+import pygit2
+
+from synirmos import KnowledgeStore, Synirmos, TrustedAccess
+from synirmos.core.contracts import json_fingerprint
+from synirmos.core.graph import ApprovalStatus
+from synirmos.core.temporal import ReadPoint, RevisionTiming, ValidInterval
+from synirmos.processing.ontology.document import OntologyDocument
+from synirmos.processing.ontology.models import OntologyClass, OntologyProperty, PropertyEntailment
+from synirmos.processing.ontology.registry import OntologyRegistry
+from synirmos.sources.git import GitHistory
+from synirmos.storage.write_policy import WritePolicy
+
+AT = datetime(2026, 1, 1, tzinfo=UTC)
+APOLLO = "documents:apollo"
+HERMES = "documents:hermes"
+GUIDE = "Gateway Keycloak integration: Gateway (GW) depends on Keycloak. John Smith maintains GW."
+QUERY = "Gateway Keycloak"
+ALIAS = "John Smith uses the alias JSmith."
+CORRECTION = "John Smith withdrew the previous alias."
+
+
+def repository(path: Path) -> dict:
+    """Two branches rename and delete separate files; compare both merge parents."""
+    repo = pygit2.init_repository(str(path), bare=True)
+    source = 'class Gateway:\n    """Gateway depends on Keycloak."""\n'
+    guide = {"docs/guide.md": f"# Authentication\n\n{GUIDE}\n"}
+    old = {**guide, "src/auth/login.py": source}
+    new = {**guide, "src/auth/gateway.py": source}
+    obsolete = {"docs/legacy.md": "Legacy manual\n"}
+
+    def commit(name, files, *parents):
+        index = pygit2.Index()
+        for filename, content in files.items():
+            blob = repo.create_blob(content.encode())
+            index.add(pygit2.IndexEntry(filename, blob, pygit2.enums.FileMode.BLOB))
+        author = pygit2.Signature("Ada", "ada@example.test", int(AT.timestamp()) + len(parents), 0)
+        return repo.create_commit(None, author, author, name, index.write_tree(repo), list(parents))
+
+    with GitHistory(repo, "https://github.com/example/apollo") as git:
+        root = commit("root", {**old, **obsolete})
+        rename = commit("rename", {**new, **obsolete}, root)
+        delete = commit("delete", old, root)
+        merge = commit("merge", new, rename, delete)
+        changes = [
+            change
+            for parent in (rename, delete)
+            for change in git.changes(str(merge), parent_sha=str(parent))
+        ]
+        renamed = next(c for c in changes if c.status == "renamed")
+        return {
+            "merge": str(merge),
+            "parents": [str(rename), str(delete)],
+            "changes": [c.model_dump(mode="json") for c in changes],
+            "source": git.read_blob(renamed.new_oid).decode(),
+        }
+
+
+def ontology():
+    registry = OntologyRegistry(updated_at=AT)
+    for term in (
+        OntologyClass(class_id="onto:component", name="Component"),
+        OntologyClass(class_id="onto:service", name="Service", parent_ids=("onto:component",)),
+    ):
+        registry, _ = registry.register_class(term, at=AT)
+    for name, inverse in (("requires", None), ("supports", "onto:requires")):
+        registry, _ = registry.register_property(
+            OntologyProperty(
+                property_id=f"onto:{name}",
+                name=name,
+                domains=("onto:component",),
+                ranges=("onto:component",),
+                contextualizing=True,
+                entailment=PropertyEntailment(inverse_of=inverse) if inverse else None,
+            ),
+            at=AT,
+        )
+    return OntologyDocument.from_registry(registry, version="v1")
+
+
+def access(*sources):
+    return TrustedAccess(
+        principal_id="reader",
+        authorization_fingerprint=json_fingerprint(list(sources)),
+        source_instances=("ontology:releases", *sources),
+        collection_ids=KnowledgeStore.collections_for(*sources),
+    )
+
+
+def ingest(path, rows, *, initialize=False):
+    policy = WritePolicy(
+        principal_id="writer",
+        authorization_fingerprint=json_fingerprint("s0-writer"),
+        source_instances=("ontology:releases", APOLLO, HERMES),
+        collection_ids=KnowledgeStore.collections_for(APOLLO, HERMES),
+        approvals=(ApprovalStatus.APPROVED,),
+    )
+    docs = {}
+    with Synirmos.open(path) as kg:
+        release = kg.ontologies.publish(ontology(), at=AT, policy=policy) if initialize else None
+        for project, key, text, day in rows:
+            observed = AT + timedelta(days=day)
+            docs[project, key] = kg.ingest_document(
+                key,
+                key,
+                text,
+                source_instance=project,
+                policy=policy,
+                timing=RevisionTiming(
+                    valid=ValidInterval(start=AT), observed_at=observed, info_horizon=observed
+                ),
+                approval=ApprovalStatus.APPROVED,
+                media_type="text/plain",
+            )
+    return release, docs
+
+
+def search(path, release, text, day, *projects):
+    now = AT + timedelta(days=day)
+    with (
+        Synirmos.open(path) as kg,
+        kg.session(
+            ontology=release,
+            access=access(*projects),
+            known_at=ReadPoint(valid_time=now, info_horizon=now),
+        ) as session,
+    ):
+        return session.retrieve(text, top_k=1)
+
+
+def technical(path):
+    release, _ = ingest(
+        path,
+        [
+            (APOLLO, "guide", GUIDE, 0),
+            (APOLLO, "other", "Jane Smith maintains the scheduler.", 0),
+            (
+                HERMES,
+                "guide",
+                "Gateway Keycloak Gateway Keycloak. Gateway no longer uses Keycloak.",
+                0,
+            ),
+        ],
+        initialize=True,
+    )
+    return {
+        "both": search(path, release, QUERY, 0, APOLLO, HERMES),
+        "apollo": search(path, release, QUERY, 0, APOLLO),
+    }
+
+
+def growing(path):
+    release, docs = ingest(
+        path,
+        [
+            (APOLLO, "maintainers", ALIAS, 0),
+            (APOLLO, "future", "FutureOnly change.", 5),
+        ],
+        initialize=True,
+    )
+    _, batch = ingest(
+        path,
+        [
+            (APOLLO, "duplicate", "FutureOnly change.", 1),
+            (APOLLO, "notes", "Smith introduced the gateway.", 1),
+        ],
+    )
+    before = search(path, release, "JSmith", 1, APOLLO)
+    correction = [(APOLLO, "maintainers", CORRECTION, 2)]
+    _, revised = ingest(path, correction)
+    after = search(path, release, "JSmith", 2, APOLLO)
+    _, replay = ingest(path, correction)
+    return {
+        "before": before,
+        "after": after,
+        "historical": search(path, release, "JSmith", 1, APOLLO),
+        "replayed": search(path, release, "JSmith", 2, APOLLO),
+        "early": search(path, release, "FutureOnly", 0, APOLLO),
+        "one_owner": search(path, release, "FutureOnly", 1, APOLLO),
+        "replacement": search(path, release, "withdrew", 2, APOLLO),
+        "duplicate_ids": [
+            d.chunks[0].occurrence_id for d in (docs[APOLLO, "future"], batch[APOLLO, "duplicate"])
+        ],
+        "revision_ids": [
+            d[APOLLO, "maintainers"].revision.revision_id for d in (docs, revised, replay)
+        ],
+    }
+
+
+def quotes(result):
+    return [item["quote"] for item in result["citations"]]
+
+
+if __name__ == "__main__":
+    with TemporaryDirectory() as tmp:
+        for workload in (repository, technical, growing):
+            result = workload(Path(tmp) / workload.__name__)
+            summary = {k: quotes(v) if isinstance(v, dict) else v for k, v in result.items()}
+            print(workload.__name__, json.dumps(summary, indent=2))

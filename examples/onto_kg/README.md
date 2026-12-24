@@ -6,6 +6,10 @@ Run `uv run --with jupyter jupyter lab examples/onto_kg/notebooks/` from the che
 
 ## Build from a source
 
+For the architecture refactor, run `uv run python -m examples.onto_kg.reference_workloads`.
+These [three offline baselines](../../docs/S0_REFERENCE_WORKLOADS.md) exercise Git
+comparisons, scoped citation retrieval and repeated ingestion with the current API.
+
 - How do I turn staff notes into sections? [Bring your own parser](notebooks/custom_parser.ipynb)
 - Which types and relationships belong in the graph? [Define a vocabulary](notebooks/00_ontology_registry.ipynb)
 - What could a reader see before the vocabulary changed? [Publish and reopen a vocabulary](notebooks/01_ontology_in_graph.ipynb)
