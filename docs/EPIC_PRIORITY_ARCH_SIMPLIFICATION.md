@@ -6,13 +6,31 @@
 
 Planning baseline: `9051be9` (Synirmos 0.6.1, GestaltDB 0.18.1). The APIs marked
 **target** are proposals, not installed features. No implementation stage has
-passed acceptance. Start with S0. Update this section with stage, slice, PR,
+passed full acceptance. Update this section with stage, slice, PR,
 evidence, remaining checks and blockers at each handoff. Distinguish implementation,
 verification and merge. An issue closing is not proof of acceptance.
 
 Planning checkpoint: created and verified ten native sub-issues and eleven direct
 blocking relationships under #154. All use `arch-refactor`. No external tracker
-is a blanket prerequisite. Next: #155 slice A, then record baseline measurements.
+is a blanket prerequisite.
+
+**S0A #155 (pushed `d4917b7`, [PR #166](https://github.com/mylonasc/synirmos/pull/166), unmerged):** [three executable fixtures and
+hand-labeled outcomes](S0_REFERENCE_WORKLOADS.md). Focused tests: 3 pass, 2 strict
+expected failures. Second-parent labels (#157) and current visibility after
+same-key append (#158) require follow-up in their owning stages. Full gate passed:
+1,396 library tests, 92.56% coverage, examples, package and wheel smoke.
+
+**S0B #155 (PR #166, pushed, locally verified, unmerged):** two native probes
+passed with `--extra rag` at `09f3417`: parameterized Cypher, explicit
+subclass/inverse reasoning separate from stored edges, and typed
+LanceDB prefilters on BM25 and vector search. Added [reproducible costs, consumer
+inventory and budgets](S0_REFERENCE_WORKLOADS.md#s0b-repeatable-work-and-quality-gates).
+Focused checks: 13 passed and the two S0A gaps reproduced. Repeated build embeds
+zero rows but returns all 14 visible records; indexed lookup returns five.
+`1964eb0` passed `uv run python scripts/check.py` on Python 3.11: 1,396 library
+tests passed, 2 skipped, 92.56% coverage; 48 example tests passed, 1 skipped,
+2 expected failures; package build and installed-wheel smoke passed. Await CI
+and review. Next after S0 acceptance: S1A #156 and S2A #157 in parallel.
 
 ## Decision and motivation
 
