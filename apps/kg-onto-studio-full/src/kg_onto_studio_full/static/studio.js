@@ -1288,6 +1288,8 @@ action("template-drammar", "click", async () => {
   $("version").value = preset.version_hint || "v1";
   $("policy").value = JSON.stringify(preset.manifest, null, 2);
   $("traversal").value = "";
+  $("supersedes").checked = false;
+  $("draft-preview").replaceChildren();
   return "Drammar narrative ontology loaded with its verified manifest. Preview the mapped JSON, then publish it as an immutable release.";
 });
 action("author", "submit", async () => {

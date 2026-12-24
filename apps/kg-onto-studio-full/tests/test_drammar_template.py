@@ -1,12 +1,13 @@
 """The bundled Drammar narrative preset imports and publishes unchanged."""
 
-import json
 import sys
 from datetime import UTC, datetime
 from pathlib import Path
 
 from kg_onto_studio_full.main import create_app
 from kg_onto_studio_full.turtle import ASSETS
+
+from synirmos.processing.ontology.models import OntologyClass, OntologyProperty
 
 REPO_ROOT = Path(__file__).resolve().parents[3]
 DRAMMAR_AT = datetime(1889, 5, 1, tzinfo=UTC)
@@ -53,6 +54,20 @@ def test_preset_previews_and_publishes_with_manifest_restored(tmp_path):
         }
         preview = post(c, "/api/ontology/turtle/preview", draft)
         assert preview["report"]["manifest_restored"] is True
+        for key, field, model in (
+            ("classes", "class_id", OntologyClass),
+            ("properties", "property_id", OntologyProperty),
+        ):
+            # Names/labels come from Turtle, while the policy manifest owns
+            # the rest of the declared metadata. Compare the restored models.
+            restored = {item[field]: item for item in preview["draft"][key]}
+            expected = {
+                identifier: model.model_validate(
+                    {field: identifier, "name": restored[identifier]["name"], **item}
+                ).model_dump(mode="json")
+                for identifier, item in preset["manifest"][key].items()
+            }
+            assert restored == expected
         assert len(preview["draft"]["classes"]) == 22
         assert len(preview["draft"]["properties"]) == 33
         by_id = {p["property_id"]: p for p in preview["draft"]["properties"]}
@@ -78,6 +93,4 @@ def test_bundled_assets_match_the_example_builders_byte_exact(tmp_path):
     _, onto_doc = build_drammar_document(at=DRAMMAR_AT)
     ttl_path, manifest_path = onto_doc.write(tmp_path, "drammar")
     assert ttl_path.read_bytes() == (ASSETS / "drammar.ttl").read_bytes()
-    assert json.loads(manifest_path.read_text(encoding="utf-8")) == json.loads(
-        (ASSETS / "drammar.policy.json").read_text(encoding="utf-8")
-    )
+    assert manifest_path.read_bytes() == (ASSETS / "drammar.policy.json").read_bytes()
