@@ -17,7 +17,8 @@ library coverage; two expected example gaps). CI and review remain separate.
 
 **S2A #157:** After S0 merge `610aa1e`, the [repository extension plan](EPIC_REPOSITORY.md#parser-extension-target)
 now distinguishes pure parse output from bounded graph contributions. Four
-focused tests and the offline example passed. Source adapters and Git projection
+focused tests and the offline example passed. Full gate at `30fc7f7` passed with
+1,400 tests (92.56% coverage), PR #168 unmerged. Source adapters and Git projection
 remain S2B/C; see the priority epic for status.
 
 **Synirmos Job Runtime ([#142](https://github.com/mylonasc/synirmos/issues/142),

@@ -142,10 +142,14 @@ promise that every newly proposed fact appears in the answer.
 
 ## Stage dependencies and ownership
 
-**S2A #157 (implementation, unmerged):** after S0 merge `610aa1e`, added
+**S2A #157 ([PR #168](https://github.com/mylonasc/synirmos/pull/168), pushed
+`30fc7f7`, unmerged):** after S0 merge `610aa1e`, added
 `synirmos.enrichment.Enricher` for bounded source-qualified entities, supported
 edges and owned passages. Four focused tests and `custom_enrichment.py` passed
-offline. Full gate pending. S2B owns source adapters; S2C owns Git comparisons
+offline. Full Python 3.11 gate with CI extras passed on `30fc7f7`: 1,400 library
+tests, 92.56% coverage, examples, package and installed wheel. The test suite
+includes both the existing LLM and new parser enrichment cases. S2B owns source
+adapters; S2C owns Git comparisons
 including the S0 second-parent regression. Persistent mapping belongs to S3.
 
 Dependencies are **direct completion gates**, not a ban on early design or fixture
