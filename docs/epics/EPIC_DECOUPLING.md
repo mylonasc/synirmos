@@ -408,7 +408,7 @@ treats a fresh decision as a replay; retracted pairs can be decided freshly
 again, and history/undo semantics are unchanged. New bounded
 `POST /api/proposals/batch` stages up to 8 distinct in-range chunks as one
 independent proposal per chunk inside a single read session; Ollama consent,
-chunk validation and whole-batch catalog room are checked before any model
+chunk validation and whole-batch catalog capacity are checked before any model
 call, per-chunk staged/empty/failed results keep earlier durable proposals
 when one passage fails, and nothing is approved, published, graph-written or
 cross-chapter reused inside the run. Reasoning and Maintain views now show
