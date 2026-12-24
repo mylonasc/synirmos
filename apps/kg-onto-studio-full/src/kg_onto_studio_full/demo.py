@@ -1,4 +1,8 @@
-"""Fictional evidence and an initial editable ontology. No external inputs."""
+"""Fictional evidence, an initial editable ontology, and a bundled long text."""
+
+import hashlib
+import re
+from pathlib import Path
 
 PERSON = "onto:person"
 ORG = "onto:organization"
@@ -139,3 +143,45 @@ ONTOLOGY = {
         ),
     ],
 }
+
+ASSETS = Path(__file__).resolve().parent / "assets"
+HOUND = ASSETS / "hound_of_the_baskervilles.txt"
+HOUND_SHA256 = "3c3e43511782f4be9a74587b2ffdc4d69fd6b982b572659375b6d41a4acb7f2b"
+HOUND_SAMPLE = "hound"
+HOUND_TITLE = "Hound of the Baskervilles (15 chapters)"
+
+# Same chapter-heading split as examples/drammar_sherlock/pipeline.py.
+CHAPTER_HEADING_RE = re.compile(r"^Chapter (\d+)\.\n(.+)$", re.MULTILINE)
+
+
+def hound_chapters() -> list[tuple[str, str, str]]:
+    """Verify and split the bundled public-domain novel into Markdown chapters.
+
+    Returns ``(sample_key, title, markdown_text)`` in reading order. Each
+    chapter keeps its original bytes (including its plain heading) and gains a
+    Markdown heading wrapper so the section-aligned chunker records the
+    chapter for every captured chunk.
+    """
+
+    raw = HOUND.read_bytes()
+    digest = hashlib.sha256(raw).hexdigest()
+    if digest != HOUND_SHA256:
+        raise ValueError(f"Unexpected novel SHA-256: {digest} != {HOUND_SHA256}")
+    text = raw.decode("utf-8")
+    matches = list(CHAPTER_HEADING_RE.finditer(text))
+    chapters = []
+    for index, match in enumerate(matches):
+        start = match.start()
+        end = matches[index + 1].start() if index + 1 < len(matches) else len(text)
+        number, title = int(match.group(1)), match.group(2).strip()
+        body = text[start:end].strip()
+        chapters.append(
+            (
+                f"hound-{number}",
+                f"The Hound of the Baskervilles — Chapter {number}: {title}",
+                f"# Chapter {number}: {title}\n\n{body}\n",
+            )
+        )
+    if len(chapters) != 15:
+        raise ValueError(f"Expected 15 chapters in the pinned novel, found {len(chapters)}")
+    return chapters

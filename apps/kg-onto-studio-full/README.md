@@ -89,6 +89,21 @@ Building or querying a LanceDB index does not trigger any of those actions.
    their byte spans. This is shared-entity traversal, not automatic `NEXT_CHUNK`
    expansion, same-name merging, or synthesis of a new fact across chapters.
 
+### Full-length extraction: the Baskerville sample
+
+Sources also offers **Hound of the Baskervilles (15 chapters)**: the complete
+public-domain novel (pinned SHA-256; see
+`src/kg_onto_studio_full/assets/HOUND.md`) is captured **server-side** as 15
+Markdown chapter sources — 430 chunks with exact byte spans (16–47 per
+chapter). The capture response returns only chapter IDs, titles and chunk
+counts; the reader fetches the selected chapter on demand. Chapter capture needs
+the raised server-side capture budget (`TEXT_LIMIT = 48_000` UTF-8 bytes; the
+paste editor stays at 24,000 characters) and the proposal catalog now allows
+1,024 staged proposals so the whole novel can be staged. These are demo
+budgets, not scale claims. Pick any chapter in the **Captured source** picker
+and run CPU GLiNER, GLiNER-Relex or a configured LLM over it. The scripted
+JERE fixture is available only for the fictional samples.
+
 ## Walkthrough: North Observatory
 
 1. **Ontology.** Preview and publish the prefilled Turtle `v1` draft. Inspect the mapped JSON and compiled
