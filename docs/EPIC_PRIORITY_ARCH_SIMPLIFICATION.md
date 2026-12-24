@@ -4,9 +4,8 @@
 
 ## Execution status
 
-Planning baseline: `9051be9` (Synirmos 0.6.1, GestaltDB 0.18.1). The APIs marked
-**target** are proposals, not installed features. No implementation stage has
-passed full acceptance. Update this section with stage, slice, PR,
+Planning baseline: `9051be9` (Synirmos 0.6.1, GestaltDB 0.18.1). Treat target
+examples as proposals except where verified below. Update this section with stage, slice, PR,
 evidence, remaining checks and blockers at each handoff. Distinguish implementation,
 verification and merge. An issue closing is not proof of acceptance.
 
@@ -14,13 +13,13 @@ Planning checkpoint: created and verified ten native sub-issues and eleven direc
 blocking relationships under #154. All use `arch-refactor`. No external tracker
 is a blanket prerequisite.
 
-**S0A #155 (pushed `d4917b7`, [PR #166](https://github.com/mylonasc/synirmos/pull/166), unmerged):** [three executable fixtures and
+**S0A #155 (pushed `d4917b7`, [PR #166](https://github.com/mylonasc/synirmos/pull/166), merged):** [three executable fixtures and
 hand-labeled outcomes](S0_REFERENCE_WORKLOADS.md). Focused tests: 3 pass, 2 strict
 expected failures. Second-parent labels (#157) and current visibility after
 same-key append (#158) require follow-up in their owning stages. Full gate passed:
 1,396 library tests, 92.56% coverage, examples, package and wheel smoke.
 
-**S0B #155 (PR #166, pushed, locally verified, unmerged):** two native probes
+**S0B #155 (PR #166, merged `610aa1e`):** two native probes
 passed with `--extra rag` at `09f3417`: parameterized Cypher, explicit
 subclass/inverse reasoning separate from stored edges, and typed
 LanceDB prefilters on BM25 and vector search. Added [reproducible costs, consumer
@@ -29,8 +28,16 @@ Focused checks: 13 passed and the two S0A gaps reproduced. Repeated build embeds
 zero rows but returns all 14 visible records; indexed lookup returns five.
 `1964eb0` passed `uv run python scripts/check.py` on Python 3.11: 1,396 library
 tests passed, 2 skipped, 92.56% coverage; 48 example tests passed, 1 skipped,
-2 expected failures; package build and installed-wheel smoke passed. Await CI
-and review. Next after S0 acceptance: S1A #156 and S2A #157 in parallel.
+2 expected failures; package build and installed-wheel smoke passed. Four CI
+checks passed. #155 closed; #156 and #157 unblocked.
+
+**S1A #156 ([PR #167](https://github.com/mylonasc/synirmos/pull/167), pushed
+`97cfd3b`, unmerged):** `KnowledgeBase.open`, `ingest_text`
+and `document` support proposed-only local capture and scoped lookup without
+an ontology. Three focused tests and `examples/onto_kg/local_workspace.py`
+passed. Changed keys require explicit future replacement semantics (#158).
+Full Python 3.11 gate passed: 1,399 library tests, 92.59% coverage, example
+regressions, build and installed wheel. Next: S1B vocabulary. S2A is in PR #168.
 
 ## Decision and motivation
 

@@ -7,6 +7,23 @@ Applications can query published records with citations and replay earlier views
 
 Built-in inputs include plain text, Markdown, local Git history, Python source and selected GitHub issues and pull requests. [Custom parsers](examples/onto_kg/notebooks/custom_parser.ipynb) operate on captured bytes.
 
+## Local workspace
+
+`KnowledgeBase.open(path)` is the S1A entry point for a trusted, single-owner
+local directory. It creates a `graph/` subdirectory with a private local-v1 marker
+and a distinct source identity. Keep the entire directory together. The marker
+distinguishes formats; it does not authenticate users. Use one writer and a
+trusted filesystem. Existing `Synirmos.open` stores and shared hosts retain
+explicit grants and policies; no automatic adoption or format conversion.
+
+`ingest_text(text, key=...)` captures UTF-8 plain text with proposed visibility.
+Validity defaults to first capture. Backdating `valid_from` never backdates
+knowledge. A `document(key, at=...)` lookup uses that instant for both source
+validity and knowledge. Repeating the same text and validity reuses the original
+observation. Different text or validity at an existing key is refused; writing a
+new key is independent evidence, not replacement. Explicit replacement belongs
+to S3. A missing visible key returns `None`; incomplete reads fail explicitly.
+
 ## Core capabilities
 
 1. **Build and index KGs from source evidence.** Specialized source adapters and

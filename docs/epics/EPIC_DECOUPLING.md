@@ -13,7 +13,10 @@ below; reconcile affected sections as each replacement is verified. [S0A #155](.
 now records three offline baselines and the comparison/replacement gaps tracked by
 #157 and #158. PR #166: S0A gate passed; S0B native probes, workload measurements
 and migration inventory recorded. S0B local gate passed at `1964eb0` (92.56%
-library coverage; two expected example gaps). CI and review remain separate.
+library coverage; two expected example gaps). Merged at `610aa1e`, all four CI
+checks passed. S1A #156 adds isolated local capture, replay and historical
+document summaries; #167 passed the full local gate at `97cfd3b` (92.59%).
+See the priority epic for S1B follow-up.
 
 **Synirmos Job Runtime ([#142](https://github.com/mylonasc/synirmos/issues/142),
 single implementation [draft PR #148](https://github.com/mylonasc/synirmos/pull/148)).**
