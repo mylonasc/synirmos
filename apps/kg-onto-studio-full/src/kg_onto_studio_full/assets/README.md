@@ -8,10 +8,12 @@ narrative ontology** preset in the Ontology pane. Drammar (Lombardo, Damiano,
 beliefs, values and clues; this Synirmos-native `drammar-sherlock-v2` mapping
 (22 classes, 33 properties, transitive/symmetric/inverse entailments, the
 `onto:intends_plan` property chain, and 3 typed datatype attributes) is defined
-in [`../../../../examples/drammar_sherlock/drammar_ontology.py`](../../../../examples/drammar_sherlock/drammar_ontology.py)
+in [`examples/drammar_sherlock/drammar_ontology.py`](../../../../../examples/drammar_sherlock/drammar_ontology.py)
 and used end-to-end by the [Drammar + Sherlock
-example](../../../../examples/drammar_sherlock/README.md). Modeling notes:
-[`DESIGN.md`](../../../../examples/drammar_sherlock/DESIGN.md).
+example](../../../../../examples/drammar_sherlock/README.md). Modeling notes:
+[`DESIGN.md`](../../../../../examples/drammar_sherlock/DESIGN.md). These files
+are exports of the repository's mapping under [Apache 2.0](../../../../../LICENSE),
+not a redistribution of an upstream Drammar ontology file.
 
 Do not hand-edit these files. They are the exported pair; regenerate them from
 the example builders (the drift test in `tests/test_drammar_template.py` fails
