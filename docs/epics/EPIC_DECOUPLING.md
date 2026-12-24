@@ -67,6 +67,30 @@ remain follow-up work under #140. Shared composed-run spending recovery remains
   full-novel Stop/Resume acceptance; range, modal reasoning and synthesis are
   also deferred.
 
+**Relex relation hardening for camelCase ontologies ([#149](https://github.com/mylonasc/synirmos/issues/149), refs [#119](https://github.com/mylonasc/synirmos/issues/119)) — branch `relex-hardening`.**
+- Probe (#119) established that the bundled Drammar + Baskerville example
+  stages zero relex edges: camelCase relation labels are out-of-distribution
+  for `knowledgator/gliner-relex-base-v1.0` (`relations_seen=0`, all drop
+  counters zero). Implemented deterministic natural-phrase label projection
+  in the release seam (default-on, fingerprint-covered, collision fallback),
+  docstring caveats across the GLiNER adapters, and a UI hint that
+  distinguishes model abstention from gate drops.
+- Measured 12 configurations over Hound chapter 1 chunks 0-2 (script:
+  disposable, evidence on #149): predicate projection is the decisive lever
+  (projected+tuned → 2-4 admitted edges incl. correct `holds belief` @0.75;
+  raw labels+tuned gates → still 0). Entity gate 0.40 removes fragment
+  endpoints (`gn`, `his`) that pollute otherwise-correct edges; sentence
+  distance 2 recovers cross-sentence narrative edges, 3 adds nothing.
+  Class-label projection alone changes nothing; release definitions
+  (entity-label descriptions) measurably suppress abstract-class firing —
+  a future per-vocabulary description toggle is noted, not implemented.
+- New Studio `RelexOptions` defaults from the grid: entity 0.40, relation
+  0.35, adjacency blank, distance 2. Offline gates green incl. the extended
+  opt-in live relex test (now asserts a grounded works-for edge through the
+  projected seam); end-to-end `workflow.propose` re-probe recorded on #149.
+  #131 live full-novel acceptance stays open and can now actually exercise
+  relex edges.
+
 **KG Onto Studio Full source-text entity & relation annotation sync (`fix/studio-source-annotations`).**
 - Fixed `workflow.py:graph_view()` & `structure.py:approved_structure()` to union
   all visible `MENTIONS` edge `evidence_ids` onto each resolved entity, include

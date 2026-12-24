@@ -7,6 +7,21 @@ available on PyPI.
 
 ### Added
 
+- Natural-phrase label projection for GLiNER-family extractors (#149, refs
+  #119): `natural_phrase_label` in `synirmos.processing.ontology.gliner`
+  deterministically maps release names to model-facing phrases
+  (`holdsAsset` → `holds asset`, `works_for` → `works for`) with a
+  collision-resolved fallback; `gliner_for_release`/`relex_for_release`
+  apply it by default (`project_labels=False` opts out). Measured on the
+  bundled Drammar + Baskerville preset: camelCase relation labels produced
+  `relations_seen=0` on the real relex checkpoint, while projected labels
+  fire supported edges (`holds belief` @0.75, `takes place at` @0.76).
+  KG Onto Studio Full `RelexOptions` defaults re-calibrated from the same
+  grid (entity `0.5 → 0.40`, relation `0.65 → 0.35`, adjacency `0.55 →
+  follow-entity`, sentence distance `1 → 2`), saved settings keep their
+  stored values; the proposal UI now states when the model itself proposed
+  no raw relations. The opt-in live relex test asserts relations, not only
+  entities.
 - Ontology-grounded neuro-symbolic post-extraction correction (#127, refs #126):
   neutral `synirmos.extraction.correction` (`CorrectionPolicy`,
   `CorrectionAction`, `CorrectionReport`, `correct_candidates`, and composable
