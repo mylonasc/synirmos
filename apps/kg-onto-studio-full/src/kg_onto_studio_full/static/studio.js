@@ -339,6 +339,7 @@ function showWorkflowStatus() {
     graph: pin() ? "Saved snapshot" : release ? "Current view" : "Needs release",
     evolve: pendingTerms ? `${pendingTerms} to review` : state.induction.length ? `${state.induction.length} released` : "No suggestions yet",
     maintain: release ? "Current graph" : "Needs release",
+    rules: state.rulepacks.length ? `${state.rulepacks.length} pack(s)` : "No rule packs",
     models: configuredProviders().length ? `${configuredProviders().length} LLM provider(s)` : "Backends & LLM",
   };
   for (const [stage, text] of Object.entries(status)) $(`status-${stage}`).textContent = text;
@@ -354,6 +355,8 @@ async function refresh(prefer = {}) {
   options("batch-source", sources, sources.length ? null : "No captured sources", prefer.source);
   options("induction-source", sources, sources.length ? null : "No captured sources", prefer.source);
   options("pin", state.pins.map((p) => [p.id, p.label]), "Current graph", prefer.pin);
+  options("rule-pack", state.rulepacks.map((p) => [p.id, `${p.version} · ${p.rules.length} rules · ${p.release_version}`]), "Publish a pack first", prefer.pack);
+  options("rule-pin", state.pins.map((p) => [p.id, p.label]), "Current graph", prefer.pin);
   const indexPinOptions = [
     ...state.pins.map((p) => [p.id, p.label]),
     ...(state.releases.length ? [["__current__", "Current graph (save snapshot & build)"]] : []),
@@ -1226,6 +1229,7 @@ async function render() {
   if (active === "graph") await showGraph();
   if (active === "evolve") showEvolution();
   if (active === "maintain") await showGraph(true);
+  if (active === "rules") await showRulepacks();
 }
 
 for (const button of document.querySelectorAll("[data-pane]")) {
@@ -1734,6 +1738,142 @@ async function showReasoning(output, params = "") {
 }
 action("reason", "click", () => showReasoning("reason-view"));
 action("reason-pin", "click", () => showReasoning("reason-pin-view", readParams()));
+
+const ruleTerm = (value) => value && typeof value === "object"
+  ? (value.variable !== undefined ? `?${value.variable}` : JSON.stringify(value.value))
+  : value;
+const ruleAtom = (atom) => `${ruleTerm(atom.subject)} ${atom.predicate} ${ruleTerm(atom.object)}`;
+const ruleText = (rule) => `${ruleAtom(rule.head)}  ⇐  ${rule.body.map(ruleAtom).join("  ∧  ")}`;
+function codeDetails(title, text) {
+  const node = el("details");
+  node.append(el("summary", title), el("pre", text));
+  return node;
+}
+
+async function showRulepacks() {
+  const data = await api("/rules");
+  const presetView = $("preset-view");
+  presetView.replaceChildren();
+  for (const preset of data.presets) {
+    const publish = tip(
+      el("button", "Publish preset"),
+      `Publishes the bundled ${preset.version} pack (${preset.rules.length} Horn rules) as an immutable RulePack bound to the working release.`,
+    );
+    publish.addEventListener("click", () => run(async () => {
+      const pack = await api("/rules", {preset: preset.id});
+      await refresh({pack: pack.id});
+      return `Published ${pack.version} (${pack.rules.length} rules) against release ${pack.release_version}.`;
+    }));
+    presetView.append(card(preset.version, el("p", preset.note),
+      codeDetails(`${preset.rules.length} Horn rules`, preset.rules.map(ruleText).join("\n")), publish));
+  }
+  const packView = $("pack-view");
+  packView.replaceChildren();
+  if (!data.packs.length) {
+    packView.append(el("p", "No rule packs published yet."));
+    return;
+  }
+  for (const pack of data.packs) {
+    const use = tip(
+      el("button", "Evaluate now"),
+      "Selects this pack in the evaluate form and runs point reasoning over the current graph.",
+    );
+    use.addEventListener("click", () => run(async () => {
+      $("rule-pack").value = pack.id;
+      return await evaluateRules();
+    }));
+    packView.append(card(`${pack.version} · release ${pack.release_version}`,
+      el("small", `${pack.rules.length} rules · fingerprint ${pack.fingerprint.slice(0, 16)}…${pack.preset ? ` · from preset ${pack.preset}` : " · hand-authored"}`),
+      codeDetails(`${pack.rules.length} Horn rules`, pack.rules.map(ruleText).join("\n")), use));
+  }
+}
+
+async function openInSources(span) {
+  const select = $("source-view-select");
+  if (![...select.options].some((option) => option.value === span.revision_id))
+    return "The cited revision is no longer listed in the Sources reader.";
+  drawSource(await api(`/sources/${enc(span.revision_id)}`));
+  for (const box of $("source-view").querySelectorAll("details")) {
+    const match = box.querySelector("summary")?.textContent.match(/bytes (\d+)–(\d+)/);
+    if (match && Number(match[1]) <= span.start && span.end <= Number(match[2])) {
+      box.open = true;
+      box.scrollIntoView({block: "center", behavior: "smooth"});
+      break;
+    }
+  }
+  return `The Sources pane now shows the passage containing bytes ${span.start}–${span.end}.`;
+}
+
+function factCard(item, name) {
+  const fact = item.fact;
+  const ruleStep = Boolean(item.steps[0]?.rule_id.startsWith("rule-pack:"));
+  const box = card(`${name(fact.subject)} → ${fact.predicate} → ${name(fact.object)}`);
+  box.querySelector("h3").append(
+    el("span", ruleStep ? " derived by rule pack" : " native entailment", `badge ${ruleStep ? "rule" : "native"}`),
+  );
+  box.append(el("small", `${item.steps.length} proof step(s) · ${item.leaves.length} supporting record(s)`));
+  if (item.steps.length) {
+    const proof = el("details");
+    proof.append(el("summary", "Proof tree"),
+      ...item.steps.map((step) => el("p", `${step.rule_id} proves ${ruleAtom(step.conclusion)} from ${step.premises.map(ruleAtom).join("  ∧  ")}`)));
+    box.append(proof);
+  }
+  for (const leaf of item.leaves) {
+    const leafBox = el("details");
+    leafBox.append(el("summary", `Support · ${ruleAtom(leaf.fact)} · record ${leaf.record_id.slice(0, 16)}…`));
+    if (leaf.citations.length) {
+      for (const cite of leaf.citations) {
+        const cited = evidence(cite);
+        const jump = tip(
+          el("button", "Open in Sources"),
+          "Switches the Sources pane reader to the cited revision and expands the passage containing these exact bytes.",
+        );
+        jump.addEventListener("click", () => run(() => openInSources(cite.span)));
+        cited.append(jump);
+        leafBox.append(cited);
+      }
+    } else {
+      leafBox.append(el("p", "No citation reachable for this support."));
+    }
+    box.append(leafBox);
+  }
+  return box;
+}
+
+async function evaluateRules() {
+  const pack = $("rule-pack").value;
+  if (!pack) return "Publish a rule pack first.";
+  const query = new URLSearchParams();
+  const pin = $("rule-pin").value;
+  if (pin) query.set("pin", pin);
+  const predicate = $("rule-predicate").value.trim();
+  if (predicate) query.set("predicate", predicate);
+  if ($("rule-equality").checked) query.set("equality", "on");
+  const report = await api(`/rules/${enc(pack)}/evaluate?${query}`, {});
+  const graph = await api(`/graph?${pin ? `pin=${enc(pin)}` : new URLSearchParams({activation: report.pack.activation})}`);
+  const names = new Map(graph.entities.map((entity) => [entity.entity_id, nameOf(entity)]));
+  const name = (id) => names.get(id) || id;
+  const view = $("rule-report");
+  view.replaceChildren();
+  const summary = card(`Rule pack ${report.pack.version} · ${report.complete ? "complete" : "partial"}`,
+    el("small", `release ${report.release} · ${report.inferred.length} derived fact(s) · ${report.uncited} without citations · ${report.gaps.length} gap(s)`),
+    el("small", `snapshot ${report.snapshot.snapshot_id.slice(0, 16)}… at ${report.snapshot.point.valid_time}`));
+  view.append(summary);
+  if (report.equality) view.append(...equalityCards(report.equality, name));
+  for (const item of report.inferred) view.append(factCard(item, name));
+  if (report.gaps.length) view.append(details("Gaps", report.gaps));
+  return `Evaluated ${report.pack.version}: ${report.inferred.length} derived fact(s) at ${report.snapshot.point.valid_time}.`;
+}
+
+action("rule-form", "submit", async () => {
+  const rules = JSON.parse($("rule-json").value || "[]");
+  const pack = await api("/rules", {version: $("rule-version").value.trim(), rules});
+  $("rule-version").value = "";
+  $("rule-json").value = "";
+  await refresh({pack: pack.id});
+  return `Published ${pack.version} (${pack.rules.length} rules) against release ${pack.release_version}.`;
+});
+action("evaluate-rules", "submit", evaluateRules);
 action("full-reset", "click", async () => {
   const ok = window.confirm(
     "Full reset: delete all extracted entities, relations, staged proposals, captured sources, saved pins, LanceDB indexes, and ontology releases from this workspace?\n\nConfigured LLM providers, saved API keys, and model settings will be kept.",
@@ -1741,7 +1881,7 @@ action("full-reset", "click", async () => {
   if (!ok) return "Reset cancelled.";
   await api("/workspace/reset", {confirm: true});
   sourceCache.clear();
-  for (const id of ["draft-preview", "ontology-view", "source-view", "proposal-view", "graph-view", "search-view", "reason-pin-view", "evolution-view", "maintenance-view", "reason-view", "index-view"]) {
+  for (const id of ["draft-preview", "ontology-view", "source-view", "proposal-view", "graph-view", "search-view", "reason-pin-view", "evolution-view", "maintenance-view", "reason-view", "index-view", "preset-view", "pack-view", "rule-report"]) {
     $(id).replaceChildren();
   }
   await refresh();

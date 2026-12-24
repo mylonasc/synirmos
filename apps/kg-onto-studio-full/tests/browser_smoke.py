@@ -19,7 +19,7 @@ def click(page, label):
 
 def verify_workflow_map(page):
     nav = page.get_by_role("navigation", name="Workflow map")
-    expect(nav.get_by_role("button")).to_have_count(8)
+    expect(nav.get_by_role("button")).to_have_count(9)
     expect(nav.get_by_role("button", name="1 · Ontology")).to_have_attribute("aria-current", "step")
     expect(nav.locator("#status-ontology")).to_have_text("No release yet")
     expect(nav.locator("#status-review")).to_have_text("Needs inputs")
@@ -37,6 +37,7 @@ def verify_workflow_map(page):
         ("index-config", "graph", "configuration"),
         ("graph", "maintain", None),
         ("maintain", "graph", "feedback"),
+        ("graph", "rules", None),
     }
     lines = nav.locator("#workflow-edges polyline")
     expect(lines).to_have_count(len(expected))

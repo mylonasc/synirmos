@@ -5,6 +5,43 @@ The baseline used GestaltDB 0.17.0 on LMDB.
 
 ## Execution status — update during delivery
 
+**Demo Baskerville in-app pipeline — Slice D RulePack reasoning pane
+(`app-slice-d-rulepack-pane`; [#135](https://github.com/mylonasc/synirmos/issues/135)
+of [#131](https://github.com/mylonasc/synirmos/issues/131). Slices A–C are
+implemented and pushed as open PRs
+[#136](https://github.com/mylonasc/synirmos/pull/136),
+[#137](https://github.com/mylonasc/synirmos/pull/137),
+[#138](https://github.com/mylonasc/synirmos/pull/138); this branch is based on
+`main` and overlaps them only in the Studio UI files).**
+- Backend: new `rules.py` seam — static Drammar preset assets
+  (`presets/drammar-{narrative,alibi}-rules-v1.json`, exported verbatim from
+  the `examples/drammar_sherlock` builders, version + rules only; the app
+  supplies the release activation and `now()` at publish), preset/hand-authored
+  publishing through `kg.publish_rule_pack` + `RulePackMapper` under the fixed
+  `POLICY`, predicate allowlist (release object properties ∪ reserved
+  `inferred:*`), immutable version rejection, and bounded evaluation
+  (`PointReasoningLimits(max_results=2_000, max_source_bytes=16 MiB)` mirroring
+  the pipeline) via `Workbench.session(rule_pack_id=…)` so the pack is pinned
+  inside the snapshot itself; `GET/POST /api/rules`,
+  `POST /api/rules/{pack}/evaluate?predicate=&equality=&pin=` and a
+  `rulepacks` key in `/api/state` are additive to the demo API.
+- UI: 7th workflow-map node **7 · Rules** (graph→rules edge), preset cards,
+  hand-authored Horn editor (`{"variable": …}` terms), evaluate form (pack /
+  saved read point / predicate filter / reviewed-identity toggle), derived-fact
+  cards with rule-vs-native badges, proof trees, per-leaf verbatim citations
+  with an *Open in Sources* jump that reuses the Sources-pane reader.
+- Typed-rule packs (bundled alibi preset) publish but point-evaluate with an
+  explicit 400 until valid-time range evaluation is exposed (deferred #131
+  follow-up, same as `evaluate_range`/epistemic/synthesis).
+- Offline acceptance `tests/test_rulepacks.py`: fixture Drammar-shaped release
+  authored through the API, scripted JERE chapter, preset publish → proof with
+  byte-exact citations, hand-authored pack, reviewed identity → read-time
+  equality report, saved-pin replay, stale-pack-at-pin 400, and a byte-drift
+  test that the preset assets equal the example builders. Gates: app suite
+  `20 passed / 4 extras-skipped` on this branch base (includes the 3 new
+  rule-pack tests), ruff clean, `node --check` on both JS files;
+  browser smoke updated (9 nav buttons, 14 workflow edges) pending live run.
+
 **KG Onto Studio Full source-text entity & relation annotation sync (`fix/studio-source-annotations`).**
 - Fixed `workflow.py:graph_view()` & `structure.py:approved_structure()` to union
   all visible `MENTIONS` edge `evidence_ids` onto each resolved entity, include

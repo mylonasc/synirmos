@@ -14,13 +14,14 @@ from starlette.middleware.trustedhost import TrustedHostMiddleware
 
 from synirmos.core.limits import ReadLimitError
 from synirmos.core.logging import get_logger, log_stage
+from synirmos.core.reasoning import HornRule
 from synirmos.core.supports import PublishedEqualityRef
 from synirmos.processing.ontology.compiler import compile_schema
 from synirmos.processing.ontology.induction_review import TermDecision
 from synirmos.processing.ontology.models import OntologyClass, OntologyProperty
 from synirmos.storage.errors import GraphError
 
-from . import demo, indexed, logs, maintenance, models, turtle, workflow
+from . import demo, indexed, logs, maintenance, models, rules, turtle, workflow
 from .structure import passage_tags
 from .workspace import Missing, Workbench, Workspace, point
 
@@ -151,6 +152,13 @@ class LogLevelUpdate(Command):
     level: Literal["DEBUG", "INFO", "WARNING", "ERROR"]
 
 
+class PublishRules(Command):
+    preset: Short | None = None
+    version: Version | None = None
+    rules: list[HornRule] | None = Field(default=None, min_length=1, max_length=32)
+    activation: Short | None = None
+
+
 def create_app(root: Path, *, env: Mapping[str, str] | None = None) -> FastAPI:
     app = FastAPI(title="KG Onto Studio Full")
     app.add_middleware(TrustedHostMiddleware, allowed_hosts=["localhost", "127.0.0.1"])
@@ -245,6 +253,7 @@ def register_build_routes(app, workbench):
                 for row in w.rows("source")
             ],
             "pins": w.rows("pin"),
+            "rulepacks": w.rows("rulepack"),
             "index_available": indexed.available(),
             "indexes": w.rows("index"),
             "induction": w.rows("induction"),
@@ -442,6 +451,24 @@ def register_read_and_maintenance_routes(app, workbench):
     ):
         with w.replay(pin) if pin else w.session(activation) as (session, _):
             return maintenance.reason(w, session, predicate)
+
+    @app.get("/api/rules")
+    def rule_packs(w: W):
+        return rules.list_packs(w)
+
+    @app.post("/api/rules", status_code=201)
+    def publish_rules(data: PublishRules, w: W):
+        return rules.publish(w, **data.model_dump())
+
+    @app.post("/api/rules/{pack}/evaluate")
+    def evaluate_rule_pack(
+        pack: str,
+        w: W,
+        predicate: str | None = None,
+        equality: Literal["on", "off"] = "off",
+        pin: str | None = None,
+    ):
+        return rules.evaluate(w, pack, predicate=predicate, equality=equality == "on", pin=pin)
 
     @app.post("/api/induction/{source_id}", status_code=201)
     def induce(source_id: str, data: Induce, w: W):

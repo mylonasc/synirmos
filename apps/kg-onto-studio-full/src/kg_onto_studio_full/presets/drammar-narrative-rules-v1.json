@@ -1,0 +1,292 @@
+{
+  "rules": [
+    {
+      "body": [
+        {
+          "object": {
+            "variable": "p1"
+          },
+          "predicate": "onto:intends_plan",
+          "subject": {
+            "variable": "a"
+          }
+        },
+        {
+          "object": {
+            "variable": "p2"
+          },
+          "predicate": "onto:intends_plan",
+          "subject": {
+            "variable": "b"
+          }
+        },
+        {
+          "object": {
+            "variable": "p2"
+          },
+          "predicate": "onto:in_conflict_with",
+          "subject": {
+            "variable": "p1"
+          }
+        }
+      ],
+      "head": {
+        "object": {
+          "variable": "b"
+        },
+        "predicate": "inferred:agent_in_conflict",
+        "subject": {
+          "variable": "a"
+        }
+      },
+      "rule_id": "drammar:agent_conflict_from_plans"
+    },
+    {
+      "body": [
+        {
+          "object": {
+            "variable": "belief"
+          },
+          "predicate": "onto:holds_belief",
+          "subject": {
+            "variable": "a"
+          }
+        },
+        {
+          "object": {
+            "variable": "state"
+          },
+          "predicate": "onto:contradicts_state",
+          "subject": {
+            "variable": "belief"
+          }
+        }
+      ],
+      "head": {
+        "object": {
+          "variable": "belief"
+        },
+        "predicate": "inferred:holds_false_belief",
+        "subject": {
+          "variable": "a"
+        }
+      },
+      "rule_id": "drammar:dramatic_irony"
+    },
+    {
+      "body": [
+        {
+          "object": {
+            "variable": "asset"
+          },
+          "predicate": "onto:next_heir_of",
+          "subject": {
+            "variable": "a"
+          }
+        },
+        {
+          "object": {
+            "variable": "asset"
+          },
+          "predicate": "onto:holds_asset",
+          "subject": {
+            "variable": "b"
+          }
+        },
+        {
+          "object": {
+            "variable": "g"
+          },
+          "predicate": "onto:has_goal",
+          "subject": {
+            "variable": "a"
+          }
+        },
+        {
+          "object": {
+            "variable": "asset"
+          },
+          "predicate": "onto:targets_asset",
+          "subject": {
+            "variable": "g"
+          }
+        }
+      ],
+      "head": {
+        "object": {
+          "variable": "b"
+        },
+        "predicate": "inferred:has_inheritance_motive",
+        "subject": {
+          "variable": "a"
+        }
+      },
+      "rule_id": "drammar:inheritance_motive"
+    },
+    {
+      "body": [
+        {
+          "object": {
+            "variable": "p1"
+          },
+          "predicate": "inferred:moral_dilemma_over",
+          "subject": {
+            "variable": "a"
+          }
+        },
+        {
+          "object": {
+            "variable": "val"
+          },
+          "predicate": "onto:threatens_value",
+          "subject": {
+            "variable": "p1"
+          }
+        }
+      ],
+      "head": {
+        "object": {
+          "variable": "val"
+        },
+        "predicate": "inferred:appraised_distress_for",
+        "subject": {
+          "variable": "a"
+        }
+      },
+      "rule_id": "drammar:occ_appraised_distress"
+    },
+    {
+      "body": [
+        {
+          "object": {
+            "variable": "val"
+          },
+          "predicate": "onto:engages_value",
+          "subject": {
+            "variable": "a"
+          }
+        },
+        {
+          "object": {
+            "variable": "b"
+          },
+          "predicate": "onto:bound_to",
+          "subject": {
+            "variable": "a"
+          }
+        },
+        {
+          "object": {
+            "variable": "p1"
+          },
+          "predicate": "onto:intends_plan",
+          "subject": {
+            "variable": "b"
+          }
+        },
+        {
+          "object": {
+            "variable": "val"
+          },
+          "predicate": "onto:threatens_value",
+          "subject": {
+            "variable": "p1"
+          }
+        }
+      ],
+      "head": {
+        "object": {
+          "variable": "p1"
+        },
+        "predicate": "inferred:moral_dilemma_over",
+        "subject": {
+          "variable": "a"
+        }
+      },
+      "rule_id": "drammar:occ_moral_dilemma"
+    },
+    {
+      "body": [
+        {
+          "object": {
+            "variable": "act"
+          },
+          "predicate": "onto:has_plan_step",
+          "subject": {
+            "variable": "p1"
+          }
+        },
+        {
+          "object": {
+            "variable": "state"
+          },
+          "predicate": "onto:has_effect",
+          "subject": {
+            "variable": "act"
+          }
+        },
+        {
+          "object": {
+            "variable": "g"
+          },
+          "predicate": "onto:frustrates_goal",
+          "subject": {
+            "variable": "state"
+          }
+        },
+        {
+          "object": {
+            "variable": "p2"
+          },
+          "predicate": "onto:motivates_plan",
+          "subject": {
+            "variable": "g"
+          }
+        }
+      ],
+      "head": {
+        "object": {
+          "variable": "p2"
+        },
+        "predicate": "inferred:frustrates_plan",
+        "subject": {
+          "variable": "p1"
+        }
+      },
+      "rule_id": "drammar:plan_frustrated"
+    },
+    {
+      "body": [
+        {
+          "object": {
+            "variable": "b"
+          },
+          "predicate": "inferred:has_inheritance_motive",
+          "subject": {
+            "variable": "a"
+          }
+        },
+        {
+          "object": {
+            "variable": "inst"
+          },
+          "predicate": "onto:controls_instrument",
+          "subject": {
+            "variable": "a"
+          }
+        }
+      ],
+      "head": {
+        "object": {
+          "variable": "b"
+        },
+        "predicate": "inferred:prime_suspect_against",
+        "subject": {
+          "variable": "a"
+        }
+      },
+      "rule_id": "drammar:prime_suspect_motive_and_means"
+    }
+  ],
+  "version": "drammar-narrative-rules-v1"
+}

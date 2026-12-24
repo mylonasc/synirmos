@@ -4,8 +4,8 @@
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
   <title>KG Onto Studio Full</title>
-  <link rel="stylesheet" href="/static/studio.css?v=13">
-  <script type="module" src="/static/studio.js?v=17"></script>
+  <link rel="stylesheet" href="/static/studio.css?v=14">
+  <script type="module" src="/static/studio.js?v=18"></script>
 </head>
 <body>
   <header>
@@ -33,6 +33,7 @@
       <button data-pane="graph" aria-controls="graph" aria-labelledby="step-graph" aria-describedby="status-graph" data-tip="Explore the interactive Graph + Sources visualizer, freeze bitemporal snapshot pins, and run cited Reference or LanceDB hybrid search and point reasoning."><span id="step-graph">4 · Graph &amp; search</span><small id="status-graph"></small></button>
       <button data-pane="evolve" aria-controls="evolve" aria-labelledby="step-evolve" aria-describedby="status-evolve" data-tip="Propose grounded new ontology classes and properties from source passages, review every term against verbatim quotes, and publish a superseding release."><span id="step-evolve">5 · Evolve ontology</span><small id="status-evolve"></small></button>
       <button data-pane="maintain" aria-controls="maintain" aria-labelledby="step-maintain" aria-describedby="status-maintain" data-tip="Record or undo reversible ReviewedSameAs identity merges and retract individual relation supports without rewriting historical snapshots."><span id="step-maintain">6 · Maintain</span><small id="status-maintain"></small></button>
+      <button data-pane="rules" aria-controls="rules" aria-labelledby="step-rules" aria-describedby="status-rules" data-tip="Publish immutable versioned Horn RulePacks bound to a release and run bounded read-time point reasoning with full proof trees and verbatim citations."><span id="step-rules">7 · Rules</span><small id="status-rules"></small></button>
       <button data-pane="models" class="configuration" aria-controls="models" aria-labelledby="step-models" aria-describedby="status-models" data-tip="Configure interchangeable OpenAI-compatible (e.g. Strata, OpenAI) and Ollama LLM providers, local GLiNER checkpoints, and JERE execution limits."><span id="step-models">Model settings</span><small id="status-models">Backends &amp; LLM</small></button>
       <button data-pane="index-config" class="configuration" aria-controls="index-config" aria-labelledby="step-index" aria-describedby="status-index" data-tip="Build scoped LanceDB BM25 + vector sidecar indexes (graph-hybrid-v5) over immutable graph snapshots using offline hash or live embedding models."><span id="step-index">Index settings</span><small id="status-index">LanceDB</small></button>
     </div>
@@ -160,6 +161,35 @@
       <div id="maintenance-view"></div>
       <button id="reason" data-tip="Evaluates current ReviewedSameAs equivalence classes and declared ontology entailments in GestaltDB, returning every inferred fact with its supporting source proofs.">Evaluate current identity and inferred facts</button>
       <div id="reason-view"></div>
+    </section>
+    <section id="rules" class="pane" hidden>
+      <h2>Rule packs and read-time proofs</h2>
+      <p>RulePacks are immutable, versioned Horn rules bound to one ontology release. Evaluation runs inside one pinned read point and writes nothing: derived facts stay read-time proofs over approved supports, each step citable to verbatim source bytes.</p>
+      <div class="split">
+        <div class="side">
+          <h3>Publish a preset or author rules</h3>
+          <div id="preset-view"></div>
+          <form id="rule-form">
+            <label>Pack version<input id="rule-version" required maxlength="40" placeholder="my-rules-v1"></label>
+            <p>Rules are JSON Horn clauses; <code>{"variable": "…"}</code> marks pattern positions, plain strings are exact IRIs.</p>
+            <textarea id="rule-json" spellcheck="false" rows="9" placeholder='[{"rule_id":"demo:supporter","body":[{"subject":{"variable":"a"},"predicate":"onto:works_for","object":{"variable":"b"}}],"head":{"subject":{"variable":"b"},"predicate":"inferred:supports","object":{"variable":"a"}}}]'></textarea>
+            <button class="primary" id="rule-publish" data-tip="Validates every rule predicate against the working release (object properties or reserved inferred:* names), then publishes one immutable RulePack artifact. Republishing a version is rejected like ontology versions.">Publish RulePack</button>
+          </form>
+          <h3>Published packs</h3>
+          <div id="pack-view"></div>
+        </div>
+        <div>
+          <h3>Evaluate point reasoning</h3>
+          <form id="evaluate-rules" class="toolbar">
+            <label>Pack<select id="rule-pack" required></select></label>
+            <label>Read point<select id="rule-pin"></select></label>
+            <label>Predicate filter<input id="rule-predicate" placeholder="inferred:…" maxlength="240"></label>
+            <label class="check"><input id="rule-equality" type="checkbox">Apply reviewed identity</label>
+            <button class="primary" id="rule-evaluate" data-tip="Replays the exact read point with this pack pinned in the snapshot, runs the native ontology program plus the pack under bounded limits, and reports every derived fact with its proof tree, leaves and verbatim citations.">Evaluate</button>
+          </form>
+          <div id="rule-report"></div>
+        </div>
+      </div>
     </section>
     <section id="models" class="pane" hidden>
       <h2>Model and provider settings</h2>
