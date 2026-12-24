@@ -3,10 +3,11 @@
 import argparse
 import os
 from collections.abc import Iterator, Mapping
+from contextlib import asynccontextmanager
 from pathlib import Path
 from typing import Annotated, Literal
 
-from fastapi import Depends, FastAPI, Request
+from fastapi import Depends, FastAPI, Query, Request
 from fastapi.responses import FileResponse, JSONResponse
 from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel, ConfigDict, Field, StringConstraints
@@ -72,6 +73,12 @@ class Propose(Command):
     auto_approve: bool = False
 
 
+class JobDependency(Command):
+    job_id: Short
+    chunk: ChunkIndex
+    requires_output: bool = False
+
+
 class JobCommand(Command):
     source_id: Short
     chunks: list[ChunkIndex] | None = Field(default=None, max_length=65)
@@ -82,6 +89,7 @@ class JobCommand(Command):
     share_context: bool = False
     auto_approve: bool = False
     budget: int | None = Field(default=None, ge=1, le=65)
+    depends_on: list[JobDependency] = Field(default_factory=list, max_length=64)
 
 
 class JobResume(Command):
@@ -175,11 +183,20 @@ class PublishRules(Command):
 
 
 def create_app(root: Path, *, env: Mapping[str, str] | None = None) -> FastAPI:
-    app = FastAPI(title="KG Onto Studio Full")
-    app.add_middleware(TrustedHostMiddleware, allowed_hosts=["localhost", "127.0.0.1"])
     log_buffer = logs.install_app_logging(env=env)
     workspace = Workspace(root, env=env)
     jobs_api = jobs_module.Jobs(workspace)
+
+    @asynccontextmanager
+    async def lifespan(_app):
+        jobs_api.startup()
+        try:
+            yield
+        finally:
+            jobs_api.shutdown()
+
+    app = FastAPI(title="KG Onto Studio Full", lifespan=lifespan)
+    app.add_middleware(TrustedHostMiddleware, allowed_hosts=["localhost", "127.0.0.1"])
     with log_stage("studio.startup"), workspace.transaction() as w:
         seeded = models.bootstrap_env_providers(w)
         if seeded is not None:
@@ -212,6 +229,11 @@ def create_app(root: Path, *, env: Mapping[str, str] | None = None) -> FastAPI:
         with workspace.transaction() as work:
             yield work
 
+    def state_workbench() -> Iterator[Workbench]:
+        # A reload can land during a short worker prepare or stage transaction.
+        with workspace.transaction(lock_timeout=2) as work:
+            yield work
+
     def problem(_request, exc):
         code = 404 if isinstance(exc, Missing) else 409 if isinstance(exc, GraphError) else 400
         return JSONResponse({"detail": str(exc)}, status_code=code)
@@ -219,7 +241,7 @@ def create_app(root: Path, *, env: Mapping[str, str] | None = None) -> FastAPI:
     for error in (ValueError, Missing, GraphError, ReadLimitError, ReasoningLimitExceeded):
         app.add_exception_handler(error, problem)
 
-    register_build_routes(app, workbench, jobs_api)
+    register_build_routes(app, workbench, state_workbench, jobs_api)
     register_read_and_maintenance_routes(app, workbench)
     register_model_routes(app, workbench)
     register_log_routes(app, log_buffer)
@@ -241,11 +263,11 @@ def create_app(root: Path, *, env: Mapping[str, str] | None = None) -> FastAPI:
     return app
 
 
-def register_build_routes(app, workbench, jobs_api):
+def register_build_routes(app, workbench, state_workbench, jobs_api):
     W = Annotated[Workbench, Depends(workbench)]
 
     @app.get("/api/state")
-    def state(w: W):
+    def state(w: Annotated[Workbench, Depends(state_workbench)]):
         return {
             "template": demo.ONTOLOGY,
             "turtle_template": turtle.template(),
@@ -356,25 +378,41 @@ def register_build_routes(app, workbench, jobs_api):
     # transaction so the progress bar works while a passage is extracting;
     # start/resume claim the single job slot first, then validate consent and
     # chunk bounds in one short transaction of their own.
-    @app.post("/api/extract/jobs", status_code=201)
+    @app.post("/api/jobs/extract", status_code=201)
     def start_job(data: JobCommand):
         return jobs_api.start(**data.model_dump())
 
-    @app.get("/api/extract/jobs")
+    @app.get("/api/jobs")
     def extract_jobs():
         return jobs_api.recent()
 
-    @app.get("/api/extract/jobs/{job_id}")
+    @app.get("/api/jobs/{job_id}")
     def extract_job(job_id: str):
         return jobs_api.read(job_id)
 
-    @app.post("/api/extract/jobs/{job_id}/stop")
+    @app.post("/api/jobs/{job_id}/stop")
     def stop_job(job_id: str):
         return jobs_api.stop(job_id)
 
-    @app.post("/api/extract/jobs/{job_id}/resume")
+    @app.post("/api/jobs/{job_id}/resume")
     def resume_job(job_id: str, data: JobResume):
         return jobs_api.resume(job_id, **data.model_dump())
+
+    @app.get("/api/jobs/{job_id}/events")
+    def job_events(
+        job_id: str,
+        after: Annotated[int, Query(ge=0, le=2**63 - 1)] = 0,
+        limit: Annotated[int, Query(ge=1, le=256)] = 100,
+    ):
+        return jobs_api.events(job_id, after, limit)
+
+    @app.post("/api/jobs/{job_id}/abort")
+    def abort_job(job_id: str):
+        return jobs_api.abort(job_id)
+
+    @app.post("/api/jobs/{job_id}/tasks/{task_id}/abort")
+    def abort_task(job_id: str, task_id: Short):
+        return jobs_api.abort(job_id, task_id)
 
     @app.post("/api/proposals/{handle}/review")
     def review(handle: str, data: Review, w: W):

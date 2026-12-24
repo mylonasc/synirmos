@@ -5,11 +5,96 @@ The baseline used GestaltDB 0.17.0 on LMDB.
 
 ## Execution status — update during delivery
 
+**Synirmos Job Runtime ([#142](https://github.com/mylonasc/synirmos/issues/142),
+single implementation [draft PR #148](https://github.com/mylonasc/synirmos/pull/148)).**
+- **Integration:** documentation PR #141 merged first, preserving historical
+  Strata findings without treating them as tests of the new runtime. PR #147
+  was closed as superseded; its queue commit and all worker work stay in #148.
+- **Slice A (#143):** `synirmos.runtime.jobs` implements a dedicated SQLite
+  queue with versioned immutable plans, delayed readiness, success/output
+  dependencies, serial claims, fenced completion, snapshots and cursor events.
+  The offline `examples/onto_kg/local_job_queue.py` demonstrates the
+  extraction-to-linking handoff with fake data and a database reopen. Use a
+  fresh queue file; neither Studio catalogs nor existing worker envelopes are
+  migrated or reinterpreted in this slice.
+- **Slice A verification (not merged):** 11 focused tests and the offline
+  handoff example passed. The full quality gate with CI extras passed on
+  Python 3.11: 1,345 library tests, 92.60% coverage, example regressions,
+  package build and installed-wheel smoke. Two opt-in model tests were skipped.
+- **Slice B (#144, not merged):** an application-owned `JobDispatcher` runs
+  typed handlers on one background thread per queue. A local POSIX advisory lock
+  excludes a second dispatcher; its loss is not provider cancellation. Job
+  pause/resume and task/job abort are durable, progress is a bounded stream of
+  stage codes and optional counts, and retry delays and attempt budgets survive
+  reopen. Commit authorization is serialized with abort; it is not atomic
+  with the external write. Startup marks managed orphans interrupted and
+  reconciles only via an explicit handler decision (verified receipt or safe
+  replay); unknown effects never silently retry. Manual claims are not stolen.
+  Stop older clients before opening a v1 queue with Slice B. The queue upgrades
+  its own SQLite schema additively, not Studio's catalog; mixed versions are
+  not supported.
+  Run `uv run python examples/onto_kg/job_worker_lifecycle.py` for the fake
+  provider progress and pause/resume walkthrough.
+- **Slice B verification:** 26 queue/worker tests passed on Python 3.11–3.13.
+  A subprocess exited after writing a fake staging receipt; a replacement
+  worker recovered it and dispatched the consumer without rerunning the
+  original handler. Also verified a real Slice A queue upgrades with completed
+  outputs, pending work and events intact. The Python 3.11 library suite with
+  CI extras passed 1,360 tests at 92.66% coverage (two model tests skipped).
+- **Slice C (#145, not merged):** `runtime/extraction_jobs.py`
+  composes the extraction, linking and staging handlers with a separate bounded
+  local candidate store and the existing staging ledger. The host must reopen
+  the exact authorized source, provider/consent and graph pin; handlers reject
+  drift and use the existing schema, evidence and linking boundaries. Staging
+  never approves or publishes. Subprocess tests stop after candidate or ledger
+  persistence and verify restart consumes the saved result without replay or
+  duplicate staging. JERE with scripted chat and GLiNER with a stub backend use
+  the same handlers. The focused runtime/extraction/architecture gate passed
+  129 tests; the Python 3.11 full gate passed 1,369 library tests at 92.59%
+  coverage, the example suites and the installed-wheel smoke. Two opt-in library
+  model tests were skipped in that checkpoint. The worker now records sanitized
+  JERE model waits, tool calls and validation with nested attempt ordinals. A
+  failed or timed-out JERE response no longer settles a queued task as an empty
+  success. Abort and local timeout gate subsequent tool/model work at their
+  boundaries, without asserting upstream cancellation. The 188-test focused
+  gate includes a gated fake provider and a verified timeout path. Run
+  `uv run python examples/onto_kg/queued_passage.py` for the offline host example.
+  The updated Python 3.11 full gate passed 1,373 library tests at 92.58%
+  coverage, example suites, package build and installed-wheel smoke. Two
+  opt-in library model tests were skipped.
+- **Slice D (#146, not merged):** Studio uses the shared dispatcher. Two
+  independent jobs can compute concurrently with one in-flight passage each;
+  explicit prerequisite passages block dispatch and workspace writes stay
+  serialized. Model discovery and inference run outside the workspace lock.
+  Review-only jobs use a saved graph pin, while opt-in auto-publication takes
+  a fresh pin per new passage and preserves it on retry. Saved candidates are
+  checked against source bytes, release, operation and pin before replay.
+  The UI shows active jobs, passage counts, blocked reasons, stage, attempt
+  and elapsed wait; controls apply to the selected job or passage. Stop drains
+  the active passage. Abort gates new work and writes not yet authorized; it
+  does not guarantee remote cancellation. Existing app-local records remain
+  read-only. Queue schema v3 upgrades v1/v2 queue files in place while stopped;
+  mixed versions are unsupported.
+- **Breaking Studio API:** submit extraction via `POST /api/jobs/extract`.
+  List at `GET /api/jobs`; status, events, Stop, Resume, Abort and task abort
+  are under `/api/jobs/{job_id}`. No `/api/extract/jobs` alias, and no Studio
+  submission route for unsupported job kinds. `POST /api/proposals` is unchanged.
+- **Slice D verification:** 38 Studio tests passed with optional indexed,
+  OpenAI and Ollama adapters. The Chromium walkthrough on a disposable
+  workspace used a gated localhost chat fixture to verify two simultaneous
+  model waits, progress after reload, and Stop targeting the selected job.
+  API tests verified dependency blocking, Stop/Resume after restart, and
+  staging recovery without recomputing. The Python 3.11 full library gate
+  passed 1,374 tests at 92.53% coverage, example regressions, package build and
+  installed-wheel smoke. Opt-in live model tests were skipped. No live
+  workspace changes or new live-provider acceptance. Review #148 next;
+  #131 and #140 retain live acceptance and broader lifecycle work.
+
 **Long-running Studio extraction — [#140](https://github.com/mylonasc/synirmos/issues/140).**
-The merged passage jobs (#134) track passage progress and support Stop/Resume,
-but still hold the workspace lock during individual model calls. The live
-measurements below came from the earlier A+B preview, not the merged job path.
-The shared Job Runtime is tracked in #142, with Studio adoption in #146.
+The merged passage jobs (#134) track passage progress and support Stop/Resume
+but hold the workspace lock during model calls; the replacement in #148 moves
+inference outside that lock. The live measurements below came from the earlier
+A+B preview, not the merged job path or the replacement runtime.
 Progressive publication, retention and live provider capability verification
 remain follow-up work under #140. Shared composed-run spending recovery remains
 #16 under #73.
@@ -52,8 +137,9 @@ remain follow-up work under #140. Shared composed-run spending recovery remains
   `/api/extract/jobs*` replaces `/api/proposals/batch` (documented demo-API
   break). Single active job, passage progress and durable checkpoints, Stop
   between passages, and Resume from staged work with release and consented
-  provider/model binding. Jobs use an independent status path during an
-  in-flight passage; live JERE stage events and task dependencies remain #140.
+   provider/model binding. Jobs use an independent status path during an
+   in-flight passage. The runtime replacement above adds JERE stage events and
+   task dependencies and replaces these routes.
 - **Slice D (#135, [PR #139](https://github.com/mylonasc/synirmos/pull/139)):**
   Rules pane and additive `/api/rules*`: publish release-bound RulePacks, apply
   optional reviewed equality and run bounded point reasoning, including exact
@@ -643,10 +729,11 @@ stores. Live handles/models/providers never belong in serializable jobs.
   attempt events, not separately resumable tasks. For progressive context,
   a downstream task depends on the prior published result or an explicit gap
   decision; a fixed-context run need not wait for preceding publication.
-- **Ownership:** reuse neutral envelopes, checkpoints, attempt diagnostics
-  and spawn isolation from `synirmos.runtime`; don't expose the work-item
-  queue as a generic scheduler. Start with a bounded local task store and one
-  dispatcher/writer. Claim tasks durably, fence stale attempts, and checkpoint
+- **Ownership:** reuse neutral envelopes, checkpoints and attempt diagnostics
+  from `synirmos.runtime`; don't expose the work-item queue as a generic
+  scheduler. Run a bounded local task store with one managed dispatcher,
+  a small worker pool and serialized workspace writes. Claim tasks durably,
+  fence stale attempts, and checkpoint
   artifacts by stable task/operation identity. Prepare immutable inputs and
   authorized context under a short workspace operation; perform slow model
   work outside the workspace lock, using bounded captured inputs or a
@@ -663,12 +750,12 @@ stores. Live handles/models/providers never belong in serializable jobs.
   before adding a distinct purge action for unreferenced artifacts. Prevent
   deletion of active dependencies and never treat archive/purge as retraction
   of reviewed graph history.
-- **Studio:** return a job handle immediately. Project versioned task states,
-  dependency reasons, counts and redacted stage events. Poll for events after a
-  cursor before considering push transport. Report elapsed provider wait as
-  indeterminate work, never a synthetic completion percentage. Verify against
-  a deliberately blocked fake provider, browser reload, duplicate delivery,
-  restart, stop/resume, and dependency-aware archival.
+- **Studio:** return a job handle without waiting for inference. Poll status
+  snapshots for the UI and expose cursor-based task events for clients. Report
+  dependency reasons, counts, and elapsed provider wait, never a synthetic
+  model completion percentage. Exercise a deliberately blocked fake provider,
+  browser reload, duplicate delivery, restart and Stop/Resume. Dependency-aware
+  archival remains follow-up scope under #140.
 
 Each slice includes code, focused tests, migration notes and an executable
 example. Run `uv run python scripts/check.py` for lint/format, 90% coverage,

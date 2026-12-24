@@ -27,10 +27,12 @@ from concurrent.futures import ThreadPoolExecutor
 from concurrent.futures import TimeoutError as FuturesTimeoutError
 from contextvars import copy_context
 from dataclasses import dataclass
+from threading import Lock
 from time import perf_counter
 from typing import TYPE_CHECKING, Any, Self
 
 from langchain.agents import create_agent
+from langchain.agents.middleware import AgentMiddleware
 from langchain_core.language_models.chat_models import BaseChatModel
 from langchain_core.messages import AIMessage, HumanMessage
 from langchain_core.tools import StructuredTool
@@ -53,6 +55,7 @@ from ...core.extraction import (
 from ...core.graph import EntityRecord, RelationshipRecord
 from ...core.logging import get_logger, log_stage
 from ...core.models import LLMSettings
+from ...core.ports.extraction import ExtractionActivity, current_extraction_activity
 from .common import (
     AgentCache,
     cache_key,
@@ -75,6 +78,37 @@ from .vocabulary import ProposerVocabulary
 JERE_CACHE_NAMESPACE = "jere-neutral-v5"
 
 _LOGGER = get_logger(__name__)
+
+
+class _JereStopped(Exception):
+    """No new local model or tool work should start for this observed invocation."""
+
+
+class _AttemptActivity(AgentMiddleware):
+    def __init__(self, activity: ExtractionActivity, index: int, limit: int) -> None:
+        self._activity = activity
+        self._index = index
+        self._limit = limit
+        self._guard = Lock()
+        self._closed = False
+
+    def _begin(self, stage: str) -> None:
+        with self._guard:
+            if self._closed or self._activity.should_abort():
+                raise _JereStopped
+            self._activity.report(stage, self._index, self._limit)
+
+    def close(self) -> None:
+        with self._guard:
+            self._closed = True
+
+    def wrap_model_call(self, request, handler):
+        self._begin("jere-model-wait")
+        return handler(request)
+
+    def wrap_tool_call(self, request, handler):
+        self._begin("jere-tool-running")
+        return handler(request)
 
 
 @dataclass(frozen=True)
@@ -508,6 +542,9 @@ class JereExtractor:
             self._report = ProposalReport(abstained=True, reason="empty subject text")
             return ExtractionCandidates(operation=operation, run_id=run_id)
         if len(subject.text) > self._limits.max_context_chars:
+            activity = current_extraction_activity()
+            if activity is not None:
+                activity.fail("jere-context-limit")
             self._report = ProposalReport(abstained=True, reason="subject exceeds context limit")
             return ExtractionCandidates(operation=operation, run_id=run_id)
         profile_limits = operation.profile.limits
@@ -515,6 +552,9 @@ class JereExtractor:
         max_relations = min(self._limits.max_relations, profile_limits.max_relations)
         max_evidence = profile_limits.max_evidence_spans
         if max_entities == 0 or profile_limits.max_model_calls == 0 or max_evidence == 0:
+            activity = current_extraction_activity()
+            if activity is not None:
+                activity.fail("jere-operation-limit")
             self._report = ProposalReport(abstained=True, reason="operation limits forbid output")
             return ExtractionCandidates(operation=operation, run_id=run_id)
         context = ExposureParsingContext(
@@ -604,10 +644,11 @@ class JereExtractor:
             self._limits,
             include_graph_tools=use_graph_tools,
         )
-        agent = self._build_agent(
-            tools,
-            max_entities=max_entities,
-            max_relations=max_relations,
+        activity = current_extraction_activity()
+        agent = (
+            self._build_agent(tools, max_entities=max_entities, max_relations=max_relations)
+            if activity is None
+            else None
         )
         subject = operation.subject
         exposed_ids = set(operation.exposure.entity_ids)
@@ -621,6 +662,7 @@ class JereExtractor:
             _initial_human(subject, self._limits.max_context_chars, known_block=known_block)
         ]
         reason: str | None = None
+        failure: str | None = None
         tool_steps = 0
         timeout = self._limits.request_timeout_seconds
         tool_names = [tool.name for tool in tools]
@@ -636,6 +678,21 @@ class JereExtractor:
                 ",".join(tool_names) if tool_names else "none",
             )
             for attempt in range(1, self._settings.max_attempts + 1):
+                if activity is not None and activity.should_abort():
+                    reason = "abort requested"
+                    break
+                monitor = (
+                    _AttemptActivity(activity, attempt, self._settings.max_attempts)
+                    if activity is not None
+                    else None
+                )
+                if monitor is not None:
+                    agent = self._build_agent(
+                        tools,
+                        max_entities=max_entities,
+                        max_relations=max_relations,
+                        monitor=monitor,
+                    )
                 started = perf_counter()
                 _LOGGER.debug(
                     "JERE attempt %d/%d invoking agent (messages=%d)",
@@ -651,9 +708,13 @@ class JereExtractor:
                         config={"recursion_limit": max(10, (self._limits.max_tool_steps + 3) * 4)},
                         timeout=timeout,
                     )
+                except _JereStopped:
+                    reason = "abort requested"
+                    break
                 except TimeoutError as exc:
                     elapsed_ms = (perf_counter() - started) * 1000.0
                     reason = str(exc)
+                    failure = "jere-timeout"
                     _LOGGER.warning(
                         "JERE attempt %d/%d timed out after %.1fms: %s",
                         attempt,
@@ -665,6 +726,7 @@ class JereExtractor:
                 except Exception as exc:
                     elapsed_ms = (perf_counter() - started) * 1000.0
                     reason = f"agent run failed: {exc}"
+                    failure = "jere-agent-error"
                     _LOGGER.warning(
                         "JERE attempt %d/%d failed after %.1fms: %s",
                         attempt,
@@ -674,6 +736,14 @@ class JereExtractor:
                     )
                     history.append(feedback_message(f"Invalid model reply: {reason}."))
                     continue
+                finally:
+                    if monitor is not None:
+                        monitor.close()
+                if activity is not None:
+                    if activity.should_abort():
+                        reason = "abort requested"
+                        break
+                    activity.report("jere-validating", attempt, self._settings.max_attempts)
                 elapsed_ms = (perf_counter() - started) * 1000.0
                 tool_steps = _count_tool_calls(result)
                 _LOGGER.info(
@@ -686,11 +756,13 @@ class JereExtractor:
                 )
                 if tool_steps > self._limits.max_tool_steps:
                     reason = f"too many tool steps ({tool_steps})"
+                    failure = "jere-tool-limit"
                     _LOGGER.warning("JERE abstaining: %s", reason)
                     break
                 answer = _final_answer(result)
                 if answer is None:
                     reason = "model returned no final answer"
+                    failure = "jere-invalid-response"
                     _LOGGER.warning(
                         "JERE attempt %d/%d invalid: %s",
                         attempt,
@@ -710,6 +782,7 @@ class JereExtractor:
                     )
                 except ValueError as exc:
                     reason = str(exc)
+                    failure = "jere-invalid-proposal"
                     _LOGGER.warning(
                         "JERE attempt %d/%d rejected by proposal validator: %s",
                         attempt,
@@ -720,6 +793,7 @@ class JereExtractor:
                     continue
                 if not candidates.entities and not candidates.relations:
                     reason = "model abstained"
+                    failure = None
                     _LOGGER.info("JERE model abstained with empty candidates")
                     break
                 self._cache.store(
@@ -741,6 +815,8 @@ class JereExtractor:
             self._report = ProposalReport(
                 tool_steps=tool_steps, abstained=True, reason=reason or "no attempts made"
             )
+            if activity is not None and failure is not None:
+                activity.fail(failure)
             _LOGGER.warning(
                 "JERE proposal abstained: reason=%s tool_steps=%d",
                 self._report.reason,
@@ -754,10 +830,12 @@ class JereExtractor:
         *,
         max_entities: int,
         max_relations: int,
+        monitor: _AttemptActivity | None = None,
     ):
         return create_agent(
             self._model,
             list(tools),
+            middleware=() if monitor is None else (monitor,),
             system_prompt=system_message(
                 self._vocabulary,
                 tools,

@@ -3,6 +3,8 @@
 import argparse
 import json
 import os
+from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+from threading import Event, Thread
 
 from playwright.sync_api import expect, sync_playwright
 
@@ -286,6 +288,107 @@ def verify_extraction_job(page):
     assert not missing_tips, f"Buttons missing data-tip tooltips: {missing_tips}"
 
 
+def verify_parallel_job_activity(page, url):
+    state = page.request.get(f"{url}/api/state").json()
+    if not state["models"]["capabilities"]["openai"]:
+        print("Parallel browser probe skipped: OpenAI adapter extra is not installed")
+        return
+    source = next(row for row in state["sources"] if row["title"] == "Batch notes.md")
+    release = Event()
+
+    class SlowChat(BaseHTTPRequestHandler):
+        def log_message(self, *args):
+            pass
+
+        def reply(self, payload):
+            body = json.dumps(payload).encode()
+            self.send_response(200)
+            self.send_header("Content-Type", "application/json")
+            self.send_header("Content-Length", str(len(body)))
+            self.end_headers()
+            self.wfile.write(body)
+
+        def do_GET(self):
+            self.reply({"object": "list", "data": [{"id": "fixture-chat", "object": "model"}]})
+
+        def do_POST(self):
+            self.rfile.read(int(self.headers["Content-Length"]))
+            release.wait(25)
+            self.reply(
+                {
+                    "id": "fixture-reply",
+                    "object": "chat.completion",
+                    "created": 1,
+                    "model": "fixture-chat",
+                    "choices": [
+                        {
+                            "index": 0,
+                            "finish_reason": "stop",
+                            "message": {"role": "assistant", "content": '{"abstained":true}'},
+                        }
+                    ],
+                }
+            )
+
+    def post(path, data):
+        reply = page.request.post(f"{url}{path}", data=data)
+        assert reply.ok, reply.text()
+        return reply.json()
+
+    with ThreadingHTTPServer(("127.0.0.1", 0), SlowChat) as server:
+        thread = Thread(target=server.serve_forever, daemon=True)
+        thread.start()
+        try:
+            post(
+                "/api/models/providers",
+                {
+                    "id": "browser-queue",
+                    "name": "Local browser fixture",
+                    "kind": "openai",
+                    "base_url": f"http://127.0.0.1:{server.server_port}/v1",
+                    "chat_model": "fixture-chat",
+                    "api_key": "fixture-key",
+                },
+            )
+            job_ids = [
+                post(
+                    "/api/jobs/extract",
+                    {
+                        "source_id": source["id"],
+                        "chunks": [chunk],
+                        "engine": "llm",
+                        "provider_id": "browser-queue",
+                        "consent": True,
+                        "auto_approve": False,
+                    },
+                )["id"]
+                for chunk in (0, 1)
+            ]
+            page.reload()
+            expect(page.locator(f'#recent-job option[value="{job_ids[0]}"]')).to_have_count(1)
+            expect(page.locator("#notice")).to_have_text("Workspace restored.")
+            click(page, "3 · Extract & review")
+            summary = page.locator("#active-jobs")
+            expect(summary).to_be_visible()
+            expect(summary).to_contain_text("2 / 2 worker slots active", timeout=12000)
+            expect(summary.locator("small").filter(has_text="jere model wait")).to_have_count(2)
+            page.locator("#recent-job").select_option(job_ids[0])
+            expect(page.locator("#job-view")).to_contain_text("jere model wait")
+            page.locator("#recent-job").select_option(job_ids[1])
+            click(page, "Stop job")
+            expect(page.locator("#job-view")).to_contain_text("STOPPING")
+            assert page.request.get(f"{url}/api/jobs/{job_ids[0]}").json()["status"] == "running"
+            release.set()
+            expect(page.locator("#job-view")).to_contain_text("1 of 1 passages processed")
+        finally:
+            release.set()
+            server.shutdown()
+            thread.join()
+    print(
+        "Parallel jobs and live JERE progress passed in Chromium, including reload and selected Stop"
+    )
+
+
 def verify_rule_citation(page):
     click(page, "7 · Rules")
     page.locator("#rule-version").fill("browser-rules-v1")
@@ -427,6 +530,7 @@ def verify(url):
         verify_chapter_report(page)
         verify_extraction_job(page)
         verify_rule_citation(page)
+        verify_parallel_job_activity(page, url)
         assert not errors, errors
         browser.close()
 

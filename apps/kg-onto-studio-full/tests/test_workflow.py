@@ -48,7 +48,7 @@ def wait_job(c, job_id, *, timeout=60.0, terminals=("stopped", "completed", "fai
 
     deadline = time.monotonic() + timeout
     while time.monotonic() < deadline:
-        job = get(c, f"/api/extract/jobs/{job_id}")
+        job = get(c, f"/api/jobs/{job_id}")
         if job["status"] in terminals:
             return job
         sleep(0.05)
@@ -301,14 +301,19 @@ def test_extraction_job_is_bounded_and_keeps_every_chunk_separate(tmp_path, loca
         template = get(c, "/api/state")["turtle_template"]
         post(c, "/api/ontology/turtle", {**template, "version": "batch-v1"})
         source = post(c, "/api/samples/field-report")
-        jobs = "/api/extract/jobs"
+        jobs = "/api/jobs"
         base = {"source_id": source["id"], "engine": "jere"}
-        post(c, jobs, {**base, "chunks": []}, expected=400)
-        post(c, jobs, {**base, "chunks": list(range(66))}, expected=422)
-        post(c, jobs, {**base, "chunks": [0, 9]}, expected=400)
-        post(c, jobs, {**base, "chunks": [0], "source_id": "revision:missing"}, expected=404)
-        post(c, jobs, {**base, "budget": 0}, expected=422)
-        post(c, jobs, {**base, "budget": 66}, expected=422)
+        post(c, jobs + "/extract", {**base, "chunks": []}, expected=400)
+        post(c, jobs + "/extract", {**base, "chunks": list(range(66))}, expected=422)
+        post(c, jobs + "/extract", {**base, "chunks": [0, 9]}, expected=400)
+        post(
+            c,
+            jobs + "/extract",
+            {**base, "chunks": [0], "source_id": "revision:missing"},
+            expected=404,
+        )
+        post(c, jobs + "/extract", {**base, "budget": 0}, expected=422)
+        post(c, jobs + "/extract", {**base, "budget": 66}, expected=422)
         assert c.get(f"{jobs}/missing-job").status_code == 404
         assert c.post(f"{jobs}/missing-job/resume", json={}).status_code == 404
 
@@ -322,12 +327,14 @@ def test_extraction_job_is_bounded_and_keeps_every_chunk_separate(tmp_path, loca
                 "ollama": {"temperature": 0.2, "num_predict": 512},
             },
         )
-        refused = post(c, jobs, {"source_id": source["id"], "engine": "ollama"}, expected=400)
+        refused = post(
+            c, jobs + "/extract", {"source_id": source["id"], "engine": "ollama"}, expected=400
+        )
         assert "passages" in refused["detail"]
         assert not requests
 
-        run = post(c, jobs, {**base, "chunks": [0, 1, 2, 3]})
-        assert run["status"] == "queued"
+        run = post(c, jobs + "/extract", {**base, "chunks": [0, 1, 2, 3]})
+        assert run["status"] in {"queued", "running"}
         done = wait_job(c, run["id"])
         assert (done["status"], done["staged"], done["empty"], done["failed"]) == (
             "completed",
@@ -377,23 +384,26 @@ def test_extraction_job_reports_per_chunk_failures_without_losing_earlier_work(
         source = post(c, "/api/samples/field-report")
         run = post(
             c,
-            "/api/extract/jobs",
+            "/api/jobs/extract",
             {"source_id": source["id"], "engine": "jere", "chunks": [0, 1, 2, 3]},
         )
         done = wait_job(c, run["id"])
         # The outage stays a per-passage gap: the run processed the selection and kept earlier work.
         assert done["status"] == "stopped"
-        assert "1 passage(s) unfinished" in done["note"]
+        assert "failed or interrupted" in done["note"]
         assert (done["staged"], done["empty"], done["failed"]) == (3, 0, 1)
         failed = done["results"][1]
         assert failed["chunk"] == 1 and not failed["id"] and failed["failed"]
-        assert "simulated proposer outage" in failed["report"]["reason"]
+        assert "Extraction failed" in failed["report"]["reason"]
         assert done["pending"] == []
         # A failed passage is a retryable gap: resume re-attempts it (still failing here).
-        post(c, f"/api/extract/jobs/{run['id']}/resume", {})
+        post(c, f"/api/jobs/{run['id']}/resume", {})
         retried = wait_job(c, run["id"])
         assert retried["status"] == "stopped" and retried["failed"] == 1
-        assert len([row for row in retried["results"] if row["chunk"] == 1]) == 2
+        events = get(c, f"/api/jobs/{run['id']}/events", limit=256)["events"]
+        assert [
+            e["attempt"] for e in events if e["task_id"] == "passage:1" and e["kind"] == "failed"
+        ] == [1, 2]
         staged = {row["chunk_index"]: row["id"] for row in done["results"] if row["id"]}
         assert set(staged) == {0, 2, 3}
         views = {row["id"]: row for row in get(c, "/api/state")["proposals"]}
@@ -1558,7 +1568,7 @@ def test_job_auto_approve_feeds_progressive_context_across_chapters(tmp_path):
 
         run = post(
             c,
-            "/api/extract/jobs",
+            "/api/jobs/extract",
             {
                 "source_id": report["id"],
                 "chunks": [0, 1, 2, 3],
