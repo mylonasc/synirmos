@@ -18,8 +18,14 @@ checks passed. S1A #156 adds isolated local capture, replay and historical
 document summaries; #167 passed the full local gate at `97cfd3b` (92.59%).
 See the priority epic for S1B follow-up.
 
+**S2A #157 joint parser follow-up:** `parse_enriched(source, parser, ...)` supports
+native input streams and captured documents. Eight focused tests and both
+offline examples passed. Full local gate passed (1,407 tests, 92.58% coverage).
+S3 owns direct persistence and index reuse, including
+graph-only batches with no document or passages.
+
 **S2A #157:** After S0 merge `610aa1e`, the [repository extension plan](EPIC_REPOSITORY.md#parser-extension-target)
-now distinguishes pure parse output from bounded graph contributions. Four
+introduced bounded graph contributions. Four
 focused tests and the offline example passed. Full gate at `30fc7f7` passed with
 1,400 tests (92.56% coverage), PR #168 unmerged. Source adapters and Git projection
 remain S2B/C; see the priority epic for status.

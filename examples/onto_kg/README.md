@@ -11,6 +11,7 @@ These [three offline baselines](../../docs/S0_REFERENCE_WORKLOADS.md) exercise G
 comparisons, scoped citation retrieval and repeated ingestion with the current API.
 
 - How do I turn staff notes into sections? [Bring your own parser](notebooks/custom_parser.ipynb)
+- How do I emit tables, layout and text during parsing? [Joint parser](joint_parser.py) with a synthetic PDF decoder and native item locators.
 - How do I emit deterministic file relationships? [Build a bounded enrichment](custom_enrichment.py) without opening a database.
 - Which types and relationships belong in the graph? [Define a vocabulary](notebooks/00_ontology_registry.ipynb)
 - What could a reader see before the vocabulary changed? [Publish and reopen a vocabulary](notebooks/01_ontology_in_graph.ipynb)

@@ -121,8 +121,27 @@ submodules, LFS/binary inputs, forks and missing objects explicitly.
 
 ### S2A: contribute known structure without storage mappings
 
-`ParsedDocument` remains the output of pure text parsing. A separate pure step
-can now describe deterministic facts using `synirmos.enrichment.Enricher`. Try
+For structure-aware formats prefer a **joint parser-enricher**. Call
+`parse_enriched(source, parser, source_instance=..., revision_id=...)` from
+`synirmos.enrichment`. The callable `parser(source, out)` gets the original object
+and emits entities, relations and optional passages as it reads. A Git comparison,
+cursor or listing needs no text or document. The caller selects, bounds and owns
+the source, supplies stable observation keys (including parent for a comparison)
+and closes any resources. The runner does not materialize or retry the input.
+The callable returns `None`; the runner returns the batch.
+
+For a `CapturedDocument` use `parse_enriched(captured, parser)`; its identity
+comes from the verified revision and `source.data` supplies the original bytes.
+A plain text parser can still use `ParsedDocument`.
+`uv run python -m examples.onto_kg.joint_parser` demonstrates one traversal of a
+synthetic PDF layout. `out.native_passage` keeps rendered table text with its
+item locator and metadata, including page, bounds and coordinate origin. It does
+not claim the rendered string occurs in the PDF bytes. A Docling adapter can
+perform its conversion once inside this callable. Native evidence remains distinct
+from exact original byte spans. Joint parsing is independent of the legacy
+`ingest_document(parser=...)` interface; direct persistence is S3.
+
+An independent collector remains available for non-parser inputs. Try
 `uv run python -m examples.onto_kg.custom_enrichment` for a native listing.
 For a captured document, call `Enricher.for_document(revision, data)` and use
 original `SourceSpan` values as evidence and for `passage(span, owner=...)`.
@@ -134,7 +153,8 @@ Declare owners and endpoints first. Entity keys are qualified by source and
 label; use document-qualified keys for local symbols. Edge IDs identify supports
 within an observation. Identical contributions are idempotent; conflicting values
 fail. `finish()` snapshots detached metadata and contributions in admission order.
-Catch `EnrichmentLimit` to inspect the incomplete prefix and diagnostics; never
+`parse_enriched` returns the admitted prefix with diagnostics on output exhaustion.
+Standalone collectors raise `EnrichmentLimit`; call `finish()` for the prefix. Never
 infer deletion from a partial batch. Limits bound admitted rows and their summed
 JSON byte lengths, not input bytes, peak memory or CPU. No persistence, approval
 or change to existing mapper IDs is implied. S2B/C produce adapter outputs and

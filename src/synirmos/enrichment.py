@@ -2,12 +2,17 @@
 
 from __future__ import annotations
 
+from collections.abc import Callable
 from dataclasses import dataclass
+from typing import TypeVar
 
 from .core.contracts import NonBlank, contract_id, json_fingerprint
 from .core.documents import DocumentRevision, SourceSpan
 from .core.graph import Properties
 from .core.primitives import FrozenModel
+from .sources.text_document import CapturedDocument
+
+SourceT = TypeVar("SourceT")
 
 
 class Entity(FrozenModel):
@@ -34,13 +39,23 @@ class Passage(FrozenModel):
     metadata: Properties
 
 
+class NativePassage(FrozenModel):
+    """Parser-rendered text located by a native item, not offsets in a binary file."""
+
+    id: NonBlank
+    owner: NonBlank
+    locator: NonBlank
+    text: NonBlank
+    metadata: Properties
+
+
 @dataclass(frozen=True)
 class Enrichment:
     source_instance: str
     revision_id: str
     entities: tuple[Entity, ...]
     relations: tuple[Relation, ...]
-    passages: tuple[Passage, ...]
+    passages: tuple[Passage | NativePassage, ...]
     diagnostics: tuple[str, ...]
 
 
@@ -64,7 +79,7 @@ class Enricher:
         self._bytes = max_bytes
         self._entities: dict[str, Entity] = {}
         self._relations: dict[str, Relation] = {}
-        self._passages: dict[str, Passage] = {}
+        self._passages: dict[str, Passage | NativePassage] = {}
         self._diagnostics: list[str] = []
         self._document: DocumentRevision | None = None
         self._data = b""
@@ -160,6 +175,22 @@ class Enricher:
             ),
         )
 
+    def native_passage(self, text: str, *, owner: str, locator: str, metadata=None) -> str:
+        """Emit rendered text with an observation-local block, table or cell locator."""
+        if owner not in self._entities:
+            raise ValueError("Declare the passage owner in this batch")
+        uid = contract_id("native-passage", self._scope, owner, locator)
+        return self._add(
+            self._passages,
+            NativePassage(
+                id=uid,
+                owner=owner,
+                locator=locator,
+                text=text,
+                metadata=Properties({} if metadata is None else metadata),
+            ),
+        )
+
     def finish(self) -> Enrichment:
         return Enrichment(
             self._source,
@@ -173,3 +204,38 @@ class Enricher:
 
 class EnrichmentLimit(ValueError):
     """Stop producing items and report the incomplete batch."""
+
+
+def parse_enriched(
+    source: SourceT,
+    parser: Callable[[SourceT, Enricher], None],
+    *,
+    source_instance: str | None = None,
+    revision_id: str | None = None,
+    **limits: int,
+) -> Enrichment:
+    """Call ``parser(source, out)`` once, without inspecting or buffering the input stream.
+
+    Pass a stable source instance and observation ID for native inputs such as
+    a Git comparison or an iterator over a bounded database snapshot. The caller
+    owns acquisition, input limits and cleanup. Captured documents supply both
+    identifiers and support checked original-byte spans. Output limits return a
+    partial batch; parser errors propagate without retrying the input.
+    """
+    if isinstance(source, CapturedDocument):
+        if source_instance is not None or revision_id is not None:
+            raise ValueError("Captured documents already supply source and revision identity")
+        out = Enricher.for_document(source.revision, source.data, **limits)
+    else:
+        if source_instance is None or revision_id is None:
+            raise ValueError("Native sources require source_instance and revision_id")
+        out = Enricher(source_instance, revision_id, **limits)
+    try:
+        if parser(source, out) is not None:
+            raise TypeError("A joint parser must emit to out and return None")
+    except EnrichmentLimit:
+        partial = out.finish()
+        if not partial.diagnostics:
+            raise
+        return partial
+    return out.finish()

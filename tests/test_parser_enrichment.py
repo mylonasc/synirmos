@@ -7,8 +7,8 @@ import pytest
 from synirmos.core.contracts import SourceKey
 from synirmos.core.documents import ContentMismatchError, SourceSpan, TextDocument
 from synirmos.core.temporal import RevisionTiming, ValidInterval
-from synirmos.enrichment import Enricher, EnrichmentLimit
-from synirmos.sources.text_document import capture_text
+from synirmos.enrichment import Enricher, EnrichmentLimit, NativePassage, parse_enriched
+from synirmos.sources.text_document import capture_bytes, capture_text
 
 
 def test_replay_and_structural_evidence():
@@ -87,3 +87,109 @@ def test_byte_limit_preserves_only_the_admitted_prefix():
         out.entity("File", key="two", evidence="path", metadata={"text": "π" * 500})
     assert len(out.finish().entities) == 1
     assert out.finish().diagnostics == ("byte-limit",)
+
+
+@pytest.fixture
+def pdf():
+    at = datetime(2026, 1, 1, tzinfo=UTC)
+    return capture_bytes(
+        b"%PDF-fixture\xff",
+        document=TextDocument(key=SourceKey(source_instance="reports", native_key="q1.pdf")),
+        timing=RevisionTiming(valid=ValidInterval(start=at), observed_at=at, info_horizon=at),
+        media_type="application/pdf",
+    )
+
+
+def test_joint_parser_consumes_layout_once_and_retains_native_evidence(pdf):
+    calls = []
+    layout = iter([("#/tables/0", 1), ("#/tables/1", 2)])
+
+    def parse(source, out):
+        calls.append(source.data)
+        root = out.entity("Document", key=source.revision.document.document_id, evidence="root")
+        for ref, page in layout:
+            location = {"page": page, "bbox": [10, 20, 30, 40], "kind": "table"}
+            table = out.entity("Table", key=f"q1.pdf:{ref}", evidence=ref, metadata=location)
+            out.relate(root, "CONTAINS", table, evidence=ref)
+            out.native_passage("Q1 | 42", owner=table, locator=ref, metadata=location)
+
+    with pytest.raises(ValueError, match="already supply"):
+        parse_enriched(pdf, parse, revision_id="other")
+    batch = parse_enriched(pdf, parse)
+    assert calls == [pdf.data]
+    assert batch.revision_id == pdf.revision.revision_id
+    assert len(batch.entities) == 3 and len(batch.relations) == 2
+    first, second = batch.passages
+    assert isinstance(first, NativePassage) and first.text == second.text
+    assert first.id != second.id
+    assert second.locator == batch.relations[1].evidence == "#/tables/1"
+    assert second.owner == batch.relations[1].target
+    assert second.metadata.to_dict() == {"page": 2, "bbox": [10, 20, 30, 40], "kind": "table"}
+
+
+def test_joint_parser_stops_at_output_limit_and_never_retries_errors(pdf):
+    visited = []
+
+    def parse(source, out):
+        owner = out.entity("Page", key="q1:1", evidence="page:1")
+        for i in range(10):
+            visited.append(i)
+            out.native_passage("cell", owner=owner, locator=f"cell:{i}")
+
+    batch = parse_enriched(pdf, parse, max_items=2)
+    assert visited == [0, 1]
+    assert batch.diagnostics == ("item-limit",) and len(batch.passages) == 1
+
+    def failed(source, out):
+        visited.append("failed")
+        raise RuntimeError("decoder failed")
+
+    with pytest.raises(RuntimeError, match="decoder failed"):
+        parse_enriched(pdf, failed)
+    assert visited.count("failed") == 1
+
+
+def test_single_use_native_rows_are_consumed_by_parser_only():
+    def records():
+        yield ("A", "alpha")
+        yield ("B", "beta")
+        pytest.fail("read beyond the output limit")
+
+    rows = records()
+    calls = []
+
+    def parse(source, out):
+        assert source is rows
+        calls.append(source)
+        for key, description in source:
+            owner = out.entity("Product", key=key, evidence=key)
+            out.native_passage(description, owner=owner, locator=f"{key}:description")
+
+    with pytest.raises(ValueError, match="revision_id"):
+        parse_enriched(rows, parse, source_instance="inventory")
+    batch = parse_enriched(
+        rows, parse, source_instance="inventory", revision_id="txn:42", max_items=3
+    )
+    assert calls == [rows]
+    assert (batch.source_instance, batch.revision_id) == ("inventory", "txn:42")
+    assert [e.key for e in batch.entities] == ["A", "B"]
+    assert batch.passages[0].text == "alpha"
+    assert batch.diagnostics == ("item-limit",)
+
+
+def test_native_comparison_preserves_identity_and_support_across_replay():
+    comparison = {"commit": "abc", "parent": "def", "change": "src/main.py"}
+
+    def parse(source, out):
+        commit = out.entity("Commit", key=source["commit"], evidence=source["commit"])
+        change = out.entity("Change", key=f"abc:def:{source['change']}", evidence=source["change"])
+        out.relate(commit, "HAS_CHANGE", change, evidence=source["change"])
+
+    def run(repo):
+        return parse_enriched(comparison, parse, source_instance=repo, revision_id="abc:def")
+
+    batch = run("repo:apollo")
+    assert batch == run("repo:apollo")
+    assert batch.entities[0].id != run("repo:hermes").entities[0].id
+    assert not batch.passages
+    assert batch.relations[0].target == batch.entities[1].id

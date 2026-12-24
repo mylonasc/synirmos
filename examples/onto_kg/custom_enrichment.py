@@ -1,20 +1,22 @@
 """A model-free enricher for an explicitly supplied folder listing."""
 
-from synirmos.enrichment import Enricher
+from synirmos.enrichment import parse_enriched
 
 
-def enrich():
-    out = Enricher("project:apollo", "snapshot:42")
-    folder = out.entity("Folder", key="src", evidence="tree:src")
-    file = out.entity(
-        "File", key="src/main.py", evidence="entry:src/main.py", metadata={"language": "python"}
-    )
-    out.relate(folder, "CONTAINS", file, evidence="entry:src/main.py")
-    return out.finish()
+def parse_listing(entries, out):
+    for directory, path, language in entries:
+        folder = out.entity("Folder", key=directory, evidence=f"tree:{directory}")
+        file = out.entity(
+            "File", key=path, evidence=f"entry:{path}", metadata={"language": language}
+        )
+        out.relate(folder, "CONTAINS", file, evidence=f"entry:{path}")
 
 
 if __name__ == "__main__":
-    batch = enrich()
+    listing = iter([("src", "src/main.py", "python"), ("src", "src/tools.py", "python")])
+    batch = parse_enriched(
+        listing, parse_listing, source_instance="project:apollo", revision_id="snapshot:42"
+    )
     paths = {item.id: item.key for item in batch.entities}
     for edge in batch.relations:
         print(paths[edge.source], edge.predicate, paths[edge.target])

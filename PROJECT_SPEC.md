@@ -7,6 +7,18 @@ Applications can query published records with citations and replay earlier views
 
 Built-in inputs include plain text, Markdown, local Git history, Python source and selected GitHub issues and pull requests. [Custom parsers](examples/onto_kg/notebooks/custom_parser.ipynb) operate on captured bytes.
 
+## Source-first joint parsing
+
+`synirmos.enrichment.parse_enriched` invokes `parser(source, out)` once on an
+explicitly selected input. A source may be a comparison, bounded record stream,
+directory listing or captured document. The parser contributes deterministic
+entities, relationships, layout metadata and optional passages directly during
+reading. Native records use stable source and observation keys and native evidence
+locators. Captured documents additionally support verified byte spans. A separate
+enrichment pass and a text projection are optional. See the [listing](examples/onto_kg/custom_enrichment.py)
+and [layout parser](examples/onto_kg/joint_parser.py). Persistence of these batches
+is planned in S3.
+
 ## Local workspace
 
 `KnowledgeBase.open(path)` is the S1A entry point for a trusted, single-owner
