@@ -132,7 +132,11 @@ def _link_targets_view(available) -> list[dict]:
 
 
 def _link_candidates(session, ontology, candidates, *, source_id: str, run_id: str):
-    available = context(session)
+    return link_prepared(context(session), ontology, candidates, source_id=source_id, run_id=run_id)
+
+
+def link_prepared(available, ontology, candidates, *, source_id: str, run_id: str):
+    """Link against a detached, already scoped projection of the pinned graph."""
     resolved = tuple(e for e in available.entities if e.visibility.source_instance == RESOLVED)
     decisions = tuple(e for e in available.entities if e.labels == ("ReviewedSameAs",))
     if not candidates.entities:
@@ -242,6 +246,21 @@ def _jere(
     share_context,
     config,
 ):
+    known, exposure = prepare_jere_context(session, live=live, share_context=share_context)
+    chat = models.prepare_chat_provider(w, config, provider_id=provider_id) if live else None
+    return make_prepared_jere(
+        w.root,
+        publisher.schema,
+        source["sample"],
+        subject,
+        config,
+        known=known,
+        exposure=exposure,
+        chat=chat,
+    )
+
+
+def prepare_jere_context(session, *, live, share_context):
     known = None
     if not live or share_context:
         available = context(session)
@@ -249,18 +268,23 @@ def _jere(
             e.entity_id for e in available.entities if e.visibility.source_instance == RESOLVED
         )[:48]
         known = context(session, KnowledgeQuery(entity_ids=ids, relationship_ids=()))
+    return known, ExposureSet(scope=session.scope, contexts=(known.exposure(),) if known else ())
+
+
+def make_prepared_jere(
+    root, schema, sample, subject, config, *, known, exposure, chat, cache_path=None
+):
+    """Build or discover the model after the caller has released its workspace lock."""
     exposed = known.entities if known else ()
     report = {
         "context_status": known.status if known else "not shared",
         "exposed_entities": [e.properties.to_dict().get("name") for e in exposed],
     }
-    classes, predicates = allowlist_for_schema(publisher.schema)
+    classes, predicates = allowlist_for_schema(schema)
     vocabulary = ProposerVocabulary(allowed_classes=classes, allowed_predicates=predicates)
-    cache = AgentCache(w.root / "agent-cache.json")
-    if live:
-        profile, provider, chat_config, descriptor = models.resolve_chat_provider(
-            w, config, provider_id=provider_id, induction=False
-        )
+    cache = AgentCache(cache_path if cache_path is not None else root / "agent-cache.json")
+    if chat is not None:
+        profile, provider, chat_config, descriptor = models.resolve_prepared_chat(chat)
         options = config.ollama.model_dump()
         settings = LLMSettings(
             provider=provider.name,
@@ -277,7 +301,7 @@ def _jere(
             vocabulary=vocabulary,
             known_entities=exposed,
             limits=limits,
-            schema_fingerprint=publisher.schema.fingerprint,
+            schema_fingerprint=schema.fingerprint,
             model_revision=descriptor.revision,
         )
         report.update(
@@ -294,9 +318,9 @@ def _jere(
             jere=config.jere.model_dump(),
         )
     else:
-        if source["sample"] not in SAMPLES:
+        if sample not in SAMPLES:
             raise ValueError("Scripted JERE is only available for the fictional demo samples")
-        script = _script(source["sample"], publisher.schema, exposed, subject.text)
+        script = _script(sample, schema, exposed, subject.text)
         chat = scripted_chat_model(script)
         settings = LLMSettings(provider="offline-fixture", model="studio-script", max_attempts=1)
         limits = JereLimits()
@@ -308,13 +332,9 @@ def _jere(
             vocabulary=vocabulary,
             known_entities=exposed,
             limits=limits,
-            schema_fingerprint=publisher.schema.fingerprint,
+            schema_fingerprint=schema.fingerprint,
         )
-    return (
-        extractor,
-        ExposureSet(scope=session.scope, contexts=(known.exposure(),) if known else ()),
-        report,
-    )
+    return extractor, exposure, report
 
 
 def require_consented(
@@ -526,59 +546,6 @@ def propose(
         w.put("proposal", staged_id, {"id": staged_id, "engine": engine, "report": report})
         if auto_approve:
             _auto_approve_and_publish(w, staged_id, source=source, ontology=ontology)
-    return proposal_view(w, staging(w).get(staged_id))
-
-
-def stage_one_chunk(
-    w: Workbench,
-    session,
-    ontology,
-    *,
-    source: dict,
-    chunk: int,
-    engine: str,
-    provider_id: str | None,
-    share_context: bool,
-    config,
-    auto_approve: bool,
-    run_id: str,
-) -> dict:
-    subject, raw = w.subject(source, chunk)
-    try:
-        staged_id, report = _stage_candidates(
-            w,
-            session,
-            ontology,
-            source=source,
-            chunk=chunk,
-            subject=subject,
-            raw=raw,
-            engine=engine,
-            provider_id=provider_id,
-            share_context=share_context,
-            config=config,
-            run_id=run_id,
-        )
-    except ValueError as exc:
-        # Earlier passages stay durable; report this one honestly.
-        return {
-            "chunk": chunk,
-            "id": None,
-            "engine": engine,
-            "report": {"reason": str(exc)},
-            "failed": True,
-        }
-    if staged_id is None:
-        return {
-            "chunk": chunk,
-            "id": None,
-            "engine": engine,
-            "report": report,
-            "failed": bool(report.get("abstained") and report.get("reason") != "model abstained"),
-        }
-    w.put("proposal", staged_id, {"id": staged_id, "engine": engine, "report": report})
-    if auto_approve:
-        _auto_approve_and_publish(w, staged_id, source=source, ontology=ontology)
     return proposal_view(w, staging(w).get(staged_id))
 
 

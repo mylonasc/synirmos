@@ -215,10 +215,10 @@ JERE fixture is available only for the fictional samples.
    short multi-section document, **Run extraction job over every passage**
    turns the whole source into a durable, resumable job: each run processes at
    most the **Passages per run** budget (1–65), checkpoints after every
-   passage, and shows a progress bar with staged/published counts. **Stop**
-   is honored between passages (the in-flight one finishes first), **Resume**
-   re-uses proposals already in the staging journal instead of re-extracting,
-   retries failed passages as gaps, and works even after the app restarts.
+    passage, and shows counts, the active stage and elapsed wait. Select any
+    job to inspect it, even while another job is running. **Stop** lets the
+    in-flight passage finish; **Resume** reuses durable results and retries
+    eligible failures within their attempt budget, even after an app restart.
    With a live LLM provider, consent is required for every run and covers all
    its passages, and a proposer failure on one passage never discards
    proposals already staged for the others. Each passage stays a separate
@@ -278,7 +278,8 @@ CUDA_VISIBLE_DEVICES="" uv run --locked --extra indexed --extra ollama --extra o
 ```
 
 For the opt-in Chromium smoke test, start the app with a fresh disposable
-`--data` directory and run, from this directory:
+`--data` directory and `--extra openai` to exercise parallel progress against
+the test's local fake chat server. Run, from this directory:
 
 ```sh
 uv run --with playwright playwright install chromium
@@ -301,20 +302,29 @@ required in CI. The browser smoke is a separate executable walkthrough.
   overrides, and ontology changes require separate review; there is no
   autonomous approval or Git/URL capture. Keep the server loopback-only; there
   is no hosted authentication or tenancy.
-- This is a bounded single-user demo. The catalog, staging journal and graph
-  are separate stores; do not assume cross-store crash atomicity or production
-  recovery. Extraction over many passages runs as a durable job
-  (`/api/extract/jobs*`): one worker thread per job, one job at a time, one
-  workspace transaction per passage, checkpointed to the catalog after each
-  passage, stoppable between passages and resumable from the persisted
-  staging journal — including after an app restart. Each job targets one source
-  and is bound to the release selected at start. Live resumes require fresh
-  consent; changing the provider endpoint or chat model requires a new job.
-  Budgets bound passages per run, not wall-clock time; a live model's
-  per-passage latency still applies.
-  **Demo-API version note:** the earlier synchronous `POST /api/proposals/batch`
-  (at most eight passages, not resumable) is removed and replaced by the
-  additive `/api/extract/jobs*` surface; there is no parallel legacy path.
+- This is a bounded single-user demo. The queue, candidate artifacts, catalog,
+  staging journal and graph are separate stores; do not assume cross-store
+  crash atomicity. Up to **two independent extraction jobs** can compute in
+  parallel, with one in-flight passage per job. The graph/ledger writer remains
+  serialized and the workspace lock is not held during inference. In explicit
+  review mode, each job uses its saved graph pin. In opt-in auto-publication
+  mode, a new passage captures a fresh approved scope once, then retries at
+  that exact scope. Live resumes require fresh consent; changed extraction
+  settings require a new job. The run budget limits passage claims, not time.
+  Stop drains the current passage; Abort cancels pending work and gates later
+  writes, but does not imply the provider stopped. Previously staged proposals
+  stay visible. Old app-local job records are read-only; to continue an old
+  unfinished run, submit a new job for its remaining `chunks`.
+  **Breaking demo API:** use `POST /api/jobs/extract` instead of
+  `POST /api/extract/jobs`; move status and controls to `/api/jobs`. For example,
+  submit with `{"source_id": "…", "engine": "lexical", "chunks": [0, 1]}`
+  and inspect `GET /api/jobs/{id}` or `GET /api/jobs/{id}/events?after=0`.
+  `depends_on` optionally names prerequisite passages in earlier jobs, as in
+  `[{"job_id": "…", "chunk": 0, "requires_output": true}]`. Use `POST`
+  `/{id}/stop`, `/{id}/resume`, `/{id}/abort` or
+  `/{id}/tasks/{task_id}/abort` under `/api/jobs`. Studio currently exposes only
+  extraction submission; linking runs as a pipeline stage, not as a separate
+  Studio job endpoint. Single-passage `POST /api/proposals` is unchanged.
   Synthesis remains unexposed here. See
   the [workflow notebooks](../../examples/onto_kg/README.md) for broader
   library examples.

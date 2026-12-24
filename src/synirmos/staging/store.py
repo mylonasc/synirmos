@@ -118,11 +118,23 @@ class StagingStore:
             os.fsync(handle.fileno())
         return staged_id
 
-    def get(self, staged_id: str) -> dict:
+    @staticmethod
+    def proposal_id(candidates: ExtractionCandidates, gaps: tuple[CoverageGap, ...] = ()) -> str:
+        """Compute the receipt key without writing or scanning the ledger."""
+        return _staged_id(candidates, gaps)
+
+    def find(self, staged_id: str) -> dict | None:
+        """Look for a receipt; malformed storage is an error, not a miss."""
         for record in self._read_all():
             if record["staged_id"] == staged_id:
                 return record
-        raise StagingError("unknown staged ID")
+        return None
+
+    def get(self, staged_id: str) -> dict:
+        record = self.find(staged_id)
+        if record is None:
+            raise StagingError("unknown staged ID")
+        return record
 
     def list(self, *, limit: int = 100, offset: int = 0) -> tuple[tuple[dict, ...], int | None]:
         """Bounded paging over validated records; continuation is an offset."""

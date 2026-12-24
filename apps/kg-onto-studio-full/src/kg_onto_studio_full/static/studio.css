@@ -94,6 +94,7 @@ a { color: var(--accent); }
 #merge-target, #job-status { font-size: .9rem; }
 #start-job:disabled { cursor: not-allowed; }
 #job-view progress { display: block; width: 100%; height: 14px; margin: .4rem 0 .6rem; }
+#active-jobs small { display: block; }
 
 /* Graph + Sources visualization */
 .viz-shell { background: #142129; padding: 1rem; }
