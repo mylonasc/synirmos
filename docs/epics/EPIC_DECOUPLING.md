@@ -87,9 +87,15 @@ remain follow-up work under #140. Shared composed-run spending recovery remains
 - New Studio `RelexOptions` defaults from the grid: entity 0.40, relation
   0.35, adjacency blank, distance 2. Offline gates green incl. the extended
   opt-in live relex test (now asserts a grounded works-for edge through the
-  projected seam); end-to-end `workflow.propose` re-probe recorded on #149.
-  #131 live full-novel acceptance stays open and can now actually exercise
-  relex edges.
+  projected seam); end-to-end `workflow.propose` re-probe stages two
+  grounded `holds_belief` edges in chunk 1.
+- Draft PR #150 opened against `main` (breaking-default note included);
+  the full per-configuration assessment is recorded on #149 and all
+  completion criteria are ticked there. #131 live full-novel acceptance
+  stays open and can now actually exercise relex edges. A per-vocabulary
+  label-description toggle (definitions suppress abstract-class firing;
+  desc-OFF raises recall but admits fragment endpoints) remains future
+  work, not shipped here.
 
 **KG Onto Studio Full source-text entity & relation annotation sync (`fix/studio-source-annotations`).**
 - Fixed `workflow.py:graph_view()` & `structure.py:approved_structure()` to union
