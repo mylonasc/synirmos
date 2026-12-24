@@ -6,6 +6,8 @@ from kg_onto_studio_full import demo
 from kg_onto_studio_full.main import create_app
 from kg_onto_studio_full.workspace import CATALOG_LIMITS, TEXT_LIMIT
 
+from synirmos.core.extraction import ExtractionSubject
+
 EXPECTED_CHUNKS = {
     1: 16,
     2: 33,
@@ -65,22 +67,33 @@ def test_hound_sample_captures_all_chapters_once(tmp_path):
         chapters = result["chapters"]
         assert result["title"] == demo.HOUND_TITLE
         assert len(chapters) == 15
-        assert sum(len(chapter["chunks"]) for chapter in chapters) == 430
-        for chapter in chapters:
+        assert sum(chapter["chunk_count"] for chapter in chapters) == 430
+        assert len(c.post("/api/samples/hound", json={}).content) < 10_000
+        for chapter, (_, title, text) in zip(chapters, demo.hound_chapters(), strict=True):
             number = int(chapter["title"].split("Chapter ")[1].split(":")[0])
+            assert chapter == {
+                "id": chapter["id"],
+                "title": title,
+                "chunk_count": EXPECTED_CHUNKS[number],
+            }
+            response = c.get(f"/api/sources/{chapter['id']}")
+            assert response.status_code == 200, response.text
+            chapter = response.json()
+            assert chapter["text"] == text
             assert len(chapter["chunks"]) == EXPECTED_CHUNKS[number]
             assert chapter["media_type"] == "text/markdown"
             assert chapter["sample"] == f"hound-{number}"
-        ninth = chapters[8]
-        raw = ninth["text"].encode("utf-8")
-        for chunk in (ninth["chunks"][0], ninth["chunks"][-1]):
-            span = chunk["span"]
-            assert raw[span["start"] : span["end"]].decode("utf-8") == chunk["text"]
+            for chunk in chapter["chunks"]:
+                ExtractionSubject.model_validate(chunk).verify(text.encode("utf-8"))
         replay = post(c, "/api/samples/hound")
         assert [chapter["id"] for chapter in replay["chapters"]] == [
             chapter["id"] for chapter in chapters
         ]
         assert len(c.get("/api/state").json()["sources"]) == 15
+        post(c, "/api/ontology", c.get("/api/state").json()["template"])
+        refused = c.post("/api/proposals", json={"source_id": chapters[0]["id"], "engine": "jere"})
+        assert refused.status_code == 400
+        assert "fictional demo samples" in refused.json()["detail"]
 
 
 def test_proposal_budget_covers_full_novel_staging():

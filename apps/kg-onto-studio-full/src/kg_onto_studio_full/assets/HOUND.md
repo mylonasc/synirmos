@@ -6,7 +6,7 @@ The complete 15-chapter public-domain novel *The Hound of the Baskervilles*
 chapter sources for full-length extractor testing.
 
 - Byte-identical to
-  [`examples/drammar_sherlock/assets/hound_of_the_baskervilles.txt`](../../../../examples/drammar_sherlock/assets/hound_of_the_baskervilles.txt),
+  [`examples/drammar_sherlock/assets/hound_of_the_baskervilles.txt`](../../../../../examples/drammar_sherlock/assets/hound_of_the_baskervilles.txt),
   pinned in `demo.py` by SHA-256
   `3c3e43511782f4be9a74587b2ffdc4d69fd6b982b572659375b6d41a4acb7f2b`;
   `demo.hound_chapters()` refuses to split a file with a different digest.

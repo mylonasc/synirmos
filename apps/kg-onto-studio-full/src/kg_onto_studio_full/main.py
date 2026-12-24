@@ -85,6 +85,14 @@ def _source_view(row: dict) -> dict:
     return {**row, "passages": passage_tags(row)}
 
 
+def _staged_proposals(w):
+    ledger = workflow.staging(w)
+    offset = 0
+    while offset is not None:
+        page, offset = ledger.list(limit=1000, offset=offset)
+        yield from (workflow.proposal_view(w, row) for row in page)
+
+
 class Induce(Command):
     engine: Literal["fixture", "ollama", "llm"] = "fixture"
     provider_id: models.ProviderId | None = None
@@ -249,9 +257,7 @@ def register_build_routes(app, workbench):
             "index_available": indexed.available(),
             "indexes": w.rows("index"),
             "induction": w.rows("induction"),
-            "proposals": [
-                workflow.proposal_view(w, row) for row in workflow.staging(w).list(limit=256)[0]
-            ],
+            "proposals": list(_staged_proposals(w)),
         }
 
     @app.post("/api/ontology", status_code=201)
@@ -299,8 +305,11 @@ def register_build_routes(app, workbench):
             w.capture(title=title, text=text, media_type="text/markdown", sample=sample)
             for sample, title, text in demo.hound_chapters()
         ]
-        chapters = [_source_view(row) for row in rows]
-        return {**chapters[0], "title": demo.HOUND_TITLE, "chapters": chapters}
+        chapters = [
+            {"id": row["id"], "title": row["title"], "chunk_count": len(row["chunks"])}
+            for row in rows
+        ]
+        return {"title": demo.HOUND_TITLE, "chapters": chapters}
 
     @app.post("/api/samples/{sample}", status_code=201)
     def sample_source(sample: str, w: W):

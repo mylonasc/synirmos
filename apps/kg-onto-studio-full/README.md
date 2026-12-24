@@ -95,13 +95,14 @@ Sources also offers **Hound of the Baskervilles (15 chapters)**: the complete
 public-domain novel (pinned SHA-256; see
 `src/kg_onto_studio_full/assets/HOUND.md`) is captured **server-side** as 15
 Markdown chapter sources — 430 chunks with exact byte spans (16–47 per
-chapter) — without sending 360 KB through the browser. Chapter capture needs
+chapter). The capture response returns only chapter IDs, titles and chunk
+counts; the reader fetches the selected chapter on demand. Chapter capture needs
 the raised server-side capture budget (`TEXT_LIMIT = 48_000` UTF-8 bytes; the
 paste editor stays at 24,000 characters) and the proposal catalog now allows
 1,024 staged proposals so the whole novel can be staged. These are demo
 budgets, not scale claims. Pick any chapter in the **Captured source** picker
-and run CPU GLiNER, GLiNER-Relex or a configured LLM over it; the
-"every chapter" batch button stays capped at eight passages per run.
+and run CPU GLiNER, GLiNER-Relex or a configured LLM over it. The scripted
+JERE fixture is available only for the fictional samples.
 
 ## Walkthrough: North Observatory
 

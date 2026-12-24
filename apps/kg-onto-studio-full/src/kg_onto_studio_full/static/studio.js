@@ -373,7 +373,7 @@ async function refresh(prefer = {}) {
     );
     button.addEventListener("click", () => run(async () => {
       const source = await api(`/samples/${enc(sample)}`, {});
-      const first = source.chapters?.[0] ?? source;
+      const first = source.chapters ? await fetchSourceCached(source.chapters[0].id) : source;
       fillSourceDraft(first);
       await refresh({source: first.id, sourceRecord: first});
       if (source.chapters) return `${source.title}: captured ${source.chapters.length} chapter sources with byte-aligned chunks; loaded "${first.title}". Pick any chapter with the Captured source picker.`;
@@ -399,7 +399,7 @@ function engineOptions(source) {
     `JERE · ${item.name} (${item.kind} · ${item.chat_model})`,
   ]);
   return [
-    ...(source?.sample ? [["jere", "JERE · scripted sample"]] : []),
+    ...(source?.sample && Object.hasOwn(state.samples, source.sample) ? [["jere", "JERE · scripted sample"]] : []),
     ...(capabilities.gliner ? [["gliner", "GLiNER2.5 · real CPU model"]] : []),
     ...(capabilities["gliner-relex"] ? [["gliner-relex", "GLiNER-Relex · real CPU model"]] : []),
     ...configuredChat,
