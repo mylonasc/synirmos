@@ -41,6 +41,41 @@ The baseline used GestaltDB 0.17.0 on LMDB.
   artifact/receipt reconciliation. #146 adopts the runtime in Studio; broader
   lifecycle work remains #140, and live acceptance #131.
 
+**Long-running Studio extraction — [#140](https://github.com/mylonasc/synirmos/issues/140).**
+The merged passage jobs (#134) track passage progress and support Stop/Resume,
+but still hold the workspace lock during individual model calls. The live
+measurements below came from the earlier A+B preview, not the merged job path.
+The shared Job Runtime is tracked in #142, with Studio adoption in #146.
+Progressive publication, retention and live provider capability verification
+remain follow-up work under #140. Shared composed-run spending recovery remains
+#16 under #73.
+- **Live diagnostic, read-only:** Studio showed zero proposals for a 16-passage
+  Strata run and logged `model returned no final answer`. Correlated provider
+  logs showed all 16 completions stopped at the configured 1,800-token cap
+  with reason `length`; thinking used about 1,300 tokens before the JSON answer.
+  Earlier 401s and a separate 30-second timeout were not the last run's cause.
+  Mitigation to verify on one passage: give the answer more tokens and/or use
+  lower thinking effort. In #140, surface sanitized provider finish reasons
+  and usage where available so truncation, timeout and empty valid proposals
+  are distinct. No settings or provider state changed during diagnosis.
+- **Live follow-up:** `/api/models` saved a 4,096-token output cap and 90 s
+  JERE timeout; Strata logs confirmed the request cap changed. With tools
+  enabled the first passage made nine tool calls before the final reply hit
+  `length`; without tools it also hit `length`. Tightening candidate limits
+  produced parseable JSON, but the first passage's proposal failed verbatim
+  quote validation. Do not bypass evidence checks. The Studio cap is shared
+  across chat providers and bounded to 4,096; Strata's shared defaults don't
+  override an explicit request cap. Prefer a scoped request setting over
+  changing every Strata client's defaults if provider tuning is needed later.
+- **Verified mitigation on one passage:** with the 4,096-token cap, 90 s
+  attempt timeout, no tools, at most 6 entities / 4 relations / 16 evidence
+  spans, and two JERE attempts, the first attempt failed quote validation;
+  the feedback retry staged 5 entities and 2 relations in about 54 s. The
+  schema excluded one relation. Nothing was published by the probe. These
+  settings remain saved in the test workspace; they are not new defaults.
+  Full-chapter acceptance and live progress remain outstanding under #131
+  and #140; inspect the staged proposal before scaling the run.
+
 **KG Onto Studio Full — Baskerville demo ([#131](https://github.com/mylonasc/synirmos/issues/131)).**
 - **Slice A (#132, [PR #136](https://github.com/mylonasc/synirmos/pull/136)):**
   bundled Drammar Turtle/policy pair, editor preset and explicit publication;
@@ -635,6 +670,41 @@ Prefer one more capable neutral replacement over parallel legacy paths. Document
 breaking versions; never reinterpret persisted hashes/envelopes or destructively
 convert user stores. Use trusted recapture/reprojection into separately selected
 stores. Live handles/models/providers never belong in serializable jobs.
+
+### Studio extraction task lifecycle (#142, #146; follow-up #140)
+
+- **Execution vs. display:** a job fixes the selected source revisions, ontology
+  release, mode, provider/model and consent. Plan ordered passage tasks and
+  record explicit prerequisites. JERE model invocations and tool calls are
+  attempt events, not separately resumable tasks. For progressive context,
+  a downstream task depends on the prior published result or an explicit gap
+  decision; a fixed-context run need not wait for preceding publication.
+- **Ownership:** reuse neutral envelopes, checkpoints, attempt diagnostics
+  and spawn isolation from `synirmos.runtime`; don't expose the work-item
+  queue as a generic scheduler. Start with a bounded local task store and one
+  dispatcher/writer. Claim tasks durably, fence stale attempts, and checkpoint
+  artifacts by stable task/operation identity. Prepare immutable inputs and
+  authorized context under a short workspace operation; perform slow model
+  work outside the workspace lock, using bounded captured inputs or a
+  worker-owned scoped read. Validate, stage, review and publish through the
+  existing boundaries. Use receipts to reconcile a crash between task and
+  graph/staging writes; don't assume these stores commit atomically.
+- **Controls:** Pause halts dispatch and lets the in-flight task checkpoint.
+  Abort prevents new work and races with authorization of the task's local
+  write; it does not retract existing output. Only verified provider support
+  can establish remote cancellation;
+  a local worker timeout or termination cannot. Resume from a committed task
+  or its durable output, not a partial model response. Reconcile usage on
+  restart with #16; unknown provider work stays unknown. Archive terminal work
+  before adding a distinct purge action for unreferenced artifacts. Prevent
+  deletion of active dependencies and never treat archive/purge as retraction
+  of reviewed graph history.
+- **Studio:** return a job handle immediately. Project versioned task states,
+  dependency reasons, counts and redacted stage events. Poll for events after a
+  cursor before considering push transport. Report elapsed provider wait as
+  indeterminate work, never a synthetic completion percentage. Verify against
+  a deliberately blocked fake provider, browser reload, duplicate delivery,
+  restart, stop/resume, and dependency-aware archival.
 
 Each slice includes code, focused tests, migration notes and an executable
 example. Run `uv run python scripts/check.py` for lint/format, 90% coverage,
