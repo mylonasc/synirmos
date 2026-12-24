@@ -5,6 +5,19 @@ The baseline used GestaltDB 0.17.0 on LMDB.
 
 ## Execution status — update during delivery
 
+**Long-running Studio extraction — proposed [#140](https://github.com/mylonasc/synirmos/issues/140).**
+The Drammar/Baskerville preview waits for each extraction request; its log
+drawer is not a durable queue. The open [PR #138](https://github.com/mylonasc/synirmos/pull/138)
+adds passage checkpoints, progress polling and Stop/Resume for a single active
+source job, but still holds the workspace lock during model calls. It does not
+expose task dependencies or JERE activity within a passage. The existing
+worker, document-job, orchestration and JERE runtime regression suites passed
+offline (109 tests); that verifies the building blocks, not a live Strata
+job lifecycle. No runtime change or live-provider test in this review. Next:
+use #134 for passage progress, then prototype a slow fake-provider job with
+durable task events and responsive Stop in #140. Shared spending and
+continuation recovery remains owned by #16 under #73.
+
 **KG Onto Studio Full source-text entity & relation annotation sync (`fix/studio-source-annotations`).**
 - Fixed `workflow.py:graph_view()` & `structure.py:approved_structure()` to union
   all visible `MENTIONS` edge `evidence_ids` onto each resolved entity, include
@@ -562,6 +575,39 @@ Prefer one more capable neutral replacement over parallel legacy paths. Document
 breaking versions; never reinterpret persisted hashes/envelopes or destructively
 convert user stores. Use trusted recapture/reprojection into separately selected
 stores. Live handles/models/providers never belong in serializable jobs.
+
+### Proposed Studio extraction task lifecycle (#140)
+
+- **Execution vs. display:** a job fixes the selected source revisions, ontology
+  release, mode, provider/model and consent. Plan ordered passage tasks and
+  record explicit prerequisites. JERE model invocations and tool calls are
+  attempt events, not separately resumable tasks. For progressive context,
+  a downstream task depends on the prior published result or an explicit gap
+  decision; a fixed-context run need not wait for preceding publication.
+- **Ownership:** reuse neutral envelopes, checkpoints, attempt diagnostics
+  and spawn isolation from `synirmos.runtime`; don't expose the work-item
+  queue as a generic scheduler. Start with a bounded local task store and one
+  dispatcher/writer. Claim tasks durably, fence stale attempts, and checkpoint
+  artifacts by stable task/operation identity. Prepare immutable inputs and
+  authorized context under a short workspace operation; perform slow model
+  work outside the workspace lock, using bounded captured inputs or a
+  worker-owned scoped read. Validate, stage, review and publish through the
+  existing boundaries. Use receipts to reconcile a crash between task and
+  graph/staging writes; don't assume these stores commit atomically.
+- **Controls:** Stop halts dispatch and acknowledges the in-flight attempt
+  separately. Only verified provider support can establish remote cancellation;
+  a local worker timeout or termination cannot. Resume from a committed task
+  or its durable output, not a partial model response. Reconcile usage on
+  restart with #16; unknown provider work stays unknown. Archive terminal work
+  before adding a distinct purge action for unreferenced artifacts. Prevent
+  deletion of active dependencies and never treat archive/purge as retraction
+  of reviewed graph history.
+- **Studio:** return a job handle immediately. Project versioned task states,
+  dependency reasons, counts and redacted stage events. Poll for events after a
+  cursor before considering push transport. Report elapsed provider wait as
+  indeterminate work, never a synthetic completion percentage. Verify against
+  a deliberately blocked fake provider, browser reload, duplicate delivery,
+  restart, stop/resume, and dependency-aware archival.
 
 Each slice includes code, focused tests, migration notes and an executable
 example. Run `uv run python scripts/check.py` for lint/format, 90% coverage,
