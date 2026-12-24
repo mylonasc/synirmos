@@ -21,7 +21,7 @@ from ..core.extraction import ExtractionCandidates, ExtractionOperation
 from ..core.graph import ApprovalStatus, GraphScope
 from ..core.linking import LinkingContext, LinkingReport
 from ..core.models import CoverageGap
-from ..core.ports.extraction import Extractor
+from ..core.ports.extraction import ExtractionActivity, Extractor, observe_extraction
 from ..core.ports.linking import EntityLinker
 from ..extraction.profiles import profile_for_extractor, propose_and_validate
 from ..extraction.schema import ExtractionSchema
@@ -196,15 +196,29 @@ class PassageJobHandlers:
             if ctx.should_abort():
                 return TaskResult()
             ctx.report(TaskProgress(stage="extracting"))
-            candidates, gaps = propose_and_validate(
-                operation,
-                prepared.extractor,
-                prepared.schema,
-                prepared.original,
-                run_id=contract_id(
-                    "queued-extraction-run", self._artifact_ref(ctx.claim), str(ctx.claim.attempt)
-                ),
-            )
+            failure: str | None = None
+
+            def fail(code: str) -> None:
+                nonlocal failure
+                failure = code
+
+            def report(stage: str, index: int, limit: int) -> None:
+                ctx.report(TaskProgress(stage=stage, attempt_index=index, attempt_limit=limit))
+
+            with observe_extraction(ExtractionActivity(report, ctx.should_abort, fail)):
+                candidates, gaps = propose_and_validate(
+                    operation,
+                    prepared.extractor,
+                    prepared.schema,
+                    prepared.original,
+                    run_id=contract_id(
+                        "queued-extraction-run",
+                        self._artifact_ref(ctx.claim),
+                        str(ctx.claim.attempt),
+                    ),
+                )
+            if failure is not None:
+                return TaskResult(error_code=failure)
         return self._save(ctx, PassageArtifact(phase="extracted", candidates=candidates, gaps=gaps))
 
     def _load_upstream(

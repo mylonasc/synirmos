@@ -7,9 +7,12 @@ from dataclasses import replace
 from datetime import UTC, datetime
 from multiprocessing import get_context
 from sqlite3 import connect
+from threading import Event
 from time import monotonic, sleep
 
 import pytest
+from langchain_core.language_models.fake_chat_models import GenericFakeChatModel
+from langchain_core.messages import AIMessage
 
 from synirmos.core.context import ExposureSet
 from synirmos.core.contracts import SourceKey, json_fingerprint
@@ -28,7 +31,12 @@ from synirmos.core.linking import LinkingContext
 from synirmos.core.models import LLMSettings
 from synirmos.core.temporal import ReadPoint, RevisionTiming, ValidInterval
 from synirmos.extraction.agentic import JereExtractor
-from synirmos.extraction.fakes import CapitalizedMentionFake, FakeChatMessage, scripted_chat_model
+from synirmos.extraction.fakes import (
+    CapitalizedMentionFake,
+    FakeChatMessage,
+    FakeToolCall,
+    scripted_chat_model,
+)
 from synirmos.extraction.gliner import GlinerExtractor
 from synirmos.extraction.profiles import profile_for_extractor
 from synirmos.extraction.schema import ExtractionSchema
@@ -82,6 +90,16 @@ class LocalNerStub:
         }
 
 
+def _jere(path, model, *, attempts=1, steps=0, timeout=None):
+    return JereExtractor(
+        model,
+        LLMSettings(provider="fixture", model="script", max_attempts=attempts),
+        cache=AgentCache(path / "cache.json"),
+        limits=JereLimits(max_tool_steps=steps, request_timeout_seconds=timeout),
+        vocabulary=ProposerVocabulary(allowed_classes=("onto:person",)),
+    )
+
+
 def _extractor(path, schema, engine):
     if engine == "jere":
         model = scripted_chat_model(
@@ -103,19 +121,13 @@ def _extractor(path, schema, engine):
                 ),
             )
         )
-        return JereExtractor(
-            model,
-            LLMSettings(provider="fixture", model="script", max_attempts=1),
-            cache=AgentCache(path / "cache.json"),
-            limits=JereLimits(max_tool_steps=0),
-            vocabulary=ProposerVocabulary(allowed_classes=("onto:person",)),
-        )
+        return _jere(path, model)
     if engine == "gliner":
         return GlinerExtractor(schema, backend=LocalNerStub(), device="cpu")
     return RecordingExtractor(schema, path / "model-calls.txt")
 
 
-def build(path, *, drift=None, engine=None):
+def build(path, *, drift=None, engine=None, extractor=None):
     timing = RevisionTiming(
         valid=ValidInterval(start=datetime(2026, 11, 1, tzinfo=UTC)),
         observed_at=datetime(2026, 11, 1, tzinfo=UTC),
@@ -160,7 +172,8 @@ def build(path, *, drift=None, engine=None):
         ),
     )
     schema = ExtractionSchema(allowed_classes=("onto:person",))
-    extractor = _extractor(path, schema, engine)
+    if extractor is None:
+        extractor = _extractor(path, schema, engine)
     operation = ExtractionOperation(
         profile=profile_for_extractor(extractor, schema, ontology_release="release:v1"),
         subject=subject,
@@ -353,3 +366,114 @@ def test_existing_extractors_run_through_queue_offline(tmp_path, engine):
     candidate = proposal["candidates"].entities[0]
     assert candidate.reuse_entity_id == "known:ada"
     candidate.evidence[0].verify(raw)
+
+
+def test_jere_retry_and_tool_progress_never_contains_payloads(tmp_path):
+    model = scripted_chat_model(
+        (
+            FakeChatMessage(content="not a final private reply"),
+            FakeChatMessage(
+                tool_calls=(FakeToolCall(name="search_subject_text", args={"query": "Ada"}),)
+            ),
+            FakeChatMessage(
+                content='{"entities":[{"key":"e1","name":"Ada","class_id":"onto:person",'
+                '"evidence_quotes":["Ada"]}],"relations":[]}'
+            ),
+        )
+    )
+    pipeline, job, _, _, _ = build(tmp_path, extractor=_jere(tmp_path, model, attempts=2, steps=2))
+    queue = SqliteJobQueue(tmp_path / "queue.sqlite3")
+    queue.submit(job)
+    snapshot = _run(queue, pipeline, ("succeeded", "succeeded", "succeeded"))
+    assert snapshot.tasks[0].attempt == 1  # Two JERE attempts, one queue attempt.
+    events = queue.events()
+    observed = [
+        (e.progress.stage, e.progress.attempt_index, e.progress.attempt_limit)
+        for e in events
+        if e.progress and e.progress.attempt_index
+    ]
+    assert observed == [
+        ("jere-model-wait", 1, 2),
+        ("jere-validating", 1, 2),
+        ("jere-model-wait", 2, 2),
+        ("jere-tool-running", 2, 2),
+        ("jere-model-wait", 2, 2),
+        ("jere-validating", 2, 2),
+    ]
+    assert all(
+        "Ada" not in e.model_dump_json() and "private" not in e.model_dump_json() for e in events
+    )
+
+
+def test_bad_jere_reply_is_not_an_empty_success(tmp_path):
+    model = scripted_chat_model((FakeChatMessage(content="not a proposal"),))
+    pipeline, job, staging, _, _ = build(tmp_path, extractor=_jere(tmp_path, model))
+    queue = SqliteJobQueue(tmp_path / "queue.sqlite3")
+    queue.submit(job)
+    snapshot = _run(queue, pipeline, ("failed", "blocked", "blocked"))
+    assert snapshot.tasks[0].error_code == "jere-invalid-response"
+    assert staging.list()[0] == ()
+
+
+class _SlowChat(GenericFakeChatModel):
+    def bind_tools(self, tools, **kwargs):
+        return self
+
+
+@pytest.mark.parametrize("abort", [True, False])
+def test_live_jere_model_wait_and_no_late_tool_after_stop(tmp_path, abort):
+    entered, release, returned = Event(), Event(), Event()
+    calls = []
+
+    def replies():
+        calls.append("first")
+        entered.set()
+        assert release.wait(5)
+        returned.set()
+        yield AIMessage(
+            content="",
+            tool_calls=[
+                {
+                    "name": "get_subject_excerpt",
+                    "args": {"start": 0},
+                    "id": "first",
+                    "type": "tool_call",
+                }
+            ],
+        )
+        calls.append("unexpected")
+        yield AIMessage(content='{"abstained":true}')
+
+    model = _SlowChat(messages=replies())
+    extractor = _jere(tmp_path, model, attempts=2, steps=2, timeout=None if abort else 1)
+    pipeline, job, staging, _, _ = build(tmp_path, extractor=extractor)
+    path = tmp_path / "queue.sqlite3"
+    queue = SqliteJobQueue(path)
+    queue.submit(job)
+    worker = JobDispatcher(queue, pipeline.handlers(), recovery=pipeline.recovery())
+    worker.start()
+    try:
+        assert entered.wait(5)
+        reopened = SqliteJobQueue(path)
+        assert reopened.snapshot("passage").tasks[0].progress.stage == "jere-model-wait"
+        if abort:
+            assert reopened.abort("passage", "extract")
+            assert reopened.snapshot("passage").tasks[0].status == "abort-requested"
+            assert not returned.is_set()
+            release.set()
+        end = monotonic() + 5
+        while reopened.snapshot("passage").tasks[0].status not in {"aborted", "failed"}:
+            assert monotonic() < end
+            sleep(0.01)
+        task = reopened.snapshot("passage").tasks[0]
+        assert task.status == ("aborted" if abort else "failed")
+        if not abort:
+            assert task.error_code == "jere-timeout" and not returned.is_set()
+            release.set()
+        assert returned.wait(5)
+    finally:
+        release.set()
+        assert worker.stop(timeout=5)
+    assert calls == ["first"]
+    assert staging.list()[0] == ()
+    assert not any(e.progress and e.progress.stage == "jere-tool-running" for e in queue.events())

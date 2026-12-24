@@ -41,7 +41,7 @@ single implementation [draft PR #148](https://github.com/mylonasc/synirmos/pull/
   original handler. Also verified a real Slice A queue upgrades with completed
   outputs, pending work and events intact. The Python 3.11 library suite with
   CI extras passed 1,360 tests at 92.66% coverage (two model tests skipped).
-- **Slice C checkpoint (#145, not merged):** `runtime/extraction_jobs.py`
+- **Slice C (#145, not merged):** `runtime/extraction_jobs.py`
   composes the extraction, linking and staging handlers with a separate bounded
   local candidate store and the existing staging ledger. The host must reopen
   the exact authorized source, provider/consent and graph pin; handlers reject
@@ -52,11 +52,19 @@ single implementation [draft PR #148](https://github.com/mylonasc/synirmos/pull/
   the same handlers. The focused runtime/extraction/architecture gate passed
   129 tests; the Python 3.11 full gate passed 1,369 library tests at 92.59%
   coverage, the example suites and the installed-wheel smoke. Two opt-in library
-  model tests were skipped. No Studio wiring or live provider run in this checkpoint.
-- **Next:** finish #145's attempt-level progress and executable host example,
-  then adopt the runtime in Studio (#146), including releasing the workspace
-  write lock before inference and exercising the browser/restart path. Broader
-  lifecycle work remains #140, and live acceptance #131.
+  model tests were skipped in that checkpoint. The worker now records sanitized
+  JERE model waits, tool calls and validation with nested attempt ordinals. A
+  failed or timed-out JERE response no longer settles a queued task as an empty
+  success. Abort and local timeout gate subsequent tool/model work at their
+  boundaries, without asserting upstream cancellation. The 188-test focused
+  gate includes a gated fake provider and a verified timeout path. Run
+  `uv run python examples/onto_kg/queued_passage.py` for the offline host example.
+  The updated Python 3.11 full gate passed 1,373 library tests at 92.58%
+  coverage, example suites, package build and installed-wheel smoke. Two
+  opt-in library model tests were skipped.
+- **Next:** adopt the runtime in Studio (#146), including releasing the
+  workspace write lock before inference and exercising the browser/restart
+  path. Broader lifecycle work remains #140, and live acceptance #131.
 
 **Long-running Studio extraction — [#140](https://github.com/mylonasc/synirmos/issues/140).**
 The merged passage jobs (#134) track passage progress and support Stop/Resume,

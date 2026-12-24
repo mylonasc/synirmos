@@ -129,11 +129,19 @@ class TaskProgress(_Value):
     stage: _Code
     completed: int | None = Field(default=None, ge=0, le=2**63 - 1)
     total: int | None = Field(default=None, ge=1, le=2**63 - 1)
+    attempt_index: int | None = Field(default=None, ge=1)
+    attempt_limit: int | None = Field(default=None, ge=1)
 
     @model_validator(mode="after")
     def _validate_units(self) -> TaskProgress:
         if self.total is not None and (self.completed is None or self.completed > self.total):
             raise ValueError("total requires completed units within its range")
+        if (self.attempt_index is None) != (self.attempt_limit is None) or (
+            self.attempt_index is not None
+            and self.attempt_limit is not None
+            and self.attempt_index > self.attempt_limit
+        ):
+            raise ValueError("attempt ordinal requires an allowance and must be within it")
         return self
 
 
