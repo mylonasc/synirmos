@@ -1,6 +1,28 @@
+<priority-architecture-simplification>
+
+**Synirmos is in simplification refactoring mode.** Read
+[EPIC_PRIORITY_ARCH_SIMPLIFICATION.md](docs/EPIC_PRIORITY_ARCH_SIMPLIFICATION.md)
+first. It is the primary architecture, sequencing and acceptance reference for
+[epic #154](https://github.com/mylonasc/synirmos/issues/154). It takes precedence
+over conflicting target designs and implementation orders below and in older specs.
+
+Prioritize enriched acquisition, ontology-guided extraction, GestaltDB graph reuse
+and LanceDB hybrid + graph context for agents and subsequent ingestion. Lifecycle,
+review, audit and governance abstractions are secondary: keep them out of the
+ordinary construction and retrieval APIs. Preserve evidence, isolation, source
+horizons, bounded work, corrections and replay. Simplifying never implies approval.
+
+Each slice must reconcile affected ongoing specs, examples and issue dependencies
+with the new direction. Edit or mark obsolete requirements superseded rather than
+implementing the old architecture in parallel. Preserve historical evidence and
+distinguish proposed APIs from shipped behavior. Record stage progress in the new
+epic and child issue; cross-link affected legacy trackers.
+
+</priority-architecture-simplification>
+
 # Agent notes
 
-## Master plan and target state
+## Earlier ONTO-KG plan (subject to the priority epic above)
 
 - Read `docs/epics/EPIC_DECOUPLING.md` before ONTO-KG work. Its execution-status
   section is the current progress record; sections 7–9 define scope, acceptance,
@@ -76,7 +98,8 @@
 
 - **Update the plan frequently:** after each meaningful completed substep,
   changed assumption, blocker, experiment or scope decision, and before every
-  handoff, update the execution-status section in `EPIC_DECOUPLING.md`. Record
+  handoff, update the active epic's execution status (`EPIC_DECOUPLING.md` for
+  earlier ONTO-KG work). Record
   active issue/stage, completed versus remaining acceptance, evidence/checks,
   blockers/debt links, and the next concrete action. Update affected slice text
   and GitHub tracking when the design/dependencies change; keep ownership/DAG

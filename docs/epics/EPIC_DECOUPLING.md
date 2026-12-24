@@ -5,6 +5,13 @@ The baseline used GestaltDB 0.17.0 on LMDB.
 
 ## Execution status — update during delivery
 
+**Priority change (#154):** [Architecture simplification](../EPIC_PRIORITY_ARCH_SIMPLIFICATION.md)
+now owns the forward design, stage dependencies and acceptance for acquisition,
+graph reuse and hybrid context. Prior lifecycle and review requirements describe
+the governed path, not mandatory local construction steps. Preserve the history
+below; reconcile affected sections as each replacement is verified. Planning only;
+the next step is the S0 baseline.
+
 **Synirmos Job Runtime ([#142](https://github.com/mylonasc/synirmos/issues/142),
 single implementation [draft PR #148](https://github.com/mylonasc/synirmos/pull/148)).**
 - **Integration:** documentation PR #141 merged first, preserving historical
