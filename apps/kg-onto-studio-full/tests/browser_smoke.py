@@ -1,6 +1,7 @@
 """Exercise the actual UI against an empty disposable, running local workspace."""
 
 import argparse
+import json
 import os
 
 from playwright.sync_api import expect, sync_playwright
@@ -280,6 +281,36 @@ def verify_batch_staging(page):
     assert not missing_tips, f"Buttons missing data-tip tooltips: {missing_tips}"
 
 
+def verify_rule_citation(page):
+    click(page, "7 · Rules")
+    page.locator("#rule-version").fill("browser-rules-v1")
+    a, b = {"variable": "a"}, {"variable": "b"}
+    page.locator("#rule-json").fill(
+        json.dumps(
+            [
+                {
+                    "rule_id": "demo:employer",
+                    "body": [{"subject": a, "predicate": "onto:works_for", "object": b}],
+                    "head": {"subject": b, "predicate": "inferred:example_employer", "object": a},
+                }
+            ]
+        )
+    )
+    click(page, "Publish RulePack")
+    page.locator("#rule-pin").select_option("")
+    page.locator("#rule-predicate").fill("inferred:example_employer")
+    click(page, "Evaluate")
+    expect(page.locator("#rule-report .badge.rule").first).to_be_visible()
+    support = page.locator("#rule-report summary").filter(has_text="Support ·").first
+    support.click()
+    click(page, "Open in Sources")
+    expect(page.locator("#sources")).to_be_visible()
+    expect(
+        page.locator("#source-view details[open] summary").filter(has_text="bytes")
+    ).to_be_visible()
+    assert page.locator("#source-view-select").input_value()
+
+
 def verify(url):
     with sync_playwright() as playwright:
         browser = playwright.chromium.launch(
@@ -390,6 +421,7 @@ def verify(url):
         expect(page.get_by_role("heading", name="Release v2")).to_be_visible()
         verify_chapter_report(page)
         verify_batch_staging(page)
+        verify_rule_citation(page)
         assert not errors, errors
         browser.close()
 

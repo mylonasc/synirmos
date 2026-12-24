@@ -311,10 +311,25 @@ class Workbench:
             )
 
     @contextmanager
-    def replay(self, handle: str):
+    def replay(self, handle: str, *, rule_pack_id: str | None = None):
         saved = self.get("pin", handle)
         scope = GraphScope.model_validate(saved["scope"])
-        with GestaltReadSessionFactory(self.store).open(scope) as inner:
+        factory = GestaltReadSessionFactory(self.store)
+        if rule_pack_id is not None:
+            snapshot = scope.snapshot
+            # Authenticate the saved handle before deriving a pack-bound pin
+            # over the same history prefix, clocks and ontology activation.
+            with factory.open(scope):
+                derived = factory.pin(
+                    point=snapshot.point,
+                    through_commit=snapshot.commit_horizon,
+                    ontology_release=snapshot.ontology_release,
+                    graph_profile_fingerprint=snapshot.graph_profile_fingerprint,
+                    rule_pack_id=rule_pack_id,
+                    event_end=snapshot.event_end,
+                )
+            scope = scope.model_copy(update={"snapshot": derived})
+        with factory.open(scope) as inner:
             pinned = GraphOntologyContextProvider().select_pinned(reader=inner.reader)
             release = PublishedRelease(pinned.release, pinned.activation_id)
             yield Session(inner, ontology=release), release

@@ -1232,11 +1232,15 @@ async function render() {
   if (active === "rules") await showRulepacks();
 }
 
+function activatePane(button) {
+  active = button.dataset.pane;
+  for (const tab of document.querySelectorAll("[data-pane]")) tab === button ? tab.setAttribute("aria-current", button.classList.contains("configuration") ? "true" : "step") : tab.removeAttribute("aria-current");
+  for (const pane of document.querySelectorAll(".pane")) pane.hidden = pane.id !== active;
+}
+
 for (const button of document.querySelectorAll("[data-pane]")) {
   button.addEventListener("click", () => run(async () => {
-    active = button.dataset.pane;
-    for (const tab of document.querySelectorAll("[data-pane]")) tab === button ? tab.setAttribute("aria-current", button.classList.contains("configuration") ? "true" : "step") : tab.removeAttribute("aria-current");
-    for (const pane of document.querySelectorAll(".pane")) pane.hidden = pane.id !== active;
+    activatePane(button);
     await render();
   }));
 }
@@ -1760,7 +1764,7 @@ async function showRulepacks() {
       `Publishes the bundled ${preset.version} pack (${preset.rules.length} Horn rules) as an immutable RulePack bound to the working release.`,
     );
     publish.addEventListener("click", () => run(async () => {
-      const pack = await api("/rules", {preset: preset.id});
+      const pack = await api("/rules", {preset: preset.id, activation: activation()});
       await refresh({pack: pack.id});
       return `Published ${pack.version} (${pack.rules.length} rules) against release ${pack.release_version}.`;
     }));
@@ -1775,13 +1779,13 @@ async function showRulepacks() {
   }
   for (const pack of data.packs) {
     const use = tip(
-      el("button", "Evaluate now"),
-      "Selects this pack in the evaluate form and runs point reasoning over the current graph.",
+      el("button", "Select pack"),
+      "Selects this pack for evaluation at the read point chosen in the form.",
     );
-    use.addEventListener("click", () => run(async () => {
+    use.addEventListener("click", () => {
       $("rule-pack").value = pack.id;
-      return await evaluateRules();
-    }));
+      $("rule-pack").focus();
+    });
     packView.append(card(`${pack.version} · release ${pack.release_version}`,
       el("small", `${pack.rules.length} rules · fingerprint ${pack.fingerprint.slice(0, 16)}…${pack.preset ? ` · from preset ${pack.preset}` : " · hand-authored"}`),
       codeDetails(`${pack.rules.length} Horn rules`, pack.rules.map(ruleText).join("\n")), use));
@@ -1792,24 +1796,33 @@ async function openInSources(span) {
   const select = $("source-view-select");
   if (![...select.options].some((option) => option.value === span.revision_id))
     return "The cited revision is no longer listed in the Sources reader.";
-  drawSource(await api(`/sources/${enc(span.revision_id)}`));
+  const source = await api(`/sources/${enc(span.revision_id)}`);
+  select.value = span.revision_id;
+  activatePane(document.querySelector('[data-pane="sources"]'));
+  drawSource(source);
   for (const box of $("source-view").querySelectorAll("details")) {
     const match = box.querySelector("summary")?.textContent.match(/bytes (\d+)–(\d+)/);
     if (match && Number(match[1]) <= span.start && span.end <= Number(match[2])) {
       box.open = true;
+      box.querySelector("summary").focus({preventScroll: true});
       box.scrollIntoView({block: "center", behavior: "smooth"});
-      break;
+      return `Opened the source passage containing bytes ${span.start}–${span.end}.`;
     }
   }
-  return `The Sources pane now shows the passage containing bytes ${span.start}–${span.end}.`;
+  const full = $("source-view").querySelector("details");
+  full.open = true;
+  full.querySelector("summary").focus();
+  return `Opened the captured revision; the citation crosses passage boundaries.`;
 }
 
 function factCard(item, name) {
   const fact = item.fact;
-  const ruleStep = Boolean(item.steps[0]?.rule_id.startsWith("rule-pack:"));
+  const root = item.steps.find(({conclusion}) => conclusion.subject === fact.subject
+    && conclusion.predicate === fact.predicate && conclusion.object === fact.object);
   const box = card(`${name(fact.subject)} → ${fact.predicate} → ${name(fact.object)}`);
   box.querySelector("h3").append(
-    el("span", ruleStep ? " derived by rule pack" : " native entailment", `badge ${ruleStep ? "rule" : "native"}`),
+    root ? el("span", root.rule_id.startsWith("rule-pack:") ? "Derived by rule pack" : "Native entailment",
+      `badge ${root.rule_id.startsWith("rule-pack:") ? "rule" : "native"}`) : el("span", "Proof incomplete", "badge"),
   );
   box.append(el("small", `${item.steps.length} proof step(s) · ${item.leaves.length} supporting record(s)`));
   if (item.steps.length) {
@@ -1837,6 +1850,7 @@ function factCard(item, name) {
     }
     box.append(leafBox);
   }
+  if (item.gaps.length) box.append(details("Proof gaps", item.gaps));
   return box;
 }
 
@@ -1849,17 +1863,16 @@ async function evaluateRules() {
   const predicate = $("rule-predicate").value.trim();
   if (predicate) query.set("predicate", predicate);
   if ($("rule-equality").checked) query.set("equality", "on");
-  const report = await api(`/rules/${enc(pack)}/evaluate?${query}`, {});
-  const graph = await api(`/graph?${pin ? `pin=${enc(pin)}` : new URLSearchParams({activation: report.pack.activation})}`);
-  const names = new Map(graph.entities.map((entity) => [entity.entity_id, nameOf(entity)]));
-  const name = (id) => names.get(id) || id;
   const view = $("rule-report");
   view.replaceChildren();
+  const report = await api(`/rules/${enc(pack)}/evaluate?${query}`, {});
+  const name = (id) => id;
   const summary = card(`Rule pack ${report.pack.version} · ${report.complete ? "complete" : "partial"}`,
     el("small", `release ${report.release} · ${report.inferred.length} derived fact(s) · ${report.uncited} without citations · ${report.gaps.length} gap(s)`),
     el("small", `snapshot ${report.snapshot.snapshot_id.slice(0, 16)}… at ${report.snapshot.point.valid_time}`));
   view.append(summary);
-  if (report.equality) view.append(...equalityCards(report.equality, name));
+  if (report.equality) view.append(card("Reviewed equality", ...equalityCards(report.equality, name),
+    ...(report.equality.gaps.length ? [details("Equality gaps", report.equality.gaps)] : [])));
   for (const item of report.inferred) view.append(factCard(item, name));
   if (report.gaps.length) view.append(details("Gaps", report.gaps));
   return `Evaluated ${report.pack.version}: ${report.inferred.length} derived fact(s) at ${report.snapshot.point.valid_time}.`;
@@ -1867,7 +1880,7 @@ async function evaluateRules() {
 
 action("rule-form", "submit", async () => {
   const rules = JSON.parse($("rule-json").value || "[]");
-  const pack = await api("/rules", {version: $("rule-version").value.trim(), rules});
+  const pack = await api("/rules", {version: $("rule-version").value.trim(), rules, activation: activation()});
   $("rule-version").value = "";
   $("rule-json").value = "";
   await refresh({pack: pack.id});

@@ -129,17 +129,22 @@ def evaluate(
     row = w.get(KIND, pack_id)
     if predicate is not None and not predicate.strip():
         predicate = None
-    at = point()
     if pin is not None:
         saved = w.get("pin", pin)
-        at = ReadPoint.model_validate(saved["scope"]["snapshot"]["point"])
+        snapshot = saved["scope"]["snapshot"]
+        if snapshot["ontology_release"] != row["activation"]:
+            raise ValueError("Choose a saved snapshot for this rule pack's ontology release")
+        at = ReadPoint.model_validate(snapshot["point"])
         published_at = datetime.fromisoformat(row["created_at"])
         if at.info_horizon < published_at:
             raise ValueError(
                 "This rule pack was published after the selected read point; "
                 "save a newer snapshot or evaluate the current graph"
             )
-    with w.session(row["activation"], at=at, rule_pack_id=pack_id) as (session, release):
+        read = w.replay(pin, rule_pack_id=pack_id)
+    else:
+        read = w.session(row["activation"], rule_pack_id=pack_id)
+    with read as (session, release):
         frozen = {source["id"]: source["text"].encode("utf-8") for source in w.rows("source")}
         try:
             result = session.reasoning(frozen_reads=frozen, limits=LIMITS).evaluate(

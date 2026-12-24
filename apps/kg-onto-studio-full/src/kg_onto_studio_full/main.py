@@ -14,7 +14,7 @@ from starlette.middleware.trustedhost import TrustedHostMiddleware
 
 from synirmos.core.limits import ReadLimitError
 from synirmos.core.logging import get_logger, log_stage
-from synirmos.core.reasoning import HornRule
+from synirmos.core.reasoning import HornRule, ReasoningLimitExceeded
 from synirmos.core.supports import PublishedEqualityRef
 from synirmos.processing.ontology.compiler import compile_schema
 from synirmos.processing.ontology.induction_review import TermDecision
@@ -200,7 +200,7 @@ def create_app(root: Path, *, env: Mapping[str, str] | None = None) -> FastAPI:
         code = 404 if isinstance(exc, Missing) else 409 if isinstance(exc, GraphError) else 400
         return JSONResponse({"detail": str(exc)}, status_code=code)
 
-    for error in (ValueError, Missing, GraphError, ReadLimitError):
+    for error in (ValueError, Missing, GraphError, ReadLimitError, ReasoningLimitExceeded):
         app.add_exception_handler(error, problem)
 
     register_build_routes(app, workbench)

@@ -330,9 +330,19 @@ def test_preset_reasoning_proves_facts_with_verbatim_citations(tmp_path, monkeyp
         assert without.get("equality") is None
 
         # A saved pin replays the same derived facts at its exact read point.
-        pin = post(c, "/api/pins", {"label": "Rules active"})["id"]
+        saved = post(c, "/api/pins", {"label": "Rules active"})
+        pin = saved["id"]
+        # A later commit must not change the authenticated history prefix.
+        post(c, "/api/sources", {"title": "Later source", "text": "Not visible at the pin."})
         replayed = post(c, f"/api/rules/{pack['id']}/evaluate?pin={pin}")
         assert replayed["complete"]
+        original = saved["scope"]["snapshot"]
+        for field in ("commit_horizon", "point", "provenance_fingerprint", "ontology_release"):
+            assert replayed["snapshot"][field] == original[field]
+        assert replayed["snapshot"]["rule_pack_id"] == pack["id"]
+        with_equality = post(c, f"/api/rules/{pack['id']}/evaluate?pin={pin}&equality=on")
+        assert with_equality["snapshot"] == replayed["snapshot"]
+        assert with_equality["equality"]["classes"] == merged["equality"]["classes"]
         assert (ada, "inferred:agent_in_conflict", mira) in {
             (f["fact"]["subject"], f["fact"]["predicate"], f["fact"]["object"])
             for f in replayed["inferred"]
@@ -342,6 +352,10 @@ def test_preset_reasoning_proves_facts_with_verbatim_citations(tmp_path, monkeyp
         stale = post(c, "/api/rules", {"version": "late-v1", "rules": rivals["rules"]})
         too_early = post(c, f"/api/rules/{stale['id']}/evaluate?pin={pin}", expected=400)
         assert "published after the selected read point" in too_early["detail"]
+        post(c, "/api/ontology", get(c, "/api/state")["template"])
+        other_pin = post(c, "/api/pins", {"label": "Other release"})["id"]
+        wrong_release = post(c, f"/api/rules/{pack['id']}/evaluate?pin={other_pin}", expected=400)
+        assert "ontology release" in wrong_release["detail"]
 
 
 def _strip_contract_versions(value):
