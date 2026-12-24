@@ -5,59 +5,32 @@ The baseline used GestaltDB 0.17.0 on LMDB.
 
 ## Execution status — update during delivery
 
-**Demo Baskerville in-app pipeline — Slice D RulePack reasoning pane
-(`app-slice-d-rulepack-pane`, [#135](https://github.com/mylonasc/synirmos/issues/135)
-of [#131](https://github.com/mylonasc/synirmos/issues/131); implemented,
-pushed, [PR #139](https://github.com/mylonasc/synirmos/pull/139) open and not
-merged. Slices A–C are implemented and pushed as open PRs
-[#136](https://github.com/mylonasc/synirmos/pull/136),
-[#137](https://github.com/mylonasc/synirmos/pull/137),
-[#138](https://github.com/mylonasc/synirmos/pull/138). The four branches are
-based on `main` and touch shared Studio code, tests and execution notes.**
-- **Four-slice review (#131, PRs #136–#139):** fixed stale preset draft
-  options; verified every Baskerville chunk and returned chapter handles
-  instead of copying the whole novel to the browser; raised review-list
-  coverage to match the staging budget. Jobs now lock in their activation
-  and live target, preserve the in-flight checkpoint on Stop, and recover an
-  already-staged job proposal even if its catalog checkpoint was interrupted.
-  RulePack evaluation preserves the saved history prefix and activation;
-  citation jumps visibly open the matching passage in Sources.
-- **Combined checks:** in a disposable worktree with the four branches
-  integrated, app tests passed (36 passed, 4 optional-backend skips) and the
-  Chromium walkthrough passed (including progress bar and proof citation
-  jump). A native Drammar preset + scripted publication probe produced two
-  conflict derivations with zero uncited; the built wheel includes both
-  ontology files, the novel and both rule presets. No PR was merged. Reconcile
-  shared app/epic files as the PRs land, then run the outstanding live
-  CPU-GLiNER full-novel stop/resume acceptance for #131.
-- Backend: new `rules.py` seam — static Drammar preset assets
-  (`presets/drammar-{narrative,alibi}-rules-v1.json`, exported verbatim from
-  the `examples/drammar_sherlock` builders, version + rules only; the app
-  supplies the release activation and `now()` at publish), preset/hand-authored
-  publishing through `kg.publish_rule_pack` + `RulePackMapper` under the fixed
-  `POLICY`, predicate allowlist (release object properties ∪ reserved
-  `inferred:*`), immutable version rejection, and bounded evaluation
-  (`PointReasoningLimits(max_results=2_000, max_source_bytes=16 MiB)` mirroring
-  the pipeline) via `Workbench.session(rule_pack_id=…)` so the pack is pinned
-  inside the snapshot itself; `GET/POST /api/rules`,
-  `POST /api/rules/{pack}/evaluate?predicate=&equality=&pin=` and a
-  `rulepacks` key in `/api/state` are additive to the demo API.
-- UI: 7th workflow-map node **7 · Rules** (graph→rules edge), preset cards,
-  hand-authored Horn editor (`{"variable": …}` terms), evaluate form (pack /
-  saved read point / predicate filter / reviewed-identity toggle), derived-fact
-  cards with rule-vs-native badges, proof trees, per-leaf verbatim citations
-  with an *Open in Sources* jump that reuses the Sources-pane reader.
-- Typed-rule packs (bundled alibi preset) publish but point-evaluate with an
-  explicit 400 until valid-time range evaluation is exposed (deferred #131
-  follow-up, same as `evaluate_range`/epistemic/synthesis).
-- Offline acceptance `tests/test_rulepacks.py`: fixture Drammar-shaped release
-  authored through the API, scripted JERE chapter, preset publish → proof with
-  byte-exact citations, hand-authored pack, reviewed identity → read-time
-  equality report, saved-pin replay, stale-pack-at-pin 400, and a byte-drift
-  test that the preset assets equal the example builders. Gates: app suite
-  `20 passed / 4 extras-skipped` on this branch base (includes the 3 new
-  rule-pack tests), ruff clean, `node --check` on both JS files;
-  browser smoke updated (9 nav buttons, 14 workflow edges).
+**KG Onto Studio Full — Baskerville demo ([#131](https://github.com/mylonasc/synirmos/issues/131)).**
+- **Slice A (#132, [PR #136](https://github.com/mylonasc/synirmos/pull/136)):**
+  bundled Drammar Turtle/policy pair, editor preset and explicit publication;
+  verified member-exact restore and byte-exact export drift checks.
+- **Slice B (#133, [PR #137](https://github.com/mylonasc/synirmos/pull/137)):**
+  SHA-256-pinned complete novel, server-side capture into 15 Markdown sources,
+  430 byte-verified chunks, and a review list that covers the raised proposal
+  budget. The capture response returns chapter handles, not the full novel.
+- **Slice C (#134, [PR #138](https://github.com/mylonasc/synirmos/pull/138)):**
+  `/api/extract/jobs*` replaces `/api/proposals/batch` (documented demo-API
+  break). Single active job, passage progress and durable checkpoints, Stop
+  between passages, and Resume from staged work with release and consented
+  provider/model binding. Jobs use an independent status path during an
+  in-flight passage; live JERE stage events and task dependencies remain #140.
+- **Slice D (#135, [PR #139](https://github.com/mylonasc/synirmos/pull/139)):**
+  Rules pane and additive `/api/rules*`: publish release-bound RulePacks, apply
+  optional reviewed equality and run bounded point reasoning, including exact
+  saved-history replay. Proof citations open the matching Sources passage.
+  Narrative and alibi presets publish; typed alibi evaluation needs a future
+  range-evaluation pane.
+- **Integration:** #136 and #137 landed first. #138 retains the expanded
+  proposal list and adds job status; #139 retains both the job and proof
+  citation walkthroughs. Offline verification covers job recovery, byte-exact
+  citations and saved-pin replay. Keep #131 open for the live CPU GLiNER
+  full-novel Stop/Resume acceptance; range, modal reasoning and synthesis are
+  also deferred.
 
 **KG Onto Studio Full source-text entity & relation annotation sync (`fix/studio-source-annotations`).**
 - Fixed `workflow.py:graph_view()` & `structure.py:approved_structure()` to union
@@ -75,6 +48,16 @@ based on `main` and touch shared Studio code, tests and execution notes.**
   Playwright checks on both fresh 4-chapter Aurora (`24` entity marks + `12`
   relation pills) and legacy sentence-span (`14` entity marks + `9` relation
   pills) workspaces.
+
+**Baskerville UI handoff — [#132](https://github.com/mylonasc/synirmos/issues/132)
+and [#133](https://github.com/mylonasc/synirmos/issues/133).** The bundled
+Drammar preset is in [PR #136](https://github.com/mylonasc/synirmos/pull/136);
+the novel sample is in [PR #137](https://github.com/mylonasc/synirmos/pull/137).
+Both are on `main`. A disposable preview combining them passed Chromium:
+**Ontology → Load Drammar narrative (Sherlock) → Preview mapped JSON →
+Publish immutable release** published `drammar-sherlock-v2`; **Sources →
+Hound of the Baskervilles (15 chapters)** then populated all 15 chapters
+in the same workspace. No feature flag or manual file upload is needed.
 
 **Ontology-guided GLiNER/Relex calibration, neuro-symbolic post-extraction
 correction, and JERE inline progressive KG context (consolidated onto

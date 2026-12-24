@@ -44,8 +44,10 @@ ONTOLOGY = "ontology:releases"
 ACTOR = "local-reviewer"
 RUN = "kg-onto-studio-full"
 APPROVED = ApprovalStatus.APPROVED
-TEXT_LIMIT = 24_000
+TEXT_LIMIT = 48_000
 CATALOG_LIMIT = 256
+# Full-novel staging (the 15-chapter Baskerville sample) needs 430 chunk slots.
+CATALOG_LIMITS = {"proposal": 1024}
 _identity = EqualityMapper()
 _rulepacks = RulePackMapper()
 AUTHORITY = {
@@ -192,8 +194,9 @@ class Workbench:
         (count,) = self.db.execute(
             "SELECT count(*) FROM catalog WHERE kind = ?", (kind,)
         ).fetchone()
-        if count + needed > CATALOG_LIMIT:
-            raise ValueError(f"Local demo limit reached for {kind} ({CATALOG_LIMIT})")
+        limit = CATALOG_LIMITS.get(kind, CATALOG_LIMIT)
+        if count + needed > limit:
+            raise ValueError(f"Local demo limit reached for {kind} ({limit})")
 
     def publish_artifact(self, artifact: OntologyDocument, at: datetime) -> dict:
         self.require_room("release")

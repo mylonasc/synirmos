@@ -89,6 +89,21 @@ Building or querying a LanceDB index does not trigger any of those actions.
    their byte spans. This is shared-entity traversal, not automatic `NEXT_CHUNK`
    expansion, same-name merging, or synthesis of a new fact across chapters.
 
+### Full-length extraction: the Baskerville sample
+
+Sources also offers **Hound of the Baskervilles (15 chapters)**: the complete
+public-domain novel (pinned SHA-256; see
+`src/kg_onto_studio_full/assets/HOUND.md`) is captured **server-side** as 15
+Markdown chapter sources — 430 chunks with exact byte spans (16–47 per
+chapter). The capture response returns only chapter IDs, titles and chunk
+counts; the reader fetches the selected chapter on demand. Chapter capture needs
+the raised server-side capture budget (`TEXT_LIMIT = 48_000` UTF-8 bytes; the
+paste editor stays at 24,000 characters) and the proposal catalog now allows
+1,024 staged proposals so the whole novel can be staged. These are demo
+budgets, not scale claims. Pick any chapter in the **Captured source** picker
+and run CPU GLiNER, GLiNER-Relex or a configured LLM over it. The scripted
+JERE fixture is available only for the fictional samples.
+
 ## Walkthrough: North Observatory
 
 1. **Ontology.** Preview and publish the prefilled Turtle `v1` draft. Inspect the mapped JSON and compiled
@@ -157,6 +172,17 @@ Building or querying a LanceDB index does not trigger any of those actions.
    original released pair is never altered. Use **Traversal predicate IDs**
    for predicates the app should follow during cited retrieval. Publishing is
    a separate action from preview.
+
+   **Drammar narrative preset:** the Ontology pane's **Load Drammar narrative
+   (Sherlock)** button fills the editor with the bundled canonical Turtle +
+   verified manifest pair of the `drammar-sherlock-v2` narrative ontology
+   (22 intentional-agent classes, 33 properties with transitive `precedes`,
+   symmetric `inConflictWith`, inverse pairs and the `intendsPlan` property
+   chain) used by the [Drammar + Sherlock example](../../examples/drammar_sherlock/README.md).
+   The manifest also restores the example's traversal (`contextualizing`)
+   flags; leave **Traversal predicate IDs** blank to keep them. Preview, then
+   publish it like any other release. The assets and their regeneration
+   recipe live in `src/kg_onto_studio_full/assets/README.md`.
 2. **Sources:** paste or open a local UTF-8 `.txt` or `.md` file and capture it.
    Unedited files retain their line-ending bytes. Select the captured source
    and a chunk under **Extract & review**.
@@ -186,12 +212,17 @@ Building or querying a LanceDB index does not trigger any of those actions.
    directly on approval) to confirm a suggested link, pick another approved
    individual, or force minting a new entity. Deselect unsupported or incorrect
    candidates before approving (relations need both endpoints selected). For a
-   short multi-section document, **Stage every chapter** runs the selected
-   proposer over up to eight passages in one bounded, explicit run — with a
-   live LLM provider, one consent covers every listed passage, and a proposer
-   failure on one passage never discards proposals already staged for the
-   others. Each passage stays a separate proposal with its own span, review,
-   and publication. Use **Graph & search** and **Maintain** as in the
+   short multi-section document, **Run extraction job over every passage**
+   turns the whole source into a durable, resumable job: each run processes at
+   most the **Passages per run** budget (1–65), checkpoints after every
+   passage, and shows a progress bar with staged/published counts. **Stop**
+   is honored between passages (the in-flight one finishes first), **Resume**
+   re-uses proposals already in the staging journal instead of re-extracting,
+   retries failed passages as gaps, and works even after the app restarts.
+   With a live LLM provider, consent is required for every run and covers all
+   its passages, and a proposer failure on one passage never discards
+   proposals already staged for the others. Each passage stays a separate
+   proposal with its own span, review, and publication. Use **Graph & search** and **Maintain** as in the
    walkthrough, and open the collapsible **Backend logs** drawer at the bottom
    of the page to inspect stage-contextualized execution logs
    (`studio.propose`, `extraction.jere`, `extraction.jere.tool`,
@@ -272,9 +303,19 @@ required in CI. The browser smoke is a separate executable walkthrough.
   is no hosted authentication or tenancy.
 - This is a bounded single-user demo. The catalog, staging journal and graph
   are separate stores; do not assume cross-store crash atomicity or production
-  recovery. Batch staging is one bounded synchronous run (at most eight
-  passages, one read point); it is not a resumable background job and applies
-  no approvals. Synthesis and resumable job queues are not exposed here. See
+  recovery. Extraction over many passages runs as a durable job
+  (`/api/extract/jobs*`): one worker thread per job, one job at a time, one
+  workspace transaction per passage, checkpointed to the catalog after each
+  passage, stoppable between passages and resumable from the persisted
+  staging journal — including after an app restart. Each job targets one source
+  and is bound to the release selected at start. Live resumes require fresh
+  consent; changing the provider endpoint or chat model requires a new job.
+  Budgets bound passages per run, not wall-clock time; a live model's
+  per-passage latency still applies.
+  **Demo-API version note:** the earlier synchronous `POST /api/proposals/batch`
+  (at most eight passages, not resumable) is removed and replaced by the
+  additive `/api/extract/jobs*` surface; there is no parallel legacy path.
+  Synthesis remains unexposed here. See
   the [workflow notebooks](../../examples/onto_kg/README.md) for broader
   library examples.
 - Rule packs (`/api/rules`) are read-time only: evaluation replays one pinned

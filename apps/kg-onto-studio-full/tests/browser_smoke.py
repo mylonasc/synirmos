@@ -161,11 +161,14 @@ def verify_chapter_report(page):
     expect(panel).to_contain_text("Next: Chunk 2 · Chapter 2 — Method development")
     panel.get_by_role("button", name="Select this passage for extraction").click()
     await_idle(page)
-    # Use the default auto-approve & publish batch flow with progressive cross-chapter context.
-    assert page.locator("#batch-auto-approve").is_checked()
-    click(page, "Extract & publish every chapter")
-    expect(page.locator("#batch-view")).to_contain_text("4 published")
-    expect(page.locator("#batch-view")).to_contain_text("progressive graph context")
+    # Use the default auto-approve & publish extraction job (progressive cross-chapter context).
+    page.locator("#job-source").select_option(label="Aurora field report (4 chapters)")
+    assert page.locator("#job-auto-approve").is_checked()
+    click(page, "Extract & publish every passage (job)")
+    expect(page.locator("#job-view progress")).to_be_visible()
+    expect(page.locator("#job-view")).to_contain_text("4 of 4 passages processed")
+    expect(page.locator("#job-view")).to_contain_text("4 published")
+    expect(page.locator("#job-view")).to_contain_text("auto-approve & publish in reading order")
     click(page, "4 · Graph & search")
     page.locator("#pin").select_option("")
     await_idle(page)
@@ -240,7 +243,7 @@ def verify_identity_decisions(page, url):
     expect(page.locator("#graph-view")).to_contain_text("3 independent supports")
 
 
-def verify_batch_staging(page):
+def verify_extraction_job(page):
     click(page, "2 · Sources")
     page.locator("#source-file").set_input_files(
         {
@@ -258,20 +261,22 @@ def verify_batch_staging(page):
         page.locator("#source-view").get_by_role("heading", name="Batch notes.md")
     ).to_be_visible()
     click(page, "3 · Extract & review")
-    page.locator("#batch-source").select_option(label="Batch notes.md")
-    if page.locator("#batch-auto-approve").is_checked():
-        page.locator("#batch-auto-approve").uncheck()
-    expect(page.locator("#batch-status")).to_contain_text(
-        "Stages 2 passage(s) as separate proposals"
+    page.locator("#job-source").select_option(label="Batch notes.md")
+    if page.locator("#job-auto-approve").is_checked():
+        page.locator("#job-auto-approve").uncheck()
+    expect(page.locator("#job-status")).to_contain_text(
+        "The job stages 2 passage(s) as separate proposals"
     )
-    page.locator("#batch-engine").select_option("lexical")
-    click(page, "Stage every chapter")
-    expect(page.locator("#batch-view")).to_contain_text("2 staged")
-    expect(page.locator("#batch-view")).to_contain_text("Chunk 1 · Morning log")
-    expect(page.locator("#batch-view")).to_contain_text("Chunk 2 · Evening log")
-    expect(page.locator("#batch-view")).to_contain_text("awaiting review")
+    page.locator("#job-engine").select_option("lexical")
+    click(page, "Stage every passage (job)")
+    expect(page.locator("#job-view progress")).to_be_visible()
+    expect(page.locator("#job-view")).to_contain_text("2 of 2 passages processed")
+    expect(page.locator("#job-view")).to_contain_text("2 staged")
+    expect(page.locator("#job-view")).to_contain_text("Chunk 1 · Morning log")
+    expect(page.locator("#job-view")).to_contain_text("Chunk 2 · Evening log")
+    expect(page.locator("#job-view")).to_contain_text("awaiting review")
     expect(page.locator("#status-review")).to_have_text("2 to review")
-    # Bounded staging writes nothing to the graph: the published view is unchanged.
+    # A staged-for-review job writes nothing to the graph: the published view is unchanged.
     click(page, "4 · Graph & search")
     expect(page.locator("#graph-view")).to_contain_text("14 independent supports")
     # Verify every button in the DOM carries a tutorial tooltip (data-tip).
@@ -420,7 +425,7 @@ def verify(url):
         page.reload()
         expect(page.get_by_role("heading", name="Release v2")).to_be_visible()
         verify_chapter_report(page)
-        verify_batch_staging(page)
+        verify_extraction_job(page)
         verify_rule_citation(page)
         assert not errors, errors
         browser.close()
