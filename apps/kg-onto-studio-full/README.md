@@ -173,12 +173,17 @@ Building or querying a LanceDB index does not trigger any of those actions.
    directly on approval) to confirm a suggested link, pick another approved
    individual, or force minting a new entity. Deselect unsupported or incorrect
    candidates before approving (relations need both endpoints selected). For a
-   short multi-section document, **Stage every chapter** runs the selected
-   proposer over up to eight passages in one bounded, explicit run — with a
-   live LLM provider, one consent covers every listed passage, and a proposer
-   failure on one passage never discards proposals already staged for the
-   others. Each passage stays a separate proposal with its own span, review,
-   and publication. Use **Graph & search** and **Maintain** as in the
+   short multi-section document, **Run extraction job over every passage**
+   turns the whole source into a durable, resumable job: each run processes at
+   most the **Passages per run** budget (1–65), checkpoints after every
+   passage, and shows a progress bar with staged/published counts. **Stop**
+   is honored between passages (the in-flight one finishes first), **Resume**
+   re-uses proposals already in the staging journal instead of re-extracting,
+   retries failed passages as gaps, and works even after the app restarts.
+   With a live LLM provider, consent is required for every run and covers all
+   its passages, and a proposer failure on one passage never discards
+   proposals already staged for the others. Each passage stays a separate
+   proposal with its own span, review, and publication. Use **Graph & search** and **Maintain** as in the
    walkthrough, and open the collapsible **Backend logs** drawer at the bottom
    of the page to inspect stage-contextualized execution logs
    (`studio.propose`, `extraction.jere`, `extraction.jere.tool`,
@@ -259,8 +264,15 @@ required in CI. The browser smoke is a separate executable walkthrough.
   is no hosted authentication or tenancy.
 - This is a bounded single-user demo. The catalog, staging journal and graph
   are separate stores; do not assume cross-store crash atomicity or production
-  recovery. Batch staging is one bounded synchronous run (at most eight
-  passages, one read point); it is not a resumable background job and applies
-  no approvals. Synthesis and resumable job queues are not exposed here. See
+  recovery. Extraction over many passages runs as a durable job
+  (`/api/extract/jobs*`): one worker thread per job, one job at a time, one
+  workspace transaction per passage, checkpointed to the catalog after each
+  passage, stoppable between passages and resumable from the persisted
+  staging journal — including after an app restart. Budgets bound passages per
+  run, not wall-clock time; a live model's per-passage latency still applies.
+  **Demo-API version note:** the earlier synchronous `POST /api/proposals/batch`
+  (at most eight passages, not resumable) is removed and replaced by the
+  additive `/api/extract/jobs*` surface; there is no parallel legacy path.
+  Synthesis remains unexposed here. See
   the [workflow notebooks](../../examples/onto_kg/README.md) for broader
   library examples.

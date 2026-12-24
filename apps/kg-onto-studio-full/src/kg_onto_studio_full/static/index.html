@@ -84,7 +84,7 @@
     </section>
     <section id="review" class="pane" hidden>
       <h2>Propose, validate, then review</h2>
-      <p>Run a local model on your documents or choose a labeled demo fixture. Every candidate is schema-validated, evidence-checked against verbatim source bytes, and passed through pipeline Entity Linking. Keep <strong>Auto-approve &amp; publish</strong> checked for fast demo iteration with progressive cross-chapter context, or uncheck it to inspect and review every staged proposal manually.</p>
+      <p>Run a local model on your documents or choose a labeled demo fixture. Every candidate is schema-validated, evidence-checked against verbatim source bytes, and passed through pipeline Entity Linking. Keep <strong>Auto-approve &amp; publish</strong> checked for fast demo iteration with progressive cross-chapter context, or uncheck it to inspect and review every staged proposal manually. For whole documents, run a <strong>resumable extraction job</strong>: it processes one passage at a time within an explicit per-run budget, shows a progress bar, and can be stopped between passages and resumed later without staging anything twice.</p>
       <button type="button" id="open-models" data-tip="Opens Model & provider settings to configure OpenAI-compatible (Strata, OpenAI), Ollama, or local CPU GLiNER extractors and JERE limits.">Configure extractors</button>
       <form id="propose">
         <div class="toolbar">
@@ -97,19 +97,22 @@
         </div>
         <div id="extraction-consent" hidden><label class="check"><input type="checkbox" id="share-passage"> <span id="share-passage-label">Send this passage to the configured LLM provider</span></label><label class="check"><input type="checkbox" id="share-context" checked> Also expose up to 48 approved individuals as progressive graph context</label></div>
       </form>
-      <form id="propose-batch">
+      <form id="propose-job">
         <div class="toolbar">
-          <label>Source for every passage<select id="batch-source" required></select></label>
-          <label>Proposer<select id="batch-engine" required></select></label>
-          <button id="stage-batch" class="primary" data-tip="Processes every passage of the selected source in reading order. With Auto-approve enabled, each passage is validated, entity-linked, approved, and published before the next passage runs so subsequent chapters automatically receive progressive graph context.">Extract &amp; publish every chapter</button>
+          <label>Source for every passage<select id="job-source" required></select></label>
+          <label>Proposer<select id="job-engine" required></select></label>
+          <label>Passages per run<input id="job-budget" type="number" min="1" max="65" required></label>
+          <button id="start-job" class="primary" data-tip="Starts a durable, resumable extraction job over every passage of the selected source in reading order. Each run processes at most the passages-per-run budget, checkpoints after each passage, and shows progress. With Auto-approve enabled, each passage is validated, entity-linked, approved, and published before the next one runs so later passages automatically receive progressive graph context.">Run extraction job over every passage</button>
+          <button type="button" id="stop-job" hidden data-tip="Requests a stop: the in-flight passage finishes first, then the job pauses. Already-staged proposals stay saved.">Stop job</button>
+          <button type="button" id="resume-job" hidden data-tip="Resumes a stopped or failed job from the persisted staging records: passages that already have a proposal are not re-extracted, and failed passages are retried. Live LLM engines need consent again.">Resume job</button>
         </div>
         <div class="batch-form-options">
-          <label class="check"><input type="checkbox" id="batch-auto-approve" checked> Auto-approve &amp; publish each passage in order (feeds progressive graph context to subsequent passages)</label>
+          <label class="check"><input type="checkbox" id="job-auto-approve" checked> Auto-approve &amp; publish each passage in order (feeds progressive graph context to subsequent passages)</label>
         </div>
-        <div id="batch-consent" hidden><label class="check"><input type="checkbox" id="share-batch"> <span id="share-batch-label">Send every listed passage to the configured LLM provider</span></label><label class="check"><input type="checkbox" id="share-batch-context" checked> Also expose up to 48 approved individuals from earlier chapters as progressive context</label></div>
+        <div id="job-consent" hidden><label class="check"><input type="checkbox" id="share-job"> <span id="share-job-label">Send every listed passage to the configured LLM provider</span></label><label class="check"><input type="checkbox" id="share-job-context" checked> Also expose up to 48 approved individuals from earlier chapters as progressive context</label></div>
       </form>
-      <p id="batch-status"></p>
-      <div id="batch-view"></div>
+      <p id="job-status"></p>
+      <div id="job-view"></div>
       <label>Staged proposal<select id="staged"></select></label>
       <div id="proposal-view"></div>
     </section>
