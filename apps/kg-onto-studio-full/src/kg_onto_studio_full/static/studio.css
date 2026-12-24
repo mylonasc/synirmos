@@ -16,7 +16,7 @@ p { margin: .4em 0 1em; color: var(--muted); }
 .workflow-key .configuration::before { border-top: 2px dashed var(--config); }
 .workflow .context::before { border-top: 2px dashed var(--context); }
 .workflow .manual::before { border-top: 2px dotted var(--manual); }
-.workflow-map { display: grid; grid-template-areas: ". evolve ." "ontology sources models" ". review ." "index-config graph maintain"; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 1.45rem clamp(.8rem, 3vw, 2.5rem); position: relative; padding-inline-start: .7rem; }
+.workflow-map { display: grid; grid-template-areas: ". evolve ." "ontology sources models" ". review ." "index-config graph maintain" ". rules ."; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 1.45rem clamp(.8rem, 3vw, 2.5rem); position: relative; padding-inline-start: .7rem; }
 .workflow-map button { z-index: 1; min-width: 0; min-height: 3.3rem; display: grid; align-content: center; gap: .1rem; padding: .36rem .3rem; background: var(--panel); border-radius: 8px; font-size: .91rem; line-height: 1.24; font-weight: 700; overflow-wrap: anywhere; }
 .workflow-map button small { font-size: .81em; font-weight: 400; }
 .workflow-map button[aria-current] { background: var(--accent); border-color: var(--accent); }
@@ -30,6 +30,7 @@ p { margin: .4em 0 1em; color: var(--muted); }
 .workflow-map [data-pane="maintain"] { grid-area: maintain; }
 .workflow-map [data-pane="models"] { grid-area: models; }
 .workflow-map [data-pane="index-config"] { grid-area: index-config; }
+.workflow-map [data-pane="rules"] { grid-area: rules; }
 .workflow-map button.configuration { border-style: dashed; border-color: var(--config); }
 .model-options { margin-top: .7rem; }
 .workflow-arrows { display: block; position: absolute; inset: 0; width: 100%; height: 100%; pointer-events: none; }
@@ -76,6 +77,9 @@ button:disabled { cursor: wait; opacity: .6; }
 .danger:hover { border-color: #ff9f8d; background: #341b1b; }
 .check { display: flex; align-items: center; }
 .tag { border: 1px solid var(--edge); border-radius: 2em; padding: .25rem .65rem; color: var(--accent); display: inline-block; }
+.badge { border: 1px solid var(--edge); border-radius: 2em; padding: .12rem .55rem; margin-inline-start: .5rem; font-size: .68em; font-weight: 700; display: inline-block; vertical-align: middle; }
+.badge.rule { color: #ffd166; border-color: #ffd166; }
+.badge.native { color: var(--accent); }
 .card { margin: .9rem 0; padding: .85rem; border: 1px solid var(--edge); border-radius: 8px; overflow-wrap: anywhere; }
 .grid { display: grid; grid-template-columns: repeat(auto-fit,minmax(min(100%, 15rem),1fr)); gap: .7rem; }
 .grid > .card { margin: 0; }

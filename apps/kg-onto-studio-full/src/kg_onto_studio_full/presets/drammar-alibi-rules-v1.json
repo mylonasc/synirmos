@@ -1,0 +1,98 @@
+{
+  "rules": [
+    {
+      "body": [
+        {
+          "object": {
+            "variable": "loc1"
+          },
+          "predicate": "onto:located_at",
+          "subject": {
+            "variable": "agent"
+          }
+        },
+        {
+          "object": {
+            "variable": "reg1"
+          },
+          "predicate": "onto:region",
+          "subject": {
+            "variable": "loc1"
+          }
+        },
+        {
+          "object": {
+            "variable": "loc2"
+          },
+          "predicate": "onto:takes_place_at",
+          "subject": {
+            "variable": "event"
+          }
+        },
+        {
+          "object": {
+            "variable": "reg2"
+          },
+          "predicate": "onto:region",
+          "subject": {
+            "variable": "loc2"
+          }
+        }
+      ],
+      "head": {
+        "object": {
+          "variable": "event"
+        },
+        "predicate": "inferred:alibi_clears",
+        "subject": {
+          "variable": "agent"
+        }
+      },
+      "rule_id": "drammar:alibi_clears_agent",
+      "where": [
+        {
+          "left": {
+            "variable": "reg1"
+          },
+          "operator": "!=",
+          "right": {
+            "variable": "reg2"
+          }
+        }
+      ]
+    },
+    {
+      "body": [
+        {
+          "object": {
+            "variable": "loc1"
+          },
+          "predicate": "onto:located_at",
+          "subject": {
+            "variable": "agent"
+          }
+        },
+        {
+          "object": {
+            "variable": "loc1"
+          },
+          "predicate": "onto:takes_place_at",
+          "subject": {
+            "variable": "event"
+          }
+        }
+      ],
+      "head": {
+        "object": {
+          "variable": "event"
+        },
+        "predicate": "inferred:present_for_event",
+        "subject": {
+          "variable": "agent"
+        }
+      },
+      "rule_id": "drammar:present_for_event"
+    }
+  ],
+  "version": "drammar-alibi-rules-v1"
+}

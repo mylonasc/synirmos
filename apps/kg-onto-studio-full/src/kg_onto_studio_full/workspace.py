@@ -31,6 +31,7 @@ from synirmos.storage.composition import open_graph_store
 from synirmos.storage.errors import GraphError
 from synirmos.storage.mappings.equality import EqualityMapper
 from synirmos.storage.mappings.ontology import GraphOntologyContextProvider
+from synirmos.storage.mappings.rule_pack import RulePackMapper
 from synirmos.storage.ontology import ontology_bundle_profile
 from synirmos.storage.readers import GestaltReadSessionFactory
 from synirmos.storage.write_policy import WritePolicy
@@ -48,13 +49,21 @@ CATALOG_LIMIT = 256
 # Full-novel staging (the 15-chapter Baskerville sample) needs 430 chunk slots.
 CATALOG_LIMITS = {"proposal": 1024}
 _identity = EqualityMapper()
+_rulepacks = RulePackMapper()
 AUTHORITY = {
     "principal_id": ACTOR,
     "authorization_fingerprint": json_fingerprint(RUN),
-    "source_instances": (ONTOLOGY, SOURCE, RESOLVED, _identity.source_instance),
+    "source_instances": (
+        ONTOLOGY,
+        SOURCE,
+        RESOLVED,
+        _identity.source_instance,
+        _rulepacks.source_instance,
+    ),
     "collection_ids": (
         *KnowledgeStore.collections_for(SOURCE, include_resolved=True),
         _identity.collection_id,
+        _rulepacks.collection_id,
     ),
 }
 ACCESS = TrustedAccess(**AUTHORITY, limits=ReadLimits(max_results=4096, max_output_bytes=8_388_608))
@@ -286,10 +295,12 @@ class Workbench:
         return self.kg.select_release(activation_id=activation, access=ACCESS, known_at=at)
 
     @contextmanager
-    def session(self, activation: str | None, *, at: ReadPoint | None = None):
+    def session(self, activation: str | None, *, at: ReadPoint | None = None, rule_pack_id=None):
         at = at or point()
         release = self.release(activation, at=at)
-        with self.kg.session(ontology=release, access=ACCESS, known_at=at) as session:
+        with self.kg.session(
+            ontology=release, access=ACCESS, known_at=at, rule_pack_id=rule_pack_id
+        ) as session:
             yield session, release
 
     def save_pin(self, label: str, activation: str | None) -> dict:
@@ -303,10 +314,25 @@ class Workbench:
             )
 
     @contextmanager
-    def replay(self, handle: str):
+    def replay(self, handle: str, *, rule_pack_id: str | None = None):
         saved = self.get("pin", handle)
         scope = GraphScope.model_validate(saved["scope"])
-        with GestaltReadSessionFactory(self.store).open(scope) as inner:
+        factory = GestaltReadSessionFactory(self.store)
+        if rule_pack_id is not None:
+            snapshot = scope.snapshot
+            # Authenticate the saved handle before deriving a pack-bound pin
+            # over the same history prefix, clocks and ontology activation.
+            with factory.open(scope):
+                derived = factory.pin(
+                    point=snapshot.point,
+                    through_commit=snapshot.commit_horizon,
+                    ontology_release=snapshot.ontology_release,
+                    graph_profile_fingerprint=snapshot.graph_profile_fingerprint,
+                    rule_pack_id=rule_pack_id,
+                    event_end=snapshot.event_end,
+                )
+            scope = scope.model_copy(update={"snapshot": derived})
+        with factory.open(scope) as inner:
             pinned = GraphOntologyContextProvider().select_pinned(reader=inner.reader)
             release = PublishedRelease(pinned.release, pinned.activation_id)
             yield Session(inner, ontology=release), release

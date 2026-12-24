@@ -146,6 +146,19 @@ JERE fixture is available only for the fictional samples.
    no revision target. Retract one roster/bulletin support, not the whole
    statement. Compare the current graph (two supports) with the saved graph
    (three). You can evaluate inference at either read point.
+7. **Rules.** Publish an immutable versioned `RulePack` of positive Horn rules
+   bound to the working release — either one of the bundled Drammar presets
+   (exported verbatim from `examples/drammar_sherlock`; they need a release
+   declaring the Drammar predicates) or hand-authored JSON rules. Every rule
+   predicate must be a release object property or a reserved `inferred:*`
+   name, and republishing a version is rejected like ontology versions.
+   Evaluate a pack at the current graph or a saved read point: the response is
+   one pinned snapshot replay plus a proof report — each derived fact lists
+   its rule steps, the supporting approved records, and verbatim citations with
+   byte spans you can jump to in the Sources pane. Tick **Apply reviewed
+   identity** to also get the read-time equivalence report. Derived facts stay
+   read-time: evaluation never writes to the graph, and packs published after
+   a saved pin are refused there instead of silently applied.
 
 ## Use your own ontology and documents
 
@@ -305,3 +318,11 @@ required in CI. The browser smoke is a separate executable walkthrough.
   Synthesis remains unexposed here. See
   the [workflow notebooks](../../examples/onto_kg/README.md) for broader
   library examples.
+- Rule packs (`/api/rules`) are read-time only: evaluation replays one pinned
+  snapshot under fixed limits (at most 2,000 derived facts and 16 MiB of
+  frozen source bytes) and never writes derived facts to the graph. Packs
+  with typed rules (comparisons such as the bundled alibi preset) publish but
+  are refused at point evaluation with a clear message until valid-time range
+  evaluation is exposed; native epistemic/modal evaluation and synthesis
+  remain out of scope here. The bundled preset assets are byte-checked
+  against the `examples/drammar_sherlock` builders by regression test.

@@ -5,35 +5,32 @@ The baseline used GestaltDB 0.17.0 on LMDB.
 
 ## Execution status — update during delivery
 
-**KG Onto Studio Full demo — Drammar preset, full-novel capture and resumable
-extraction jobs ([#131](https://github.com/mylonasc/synirmos/issues/131);
-slices [#132](https://github.com/mylonasc/synirmos/issues/132)–[#135](https://github.com/mylonasc/synirmos/issues/135)).**
-- **Slice A (#132, [PR #136](https://github.com/mylonasc/synirmos/pull/136), merged):**
-  Drammar ontology preset (`drammar.ttl` + companion policy asset),
-  `turtle.drammar_template()`, `GET /api/ontology/template/drammar`, UI preset
-  button, byte-exact drift test against the `examples/drammar_sherlock` artifact.
-- **Slice B (#133, [PR #137](https://github.com/mylonasc/synirmos/pull/137), merged):**
-  complete *Hound of the Baskervilles* asset (SHA-256 pinned) captured
-  server-side as 15 Markdown chapter sources via `POST /api/samples/hound`;
-  `TEXT_LIMIT` raised to 48,000 chars with `CATALOG_LIMITS` proposal widening;
-  430-chunk capture regression table.
+**KG Onto Studio Full — Baskerville demo ([#131](https://github.com/mylonasc/synirmos/issues/131)).**
+- **Slice A (#132, [PR #136](https://github.com/mylonasc/synirmos/pull/136)):**
+  bundled Drammar Turtle/policy pair, editor preset and explicit publication;
+  verified member-exact restore and byte-exact export drift checks.
+- **Slice B (#133, [PR #137](https://github.com/mylonasc/synirmos/pull/137)):**
+  SHA-256-pinned complete novel, server-side capture into 15 Markdown sources,
+  430 byte-verified chunks, and a review list that covers the raised proposal
+  budget. The capture response returns chapter handles, not the full novel.
 - **Slice C (#134, [PR #138](https://github.com/mylonasc/synirmos/pull/138)):**
-  durable resumable extraction jobs
-  (`jobs.py`, catalog kind `job`) replace synchronous batch staging:
-  per-passage checkpoints, stop honored between passages, resume from the
-  persisted staging journal (recovered rows, retryable failed gaps), orphan
-  `running` reconcile, one job slot claimed before any lock, lock-free job
-  reads so progress/Stop work while a passage holds the workspace transaction.
-  Breaking demo-API change with an explicit version note: `/api/proposals/batch`
-  removed in favor of `/api/extract/jobs*` (no parallel legacy path). UI: job
-  form with passages-per-run budget (1–65), `<progress>` bar, Stop/Resume,
-  per-passage cards. Offline gates: app suite 24 passed / 4 extras-skipped,
-  ruff clean; browser smoke updated to exercise the progress bar (live run
-  pending).
-- **Integration:** #136 and #137 landed first; #138 reconciles their expanded
-  proposal list with the new job status. Next: reconcile the RulePack pane
-  (#135, [PR #139](https://github.com/mylonasc/synirmos/pull/139)) and keep the
-  live full-novel CPU GLiNER stop/resume acceptance open under #131.
+  `/api/extract/jobs*` replaces `/api/proposals/batch` (documented demo-API
+  break). Single active job, passage progress and durable checkpoints, Stop
+  between passages, and Resume from staged work with release and consented
+  provider/model binding. Jobs use an independent status path during an
+  in-flight passage; live JERE stage events and task dependencies remain #140.
+- **Slice D (#135, [PR #139](https://github.com/mylonasc/synirmos/pull/139)):**
+  Rules pane and additive `/api/rules*`: publish release-bound RulePacks, apply
+  optional reviewed equality and run bounded point reasoning, including exact
+  saved-history replay. Proof citations open the matching Sources passage.
+  Narrative and alibi presets publish; typed alibi evaluation needs a future
+  range-evaluation pane.
+- **Integration:** #136 and #137 landed first. #138 retains the expanded
+  proposal list and adds job status; #139 retains both the job and proof
+  citation walkthroughs. Offline verification covers job recovery, byte-exact
+  citations and saved-pin replay. Keep #131 open for the live CPU GLiNER
+  full-novel Stop/Resume acceptance; range, modal reasoning and synthesis are
+  also deferred.
 
 **KG Onto Studio Full source-text entity & relation annotation sync (`fix/studio-source-annotations`).**
 - Fixed `workflow.py:graph_view()` & `structure.py:approved_structure()` to union
@@ -56,7 +53,7 @@ slices [#132](https://github.com/mylonasc/synirmos/issues/132)–[#135](https://
 and [#133](https://github.com/mylonasc/synirmos/issues/133).** The bundled
 Drammar preset is in [PR #136](https://github.com/mylonasc/synirmos/pull/136);
 the novel sample is in [PR #137](https://github.com/mylonasc/synirmos/pull/137).
-Both PRs are open. A disposable preview combining them passed Chromium:
+Both are on `main`. A disposable preview combining them passed Chromium:
 **Ontology → Load Drammar narrative (Sherlock) → Preview mapped JSON →
 Publish immutable release** published `drammar-sherlock-v2`; **Sources →
 Hound of the Baskervilles (15 chapters)** then populated all 15 chapters
