@@ -97,7 +97,7 @@ def publish(
         created_at=now(),
         rules=parsed,
     )
-    w.require_room(KIND)
+    w.require_capacity(KIND)
     pack_id = w.kg.publish_rule_pack(pack, policy=POLICY)
     w.store.prepare_reads()
     return w.put(

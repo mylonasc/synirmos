@@ -85,7 +85,7 @@ def induce(
         raise ValueError("The offline induction fixture uses the bundled Research note")
     if len(set(chunks)) != len(chunks):
         raise ValueError("Choose distinct chunks for the induction sample")
-    w.require_room("induction")
+    w.require_capacity("induction")
     sample = tuple(CorpusPassage(*w.subject(source, chunk)) for chunk in chunks)
     spec = ArtifactSpec(
         implementation="onto-studio:offline-induction",
@@ -152,7 +152,7 @@ def induce(
 def evolve(w: Workbench, handle: str, *, version: str, decisions: list[TermDecision]) -> dict:
     row = w.get("induction", handle)
     stage = StagedInduction.model_validate(row["stage"])
-    w.require_room("release")
+    w.require_capacity("release")
     if row.get("release_id") or any(r["version"] == version for r in w.rows("release")):
         raise ValueError("Use a fresh stage and a new immutable version")
     at = now()

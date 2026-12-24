@@ -170,7 +170,7 @@ class Jobs:
             prerequisites = self._dependencies(depends_on)
             with self._transaction() as w:
                 workflow.require_consented(w, engine, consent, provider_id=provider_id, plural=True)
-                w.require_room(KIND)
+                w.require_capacity(KIND)
                 source = w.get("source", source_id)
                 total = len(source["chunks"])
                 selected = sorted(range(total) if chunks is None else set(chunks))
@@ -335,7 +335,7 @@ class Jobs:
                 handle = ledger.proposal_id(candidates, gaps)
                 row = ledger.find(handle)
                 if row is None:
-                    w.require_room("proposal")
+                    w.require_capacity("proposal")
                 else:
                     recovered = True
                 ledger.stage(candidates, gaps)

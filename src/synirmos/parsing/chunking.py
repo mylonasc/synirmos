@@ -59,7 +59,17 @@ class LangChainChunker:
                     "settings": settings.model_dump(mode="json"),
                     "library": "langchain-text-splitters",
                     "library_version": version("langchain-text-splitters"),
-                    "algorithm": "recursive-partition-prefix-overlap-v1",
+                    # Section alignment changes the emitted partitions, so it is
+                    # part of the chunker's own identity: hosts fingerprinting
+                    # runs by ``chunker.artifact`` must not collide the two modes
+                    # (Refs #119). The exact section parser fingerprint is bound
+                    # into each emitted chunk artifact during ``chunk()``.
+                    "algorithm": (
+                        "reset-partition-and-overlap-at-section-starts-v2"
+                        if section_parser is not None
+                        else "recursive-partition-prefix-overlap-v1"
+                    ),
+                    "section_parser": section_parser is not None,
                     "source_map": "utf8-original-bytes-v1",
                     "separators": ["\n\n", "\n", " ", ""],
                     "strip_whitespace": False,
@@ -86,6 +96,8 @@ class LangChainChunker:
                 raise ValueError(
                     "Section-aligned chunking requires a complete parse of this revision"
                 )
+            whole_end = decoded.span(0, len(decoded.text)).end
+            expected_end: int | None = None
             for section in parsed.sections:
                 offset = bisect_left(decoded.byte_offsets, section.span.start)
                 if not (
@@ -93,8 +105,26 @@ class LangChainChunker:
                     and decoded.byte_offsets[offset] == section.span.start
                 ):
                     raise ValueError("Invalid section boundary for UTF-8 chunking")
+                end = bisect_left(decoded.byte_offsets, section.span.end)
+                if not (
+                    offset < end <= len(decoded.text)
+                    and decoded.byte_offsets[end] == section.span.end
+                ):
+                    raise ValueError("Invalid section boundary for UTF-8 chunking")
+                # Chunks must never straddle a section end, so custom parsers
+                # must describe a contiguous, non-overlapping cover of the
+                # parsed text after any preamble (Refs #119).
+                if expected_end is not None and section.span.start != expected_end:
+                    raise ValueError(
+                        "Section-aligned chunking requires contiguous non-overlapping sections"
+                    )
+                expected_end = section.span.end
                 if offset > boundaries[-1]:
                     boundaries.append(offset)
+            if expected_end is not None and expected_end != whole_end:
+                raise ValueError(
+                    "Section-aligned chunking requires contiguous non-overlapping sections"
+                )
             artifact = ArtifactSpec(
                 implementation=self.artifact.implementation,
                 implementation_version=self.artifact.implementation_version,
@@ -102,7 +132,7 @@ class LangChainChunker:
                     {
                         "base_chunker": self.artifact.fingerprint,
                         "section_parser": parsed.parser.fingerprint,
-                        "algorithm": "reset-partition-and-overlap-at-section-starts-v1",
+                        "algorithm": "reset-partition-and-overlap-at-section-starts-v2",
                     }
                 ),
             )

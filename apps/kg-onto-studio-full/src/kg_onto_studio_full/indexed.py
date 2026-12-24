@@ -337,6 +337,13 @@ def build(w: Workbench, pin: str, data: BuildRecipe) -> dict[str, Any]:
             recipe["dimension"],
             data.vector_search,
         )
+        # Generation rows are bounded like every other catalog kind (Refs #119).
+        # Rebuilding the same pin+recipe upserts an existing row, so it needs no
+        # new capacity; anything else must fit before the expensive build starts.
+        if not any(
+            row.get("pin") == pin and row.get("recipe") == recipe for row in w.rows("index")
+        ):
+            w.require_capacity("index")
         owner = _owner(w, recipe, resolved=True)
         generation = owner.build(session.scope, BudgetLedger(Budgets()))
     identifier = generation.generation_id

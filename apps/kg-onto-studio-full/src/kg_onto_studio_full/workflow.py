@@ -523,7 +523,7 @@ def propose(
     auto_approve=False,
 ) -> dict:
     require_consented(w, engine, consent, provider_id=provider_id)
-    w.require_room("proposal")
+    w.require_capacity("proposal")
     source = w.get("source", source_id)
     subject, raw = w.subject(source, chunk)
     config = models.get(w)
@@ -626,7 +626,7 @@ def select_candidates(w, staged_id, *, entity_keys, relation_keys):
         entities=entities,
         relations=relations,
     )
-    w.require_room("proposal")
+    w.require_capacity("proposal")
     identifier = ledger.stage(selected, record["gaps"])
     if not any(row["id"] == identifier for row in w.rows("proposal")):
         parent = proposal_view(w, record)
@@ -665,7 +665,7 @@ def update_links(w: Workbench, staged_id: str, *, links: dict[str, str | None]) 
                 overrides=links,
             )
         updated = updated.model_copy(update={"run_id": f"links:{uuid4().hex}"})
-        w.require_room("proposal")
+        w.require_capacity("proposal")
         identifier = ledger.stage(updated, record["gaps"])
         parent = proposal_view(w, record)
         parent_report = dict(parent["report"])

@@ -118,6 +118,23 @@ available on PyPI.
 
 ### Fixed
 
+- Catalog capacity vocabulary and enforcement (#119): the KG Onto Studio Full
+  workspace guard `require_room()` is renamed to the conventional
+  `require_capacity()` (internal API; no behavior change), and `indexed.build()`
+  now capacity-checks the `index` catalog kind — the last uncapped kind — before
+  starting a generation build (rebuilding the same pin+recipe upserts and stays
+  exempt). `LangChainChunker.artifact` now includes the bound `section_parser`
+  (distinguishing section-aligned from default chunking for hosts that key run
+  identity on the chunker artifact; emitted chunk artifacts additionally bind
+  the exact parser fingerprint), section-aligned chunking now rejects custom
+  `DocumentParser` results with gaps, overlaps or uncovered tails so a chunk
+  can never straddle a section end (section algorithm fingerprint bumped to
+  v2), the induced-release publisher validates
+  `base_iri` before writing the audit artifact, unexpected `OSError`/
+  `RuntimeError` server faults return JSON 500s, the local-JSON middleware
+  normalizes `Content-Type`, and `studio.js` guards non-JSON responses and
+  empty section headings.
+
 - KG Onto Studio Full Source Evidence Reader entity & relation annotations:
   `graph_view()` now unions all visible `MENTIONS` edge `evidence_ids` onto
   each resolved entity and includes them in `graph["evidence"]` (plus

@@ -197,7 +197,8 @@ class Workbench:
             )
         return data
 
-    def require_room(self, kind: str, needed: int = 1) -> None:
+    def require_capacity(self, kind: str, needed: int = 1) -> None:
+        """Fail closed when the bounded local catalog has no capacity for kind."""
         (count,) = self.db.execute(
             "SELECT count(*) FROM catalog WHERE kind = ?", (kind,)
         ).fetchone()
@@ -206,7 +207,7 @@ class Workbench:
             raise ValueError(f"Local demo limit reached for {kind} ({limit})")
 
     def publish_artifact(self, artifact: OntologyDocument, at: datetime) -> dict:
-        self.require_room("release")
+        self.require_capacity("release")
         if any(row["version"] == artifact.version for row in self.rows("release")):
             raise ValueError("Choose a new immutable ontology version")
         handle = uuid4().hex
@@ -252,7 +253,7 @@ class Workbench:
                 and existing["text"] == text
             ):
                 return existing
-        self.require_room("source")
+        self.require_capacity("source")
         at = now()
         parser = TextParser()
         chunker = (
@@ -311,7 +312,7 @@ class Workbench:
             yield session, release
 
     def save_pin(self, label: str, activation: str | None) -> dict:
-        self.require_room("pin")
+        self.require_capacity("pin")
         handle = uuid4().hex
         with self.session(activation) as (session, _):
             return self.put(

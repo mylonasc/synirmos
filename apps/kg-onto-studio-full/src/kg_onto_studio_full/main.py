@@ -211,7 +211,7 @@ def create_app(root: Path, *, env: Mapping[str, str] | None = None) -> FastAPI:
     @app.middleware("http")
     async def local_json(request: Request, call_next):
         if request.method == "POST":
-            content_type = request.headers.get("content-type", "").split(";", 1)[0]
+            content_type = request.headers.get("content-type", "").split(";", 1)[0].strip().lower()
             if content_type != "application/json":
                 return JSONResponse({"detail": "Use application/json"}, status_code=415)
             origin = request.headers.get("origin")
@@ -240,6 +240,15 @@ def create_app(root: Path, *, env: Mapping[str, str] | None = None) -> FastAPI:
 
     for error in (ValueError, Missing, GraphError, ReadLimitError, ReasoningLimitExceeded):
         app.add_exception_handler(error, problem)
+
+    def server_problem(_request, exc):
+        # Unexpected backend failures (e.g. a failed local checkpoint load) must
+        # still be JSON, or the browser UI chokes parsing a plain-text 500
+        # (Refs #119).
+        return JSONResponse({"detail": f"Unexpected {type(exc).__name__}: {exc}"}, status_code=500)
+
+    for error in (OSError, RuntimeError):
+        app.add_exception_handler(error, server_problem)
 
     register_build_routes(app, workbench, state_workbench, jobs_api)
     register_read_and_maintenance_routes(app, workbench)
