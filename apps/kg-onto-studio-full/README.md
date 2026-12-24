@@ -268,8 +268,11 @@ required in CI. The browser smoke is a separate executable walkthrough.
   (`/api/extract/jobs*`): one worker thread per job, one job at a time, one
   workspace transaction per passage, checkpointed to the catalog after each
   passage, stoppable between passages and resumable from the persisted
-  staging journal — including after an app restart. Budgets bound passages per
-  run, not wall-clock time; a live model's per-passage latency still applies.
+  staging journal — including after an app restart. Each job targets one source
+  and is bound to the release selected at start. Live resumes require fresh
+  consent; changing the provider endpoint or chat model requires a new job.
+  Budgets bound passages per run, not wall-clock time; a live model's
+  per-passage latency still applies.
   **Demo-API version note:** the earlier synchronous `POST /api/proposals/batch`
   (at most eight passages, not resumable) is removed and replaced by the
   additive `/api/extract/jobs*` surface; there is no parallel legacy path.
