@@ -26,6 +26,15 @@ continuation recovery remains owned by #16 under #73.
   lower thinking effort. In #140, surface sanitized provider finish reasons
   and usage where available so truncation, timeout and empty valid proposals
   are distinct. No settings or provider state changed during diagnosis.
+- **Live follow-up:** `/api/models` saved a 4,096-token output cap and 90 s
+  JERE timeout; Strata logs confirmed the request cap changed. With tools
+  enabled the first passage made nine tool calls before the final reply hit
+  `length`; without tools it also hit `length`. Tightening candidate limits
+  produced parseable JSON, but the first passage's proposal failed verbatim
+  quote validation. Do not bypass evidence checks. The Studio cap is shared
+  across chat providers and bounded to 4,096; Strata's shared defaults don't
+  override an explicit request cap. Prefer a scoped request setting over
+  changing every Strata client's defaults if provider tuning is needed later.
 
 **KG Onto Studio Full source-text entity & relation annotation sync (`fix/studio-source-annotations`).**
 - Fixed `workflow.py:graph_view()` & `structure.py:approved_structure()` to union
