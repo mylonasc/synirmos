@@ -62,9 +62,16 @@ single implementation [draft PR #148](https://github.com/mylonasc/synirmos/pull/
   The updated Python 3.11 full gate passed 1,373 library tests at 92.58%
   coverage, example suites, package build and installed-wheel smoke. Two
   opt-in library model tests were skipped.
-- **Next:** adopt the runtime in Studio (#146), including releasing the
-  workspace write lock before inference and exercising the browser/restart
-  path. Broader lifecycle work remains #140, and live acceptance #131.
+- **Slice D checkpoint (#146, not merged):** split Studio's local chat
+  settings/credential preparation from provider model discovery. A test
+  resolves the model after the preparation transaction closes and acquires
+  the same workspace lock during discovery; all 41 app tests passed with
+  optional OpenAI, Ollama and indexed adapters. Current routes still use the
+  existing composition and no workspace migration or restart was performed.
+- **Next:** wire Studio queue submission and handler recovery to exact saved
+  pins, release the workspace write lock before inference, and exercise the
+  browser/restart path. Broader lifecycle work remains #140, and live
+  acceptance #131.
 
 **Long-running Studio extraction — [#140](https://github.com/mylonasc/synirmos/issues/140).**
 The merged passage jobs (#134) track passage progress and support Stop/Resume,

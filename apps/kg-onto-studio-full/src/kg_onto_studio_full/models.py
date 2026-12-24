@@ -11,6 +11,7 @@ returned in API responses, proposal reports, or LanceDB generation manifests.
 
 from __future__ import annotations
 
+from dataclasses import dataclass, field
 from importlib.util import find_spec
 from typing import Annotated, Any, Literal
 
@@ -673,14 +674,25 @@ def legacy_ollama_profile(settings: Settings) -> ProviderProfile:
     )
 
 
-def resolve_chat_provider(
+@dataclass(frozen=True)
+class PreparedChatProvider:
+    """Ephemeral local settings and a client; never persist this object in a job."""
+
+    profile: ProviderProfile
+    provider: LLMProvider[Any] = field(repr=False)
+    settings: Settings = field(repr=False)
+    timeout: float
+    induction: bool
+
+
+def prepare_chat_provider(
     w: Workbench,
     settings: Settings,
     *,
     provider_id: str | None = None,
     induction: bool = False,
-) -> tuple[ProviderProfile, LLMProvider[Any], ChatModelConfig, ModelDescriptor]:
-    """Resolve a chat-capable provider, model config, and descriptor for JERE or induction."""
+) -> PreparedChatProvider:
+    """Read local settings and credentials; model discovery happens separately."""
     if provider_id is not None:
         profile = get_provider(w, provider_id)
         if not profile.supports_chat:
@@ -702,6 +714,21 @@ def resolve_chat_provider(
         profile,
         settings=settings,
         timeout_override=int(max(5, round(effective_timeout))),
+    )
+    return PreparedChatProvider(
+        profile, provider, settings.model_copy(deep=True), effective_timeout, induction
+    )
+
+
+def resolve_prepared_chat(
+    prepared: PreparedChatProvider,
+) -> tuple[ProviderProfile, LLMProvider[Any], ChatModelConfig, ModelDescriptor]:
+    """Resolve the selected model without a Workbench or a workspace lock."""
+    profile, provider, settings, induction = (
+        prepared.profile,
+        prepared.provider,
+        prepared.settings,
+        prepared.induction,
     )
     chat_opts = settings.ollama
     extra_options: dict[str, Any] = {}
@@ -729,11 +756,24 @@ def resolve_chat_provider(
         max_tokens=chat_opts.num_predict,
         top_p=chat_opts.top_p,
         seed=chat_opts.seed,
-        timeout=effective_timeout,
+        timeout=prepared.timeout,
         json_mode=induction,
         extra_options=extra_options,
     )
     return profile, provider, chat_config, descriptor
+
+
+def resolve_chat_provider(
+    w: Workbench,
+    settings: Settings,
+    *,
+    provider_id: str | None = None,
+    induction: bool = False,
+) -> tuple[ProviderProfile, LLMProvider[Any], ChatModelConfig, ModelDescriptor]:
+    """Resolve a chat-capable provider, model config, and descriptor for JERE or induction."""
+    return resolve_prepared_chat(
+        prepare_chat_provider(w, settings, provider_id=provider_id, induction=induction)
+    )
 
 
 def chat(settings: Settings, *, induction: bool = False):
