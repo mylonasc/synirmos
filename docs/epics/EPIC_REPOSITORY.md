@@ -119,6 +119,27 @@ submodules, LFS/binary inputs, forks and missing objects explicitly.
 
 ## Parser extension target
 
+### S2A: contribute known structure without storage mappings
+
+`ParsedDocument` remains the output of pure text parsing. A separate pure step
+can now describe deterministic facts using `synirmos.enrichment.Enricher`. Try
+`uv run python -m examples.onto_kg.custom_enrichment` for a native listing.
+For a captured document, call `Enricher.for_document(revision, data)` and use
+original `SourceSpan` values as evidence and for `passage(span, owner=...)`.
+For native records pass the stable source and observation IDs to the constructor
+and native evidence keys to `entity` and `relate`. Evidence keys identify records
+within that observation; the caller owns their authenticity and retention.
+
+Declare owners and endpoints first. Entity keys are qualified by source and
+label; use document-qualified keys for local symbols. Edge IDs identify supports
+within an observation. Identical contributions are idempotent; conflicting values
+fail. `finish()` snapshots detached metadata and contributions in admission order.
+Catch `EnrichmentLimit` to inspect the incomplete prefix and diagnostics; never
+infer deletion from a partial batch. Limits bound admitted rows and their summed
+JSON byte lengths, not input bytes, peak memory or CPU. No persistence, approval
+or change to existing mapper IDs is implied. S2B/C produce adapter outputs and
+S3 maps contributions to the graph.
+
 Shared document parsing is implemented; Python AST extraction remains repository
 specialized. The wider target separates detection, pure parsing, parse caching
 and snapshot assembly.

@@ -15,6 +15,11 @@ now records three offline baselines and the comparison/replacement gaps tracked 
 and migration inventory recorded. S0B local gate passed at `1964eb0` (92.56%
 library coverage; two expected example gaps). CI and review remain separate.
 
+**S2A #157:** After S0 merge `610aa1e`, the [repository extension plan](EPIC_REPOSITORY.md#parser-extension-target)
+now distinguishes pure parse output from bounded graph contributions. Four
+focused tests and the offline example passed. Source adapters and Git projection
+remain S2B/C; see the priority epic for status.
+
 **Synirmos Job Runtime ([#142](https://github.com/mylonasc/synirmos/issues/142),
 single implementation [draft PR #148](https://github.com/mylonasc/synirmos/pull/148)).**
 - **Integration:** documentation PR #141 merged first, preserving historical

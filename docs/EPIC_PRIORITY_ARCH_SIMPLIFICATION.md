@@ -142,6 +142,12 @@ promise that every newly proposed fact appears in the answer.
 
 ## Stage dependencies and ownership
 
+**S2A #157 (implementation, unmerged):** after S0 merge `610aa1e`, added
+`synirmos.enrichment.Enricher` for bounded source-qualified entities, supported
+edges and owned passages. Four focused tests and `custom_enrichment.py` passed
+offline. Full gate pending. S2B owns source adapters; S2C owns Git comparisons
+including the S0 second-parent regression. Persistent mapping belongs to S3.
+
 Dependencies are **direct completion gates**, not a ban on early design or fixture
 work. S1 and S2 run in parallel. After S5, S6 and S7 can proceed independently:
 S6 initially uses frozen, explicitly rebuilt generations; integrated continuous
