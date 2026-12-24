@@ -1,6 +1,9 @@
 # Synirmos: project specification
 
-Synirmos helps applications build and maintain knowledge graphs. A parser describes source structure. An ontology defines the graph vocabulary. A mapper turns structured records into writes; an extractor suggests claims from prose. Applications can query published records with citations and replay earlier views.
+Synirmos helps applications build and maintain knowledge graphs. 
+Synirmos does that by combining extraction of metadata from structural properties of the parsed data (e.g., a repo's structure, or the relative position of chunks in a document, or chapter numbers), extraction of entities and relations, and schema constraints (i.e., graph schemas and vocabularies) on the extractions through ontologies. The structural features rely on use of specialized parsers (e.g., AST parsers for code, specialized folder structure parsers, chunk metadata from chunkers).
+
+Applications can query published records with citations and replay earlier views.
 
 Built-in inputs include plain text, Markdown, local Git history, Python source and selected GitHub issues and pull requests. [Custom parsers](examples/onto_kg/notebooks/custom_parser.ipynb) operate on captured bytes.
 
