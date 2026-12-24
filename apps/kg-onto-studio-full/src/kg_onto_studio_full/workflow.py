@@ -36,7 +36,7 @@ from synirmos.resolution import (
 from synirmos.staging.store import StagingStore
 
 from . import models
-from .demo import CHAPTERS, METHOD, ORG, PERSON, REPORT_SAMPLE, WORKS
+from .demo import CHAPTERS, METHOD, ORG, PERSON, REPORT_SAMPLE, SAMPLES, WORKS
 from .structure import approved_structure
 from .workspace import ACTOR, APPROVED, POLICY, RESOLVED, Missing, Workbench, now, point
 
@@ -294,8 +294,8 @@ def _jere(
             jere=config.jere.model_dump(),
         )
     else:
-        if not source["sample"]:
-            raise ValueError("The scripted JERE model only understands the bundled sources")
+        if source["sample"] not in SAMPLES:
+            raise ValueError("Scripted JERE is only available for the fictional demo samples")
         script = _script(source["sample"], publisher.schema, exposed, subject.text)
         chat = scripted_chat_model(script)
         settings = LLMSettings(provider="offline-fixture", model="studio-script", max_attempts=1)
@@ -317,7 +317,7 @@ def _jere(
     )
 
 
-def _require_consented(
+def require_consented(
     w: Workbench,
     engine: str,
     consent: bool,
@@ -348,6 +348,7 @@ def _stage_candidates(
     provider_id,
     share_context,
     config,
+    run_id=None,
 ) -> tuple[str | None, dict]:
     """Run one proposer + pipeline entity linker over one chunk and stage admitted candidates."""
     live_llm = engine in {"ollama", "llm"}
@@ -414,7 +415,7 @@ def _stage_candidates(
                 session=session,
                 exposure=exposure,
                 limits=ExtractionLimits(**config.candidates.model_dump()),
-                run_id=f"proposal:{uuid4().hex}",
+                run_id=run_id or f"proposal:{uuid4().hex}",
             )
         if engine != "lexical":
             report.update(asdict(extractor.report))
@@ -462,14 +463,20 @@ def _auto_approve_and_publish(w: Workbench, staged_id: str, *, source: dict, ont
     candidates = record["candidates"]
     if not (candidates.entities or candidates.relations):
         return False
-    decision = ReviewDecision(
-        decision_id=f"review:auto:{uuid4().hex}",
-        actor_id=f"{ACTOR} (auto)",
-        decided_at=now(),
-        status=APPROVED,
-        rationale="Auto-approved in Studio fast-iteration mode.",
-    )
-    ledger.review(staged_id, decision)
+    reviews = record["reviews"]
+    if reviews:
+        decision = reviews[-1]
+        if decision.status != APPROVED:
+            raise ValueError("Auto-publication cannot override an existing review decision")
+    else:
+        decision = ReviewDecision(
+            decision_id=f"review:auto:{uuid4().hex}",
+            actor_id=f"{ACTOR} (auto)",
+            decided_at=now(),
+            status=APPROVED,
+            rationale="Auto-approved in Studio fast-iteration mode.",
+        )
+        ledger.review(staged_id, decision)
     publisher = w.kg.publisher(ontology=ontology, policy=POLICY, staging_path=ledger.path)
     trace = publisher.publish(staged_id, decision=decision, original=source["text"].encode("utf-8"))
     w.store.prepare_reads()
@@ -495,7 +502,7 @@ def propose(
     share_context=False,
     auto_approve=False,
 ) -> dict:
-    _require_consented(w, engine, consent, provider_id=provider_id)
+    require_consented(w, engine, consent, provider_id=provider_id)
     w.require_room("proposal")
     source = w.get("source", source_id)
     subject, raw = w.subject(source, chunk)
@@ -522,7 +529,7 @@ def propose(
     return proposal_view(w, staging(w).get(staged_id))
 
 
-def _stage_one_batch_chunk(
+def stage_one_chunk(
     w: Workbench,
     session,
     ontology,
@@ -534,6 +541,7 @@ def _stage_one_batch_chunk(
     share_context: bool,
     config,
     auto_approve: bool,
+    run_id: str,
 ) -> dict:
     subject, raw = w.subject(source, chunk)
     try:
@@ -549,6 +557,7 @@ def _stage_one_batch_chunk(
             provider_id=provider_id,
             share_context=share_context,
             config=config,
+            run_id=run_id,
         )
     except ValueError as exc:
         # Earlier passages stay durable; report this one honestly.
@@ -560,89 +569,17 @@ def _stage_one_batch_chunk(
             "failed": True,
         }
     if staged_id is None:
-        return {"chunk": chunk, "id": None, "engine": engine, "report": report}
+        return {
+            "chunk": chunk,
+            "id": None,
+            "engine": engine,
+            "report": report,
+            "failed": bool(report.get("abstained") and report.get("reason") != "model abstained"),
+        }
     w.put("proposal", staged_id, {"id": staged_id, "engine": engine, "report": report})
     if auto_approve:
         _auto_approve_and_publish(w, staged_id, source=source, ontology=ontology)
     return proposal_view(w, staging(w).get(staged_id))
-
-
-def propose_batch(
-    w: Workbench,
-    *,
-    source_id,
-    chunks,
-    activation,
-    engine,
-    provider_id=None,
-    consent=False,
-    share_context=False,
-    auto_approve=False,
-) -> dict:
-    """Stage (and optionally auto-approve & publish) one proposal per chunk.
-
-    When ``auto_approve=False`` (explicit review mode), all chunks are read from
-    a single snapshot and nothing is written to the graph until reviewed.
-
-    When ``auto_approve=True`` (demo fast-iteration mode), chunks are processed
-    sequentially in reading order, opening a fresh read session for each chunk
-    after publishing the previous one so progressive graph context and entity
-    linking automatically carry across chapters.
-    """
-    _require_consented(w, engine, consent, provider_id=provider_id, plural=True)
-    if len(set(chunks)) != len(chunks):
-        raise ValueError("Choose distinct chunks for the batch run")
-    source = w.get("source", source_id)
-    for chunk in chunks:
-        if not 0 <= chunk < len(source["chunks"]):
-            raise ValueError("Choose existing source chunks")
-    w.require_room("proposal", needed=len(chunks))
-    config = models.get(w)
-    results = []
-    if auto_approve:
-        for chunk in chunks:
-            with w.session(activation) as (session, ontology):
-                results.append(
-                    _stage_one_batch_chunk(
-                        w,
-                        session,
-                        ontology,
-                        source=source,
-                        chunk=chunk,
-                        engine=engine,
-                        provider_id=provider_id,
-                        share_context=share_context,
-                        config=config,
-                        auto_approve=True,
-                    )
-                )
-    else:
-        with w.session(activation) as (session, ontology):
-            for chunk in chunks:
-                results.append(
-                    _stage_one_batch_chunk(
-                        w,
-                        session,
-                        ontology,
-                        source=source,
-                        chunk=chunk,
-                        engine=engine,
-                        provider_id=provider_id,
-                        share_context=share_context,
-                        config=config,
-                        auto_approve=False,
-                    )
-                )
-    return {
-        "source_id": source_id,
-        "chunks": list(chunks),
-        "auto_approved": bool(auto_approve),
-        "staged": sum(1 for row in results if row["id"]),
-        "published": sum(1 for row in results if row.get("published")),
-        "empty": sum(1 for row in results if not row["id"] and not row.get("failed")),
-        "failed": sum(1 for row in results if row.get("failed")),
-        "results": results,
-    }
 
 
 def proposal_view(w, record) -> dict:

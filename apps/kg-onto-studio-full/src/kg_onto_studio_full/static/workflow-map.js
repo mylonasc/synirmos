@@ -15,6 +15,7 @@ const edges = [
   ["index-config", "graph", [1, .5], [0, .5], "configuration"],
   ["graph", "maintain", [1, .35], [0, .35]],
   ["maintain", "graph", [0, .65], [1, .65], "feedback"],
+  ["graph", "rules", [.5, 1], [.5, 0]],
 ];
 
 export function connectWorkflow(map) {

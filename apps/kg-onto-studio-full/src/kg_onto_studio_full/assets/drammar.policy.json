@@ -1,0 +1,776 @@
+{
+  "base_iri": "urn:synirmos:drammar:",
+  "class_order": [
+    "onto:drama_entity",
+    "onto:drama_endurant",
+    "onto:agent",
+    "onto:investigator",
+    "onto:suspect",
+    "onto:victim",
+    "onto:conflicted_ally",
+    "onto:drama_object",
+    "onto:physical_clue",
+    "onto:estate_asset",
+    "onto:location",
+    "onto:drama_perdurant",
+    "onto:timeline",
+    "onto:unit",
+    "onto:action",
+    "onto:state_of_affairs",
+    "onto:mental_state",
+    "onto:goal",
+    "onto:belief",
+    "onto:value",
+    "onto:plan",
+    "onto:executable_plan"
+  ],
+  "classes": {
+    "onto:action": {
+      "aliases": [],
+      "definition": "Deliberate incident executed by an agent as part of a plan inside a unit.",
+      "introduced_in": "drammar-sherlock-v2",
+      "parent_ids": [
+        "onto:drama_perdurant"
+      ],
+      "status": "active"
+    },
+    "onto:agent": {
+      "aliases": [],
+      "definition": "Intentional character capable of holding mental states and executing plans.",
+      "introduced_in": "drammar-sherlock-v2",
+      "parent_ids": [
+        "onto:drama_endurant"
+      ],
+      "status": "active"
+    },
+    "onto:belief": {
+      "aliases": [],
+      "definition": "Proposition assumed true by an agent at a given point in the story.",
+      "introduced_in": "drammar-sherlock-v2",
+      "parent_ids": [
+        "onto:mental_state"
+      ],
+      "status": "active"
+    },
+    "onto:conflicted_ally": {
+      "aliases": [],
+      "definition": "Agent torn between loyalty or coercion and an endangered moral value.",
+      "introduced_in": "drammar-sherlock-v2",
+      "parent_ids": [
+        "onto:agent"
+      ],
+      "status": "active"
+    },
+    "onto:drama_endurant": {
+      "aliases": [],
+      "definition": "Persistent participant, object, or setting across narrative time.",
+      "introduced_in": "drammar-sherlock-v2",
+      "parent_ids": [
+        "onto:drama_entity"
+      ],
+      "status": "active"
+    },
+    "onto:drama_entity": {
+      "aliases": [],
+      "definition": "Top-level narrative element in the Drammar ontology.",
+      "introduced_in": "drammar-sherlock-v2",
+      "parent_ids": [],
+      "status": "active"
+    },
+    "onto:drama_object": {
+      "aliases": [],
+      "definition": "Non-intentional physical or institutional entity participating in a drama.",
+      "introduced_in": "drammar-sherlock-v2",
+      "parent_ids": [
+        "onto:drama_endurant"
+      ],
+      "status": "active"
+    },
+    "onto:drama_perdurant": {
+      "aliases": [],
+      "definition": "Temporally extended narrative occurrence, action, unit, or world state.",
+      "introduced_in": "drammar-sherlock-v2",
+      "parent_ids": [
+        "onto:drama_entity"
+      ],
+      "status": "active"
+    },
+    "onto:estate_asset": {
+      "aliases": [],
+      "definition": "Inheritable property or title motivating succession plans.",
+      "introduced_in": "drammar-sherlock-v2",
+      "parent_ids": [
+        "onto:drama_object"
+      ],
+      "status": "active"
+    },
+    "onto:executable_plan": {
+      "aliases": [],
+      "definition": "Concrete plan directly composed of executable actions on the timeline.",
+      "introduced_in": "drammar-sherlock-v2",
+      "parent_ids": [
+        "onto:plan"
+      ],
+      "status": "active"
+    },
+    "onto:goal": {
+      "aliases": [],
+      "definition": "Desired state of affairs motivating an agent's plans and actions.",
+      "introduced_in": "drammar-sherlock-v2",
+      "parent_ids": [
+        "onto:mental_state"
+      ],
+      "status": "active"
+    },
+    "onto:investigator": {
+      "aliases": [],
+      "definition": "Detective or investigative ally seeking to reconstruct hidden plans and truth.",
+      "introduced_in": "drammar-sherlock-v2",
+      "parent_ids": [
+        "onto:agent"
+      ],
+      "status": "active"
+    },
+    "onto:location": {
+      "aliases": [],
+      "definition": "Spatial setting where units unfold or agents are physically present.",
+      "introduced_in": "drammar-sherlock-v2",
+      "parent_ids": [
+        "onto:drama_endurant"
+      ],
+      "status": "active"
+    },
+    "onto:mental_state": {
+      "aliases": [],
+      "definition": "Propositional or affective attitude held by a dramatic agent.",
+      "introduced_in": "drammar-sherlock-v2",
+      "parent_ids": [
+        "onto:drama_entity"
+      ],
+      "status": "active"
+    },
+    "onto:physical_clue": {
+      "aliases": [],
+      "definition": "Tangible artifact, trace, or instrument serving as narrative evidence or means.",
+      "introduced_in": "drammar-sherlock-v2",
+      "parent_ids": [
+        "onto:drama_object"
+      ],
+      "status": "active"
+    },
+    "onto:plan": {
+      "aliases": [],
+      "definition": "Structured intentional course of actions devised to achieve a goal.",
+      "introduced_in": "drammar-sherlock-v2",
+      "parent_ids": [
+        "onto:drama_entity"
+      ],
+      "status": "active"
+    },
+    "onto:state_of_affairs": {
+      "aliases": [],
+      "definition": "Condition of the story world acting as a precondition, effect, or truth state.",
+      "introduced_in": "drammar-sherlock-v2",
+      "parent_ids": [
+        "onto:drama_perdurant"
+      ],
+      "status": "active"
+    },
+    "onto:suspect": {
+      "aliases": [],
+      "definition": "Character suspected of pursuing a covert or harmful dramatic plan.",
+      "introduced_in": "drammar-sherlock-v2",
+      "parent_ids": [
+        "onto:agent"
+      ],
+      "status": "active"
+    },
+    "onto:timeline": {
+      "aliases": [],
+      "definition": "Ordered sequence of narrative units constituting the story progression.",
+      "introduced_in": "drammar-sherlock-v2",
+      "parent_ids": [
+        "onto:drama_perdurant"
+      ],
+      "status": "active"
+    },
+    "onto:unit": {
+      "aliases": [],
+      "definition": "Actionally bounded dramatic segment (scene or beat) on a timeline.",
+      "introduced_in": "drammar-sherlock-v2",
+      "parent_ids": [
+        "onto:drama_perdurant"
+      ],
+      "status": "active"
+    },
+    "onto:value": {
+      "aliases": [],
+      "definition": "Moral, social, or personal principle put at stake (ValueEngaged).",
+      "introduced_in": "drammar-sherlock-v2",
+      "parent_ids": [
+        "onto:mental_state"
+      ],
+      "status": "active"
+    },
+    "onto:victim": {
+      "aliases": [],
+      "definition": "Character targeted by another agent's hostile plan or action.",
+      "introduced_in": "drammar-sherlock-v2",
+      "parent_ids": [
+        "onto:agent"
+      ],
+      "status": "active"
+    }
+  },
+  "document_sha256": "1a18a157b087592925dfac0a8fce77edb5c18ee3bc07199bdcac3a0c28423095",
+  "exported_at": "1889-05-01T00:00:00+00:00",
+  "format": "synirmos-ontology-policy/1",
+  "manifest_fingerprint": "sha256:dc6cb9b0df4659f11a2f3a38d6480b5b352dcc0810e12aa0fc38eee9a847f704",
+  "properties": {
+    "onto:achieves_goal": {
+      "aliases": [],
+      "contextualizing": true,
+      "definition": "State of affairs that satisfies an agent's goal.",
+      "domains": [
+        "onto:state_of_affairs"
+      ],
+      "introduced_in": "drammar-sherlock-v2",
+      "parent_ids": [],
+      "ranges": [
+        "onto:goal"
+      ],
+      "status": "active"
+    },
+    "onto:bound_to": {
+      "aliases": [],
+      "contextualizing": true,
+      "definition": "Domestic, familial, or coercive bond tying one agent to another.",
+      "domains": [
+        "onto:agent"
+      ],
+      "introduced_in": "drammar-sherlock-v2",
+      "parent_ids": [],
+      "ranges": [
+        "onto:agent"
+      ],
+      "status": "active"
+    },
+    "onto:chapter_number": {
+      "aliases": [],
+      "contextualizing": false,
+      "datatype": {
+        "enum_values": [],
+        "kind": "integer",
+        "relation_predicates": [],
+        "schema_version": 1
+      },
+      "definition": "Discourse chapter index where a dramatic unit unfolds.",
+      "domains": [
+        "onto:unit"
+      ],
+      "introduced_in": "drammar-sherlock-v2",
+      "parent_ids": [],
+      "ranges": [],
+      "status": "active"
+    },
+    "onto:contradicts_state": {
+      "aliases": [],
+      "contextualizing": true,
+      "definition": "Links a belief to an established state of affairs that refutes it.",
+      "domains": [
+        "onto:belief"
+      ],
+      "introduced_in": "drammar-sherlock-v2",
+      "parent_ids": [],
+      "ranges": [
+        "onto:state_of_affairs"
+      ],
+      "status": "active"
+    },
+    "onto:controls_instrument": {
+      "aliases": [],
+      "contextualizing": true,
+      "definition": "Links an agent to a physical clue or instrument under their control.",
+      "domains": [
+        "onto:agent"
+      ],
+      "introduced_in": "drammar-sherlock-v2",
+      "parent_ids": [],
+      "ranges": [
+        "onto:physical_clue"
+      ],
+      "status": "active"
+    },
+    "onto:deceives": {
+      "aliases": [],
+      "contextualizing": true,
+      "definition": "Deliberately misleads another agent (subproperty of opposesAgent).",
+      "domains": [
+        "onto:agent"
+      ],
+      "introduced_in": "drammar-sherlock-v2",
+      "parent_ids": [
+        "onto:opposes_agent"
+      ],
+      "ranges": [
+        "onto:agent"
+      ],
+      "status": "active"
+    },
+    "onto:engages_value": {
+      "aliases": [],
+      "contextualizing": true,
+      "definition": "Links an agent to a moral or personal value they uphold.",
+      "domains": [
+        "onto:agent"
+      ],
+      "introduced_in": "drammar-sherlock-v2",
+      "parent_ids": [],
+      "ranges": [
+        "onto:value"
+      ],
+      "status": "active"
+    },
+    "onto:executes_action": {
+      "aliases": [],
+      "contextualizing": true,
+      "definition": "Links an agent to an action they perform in the story.",
+      "domains": [
+        "onto:agent"
+      ],
+      "introduced_in": "drammar-sherlock-v2",
+      "parent_ids": [],
+      "ranges": [
+        "onto:action"
+      ],
+      "status": "active"
+    },
+    "onto:frustrates_goal": {
+      "aliases": [],
+      "contextualizing": true,
+      "definition": "State of affairs that blocks or defeats an agent's goal.",
+      "domains": [
+        "onto:state_of_affairs"
+      ],
+      "introduced_in": "drammar-sherlock-v2",
+      "parent_ids": [],
+      "ranges": [
+        "onto:goal"
+      ],
+      "status": "active"
+    },
+    "onto:has_effect": {
+      "aliases": [],
+      "contextualizing": true,
+      "definition": "World state produced by executing an action.",
+      "domains": [
+        "onto:action"
+      ],
+      "introduced_in": "drammar-sherlock-v2",
+      "parent_ids": [],
+      "ranges": [
+        "onto:state_of_affairs"
+      ],
+      "status": "active"
+    },
+    "onto:has_goal": {
+      "aliases": [],
+      "contextualizing": true,
+      "definition": "Links an agent to a desired goal driving their dramatic behavior.",
+      "domains": [
+        "onto:agent"
+      ],
+      "introduced_in": "drammar-sherlock-v2",
+      "parent_ids": [],
+      "ranges": [
+        "onto:goal"
+      ],
+      "status": "active"
+    },
+    "onto:has_plan_step": {
+      "aliases": [],
+      "contextualizing": true,
+      "definition": "Links a plan to a constituent executable action.",
+      "domains": [
+        "onto:plan"
+      ],
+      "introduced_in": "drammar-sherlock-v2",
+      "parent_ids": [],
+      "ranges": [
+        "onto:action"
+      ],
+      "status": "active"
+    },
+    "onto:has_precondition": {
+      "aliases": [],
+      "contextualizing": false,
+      "definition": "World or mental state required before a plan or action can succeed.",
+      "domains": [
+        "onto:plan",
+        "onto:action"
+      ],
+      "introduced_in": "drammar-sherlock-v2",
+      "parent_ids": [],
+      "ranges": [
+        "onto:state_of_affairs"
+      ],
+      "status": "active"
+    },
+    "onto:holds_asset": {
+      "aliases": [],
+      "contextualizing": true,
+      "definition": "Links an agent to an estate or asset they currently possess.",
+      "domains": [
+        "onto:agent"
+      ],
+      "introduced_in": "drammar-sherlock-v2",
+      "parent_ids": [],
+      "ranges": [
+        "onto:estate_asset"
+      ],
+      "status": "active"
+    },
+    "onto:holds_belief": {
+      "aliases": [],
+      "contextualizing": true,
+      "definition": "Links an agent to a propositional belief they hold.",
+      "domains": [
+        "onto:agent"
+      ],
+      "introduced_in": "drammar-sherlock-v2",
+      "parent_ids": [],
+      "ranges": [
+        "onto:belief"
+      ],
+      "status": "active"
+    },
+    "onto:in_conflict_with": {
+      "aliases": [],
+      "contextualizing": true,
+      "definition": "Dramatic opposition between two competing plans or goals.",
+      "domains": [
+        "onto:plan",
+        "onto:goal"
+      ],
+      "entailment": {
+        "inverse_of": null,
+        "symmetric": true,
+        "transitive": false
+      },
+      "introduced_in": "drammar-sherlock-v2",
+      "parent_ids": [],
+      "ranges": [
+        "onto:plan",
+        "onto:goal"
+      ],
+      "status": "active"
+    },
+    "onto:in_timeline": {
+      "aliases": [],
+      "contextualizing": false,
+      "definition": "Assigns a dramatic unit to a narrative timeline.",
+      "domains": [
+        "onto:unit"
+      ],
+      "introduced_in": "drammar-sherlock-v2",
+      "parent_ids": [],
+      "ranges": [
+        "onto:timeline"
+      ],
+      "status": "active"
+    },
+    "onto:intends_plan": {
+      "aliases": [],
+      "chains": [
+        {
+          "steps": [
+            "onto:has_goal",
+            "onto:motivates_plan"
+          ]
+        }
+      ],
+      "contextualizing": true,
+      "definition": "Links an agent to a plan they are committed to executing.",
+      "domains": [
+        "onto:agent"
+      ],
+      "introduced_in": "drammar-sherlock-v2",
+      "parent_ids": [],
+      "ranges": [
+        "onto:plan"
+      ],
+      "status": "active"
+    },
+    "onto:is_covert": {
+      "aliases": [],
+      "contextualizing": false,
+      "datatype": {
+        "enum_values": [],
+        "kind": "boolean",
+        "relation_predicates": [],
+        "schema_version": 1
+      },
+      "definition": "Whether a dramatic plan or action is pursued secretly.",
+      "domains": [
+        "onto:plan",
+        "onto:action"
+      ],
+      "introduced_in": "drammar-sherlock-v2",
+      "parent_ids": [],
+      "ranges": [],
+      "status": "active"
+    },
+    "onto:is_intended_by": {
+      "aliases": [],
+      "contextualizing": false,
+      "definition": "Inverse of intendsPlan: links a plan to its intending agent.",
+      "domains": [
+        "onto:plan"
+      ],
+      "entailment": {
+        "inverse_of": "onto:intends_plan",
+        "symmetric": false,
+        "transitive": false
+      },
+      "introduced_in": "drammar-sherlock-v2",
+      "parent_ids": [],
+      "ranges": [
+        "onto:agent"
+      ],
+      "status": "active"
+    },
+    "onto:located_at": {
+      "aliases": [],
+      "contextualizing": true,
+      "definition": "Records an agent's observed presence at a location.",
+      "domains": [
+        "onto:agent"
+      ],
+      "introduced_in": "drammar-sherlock-v2",
+      "parent_ids": [],
+      "ranges": [
+        "onto:location"
+      ],
+      "status": "active"
+    },
+    "onto:motivates_plan": {
+      "aliases": [],
+      "contextualizing": true,
+      "definition": "Links a goal to a plan structured to achieve that goal.",
+      "domains": [
+        "onto:goal"
+      ],
+      "introduced_in": "drammar-sherlock-v2",
+      "parent_ids": [],
+      "ranges": [
+        "onto:plan"
+      ],
+      "status": "active"
+    },
+    "onto:next_heir_of": {
+      "aliases": [],
+      "contextualizing": true,
+      "definition": "Links an agent in the line of succession to an inheritable estate.",
+      "domains": [
+        "onto:agent"
+      ],
+      "introduced_in": "drammar-sherlock-v2",
+      "parent_ids": [],
+      "ranges": [
+        "onto:estate_asset"
+      ],
+      "status": "active"
+    },
+    "onto:occurs_in_unit": {
+      "aliases": [],
+      "contextualizing": true,
+      "definition": "Places an action or world state inside a dramatic unit.",
+      "domains": [
+        "onto:action",
+        "onto:state_of_affairs"
+      ],
+      "introduced_in": "drammar-sherlock-v2",
+      "parent_ids": [],
+      "ranges": [
+        "onto:unit"
+      ],
+      "status": "active"
+    },
+    "onto:opposes_agent": {
+      "aliases": [],
+      "contextualizing": true,
+      "definition": "Adversarial stance of one agent against another.",
+      "domains": [
+        "onto:agent"
+      ],
+      "introduced_in": "drammar-sherlock-v2",
+      "parent_ids": [],
+      "ranges": [
+        "onto:agent"
+      ],
+      "status": "active"
+    },
+    "onto:orchestrates": {
+      "aliases": [],
+      "contextualizing": true,
+      "definition": "Covertly directs or engineers an action (subproperty of executesAction).",
+      "domains": [
+        "onto:agent"
+      ],
+      "introduced_in": "drammar-sherlock-v2",
+      "parent_ids": [
+        "onto:executes_action"
+      ],
+      "ranges": [
+        "onto:action"
+      ],
+      "status": "active"
+    },
+    "onto:precedes": {
+      "aliases": [],
+      "contextualizing": true,
+      "definition": "Chronological/causal precedence between dramatic units on a timeline.",
+      "domains": [
+        "onto:unit"
+      ],
+      "entailment": {
+        "inverse_of": null,
+        "symmetric": false,
+        "transitive": true
+      },
+      "introduced_in": "drammar-sherlock-v2",
+      "parent_ids": [],
+      "ranges": [
+        "onto:unit"
+      ],
+      "status": "active"
+    },
+    "onto:protects": {
+      "aliases": [],
+      "contextualizing": true,
+      "definition": "Acts to defend another agent from harm.",
+      "domains": [
+        "onto:agent"
+      ],
+      "introduced_in": "drammar-sherlock-v2",
+      "parent_ids": [],
+      "ranges": [
+        "onto:agent"
+      ],
+      "status": "active"
+    },
+    "onto:region": {
+      "aliases": [],
+      "contextualizing": false,
+      "datatype": {
+        "enum_values": [],
+        "kind": "string",
+        "relation_predicates": [],
+        "schema_version": 1
+      },
+      "definition": "Geographic region of a physical location (enables cross-region alibi reasoning).",
+      "domains": [
+        "onto:location"
+      ],
+      "introduced_in": "drammar-sherlock-v2",
+      "parent_ids": [],
+      "ranges": [],
+      "status": "active"
+    },
+    "onto:sibling_of": {
+      "aliases": [],
+      "contextualizing": true,
+      "definition": "Claimed or established sibling kinship between two agents (used for epistemic beliefs).",
+      "domains": [
+        "onto:agent"
+      ],
+      "introduced_in": "drammar-sherlock-v2",
+      "parent_ids": [],
+      "ranges": [
+        "onto:agent"
+      ],
+      "status": "active"
+    },
+    "onto:takes_place_at": {
+      "aliases": [],
+      "contextualizing": true,
+      "definition": "Locates an action or unit in a physical setting.",
+      "domains": [
+        "onto:action",
+        "onto:unit"
+      ],
+      "introduced_in": "drammar-sherlock-v2",
+      "parent_ids": [],
+      "ranges": [
+        "onto:location"
+      ],
+      "status": "active"
+    },
+    "onto:targets_asset": {
+      "aliases": [],
+      "contextualizing": true,
+      "definition": "Links an acquisition goal to the targeted estate asset.",
+      "domains": [
+        "onto:goal"
+      ],
+      "introduced_in": "drammar-sherlock-v2",
+      "parent_ids": [],
+      "ranges": [
+        "onto:estate_asset"
+      ],
+      "status": "active"
+    },
+    "onto:threatens_value": {
+      "aliases": [],
+      "contextualizing": true,
+      "definition": "Links a plan to a value that its execution would violate.",
+      "domains": [
+        "onto:plan"
+      ],
+      "introduced_in": "drammar-sherlock-v2",
+      "parent_ids": [],
+      "ranges": [
+        "onto:value"
+      ],
+      "status": "active"
+    }
+  },
+  "property_order": [
+    "onto:has_goal",
+    "onto:motivates_plan",
+    "onto:intends_plan",
+    "onto:is_intended_by",
+    "onto:has_plan_step",
+    "onto:executes_action",
+    "onto:orchestrates",
+    "onto:occurs_in_unit",
+    "onto:in_timeline",
+    "onto:precedes",
+    "onto:has_precondition",
+    "onto:has_effect",
+    "onto:achieves_goal",
+    "onto:frustrates_goal",
+    "onto:in_conflict_with",
+    "onto:opposes_agent",
+    "onto:deceives",
+    "onto:protects",
+    "onto:holds_belief",
+    "onto:contradicts_state",
+    "onto:engages_value",
+    "onto:threatens_value",
+    "onto:bound_to",
+    "onto:sibling_of",
+    "onto:holds_asset",
+    "onto:next_heir_of",
+    "onto:targets_asset",
+    "onto:controls_instrument",
+    "onto:takes_place_at",
+    "onto:located_at",
+    "onto:chapter_number",
+    "onto:is_covert",
+    "onto:region"
+  ],
+  "registry_version": 55,
+  "release_version": "drammar-sherlock-v2",
+  "supersedes": null
+}

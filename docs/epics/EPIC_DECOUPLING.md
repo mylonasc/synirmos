@@ -5,18 +5,14 @@ The baseline used GestaltDB 0.17.0 on LMDB.
 
 ## Execution status — update during delivery
 
-**Long-running Studio extraction — proposed [#140](https://github.com/mylonasc/synirmos/issues/140).**
-The Drammar/Baskerville preview waits for each extraction request; its log
-drawer is not a durable queue. The open [PR #138](https://github.com/mylonasc/synirmos/pull/138)
-adds passage checkpoints, progress polling and Stop/Resume for a single active
-source job, but still holds the workspace lock during model calls. It does not
-expose task dependencies or JERE activity within a passage. The existing
-worker, document-job, orchestration and JERE runtime regression suites passed
-offline (109 tests); that verifies the building blocks, not a live Strata
-job lifecycle. No runtime change or live-provider test in this review. Next:
-use #134 for passage progress, then prototype a slow fake-provider job with
-durable task events and responsive Stop in #140. Shared spending and
-continuation recovery remains owned by #16 under #73.
+**Long-running Studio extraction — [#140](https://github.com/mylonasc/synirmos/issues/140).**
+The merged passage jobs (#134) track passage progress and support Stop/Resume,
+but still hold the workspace lock during individual model calls. The live
+measurements below came from the earlier A+B preview, not the merged job path.
+The shared Job Runtime is tracked in #142, with Studio adoption in #146.
+Progressive publication, retention and live provider capability verification
+remain follow-up work under #140. Shared composed-run spending recovery remains
+#16 under #73.
 - **Live diagnostic, read-only:** Studio showed zero proposals for a 16-passage
   Strata run and logged `model returned no final answer`. Correlated provider
   logs showed all 16 completions stopped at the configured 1,800-token cap
@@ -44,6 +40,33 @@ continuation recovery remains owned by #16 under #73.
   Full-chapter acceptance and live progress remain outstanding under #131
   and #140; inspect the staged proposal before scaling the run.
 
+**KG Onto Studio Full — Baskerville demo ([#131](https://github.com/mylonasc/synirmos/issues/131)).**
+- **Slice A (#132, [PR #136](https://github.com/mylonasc/synirmos/pull/136)):**
+  bundled Drammar Turtle/policy pair, editor preset and explicit publication;
+  verified member-exact restore and byte-exact export drift checks.
+- **Slice B (#133, [PR #137](https://github.com/mylonasc/synirmos/pull/137)):**
+  SHA-256-pinned complete novel, server-side capture into 15 Markdown sources,
+  430 byte-verified chunks, and a review list that covers the raised proposal
+  budget. The capture response returns chapter handles, not the full novel.
+- **Slice C (#134, [PR #138](https://github.com/mylonasc/synirmos/pull/138)):**
+  `/api/extract/jobs*` replaces `/api/proposals/batch` (documented demo-API
+  break). Single active job, passage progress and durable checkpoints, Stop
+  between passages, and Resume from staged work with release and consented
+  provider/model binding. Jobs use an independent status path during an
+  in-flight passage; live JERE stage events and task dependencies remain #140.
+- **Slice D (#135, [PR #139](https://github.com/mylonasc/synirmos/pull/139)):**
+  Rules pane and additive `/api/rules*`: publish release-bound RulePacks, apply
+  optional reviewed equality and run bounded point reasoning, including exact
+  saved-history replay. Proof citations open the matching Sources passage.
+  Narrative and alibi presets publish; typed alibi evaluation needs a future
+  range-evaluation pane.
+- **Integration:** #136 and #137 landed first. #138 retains the expanded
+  proposal list and adds job status; #139 retains both the job and proof
+  citation walkthroughs. Offline verification covers job recovery, byte-exact
+  citations and saved-pin replay. Keep #131 open for the live CPU GLiNER
+  full-novel Stop/Resume acceptance; range, modal reasoning and synthesis are
+  also deferred.
+
 **KG Onto Studio Full source-text entity & relation annotation sync (`fix/studio-source-annotations`).**
 - Fixed `workflow.py:graph_view()` & `structure.py:approved_structure()` to union
   all visible `MENTIONS` edge `evidence_ids` onto each resolved entity, include
@@ -60,6 +83,16 @@ continuation recovery remains owned by #16 under #73.
   Playwright checks on both fresh 4-chapter Aurora (`24` entity marks + `12`
   relation pills) and legacy sentence-span (`14` entity marks + `9` relation
   pills) workspaces.
+
+**Baskerville UI handoff — [#132](https://github.com/mylonasc/synirmos/issues/132)
+and [#133](https://github.com/mylonasc/synirmos/issues/133).** The bundled
+Drammar preset is in [PR #136](https://github.com/mylonasc/synirmos/pull/136);
+the novel sample is in [PR #137](https://github.com/mylonasc/synirmos/pull/137).
+Both are on `main`. A disposable preview combining them passed Chromium:
+**Ontology → Load Drammar narrative (Sherlock) → Preview mapped JSON →
+Publish immutable release** published `drammar-sherlock-v2`; **Sources →
+Hound of the Baskervilles (15 chapters)** then populated all 15 chapters
+in the same workspace. No feature flag or manual file upload is needed.
 
 **Ontology-guided GLiNER/Relex calibration, neuro-symbolic post-extraction
 correction, and JERE inline progressive KG context (consolidated onto
@@ -602,7 +635,7 @@ breaking versions; never reinterpret persisted hashes/envelopes or destructively
 convert user stores. Use trusted recapture/reprojection into separately selected
 stores. Live handles/models/providers never belong in serializable jobs.
 
-### Proposed Studio extraction task lifecycle (#140)
+### Studio extraction task lifecycle (#142, #146; follow-up #140)
 
 - **Execution vs. display:** a job fixes the selected source revisions, ontology
   release, mode, provider/model and consent. Plan ordered passage tasks and
@@ -620,8 +653,10 @@ stores. Live handles/models/providers never belong in serializable jobs.
   worker-owned scoped read. Validate, stage, review and publish through the
   existing boundaries. Use receipts to reconcile a crash between task and
   graph/staging writes; don't assume these stores commit atomically.
-- **Controls:** Stop halts dispatch and acknowledges the in-flight attempt
-  separately. Only verified provider support can establish remote cancellation;
+- **Controls:** Pause halts dispatch and lets the in-flight task checkpoint.
+  Abort prevents new work and races with authorization of the task's local
+  write; it does not retract existing output. Only verified provider support
+  can establish remote cancellation;
   a local worker timeout or termination cannot. Resume from a committed task
   or its durable output, not a partial model response. Reconcile usage on
   restart with #16; unknown provider work stays unknown. Archive terminal work

@@ -14,13 +14,15 @@ from starlette.middleware.trustedhost import TrustedHostMiddleware
 
 from synirmos.core.limits import ReadLimitError
 from synirmos.core.logging import get_logger, log_stage
+from synirmos.core.reasoning import HornRule, ReasoningLimitExceeded
 from synirmos.core.supports import PublishedEqualityRef
 from synirmos.processing.ontology.compiler import compile_schema
 from synirmos.processing.ontology.induction_review import TermDecision
 from synirmos.processing.ontology.models import OntologyClass, OntologyProperty
 from synirmos.storage.errors import GraphError
 
-from . import demo, indexed, logs, maintenance, models, turtle, workflow
+from . import demo, indexed, logs, maintenance, models, rules, turtle, workflow
+from . import jobs as jobs_module
 from .structure import passage_tags
 from .workspace import Missing, Workbench, Workspace, point
 
@@ -70,19 +72,33 @@ class Propose(Command):
     auto_approve: bool = False
 
 
-class ProposeBatch(Command):
+class JobCommand(Command):
     source_id: Short
-    chunks: list[ChunkIndex] = Field(min_length=1, max_length=32)
+    chunks: list[ChunkIndex] | None = Field(default=None, max_length=65)
     activation: Short | None = None
     engine: Literal["jere", "lexical", "ollama", "llm", "gliner", "gliner-relex"] = "jere"
     provider_id: models.ProviderId | None = None
     consent: bool = False
     share_context: bool = False
     auto_approve: bool = False
+    budget: int | None = Field(default=None, ge=1, le=65)
+
+
+class JobResume(Command):
+    consent: bool = False
+    budget: int | None = Field(default=None, ge=1, le=65)
 
 
 def _source_view(row: dict) -> dict:
     return {**row, "passages": passage_tags(row)}
+
+
+def _staged_proposals(w):
+    ledger = workflow.staging(w)
+    offset = 0
+    while offset is not None:
+        page, offset = ledger.list(limit=1000, offset=offset)
+        yield from (workflow.proposal_view(w, row) for row in page)
 
 
 class Induce(Command):
@@ -151,11 +167,19 @@ class LogLevelUpdate(Command):
     level: Literal["DEBUG", "INFO", "WARNING", "ERROR"]
 
 
+class PublishRules(Command):
+    preset: Short | None = None
+    version: Version | None = None
+    rules: list[HornRule] | None = Field(default=None, min_length=1, max_length=32)
+    activation: Short | None = None
+
+
 def create_app(root: Path, *, env: Mapping[str, str] | None = None) -> FastAPI:
     app = FastAPI(title="KG Onto Studio Full")
     app.add_middleware(TrustedHostMiddleware, allowed_hosts=["localhost", "127.0.0.1"])
     log_buffer = logs.install_app_logging(env=env)
     workspace = Workspace(root, env=env)
+    jobs_api = jobs_module.Jobs(workspace)
     with log_stage("studio.startup"), workspace.transaction() as w:
         seeded = models.bootstrap_env_providers(w)
         if seeded is not None:
@@ -192,10 +216,10 @@ def create_app(root: Path, *, env: Mapping[str, str] | None = None) -> FastAPI:
         code = 404 if isinstance(exc, Missing) else 409 if isinstance(exc, GraphError) else 400
         return JSONResponse({"detail": str(exc)}, status_code=code)
 
-    for error in (ValueError, Missing, GraphError, ReadLimitError):
+    for error in (ValueError, Missing, GraphError, ReadLimitError, ReasoningLimitExceeded):
         app.add_exception_handler(error, problem)
 
-    register_build_routes(app, workbench)
+    register_build_routes(app, workbench, jobs_api)
     register_read_and_maintenance_routes(app, workbench)
     register_model_routes(app, workbench)
     register_log_routes(app, log_buffer)
@@ -205,7 +229,7 @@ def create_app(root: Path, *, env: Mapping[str, str] | None = None) -> FastAPI:
         if not data.confirm:
             raise ValueError("Confirm full workspace reset with confirm=true")
         with log_stage("studio.reset"):
-            result = workspace.reset()
+            result = jobs_api.reset_workspace()
             _LOGGER.info("Workspace reset completed")
             return result
 
@@ -217,7 +241,7 @@ def create_app(root: Path, *, env: Mapping[str, str] | None = None) -> FastAPI:
     return app
 
 
-def register_build_routes(app, workbench):
+def register_build_routes(app, workbench, jobs_api):
     W = Annotated[Workbench, Depends(workbench)]
 
     @app.get("/api/state")
@@ -231,7 +255,8 @@ def register_build_routes(app, workbench):
                 "capabilities": models.capabilities(),
                 "fields": models.configuration_schema(),
             },
-            "samples": {key: title for key, (title, _) in demo.SAMPLES.items()},
+            "samples": {key: title for key, (title, _) in demo.SAMPLES.items()}
+            | {demo.HOUND_SAMPLE: demo.HOUND_TITLE},
             "releases": w.rows("release"),
             "sources": [
                 {
@@ -245,12 +270,12 @@ def register_build_routes(app, workbench):
                 for row in w.rows("source")
             ],
             "pins": w.rows("pin"),
+            "rulepacks": w.rows("rulepack"),
             "index_available": indexed.available(),
             "indexes": w.rows("index"),
             "induction": w.rows("induction"),
-            "proposals": [
-                workflow.proposal_view(w, row) for row in workflow.staging(w).list(limit=256)[0]
-            ],
+            "proposals": list(_staged_proposals(w)),
+            "jobs": jobs_api.recent(),
         }
 
     @app.post("/api/ontology", status_code=201)
@@ -264,6 +289,10 @@ def register_build_routes(app, workbench):
     @app.post("/api/ontology/turtle", status_code=201)
     def publish_turtle(data: TurtleDraft, w: W):
         return turtle.draft(w, data, publish=True)
+
+    @app.get("/api/ontology/template/drammar")
+    def drammar_template():
+        return turtle.drammar_template()
 
     @app.get("/api/ontology/{activation}")
     def ontology(activation: str, w: W):
@@ -292,6 +321,18 @@ def register_build_routes(app, workbench):
     def capture(data: Capture, w: W):
         return _source_view(w.capture(**data.model_dump()))
 
+    @app.post("/api/samples/hound", status_code=201)
+    def sample_hound(w: W):
+        rows = [
+            w.capture(title=title, text=text, media_type="text/markdown", sample=sample)
+            for sample, title, text in demo.hound_chapters()
+        ]
+        chapters = [
+            {"id": row["id"], "title": row["title"], "chunk_count": len(row["chunks"])}
+            for row in rows
+        ]
+        return {"title": demo.HOUND_TITLE, "chapters": chapters}
+
     @app.post("/api/samples/{sample}", status_code=201)
     def sample_source(sample: str, w: W):
         if sample not in demo.SAMPLES:
@@ -311,9 +352,29 @@ def register_build_routes(app, workbench):
     def propose(data: Propose, w: W):
         return workflow.propose(w, **data.model_dump())
 
-    @app.post("/api/proposals/batch", status_code=201)
-    def propose_batch(data: ProposeBatch, w: W):
-        return workflow.propose_batch(w, **data.model_dump())
+    # Resumable extraction jobs. Job reads and Stop stay outside the workspace
+    # transaction so the progress bar works while a passage is extracting;
+    # start/resume claim the single job slot first, then validate consent and
+    # chunk bounds in one short transaction of their own.
+    @app.post("/api/extract/jobs", status_code=201)
+    def start_job(data: JobCommand):
+        return jobs_api.start(**data.model_dump())
+
+    @app.get("/api/extract/jobs")
+    def extract_jobs():
+        return jobs_api.recent()
+
+    @app.get("/api/extract/jobs/{job_id}")
+    def extract_job(job_id: str):
+        return jobs_api.read(job_id)
+
+    @app.post("/api/extract/jobs/{job_id}/stop")
+    def stop_job(job_id: str):
+        return jobs_api.stop(job_id)
+
+    @app.post("/api/extract/jobs/{job_id}/resume")
+    def resume_job(job_id: str, data: JobResume):
+        return jobs_api.resume(job_id, **data.model_dump())
 
     @app.post("/api/proposals/{handle}/review")
     def review(handle: str, data: Review, w: W):
@@ -442,6 +503,24 @@ def register_read_and_maintenance_routes(app, workbench):
     ):
         with w.replay(pin) if pin else w.session(activation) as (session, _):
             return maintenance.reason(w, session, predicate)
+
+    @app.get("/api/rules")
+    def rule_packs(w: W):
+        return rules.list_packs(w)
+
+    @app.post("/api/rules", status_code=201)
+    def publish_rules(data: PublishRules, w: W):
+        return rules.publish(w, **data.model_dump())
+
+    @app.post("/api/rules/{pack}/evaluate")
+    def evaluate_rule_pack(
+        pack: str,
+        w: W,
+        predicate: str | None = None,
+        equality: Literal["on", "off"] = "off",
+        pin: str | None = None,
+    ):
+        return rules.evaluate(w, pack, predicate=predicate, equality=equality == "on", pin=pin)
 
     @app.post("/api/induction/{source_id}", status_code=201)
     def induce(source_id: str, data: Induce, w: W):

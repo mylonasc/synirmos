@@ -1,6 +1,7 @@
 """Exercise the actual UI against an empty disposable, running local workspace."""
 
 import argparse
+import json
 import os
 
 from playwright.sync_api import expect, sync_playwright
@@ -19,7 +20,7 @@ def click(page, label):
 
 def verify_workflow_map(page):
     nav = page.get_by_role("navigation", name="Workflow map")
-    expect(nav.get_by_role("button")).to_have_count(8)
+    expect(nav.get_by_role("button")).to_have_count(9)
     expect(nav.get_by_role("button", name="1 · Ontology")).to_have_attribute("aria-current", "step")
     expect(nav.locator("#status-ontology")).to_have_text("No release yet")
     expect(nav.locator("#status-review")).to_have_text("Needs inputs")
@@ -37,6 +38,7 @@ def verify_workflow_map(page):
         ("index-config", "graph", "configuration"),
         ("graph", "maintain", None),
         ("maintain", "graph", "feedback"),
+        ("graph", "rules", None),
     }
     lines = nav.locator("#workflow-edges polyline")
     expect(lines).to_have_count(len(expected))
@@ -97,7 +99,7 @@ def verify_workflow_map(page):
     expect(models).to_have_attribute("aria-current", "true")
     expect(page.get_by_role("heading", name="Model and provider settings")).to_be_visible()
     page.get_by_text("GLiNER-Relex · joint entity and relation extraction", exact=True).click()
-    relex = page.get_by_label("Relation threshold", exact=False)
+    relex = page.locator('[name="relex.relation_threshold"]')
     relex.fill("0.45")
     click(page, "Save model settings")
     expect(relex).to_have_value("0.45")
@@ -159,11 +161,14 @@ def verify_chapter_report(page):
     expect(panel).to_contain_text("Next: Chunk 2 · Chapter 2 — Method development")
     panel.get_by_role("button", name="Select this passage for extraction").click()
     await_idle(page)
-    # Use the default auto-approve & publish batch flow with progressive cross-chapter context.
-    assert page.locator("#batch-auto-approve").is_checked()
-    click(page, "Extract & publish every chapter")
-    expect(page.locator("#batch-view")).to_contain_text("4 published")
-    expect(page.locator("#batch-view")).to_contain_text("progressive graph context")
+    # Use the default auto-approve & publish extraction job (progressive cross-chapter context).
+    page.locator("#job-source").select_option(label="Aurora field report (4 chapters)")
+    assert page.locator("#job-auto-approve").is_checked()
+    click(page, "Extract & publish every passage (job)")
+    expect(page.locator("#job-view progress")).to_be_visible()
+    expect(page.locator("#job-view")).to_contain_text("4 of 4 passages processed")
+    expect(page.locator("#job-view")).to_contain_text("4 published")
+    expect(page.locator("#job-view")).to_contain_text("auto-approve & publish in reading order")
     click(page, "4 · Graph & search")
     page.locator("#pin").select_option("")
     await_idle(page)
@@ -238,7 +243,7 @@ def verify_identity_decisions(page, url):
     expect(page.locator("#graph-view")).to_contain_text("3 independent supports")
 
 
-def verify_batch_staging(page):
+def verify_extraction_job(page):
     click(page, "2 · Sources")
     page.locator("#source-file").set_input_files(
         {
@@ -256,20 +261,22 @@ def verify_batch_staging(page):
         page.locator("#source-view").get_by_role("heading", name="Batch notes.md")
     ).to_be_visible()
     click(page, "3 · Extract & review")
-    page.locator("#batch-source").select_option(label="Batch notes.md")
-    if page.locator("#batch-auto-approve").is_checked():
-        page.locator("#batch-auto-approve").uncheck()
-    expect(page.locator("#batch-status")).to_contain_text(
-        "Stages 2 passage(s) as separate proposals"
+    page.locator("#job-source").select_option(label="Batch notes.md")
+    if page.locator("#job-auto-approve").is_checked():
+        page.locator("#job-auto-approve").uncheck()
+    expect(page.locator("#job-status")).to_contain_text(
+        "The job stages 2 passage(s) as separate proposals"
     )
-    page.locator("#batch-engine").select_option("lexical")
-    click(page, "Stage every chapter")
-    expect(page.locator("#batch-view")).to_contain_text("2 staged")
-    expect(page.locator("#batch-view")).to_contain_text("Chunk 1 · Morning log")
-    expect(page.locator("#batch-view")).to_contain_text("Chunk 2 · Evening log")
-    expect(page.locator("#batch-view")).to_contain_text("awaiting review")
+    page.locator("#job-engine").select_option("lexical")
+    click(page, "Stage every passage (job)")
+    expect(page.locator("#job-view progress")).to_be_visible()
+    expect(page.locator("#job-view")).to_contain_text("2 of 2 passages processed")
+    expect(page.locator("#job-view")).to_contain_text("2 staged")
+    expect(page.locator("#job-view")).to_contain_text("Chunk 1 · Morning log")
+    expect(page.locator("#job-view")).to_contain_text("Chunk 2 · Evening log")
+    expect(page.locator("#job-view")).to_contain_text("awaiting review")
     expect(page.locator("#status-review")).to_have_text("2 to review")
-    # Bounded staging writes nothing to the graph: the published view is unchanged.
+    # A staged-for-review job writes nothing to the graph: the published view is unchanged.
     click(page, "4 · Graph & search")
     expect(page.locator("#graph-view")).to_contain_text("14 independent supports")
     # Verify every button in the DOM carries a tutorial tooltip (data-tip).
@@ -277,6 +284,36 @@ def verify_batch_staging(page):
         "() => [...document.querySelectorAll('button')].filter(b => !b.dataset.tip).map(b => b.textContent.trim())"
     )
     assert not missing_tips, f"Buttons missing data-tip tooltips: {missing_tips}"
+
+
+def verify_rule_citation(page):
+    click(page, "7 · Rules")
+    page.locator("#rule-version").fill("browser-rules-v1")
+    a, b = {"variable": "a"}, {"variable": "b"}
+    page.locator("#rule-json").fill(
+        json.dumps(
+            [
+                {
+                    "rule_id": "demo:employer",
+                    "body": [{"subject": a, "predicate": "onto:works_for", "object": b}],
+                    "head": {"subject": b, "predicate": "inferred:example_employer", "object": a},
+                }
+            ]
+        )
+    )
+    click(page, "Publish RulePack")
+    page.locator("#rule-pin").select_option("")
+    page.locator("#rule-predicate").fill("inferred:example_employer")
+    click(page, "Evaluate")
+    expect(page.locator("#rule-report .badge.rule").first).to_be_visible()
+    support = page.locator("#rule-report summary").filter(has_text="Support ·").first
+    support.click()
+    click(page, "Open in Sources")
+    expect(page.locator("#sources")).to_be_visible()
+    expect(
+        page.locator("#source-view details[open] summary").filter(has_text="bytes")
+    ).to_be_visible()
+    assert page.locator("#source-view-select").input_value()
 
 
 def verify(url):
@@ -388,7 +425,8 @@ def verify(url):
         page.reload()
         expect(page.get_by_role("heading", name="Release v2")).to_be_visible()
         verify_chapter_report(page)
-        verify_batch_staging(page)
+        verify_extraction_job(page)
+        verify_rule_citation(page)
         assert not errors, errors
         browser.close()
 
