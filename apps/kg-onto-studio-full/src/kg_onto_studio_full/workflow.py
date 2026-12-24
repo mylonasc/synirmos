@@ -348,6 +348,7 @@ def _stage_candidates(
     provider_id,
     share_context,
     config,
+    run_id=None,
 ) -> tuple[str | None, dict]:
     """Run one proposer + pipeline entity linker over one chunk and stage admitted candidates."""
     live_llm = engine in {"ollama", "llm"}
@@ -414,7 +415,7 @@ def _stage_candidates(
                 session=session,
                 exposure=exposure,
                 limits=ExtractionLimits(**config.candidates.model_dump()),
-                run_id=f"proposal:{uuid4().hex}",
+                run_id=run_id or f"proposal:{uuid4().hex}",
             )
         if engine != "lexical":
             report.update(asdict(extractor.report))
@@ -462,14 +463,20 @@ def _auto_approve_and_publish(w: Workbench, staged_id: str, *, source: dict, ont
     candidates = record["candidates"]
     if not (candidates.entities or candidates.relations):
         return False
-    decision = ReviewDecision(
-        decision_id=f"review:auto:{uuid4().hex}",
-        actor_id=f"{ACTOR} (auto)",
-        decided_at=now(),
-        status=APPROVED,
-        rationale="Auto-approved in Studio fast-iteration mode.",
-    )
-    ledger.review(staged_id, decision)
+    reviews = record["reviews"]
+    if reviews:
+        decision = reviews[-1]
+        if decision.status != APPROVED:
+            raise ValueError("Auto-publication cannot override an existing review decision")
+    else:
+        decision = ReviewDecision(
+            decision_id=f"review:auto:{uuid4().hex}",
+            actor_id=f"{ACTOR} (auto)",
+            decided_at=now(),
+            status=APPROVED,
+            rationale="Auto-approved in Studio fast-iteration mode.",
+        )
+        ledger.review(staged_id, decision)
     publisher = w.kg.publisher(ontology=ontology, policy=POLICY, staging_path=ledger.path)
     trace = publisher.publish(staged_id, decision=decision, original=source["text"].encode("utf-8"))
     w.store.prepare_reads()
@@ -534,6 +541,7 @@ def stage_one_chunk(
     share_context: bool,
     config,
     auto_approve: bool,
+    run_id: str,
 ) -> dict:
     subject, raw = w.subject(source, chunk)
     try:
@@ -549,6 +557,7 @@ def stage_one_chunk(
             provider_id=provider_id,
             share_context=share_context,
             config=config,
+            run_id=run_id,
         )
     except ValueError as exc:
         # Earlier passages stay durable; report this one honestly.
@@ -560,7 +569,13 @@ def stage_one_chunk(
             "failed": True,
         }
     if staged_id is None:
-        return {"chunk": chunk, "id": None, "engine": engine, "report": report}
+        return {
+            "chunk": chunk,
+            "id": None,
+            "engine": engine,
+            "report": report,
+            "failed": bool(report.get("abstained") and report.get("reason") != "model abstained"),
+        }
     w.put("proposal", staged_id, {"id": staged_id, "engine": engine, "report": report})
     if auto_approve:
         _auto_approve_and_publish(w, staged_id, source=source, ontology=ontology)

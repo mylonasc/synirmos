@@ -213,7 +213,7 @@ def create_app(root: Path, *, env: Mapping[str, str] | None = None) -> FastAPI:
         if not data.confirm:
             raise ValueError("Confirm full workspace reset with confirm=true")
         with log_stage("studio.reset"):
-            result = workspace.reset()
+            result = jobs_api.reset_workspace()
             _LOGGER.info("Workspace reset completed")
             return result
 

@@ -512,10 +512,13 @@ function passageResultCard(source, row) {
     el("small", `Subject bytes ${row.subject_span.start}–${row.subject_span.end} (end exclusive)`));
 }
 
-function renderJobs(payload) {
+function renderJobs(payload, preferred) {
   const jobs = payload?.jobs ?? state.jobs?.jobs ?? [];
   const live = jobs.find((row) => LIVE_JOB_STATUSES.includes(row.status));
-  const job = live ?? jobs[0];
+  options("recent-job", jobs.map((row) => [row.id, `${row.source_title} · ${row.status} · ${row.id.slice(-8)}`]),
+    jobs.length ? null : "No extraction jobs", live?.id ?? preferred);
+  const job = jobs.find((row) => row.id === $("recent-job").value);
+  $("recent-job").disabled = Boolean(live) || !jobs.length;
   $("stop-job").hidden = !live || live.status === "stopping";
   $("resume-job").hidden = !job || ["queued", "running", "stopping", "completed"].includes(job.status);
   if (!job) {
@@ -536,6 +539,7 @@ function renderJobs(payload) {
   const children = [
     progress,
     el("p", `${job.status.toUpperCase()} · ${counts.join(" · ")}`),
+    ...(job.current_chunk == null ? [] : [el("small", `In flight: ${passageLabel(source, job.current_chunk)}`)]),
     el("small", `${job.engine}${provider ? ` · ${provider}` : ""} · ${job.auto_approve ? "auto-approve & publish in reading order" : "staged for explicit review"} · budget ${job.budget} passage(s) per run${job.consent_target ? ` · consent for ${job.consent_target} recorded ${job.consent_at}` : ""}`),
     ...(job.note ? [el("p", job.note)] : []),
     ...(job.error ? [el("p", `Run error: ${job.error}`)] : []),
@@ -547,10 +551,10 @@ function renderJobs(payload) {
   $("job-view").replaceChildren(card(`Extraction job …${job.id.slice(-8)} · ${sourceLabel(job.source_id)}`, ...children));
 }
 
-async function paintJobs() {
+async function paintJobs(preferred) {
   const payload = await api("/extract/jobs");
   state.jobs = payload;
-  renderJobs(payload);
+  renderJobs(payload, preferred);
   return payload;
 }
 
@@ -1398,10 +1402,8 @@ action("propose", "submit", async () => {
     ? "Extracted, auto-approved, and published to the graph. Open Graph & search to inspect."
     : "Staged for human review. No candidates have been published.";
 });
-action("job-source", "change", async () => {
-  $("job-view").replaceChildren();
-  updateJobControls(true);
-});
+action("job-source", "change", () => updateJobControls(true));
+action("recent-job", "change", () => renderJobs());
 action("job-engine", "change", updateJobConsent);
 action("start-job", "click", async () => {
   const source = state.sources.find((row) => row.id === $("job-source").value);
@@ -1419,7 +1421,7 @@ action("start-job", "click", async () => {
     budget: Number($("job-budget").value) || null,
   });
   $("share-job").checked = false;
-  await paintJobs();
+  await paintJobs(job.id);
   pollJobs();
   return `Extraction job …${job.id.slice(-8)} started over ${job.total} passage(s), at most ${job.budget} per run. Follow the progress bar; Stop is honored between passages.`;
 });
@@ -1432,11 +1434,12 @@ action("stop-job", "click", async () => {
   return "Stop requested: the in-flight passage finishes first, then the job pauses. Resume continues where it left off.";
 });
 action("resume-job", "click", async () => {
-  const paused = (state.jobs?.jobs ?? []).find((row) => row.status === "stopped" || row.status === "failed");
+  const paused = (state.jobs?.jobs ?? []).find((row) => row.id === $("recent-job").value);
   if (!paused) throw new Error("No stopped or failed extraction job to resume");
   const live = paused.engine === "ollama" || paused.engine === "llm";
-  const job = await api(`/extract/jobs/${enc(paused.id)}/resume`, {consent: live && $("share-job").checked});
-  $("share-job").checked = false;
+  const consent = live && window.confirm(`Send the remaining passages of ${paused.source_title} to ${paused.consent_target}${paused.share_context ? " with approved graph context" : ""}?`);
+  if (live && !consent) return "Resume cancelled. No passages were sent.";
+  const job = await api(`/extract/jobs/${enc(paused.id)}/resume`, {consent});
   await paintJobs();
   pollJobs();
   return `Resumed job …${job.id.slice(-8)}: passages that already have a staged proposal are not re-extracted; failed gaps are retried.`;

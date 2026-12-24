@@ -3,10 +3,12 @@
 import json
 import sqlite3
 import time
+from threading import Event
 
 from fastapi.testclient import TestClient
 from kg_onto_studio_full import jobs as jobs_module
 from kg_onto_studio_full.main import create_app
+from kg_onto_studio_full.workspace import Workbench
 
 PARAGRAPH = (
     "Ada Vale checked the northern beacon and recorded the calibration drift of the sensor. "
@@ -263,3 +265,66 @@ def test_job_records_survive_a_new_app_on_the_same_workspace(tmp_path):
     done = wait_job(reopened, started["id"])
     assert done["status"] == "completed"
     assert sorted(row["chunk"] for row in done["results"])[-1] == done["total"] - 1
+
+
+def test_real_stop_keeps_the_in_flight_checkpoint(tmp_path, monkeypatch):
+    c, source = prepared(tmp_path, sections=36)
+    entered, finish = Event(), Event()
+    stage = jobs_module.workflow.stage_one_chunk
+
+    def held(*args, **kwargs):
+        entered.set()
+        assert finish.wait(10)
+        return stage(*args, **kwargs)
+
+    monkeypatch.setattr(jobs_module.workflow, "stage_one_chunk", held)
+    job = post(c, "/api/extract/jobs", {"source_id": source["id"], "engine": "lexical"})
+    path = f"/api/extract/jobs/{job['id']}"
+    try:
+        assert entered.wait(10)
+        assert get(c, path)["current_chunk"] == 0
+        assert post(c, path + "/stop")["status"] == "stopping"
+        assert get(c, path)["status"] == "stopping"
+        post(c, "/api/workspace/reset", {"confirm": True}, expected=400)
+    finally:
+        finish.set()
+    stopped = wait_job(c, job["id"])
+    assert stopped["status"] == "stopped"
+    assert stopped["staged"] == stopped["processed"] == 1
+    assert stopped["results"][0]["id"] in staged_handles(c)
+
+
+def test_resume_recovers_journal_before_catalog_and_finishes_auto_publication(
+    tmp_path, monkeypatch
+):
+    c, source = prepared(tmp_path)
+    original = Workbench.put
+    interrupted = False
+
+    def put(w, kind, handle, data):
+        nonlocal interrupted
+        if kind == "proposal" and not interrupted:
+            interrupted = True
+            raise ValueError("Stopped after durable staging, before catalog checkpoint")
+        return original(w, kind, handle, data)
+
+    monkeypatch.setattr(Workbench, "put", put)
+    job = post(
+        c,
+        "/api/extract/jobs",
+        {
+            "source_id": source["id"],
+            "engine": "lexical",
+            "chunks": [0],
+            "auto_approve": True,
+        },
+    )
+    failed = wait_job(c, job["id"])
+    assert failed["failed"] == 1 and failed["published"] == 0
+    (staged,) = staged_handles(c)
+    post(c, f"/api/extract/jobs/{job['id']}/resume")
+    done = wait_job(c, job["id"])
+    assert done["status"] == "completed" and done["published"] == 1
+    assert done["results"][-1]["id"] == staged
+    assert done["results"][-1]["recovered"]
+    assert staged_handles(c) == [staged]

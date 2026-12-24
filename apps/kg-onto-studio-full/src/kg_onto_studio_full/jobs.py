@@ -28,11 +28,12 @@ from uuid import uuid4
 
 from pydantic import BaseModel
 
+from synirmos.core.contracts import json_fingerprint
 from synirmos.core.logging import get_logger
 from synirmos.storage.errors import GraphError
 
 from . import models, workflow
-from .workspace import CATALOG_LIMIT, Missing, Workspace, now
+from .workspace import APPROVED, Missing, Workspace, now, point
 
 KIND = "job"
 LIVE_STATUSES = ("queued", "running", "stopping")
@@ -145,39 +146,50 @@ class Jobs:
             rows = db.execute("SELECT id FROM catalog WHERE kind = 'receipt'").fetchall()
         return {row[0] for row in rows}
 
-    def _is_live(self, job_id: str) -> bool:
-        with self._guard:
-            thread = self._threads.get(job_id)
-        return thread is not None and thread.is_alive()
-
-    def _reconcile(self, record: dict) -> dict:
+    def _reconcile(self, job_id: str) -> dict:
         """Recover jobs whose worker died (process restart) from persisted state."""
 
-        if record["status"] in LIVE_STATUSES and not self._is_live(record["id"]):
-            record = {
-                **record,
-                "status": "stopped",
-                "note": (
-                    "The worker is no longer running (workspace restart). Resume continues "
-                    "from the persisted staging records; already-staged passages are not repeated."
-                ),
-                "updated_at": _stamp(),
-            }
-            self._save(record)
-        return record
+        with self._guard:
+            record = self._load(job_id)
+            if record["status"] in LIVE_STATUSES:
+                if job_id not in self._threads:
+                    record.update(
+                        status="stopped",
+                        note=(
+                            "The worker is no longer running (workspace restart). Resume continues "
+                            "from the persisted staging records."
+                        ),
+                        updated_at=_stamp(),
+                    )
+                    self._save(record)
+                elif self._stop[job_id].is_set():
+                    record.update(
+                        status="stopping",
+                        note="Stop requested: the in-flight passage finishes first.",
+                    )
+            return record
 
     def read(self, job_id: str) -> dict:
-        record = self._reconcile(self._load(job_id))
+        record = self._reconcile(job_id)
         return job_view(record, receipt_ids=self._receipt_ids())
 
     def recent(self) -> dict:
         receipts = self._receipt_ids()
-        records = sorted(
-            (self._reconcile(row) for row in self._all()), key=lambda row: row["created_at"]
-        )
+        records = sorted(self._all(), key=lambda row: row["created_at"], reverse=True)
+        for index, record in enumerate(records):
+            if record["status"] in LIVE_STATUSES:
+                try:
+                    records[index] = self._reconcile(record["id"])
+                except Missing:  # reset raced a lock-free list request
+                    records[index] = None
+        records = [row for row in records if row is not None]
+        live = [row for row in records if row["status"] in LIVE_STATUSES]
+        recent = (live + [row for row in records if row["status"] not in LIVE_STATUSES])[
+            :RECENT_LIMIT
+        ]
         return {
-            "jobs": [job_view(row, receipt_ids=receipts) for row in records[-RECENT_LIMIT:]][::-1],
-            "live": any(row["status"] in LIVE_STATUSES for row in records),
+            "jobs": [job_view(row, receipt_ids=receipts) for row in recent],
+            "live": bool(live),
         }
 
     # -- start / stop / resume --------------------------------------------------
@@ -207,6 +219,8 @@ class Jobs:
         try:
             with self._transaction() as w:
                 workflow.require_consented(w, engine, consent, provider_id=provider_id, plural=True)
+                w.require_room(KIND)
+                release = w.release(activation, at=point())
                 source = w.get("source", source_id)
                 total = len(source["chunks"])
                 selected = sorted(range(total) if chunks is None else set(chunks))
@@ -227,7 +241,7 @@ class Jobs:
                     "updated_at": _stamp(),
                     "source_id": source_id,
                     "source_title": source["title"],
-                    "activation": activation,
+                    "activation": release.activation_id,
                     "engine": engine,
                     "provider_id": provider_id,
                     "auto_approve": bool(auto_approve),
@@ -239,12 +253,11 @@ class Jobs:
                     "note": None,
                     "consent_at": _stamp() if engine in {"ollama", "llm"} else None,
                     "consent_target": self._consent_target(w, engine, provider_id),
+                    "consent_fingerprint": self._consent_fingerprint(w, engine, provider_id),
                 }
-        except BaseException:
+            self._spawn(record)
+        finally:
             self._release()
-            raise
-        self._save(record)
-        self._spawn(record["id"])
         _LOGGER.info(
             "Started extraction job %s: source=%r engine=%s chunks=%d budget=%d auto_approve=%s",
             record["id"][:16],
@@ -254,23 +267,20 @@ class Jobs:
             budget,
             auto_approve,
         )
-        self._release()
         return job_view(record, receipt_ids=self._receipt_ids())
 
     def stop(self, job_id: str) -> dict:
         """Request a stop; the worker honors it between chunks."""
 
-        record = self._reconcile(self._load(job_id))
-        if record["status"] not in LIVE_STATUSES:
-            raise ValueError("This job is not running")
         with self._guard:
+            record = self._load(job_id)
             event = self._stop.get(job_id)
-        if event is not None:
+            if event is None or record["status"] not in LIVE_STATUSES:
+                raise ValueError("This job is not running")
             event.set()
             record["status"] = "stopping"
             record["note"] = "Stop requested: the in-flight passage finishes first."
-        record["updated_at"] = _stamp()
-        self._save(record)
+        # Do not persist this stale copy: only the worker writes checkpoints.
         _LOGGER.info("Stop requested for extraction job %s", job_id[:16])
         return job_view(record, receipt_ids=self._receipt_ids())
 
@@ -283,11 +293,11 @@ class Jobs:
     ) -> dict:
         """Continue a stopped or failed job from the persisted staging records."""
 
-        record = self._reconcile(self._load(job_id))
-        if record["status"] not in {"stopped", "failed"}:
-            raise ValueError("Only a stopped or failed job can be resumed")
         self._claim_idle("resuming while another job runs")
         try:
+            record = self._reconcile(job_id)
+            if record["status"] not in {"stopped", "failed"}:
+                raise ValueError("Only a stopped or failed job can be resumed")
             with self._transaction() as w:
                 # Live backends need one explicit consent per run: never inherited.
                 workflow.require_consented(
@@ -301,35 +311,61 @@ class Jobs:
                     record["budget"] = budget
                 target = self._consent_target(w, record["engine"], record["provider_id"])
                 if target is not None:
+                    if record.get("consent_fingerprint") != self._consent_fingerprint(
+                        w, record["engine"], record["provider_id"]
+                    ):
+                        raise ValueError(
+                            "The consented provider or model changed. Start a new job to use it."
+                        )
                     record["consent_at"] = _stamp()
                     record["consent_target"] = target
-        except BaseException:
+            record.update(status="queued", error=None, note=None, updated_at=_stamp())
+            self._spawn(record)
+        finally:
             self._release()
-            raise
-        record.update(status="queued", error=None, note=None, updated_at=_stamp())
-        self._save(record)
-        self._spawn(record["id"])
         done = {row["chunk"] for row in record["results"]}
         _LOGGER.info(
             "Resumed extraction job %s: %d passage(s) still pending",
             job_id[:16],
             len([chunk for chunk in record["chunks"] if chunk not in done]),
         )
-        self._release()
         return job_view(record, receipt_ids=self._receipt_ids())
 
     def _consent_target(self, w, engine: str, provider_id: str | None) -> str | None:
         if engine not in {"ollama", "llm"}:
             return None
-        if provider_id:
+        if engine == "llm":
             return models.get_provider(w, provider_id).name
         return "the local Ollama server"
+
+    @staticmethod
+    def _consent_fingerprint(w, engine: str, provider_id: str | None) -> str | None:
+        if engine not in {"ollama", "llm"}:
+            return None
+        profile = (
+            models.get_provider(w, provider_id)
+            if engine == "llm"
+            else models.legacy_ollama_profile(models.get(w))
+        )
+        return json_fingerprint(
+            {
+                key: getattr(profile, key)
+                for key in ("id", "kind", "base_url", "chat_model", "organization")
+            }
+        )
+
+    def reset_workspace(self) -> dict:
+        self._claim_idle("resetting the workspace")
+        try:
+            return self._workspace.reset()
+        finally:
+            self._release()
 
     def _claim_idle(self, action: str) -> None:
         """Atomically reserve the single job slot, or explain why it is taken."""
 
         with self._guard:
-            live = [job_id for job_id, thread in self._threads.items() if thread.is_alive()]
+            live = list(self._threads)
             if live:
                 raise ValueError(
                     f"Extraction job {live[0][:8]}… is already running; stop it before {action}"
@@ -344,47 +380,70 @@ class Jobs:
 
     # -- worker ------------------------------------------------------------------
 
-    def _spawn(self, job_id: str) -> None:
+    def _spawn(self, record: dict) -> None:
+        job_id = record["id"]
         stop_event = threading.Event()
         thread = threading.Thread(
             target=self._drive, args=(job_id, stop_event), name=f"extract-job-{job_id[:8]}"
         )
         with self._guard:
+            self._save(record)
             self._threads[job_id] = thread
             self._stop[job_id] = stop_event
-        thread.start()
+            try:
+                thread.start()
+            except BaseException:
+                self._threads.pop(job_id)
+                self._stop.pop(job_id)
+                raise
 
     def _drive(self, job_id: str, stop_event: threading.Event) -> None:
         try:
-            self._segment(job_id, stop_event)
+            record, processed = self._segment(job_id, stop_event)
+            with self._guard:
+                self._finish(record, processed, stop_event)
+                self._threads.pop(job_id)
+                self._stop.pop(job_id)
         except Exception as exc:  # last resort: leave the job resumable, not half-running
             _LOGGER.exception("Extraction job %s failed", job_id[:16])
             stored = next((row for row in self._all() if row["id"] == job_id), None)
             if stored is not None:
-                stored.update(status="failed", error=str(exc), updated_at=_stamp())
+                stored.update(
+                    status="failed", error=str(exc), current_chunk=None, updated_at=_stamp()
+                )
                 self._save(stored)
         finally:
             with self._guard:
-                self._threads.pop(job_id, None)
-                self._stop.pop(job_id, None)
+                if self._threads.get(job_id) is threading.current_thread():
+                    self._threads.pop(job_id)
+                    self._stop.pop(job_id)
 
-    def _segment(self, job_id: str, stop_event: threading.Event) -> None:
+    def _segment(self, job_id: str, stop_event: threading.Event) -> tuple[dict, int]:
         record = self._load(job_id)
         record.update(status="running", updated_at=_stamp())
         self._save(record)
         recovered = self._staged_by_chunk(record)
         attempted: set[int] = set()  # each passage is tried at most once per run
         processed = 0
-        while processed < record["budget"] and not stop_event.is_set():
+        while processed < record["budget"]:
             chunk = self._next_chunk(record, attempted)
             if chunk is None:
                 break
+            with self._guard:
+                if stop_event.is_set():
+                    break
+                record.update(current_chunk=chunk, updated_at=_stamp())
+                self._save(record)
             result = self._one_chunk(record, chunk, recovered.get(chunk))
             record["results"].append(_plain({**result, "chunk": chunk}))
+            record["current_chunk"] = None
             attempted.add(chunk)
             processed += 1
             record["updated_at"] = _stamp()
             self._save(record)  # checkpoint: a crash only replays un-staged passages
+        return record, processed
+
+    def _finish(self, record: dict, processed: int, stop_event: threading.Event) -> None:
         settled = {chunk for chunk, row in _latest(record).items() if not row.get("failed")}
         unfinished = [chunk for chunk in record["chunks"] if chunk not in settled]
         if not unfinished:
@@ -407,7 +466,7 @@ class Jobs:
                 f"{len(unfinished)} passage(s) failed. Failed passages stay retryable gaps: "
                 "resume retries them."
             )
-        record["updated_at"] = _stamp()
+        record.update(current_chunk=None, updated_at=_stamp())
         self._save(record)
 
     @staticmethod
@@ -427,25 +486,27 @@ class Jobs:
 
     def _one_chunk(self, record: dict, chunk: int, recovered: str | None) -> dict:
         engine = record["engine"]
-        if recovered:
-            _LOGGER.info(
-                "Job %s recovered staged passage %d of %s",
-                record["id"][:16],
-                chunk,
-                record["source_id"][:16],
-            )
-            return {
-                "chunk": chunk,
-                "id": recovered,
-                "engine": engine,
-                "recovered": True,
-                "report": {"reason": "Reused the proposal already staged for this passage"},
-            }
         try:
             with self._transaction() as w:
                 try:
-                    w.require_room("proposal")
                     source = w.get("source", record["source_id"])
+                    if recovered:
+                        if record["auto_approve"]:
+                            try:
+                                w.get("receipt", recovered)
+                            except Missing:
+                                release = w.release(record["activation"], at=point())
+                                workflow._auto_approve_and_publish(
+                                    w, recovered, source=source, ontology=release
+                                )
+                        return {"id": recovered, "engine": engine, "recovered": True}
+                    w.require_room("proposal")
+                    if record.get("consent_fingerprint") != self._consent_fingerprint(
+                        w, engine, record["provider_id"]
+                    ):
+                        raise ValueError(
+                            "The consented provider or model changed; no passage was sent"
+                        )
                     with w.session(record["activation"]) as (session, ontology):
                         return workflow.stage_one_chunk(
                             w,
@@ -458,6 +519,7 @@ class Jobs:
                             share_context=record["share_context"],
                             config=models.get(w),
                             auto_approve=record["auto_approve"],
+                            run_id=f"extract-job:{record['id']}:{chunk}",
                         )
                 except ValueError as exc:
                     # One bad passage is a gap: earlier work stays durable.
@@ -478,19 +540,41 @@ class Jobs:
             }
 
     def _staged_by_chunk(self, record: dict) -> dict[int, str]:
-        """Chunks with a persisted proposal for this source/engine need no re-extraction."""
+        """Recover journal writes even when the proposal catalog write was interrupted."""
 
         with self._transaction() as w:
-            entries, _ = workflow.staging(w).list(limit=CATALOG_LIMIT)
+            ledger = workflow.staging(w)
+            source = w.get("source", record["source_id"])
+            spans = {
+                (row["span"]["start"], row["span"]["end"]): i
+                for i, row in enumerate(source["chunks"])
+            }
+            metadata = {row["id"]: row for row in w.rows("proposal")}
             found: dict[int, str] = {}
-            for entry in entries:
-                view = workflow.proposal_view(w, entry)
-                if (
-                    view["source_id"] == record["source_id"]
-                    and view.get("engine") == record["engine"]
-                    and view["chunk_index"] is not None
-                ):
-                    found.setdefault(view["chunk_index"], view["id"])
+            offset = 0
+            while offset is not None:
+                entries, offset = ledger.list(limit=1000, offset=offset)
+                for entry in entries:
+                    operation = entry["candidates"].operation
+                    subject = operation.subject
+                    if (
+                        subject.revision.revision_id != record["source_id"]
+                        or operation.profile.ontology_release != record["activation"]
+                    ):
+                        continue
+                    chunk = spans.get((subject.span.start, subject.span.end))
+                    if chunk is None:
+                        continue
+                    identifier = entry["staged_id"]
+                    if f"extract-job:{record['id']}:{chunk}" in entry["run_ids"]:
+                        found[chunk] = identifier
+                    elif (
+                        not record["auto_approve"]
+                        and record["engine"] in {"lexical", "jere"}
+                        and metadata.get(identifier, {}).get("engine") == record["engine"]
+                        and (not entry["reviews"] or entry["reviews"][-1].status == APPROVED)
+                    ):
+                        found.setdefault(chunk, identifier)
             return found
 
     @contextmanager
