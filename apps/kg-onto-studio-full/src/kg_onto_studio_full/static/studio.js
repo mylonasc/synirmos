@@ -396,7 +396,7 @@ async function refresh(prefer = {}) {
 }
 
 const JOB_BUDGET_LIMIT = 65;
-const LIVE_JOB_STATUSES = ["queued", "running", "stopping"];
+const LIVE_JOB_STATUSES = ["queued", "running", "stopping", "blocked", "aborting"];
 let jobTimer = null;
 
 function engineOptions(source) {
@@ -503,7 +503,7 @@ function passageResultCard(source, row) {
       el("p", row.report?.reason || "No candidates"),
       ...(row.failed ? [el("small", "The proposer failed on this passage. Earlier passages stay saved; resume retries this gap.")] : []));
   }
-  if (row.recovered) {
+  if (row.recovered || !row.subject_span) {
     return card(`${passageLabel(source, index)} · proposal …${row.id.slice(-8)}`,
       el("p", "Reused the proposal already staged for this passage (stop/restart recovery; nothing was extracted twice)."));
   }
@@ -519,15 +519,33 @@ function passageResultCard(source, row) {
     el("small", `Subject bytes ${row.subject_span.start}–${row.subject_span.end} (end exclusive)`));
 }
 
+function jobActivity(job) {
+  const item = job.tasks?.find((task) => task.chunk === job.current_chunk);
+  const stage = item?.progress?.stage?.replaceAll("-", " ");
+  const attempt = item?.progress?.attempt_index;
+  const started = Date.parse(item?.started_at ?? "");
+  const elapsed = Number.isFinite(started) ? ` · ${Math.max(0, Math.floor((Date.now() - started) / 1000))}s elapsed` : "";
+  return stage ? `${stage}${attempt ? ` · attempt ${attempt}/${item.progress.attempt_limit}` : ""}${elapsed}` : job.status;
+}
+
 function renderJobs(payload, preferred) {
   const jobs = payload?.jobs ?? state.jobs?.jobs ?? [];
-  const live = jobs.find((row) => LIVE_JOB_STATUSES.includes(row.status));
+  const live = jobs.filter((row) => LIVE_JOB_STATUSES.includes(row.status));
+  const selected = preferred ?? $("recent-job").value;
   options("recent-job", jobs.map((row) => [row.id, `${row.source_title} · ${row.status} · ${row.id.slice(-8)}`]),
-    jobs.length ? null : "No extraction jobs", live?.id ?? preferred);
+    jobs.length ? null : "No extraction jobs", jobs.some((row) => row.id === selected) ? selected : live[0]?.id);
   const job = jobs.find((row) => row.id === $("recent-job").value);
-  $("recent-job").disabled = Boolean(live) || !jobs.length;
-  $("stop-job").hidden = !live || live.status === "stopping";
-  $("resume-job").hidden = !job || ["queued", "running", "stopping", "completed"].includes(job.status);
+  $("recent-job").disabled = !jobs.length;
+  const controllable = job && !job.legacy;
+  $("stop-job").hidden = !controllable || !["queued", "running", "blocked"].includes(job.status);
+  $("abort-job").hidden = !controllable || ["completed", "aborted", "aborting"].includes(job.status);
+  $("abort-passage").hidden = !controllable || job.current_chunk == null
+    || job.tasks?.find((task) => task.chunk === job.current_chunk)?.status !== "running";
+  $("resume-job").hidden = !controllable || !["stopped", "failed"].includes(job.status);
+  $("active-jobs").replaceChildren(...(live.length ? [
+    el("p", `${live.filter((row) => row.current_chunk != null).length} / ${(payload ?? state.jobs)?.workers ?? 2} worker slots active`),
+    ...live.map((row) => el("small", `${row.source_title} · …${row.id.slice(-8)} · ${row.processed}/${row.total} · ${jobActivity(row)}`)),
+  ] : []));
   if (!job) {
     $("job-view").replaceChildren();
     return;
@@ -546,20 +564,22 @@ function renderJobs(payload, preferred) {
   const children = [
     progress,
     el("p", `${job.status.toUpperCase()} · ${counts.join(" · ")}`),
-    ...(job.current_chunk == null ? [] : [el("small", `In flight: ${passageLabel(source, job.current_chunk)}`)]),
+    ...(job.current_chunk == null ? [] : [el("p", `In flight: ${passageLabel(source, job.current_chunk)} · ${jobActivity(job)}`)]),
     el("small", `${job.engine}${provider ? ` · ${provider}` : ""} · ${job.auto_approve ? "auto-approve & publish in reading order" : "staged for explicit review"} · budget ${job.budget} passage(s) per run${job.consent_target ? ` · consent for ${job.consent_target} recorded ${job.consent_at}` : ""}`),
     ...(job.note ? [el("p", job.note)] : []),
     ...(job.error ? [el("p", `Run error: ${job.error}`)] : []),
     ...(job.pending?.length
       ? [el("small", `Not yet processed: ${job.pending.slice(0, 12).map((i) => `#${i + 1}`).join(", ")}${job.pending.length > 12 ? ` … (+${job.pending.length - 12} more)` : ""}`)]
       : []),
+    ...(job.tasks ?? []).filter((task) => task.status === "blocked").slice(0, 8).map((task) =>
+      el("small", `Passage ${task.chunk + 1} blocked: ${task.dependencies.filter((dep) => dep.state !== "succeeded" || (dep.requires_output && !dep.output_ref)).map((dep) => `…${dep.job_id.slice(-8)} ${dep.task_id} (${dep.state})`).join(", ")}`)),
     ...job.results.map((row) => passageResultCard(source, row)),
   ];
   $("job-view").replaceChildren(card(`Extraction job …${job.id.slice(-8)} · ${sourceLabel(job.source_id)}`, ...children));
 }
 
 async function paintJobs(preferred) {
-  const payload = await api("/extract/jobs");
+  const payload = await api("/jobs");
   state.jobs = payload;
   renderJobs(payload, preferred);
   return payload;
@@ -1294,6 +1314,7 @@ function showEvolution() {
 }
 
 async function render() {
+  if (!state) return;
   if (active === "ontology") await showOntology();
   if (active === "sources") await showSource();
   if (active === "review") showProposal();
@@ -1432,7 +1453,7 @@ action("start-job", "click", async () => {
   const source = state.sources.find((row) => row.id === $("job-source").value);
   if (!source) throw new Error("Choose a captured source to run an extraction job over its passages");
   const {engine, provider_id, live} = jobEngineChoice();
-  const job = await api("/extract/jobs", {
+  const job = await api("/jobs/extract", {
     source_id: source.id,
     chunks: null,
     activation: activation(),
@@ -1449,12 +1470,28 @@ action("start-job", "click", async () => {
   return `Extraction job …${job.id.slice(-8)} started over ${job.total} passage(s), at most ${job.budget} per run. Follow the progress bar; Stop is honored between passages.`;
 });
 action("stop-job", "click", async () => {
-  const current = (state.jobs?.jobs ?? []).find((row) => LIVE_JOB_STATUSES.includes(row.status));
+  const current = (state.jobs?.jobs ?? []).find((row) => row.id === $("recent-job").value);
   if (!current) throw new Error("No extraction job is running");
-  await api(`/extract/jobs/${enc(current.id)}/stop`, {});
+  await api(`/jobs/${enc(current.id)}/stop`, {});
   await paintJobs();
   pollJobs();
   return "Stop requested: the in-flight passage finishes first, then the job pauses. Resume continues where it left off.";
+});
+action("abort-job", "click", async () => {
+  const id = $("recent-job").value;
+  if (!id || !window.confirm("Abort this job? Saved proposals stay. This does not confirm provider cancellation.")) return;
+  await api(`/jobs/${enc(id)}/abort`, {});
+  await paintJobs(id);
+  pollJobs();
+  return "Abort requested for the selected job.";
+});
+action("abort-passage", "click", async () => {
+  const job = (state.jobs?.jobs ?? []).find((row) => row.id === $("recent-job").value);
+  if (!job || job.current_chunk == null || !window.confirm(`Abort passage ${job.current_chunk + 1}?`)) return;
+  const task = job.tasks.find((item) => item.chunk === job.current_chunk);
+  await api(`/jobs/${enc(job.id)}/tasks/${enc(task.id)}/abort`, {});
+  await paintJobs(job.id);
+  return "Abort requested for the current passage.";
 });
 action("resume-job", "click", async () => {
   const paused = (state.jobs?.jobs ?? []).find((row) => row.id === $("recent-job").value);
@@ -1462,7 +1499,7 @@ action("resume-job", "click", async () => {
   const live = paused.engine === "ollama" || paused.engine === "llm";
   const consent = live && window.confirm(`Send the remaining passages of ${paused.source_title} to ${paused.consent_target}${paused.share_context ? " with approved graph context" : ""}?`);
   if (live && !consent) return "Resume cancelled. No passages were sent.";
-  const job = await api(`/extract/jobs/${enc(paused.id)}/resume`, {consent});
+  const job = await api(`/jobs/${enc(paused.id)}/resume`, {consent});
   await paintJobs();
   pollJobs();
   return `Resumed job …${job.id.slice(-8)}: passages that already have a staged proposal are not re-extracted; failed gaps are retried.`;

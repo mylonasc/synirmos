@@ -15,6 +15,7 @@ from contextlib import closing, contextmanager
 from datetime import UTC, datetime
 from fcntl import LOCK_EX, LOCK_NB, flock
 from pathlib import Path
+from time import monotonic, sleep
 from uuid import uuid4
 
 from synirmos.core.contracts import json_fingerprint
@@ -127,16 +128,22 @@ class Workspace:
         return {"reset": True, "preserved": ["settings", "providers"]}
 
     @contextmanager
-    def transaction(self) -> Iterator[Workbench]:
-        """Serialize graph/ledger access across local requests and processes."""
+    def transaction(self, *, lock_timeout: float = 0) -> Iterator[Workbench]:
+        """Serialize graph/ledger access, optionally waiting briefly for the lock."""
         self.root.mkdir(parents=True, exist_ok=True)
+        deadline = monotonic() + lock_timeout
         with (self.root / "workspace.lock").open("a") as lock:
-            try:
-                flock(lock, LOCK_EX | LOCK_NB)
-            except BlockingIOError as exc:
-                raise GraphError(
-                    "Workspace is busy; retry after the other request finishes"
-                ) from exc
+            while True:
+                try:
+                    flock(lock, LOCK_EX | LOCK_NB)
+                    break
+                except BlockingIOError as exc:
+                    remaining = deadline - monotonic()
+                    if remaining <= 0:
+                        raise GraphError(
+                            "Workspace is busy; retry after the other request finishes"
+                        ) from exc
+                    sleep(min(remaining, 0.05))
             with closing(
                 sqlite3.connect(self.root / "catalog.sqlite3", check_same_thread=False)
             ) as db:
@@ -317,6 +324,12 @@ class Workbench:
     def replay(self, handle: str, *, rule_pack_id: str | None = None):
         saved = self.get("pin", handle)
         scope = GraphScope.model_validate(saved["scope"])
+        with self.replay_scope(scope, rule_pack_id=rule_pack_id) as replayed:
+            yield replayed
+
+    @contextmanager
+    def replay_scope(self, scope: GraphScope, *, rule_pack_id: str | None = None):
+        """Open an exact host-persisted scope without falling back to current graph state."""
         factory = GestaltReadSessionFactory(self.store)
         if rule_pack_id is not None:
             snapshot = scope.snapshot
