@@ -367,12 +367,16 @@ async function refresh(prefer = {}) {
   for (const [sample, title] of Object.entries(state.samples)) {
     const button = tip(
       el("button", title),
-      `Captures the bundled "${title}" sample as an immutable UTF-8 source revision, parses its document structure (Document → Section → Chunk), and loads it into the editor.`,
+      sample === "hound"
+        ? "Captures the bundled pinned public-domain novel as 15 immutable chapter sources (Markdown, each within the capture budget), parses each into Document → Section → Chunk with exact byte spans, and loads Chapter 1 into the editor."
+        : `Captures the bundled "${title}" sample as an immutable UTF-8 source revision, parses its document structure (Document → Section → Chunk), and loads it into the editor.`,
     );
     button.addEventListener("click", () => run(async () => {
       const source = await api(`/samples/${enc(sample)}`, {});
-      fillSourceDraft(source);
-      await refresh({source: source.id, sourceRecord: source});
+      const first = source.chapters?.[0] ?? source;
+      fillSourceDraft(first);
+      await refresh({source: first.id, sourceRecord: first});
+      if (source.chapters) return `${source.title}: captured ${source.chapters.length} chapter sources with byte-aligned chunks; loaded "${first.title}". Pick any chapter with the Captured source picker.`;
       return `Source ready: ${source.title}.`;
     }));
     $("samples").append(button);

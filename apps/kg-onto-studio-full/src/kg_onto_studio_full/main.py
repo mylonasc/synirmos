@@ -231,7 +231,8 @@ def register_build_routes(app, workbench):
                 "capabilities": models.capabilities(),
                 "fields": models.configuration_schema(),
             },
-            "samples": {key: title for key, (title, _) in demo.SAMPLES.items()},
+            "samples": {key: title for key, (title, _) in demo.SAMPLES.items()}
+            | {demo.HOUND_SAMPLE: demo.HOUND_TITLE},
             "releases": w.rows("release"),
             "sources": [
                 {
@@ -291,6 +292,15 @@ def register_build_routes(app, workbench):
     @app.post("/api/sources", status_code=201)
     def capture(data: Capture, w: W):
         return _source_view(w.capture(**data.model_dump()))
+
+    @app.post("/api/samples/hound", status_code=201)
+    def sample_hound(w: W):
+        rows = [
+            w.capture(title=title, text=text, media_type="text/markdown", sample=sample)
+            for sample, title, text in demo.hound_chapters()
+        ]
+        chapters = [_source_view(row) for row in rows]
+        return {**chapters[0], "title": demo.HOUND_TITLE, "chapters": chapters}
 
     @app.post("/api/samples/{sample}", status_code=201)
     def sample_source(sample: str, w: W):
