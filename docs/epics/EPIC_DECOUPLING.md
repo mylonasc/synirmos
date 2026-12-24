@@ -6,9 +6,10 @@ The baseline used GestaltDB 0.17.0 on LMDB.
 ## Execution status — update during delivery
 
 **Demo Baskerville in-app pipeline — Slice D RulePack reasoning pane
-(`app-slice-d-rulepack-pane`; [#135](https://github.com/mylonasc/synirmos/issues/135)
-of [#131](https://github.com/mylonasc/synirmos/issues/131). Slices A–C are
-implemented and pushed as open PRs
+(`app-slice-d-rulepack-pane`, [#135](https://github.com/mylonasc/synirmos/issues/135)
+of [#131](https://github.com/mylonasc/synirmos/issues/131); implemented,
+pushed, [PR #139](https://github.com/mylonasc/synirmos/pull/139) open and not
+merged. Slices A–C are implemented and pushed as open PRs
 [#136](https://github.com/mylonasc/synirmos/pull/136),
 [#137](https://github.com/mylonasc/synirmos/pull/137),
 [#138](https://github.com/mylonasc/synirmos/pull/138); this branch is based on
