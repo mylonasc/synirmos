@@ -22,6 +22,16 @@ The baseline used GestaltDB 0.17.0 on LMDB.
   relation pills) and legacy sentence-span (`14` entity marks + `9` relation
   pills) workspaces.
 
+**Baskerville UI handoff — [#132](https://github.com/mylonasc/synirmos/issues/132)
+and [#133](https://github.com/mylonasc/synirmos/issues/133).** The bundled
+Drammar preset is in [PR #136](https://github.com/mylonasc/synirmos/pull/136);
+the novel sample is in [PR #137](https://github.com/mylonasc/synirmos/pull/137).
+Both PRs are open. A disposable preview combining them passed Chromium:
+**Ontology → Load Drammar narrative (Sherlock) → Preview mapped JSON →
+Publish immutable release** published `drammar-sherlock-v2`; **Sources →
+Hound of the Baskervilles (15 chapters)** then populated all 15 chapters
+in the same workspace. No feature flag or manual file upload is needed.
+
 **Ontology-guided GLiNER/Relex calibration, neuro-symbolic post-extraction
 correction, and JERE inline progressive KG context (consolidated onto
 `fix/lancedb-hybrid-search-ui` / [PR #125](https://github.com/mylonasc/synirmos/pull/125),

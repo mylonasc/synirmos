@@ -144,6 +144,17 @@ Building or querying a LanceDB index does not trigger any of those actions.
    original released pair is never altered. Use **Traversal predicate IDs**
    for predicates the app should follow during cited retrieval. Publishing is
    a separate action from preview.
+
+   **Drammar narrative preset:** the Ontology pane's **Load Drammar narrative
+   (Sherlock)** button fills the editor with the bundled canonical Turtle +
+   verified manifest pair of the `drammar-sherlock-v2` narrative ontology
+   (22 intentional-agent classes, 33 properties with transitive `precedes`,
+   symmetric `inConflictWith`, inverse pairs and the `intendsPlan` property
+   chain) used by the [Drammar + Sherlock example](../../examples/drammar_sherlock/README.md).
+   The manifest also restores the example's traversal (`contextualizing`)
+   flags; leave **Traversal predicate IDs** blank to keep them. Preview, then
+   publish it like any other release. The assets and their regeneration
+   recipe live in `src/kg_onto_studio_full/assets/README.md`.
 2. **Sources:** paste or open a local UTF-8 `.txt` or `.md` file and capture it.
    Unedited files retain their line-ending bytes. Select the captured source
    and a chunk under **Extract & review**.

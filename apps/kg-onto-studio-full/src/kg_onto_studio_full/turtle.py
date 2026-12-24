@@ -1,6 +1,8 @@
 """Map a bounded Turtle draft to Synirmos's existing ontology contracts."""
 
+import json
 from dataclasses import asdict
+from pathlib import Path
 from urllib.parse import urlsplit
 
 from synirmos.processing.ontology.compiler import compile_schema
@@ -53,6 +55,27 @@ def template() -> dict:
         "text": TEMPLATE,
         "base_iri": DEFAULT_BASE_IRI,
         "traversal": [p["property_id"] for p in ONTOLOGY["properties"] if p.get("contextualizing")],
+    }
+
+
+ASSETS = Path(__file__).resolve().parent / "assets"
+
+
+def drammar_template() -> dict:
+    """Return the bundled Drammar narrative preset as an editor-ready draft.
+
+    The Turtle graph and its verified companion manifest are the exported pair
+    from `examples/drammar_sherlock/drammar_ontology.py` (see
+    `assets/README.md`). No traversal override is sent: the manifest restores
+    the example's own `contextualizing` traversal flags member-exactly.
+    """
+
+    manifest = json.loads((ASSETS / "drammar.policy.json").read_text(encoding="utf-8"))
+    return {
+        "text": (ASSETS / "drammar.ttl").read_text(encoding="utf-8"),
+        "base_iri": manifest["base_iri"],
+        "manifest": manifest,
+        "version_hint": manifest["release_version"],
     }
 
 
