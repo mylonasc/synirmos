@@ -247,6 +247,12 @@ class GlinerExtractor:
     * ontology IDs project to backend labels via :func:`derive_label` (or
       the explicit ``class_labels`` / ``predicate_labels`` overrides) with a
       collision-checked round trip; unknown backend labels are dropped;
+    * label *text* is inference conditioning, not cosmetics: checkpoints
+      were trained on natural words and phrases, so identifier-style
+      compounds systematically under-fire (``works for`` >> ``holdsAsset``).
+      A ``relations_seen=0`` report with all drop counters at zero means the
+      model abstained per-label — retune label shape/gates, not the
+      pipeline gates (Refs #119/#149);
     * ``label_descriptions`` / ``predicate_descriptions`` are soft inference
       conditioning only — domain/range adjudication stays in closed-world
       validation;

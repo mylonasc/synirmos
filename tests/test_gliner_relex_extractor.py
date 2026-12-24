@@ -42,6 +42,7 @@ from synirmos.extraction.profiles import profile_for_schema, propose_and_validat
 from synirmos.extraction.subjects import subject_for_span
 from synirmos.parsing.text import TextParser
 from synirmos.processing.ontology.compiler import compile_schema
+from synirmos.processing.ontology.gliner import relex_for_release
 from synirmos.processing.ontology.models import OntologyClass, OntologyProperty
 from synirmos.processing.ontology.registry import OntologyRegistry
 from synirmos.sources.text_document import capture_text
@@ -466,9 +467,18 @@ def test_relex_sentence_distance_and_schema_endpoint_gating():
     reason="opt-in: SYNIRMOS_MODEL_TESTS=1 downloads the 225M relex checkpoint (CPU)",
 )
 def test_real_relex_checkpoint_on_cpu_proposes_grounded_candidates():
-    schema = compile_schema(release_v1())
-    extractor = GlinerRelexExtractor(
-        schema, model_id=DEFAULT_RELEX_MODEL_ID, device="cpu", threshold=0.3
+    """Live seam: projected natural-phrase labels must yield entities AND relations.
+
+    Built through ``relex_for_release`` so the checkpoint sees the same projected
+    label view the production path feeds it. Asserting ``relations_seen`` is the
+    regression guard for the Drammar finding: camelCase-style labels collapse
+    the relation stage to zero raw relations (#119, #149).
+    """
+
+    release = release_v1()
+    schema = compile_schema(release)
+    extractor = relex_for_release(
+        release, model_id=DEFAULT_RELEX_MODEL_ID, device="cpu", threshold=0.3
     )
     operation, captured = _operation(ASCII_TEXT, schema)
     valid, gaps = propose_and_validate(
@@ -481,5 +491,16 @@ def test_real_relex_checkpoint_on_cpu_proposes_grounded_candidates():
     assert persons, f"relex checkpoint missed the person: {valid.entities}"
     for entity in valid.entities:
         evidence = entity.evidence[0]
+        raw = captured.data[evidence.span.start : evidence.span.end]
+        assert raw.decode() == evidence.quote
+    assert extractor.report.relations_seen >= 1, (
+        f"relation stage abstained on a natural-phrase label: {extractor.report}"
+    )
+    works = [r for r in valid.relations if r.predicate_id == WORKS]
+    assert works, f"relex checkpoint missed the works-for edge: {extractor.report}"
+    entity_keys = {e.local_key for e in valid.entities}
+    for relation in works:
+        assert {relation.subject_key, relation.object_key} <= entity_keys
+        evidence = relation.evidence[0]
         raw = captured.data[evidence.span.start : evidence.span.end]
         assert raw.decode() == evidence.quote

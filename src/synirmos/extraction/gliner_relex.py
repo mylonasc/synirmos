@@ -41,6 +41,32 @@ replaces model loading, the two identity specs and the payload translation:
 gliner2 ``entities``/``relation_extraction`` shape the shared translator
 consumes. Like every span model here, it can only emit surfaces present in
 the text; discourse-level nodes still need resolution/synthesis elsewhere.
+
+**Label sensitivity and calibration (measured on Drammar + Baskerville,
+2026-12, Refs #119/#149).** Relation scores are a function of the *label
+text*, not only of the relation's presence in the text:
+
+* the checkpoint was trained on natural-phrase relation names (CoNLL04 /
+  DocRED / FewRel style, e.g. ``works for``). CamelCase compounds fed as
+  relation labels (``holdsAsset``, ``controlsInstrument``) are
+  out-of-distribution: observed scores sit around 0.2-0.7 and, at gates
+  like relation 0.65, the call returns **zero raw relations**. The report
+  then shows ``relations_seen=0`` with *every* drop counter at 0 — that
+  signature means the model abstained per-label, so sentence-distance,
+  domain/range and evidence tuning cannot help; only label shape or the
+  relation/adjacency gates can.
+* relations require two entity mentions that survive the entity
+  ``threshold``, because endpoints are matched to already-grouped spans.
+  Abstract class labels (``Belief``, ``Plan``) under-fire on narrative
+  prose, so a high entity threshold silently starves relations too; lower
+  the entity threshold before blaming relation gates.
+* lowering relation/adjacency gates *without* fixing label shape trades
+  silence for noise (junk endpoint pairs at 0.2). Change labels first
+  (``synirmos.processing.ontology.gliner.natural_phrase_label`` is applied
+  by ``relex_for_release`` by default), then re-tune gates together.
+* entity label *descriptions* condition v1 (``labels`` maps label ->
+  description); relation labels are bare — ``predicate_descriptions`` are
+  only soft guidance recorded in the task fingerprint here.
 """
 
 from __future__ import annotations
@@ -319,6 +345,11 @@ class GlinerRelexExtractor(GlinerExtractor):
     ``synirmos:extraction/gliner-relex`` implementation whose fingerprint
     includes the relation-stage thresholds, and the model spec is qualified by
     the ``gliner`` (v1) distribution version.
+
+    The defaults are calibrated for *natural-phrase* labels. If reports show
+    ``relations_seen=0`` with all drop counters at zero, suspect label shape
+    (camelCase compounds) or entity starvation before tuning gates — see the
+    module docstring and Refs #119/#149.
     """
 
     name = "gliner-relex"
