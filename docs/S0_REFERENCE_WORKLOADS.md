@@ -72,6 +72,15 @@ stages' correctness requirements. No existing store or API migration in S0A.
 
 ## Initial observations for S0B
 
+Run `uv run --extra rag pytest examples/onto_kg/tests/test_native_baselines.py -q`.
+Two probes pass. The parameterized Cypher pattern selects a stored `REQUIRES`
+edge. Mapping its IDs to a fact in the compiled ontology yields the inverse in
+the Datalog result; a separate service also receives its superclass type. Plain
+Cypher does not gain a `SUPPORTS` edge from evaluating that program. S5 must
+request inference explicitly. LanceDB's typed project prefilter selects Apollo
+at k=1 in both FTS and vector search despite Hermes winning both unrestricted
+queries. These tests establish backend behavior, not Synirmos pushdown or ANN.
+
 Python 3.11.14, GestaltDB 0.18.1, Synirmos library revision `9051be9`.
 There are 15 direct Synirmos imports across the fixture. Each technical or
 growing read reopens the store; writes explicitly construct approval, policy,

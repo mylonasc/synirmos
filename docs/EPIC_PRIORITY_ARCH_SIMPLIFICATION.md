@@ -14,11 +14,16 @@ Planning checkpoint: created and verified ten native sub-issues and eleven direc
 blocking relationships under #154. All use `arch-refactor`. No external tracker
 is a blanket prerequisite.
 
-**S0A #155 (implemented locally, unmerged):** [three executable fixtures and
+**S0A #155 (pushed `d4917b7`, [PR #166](https://github.com/mylonasc/synirmos/pull/166), unmerged):** [three executable fixtures and
 hand-labeled outcomes](S0_REFERENCE_WORKLOADS.md). Focused tests: 3 pass, 2 strict
 expected failures. Second-parent labels (#157) and current visibility after
-same-key append (#158) require follow-up in their owning stages. Next: S0B probes,
-costs, consumer inventory and regression budgets. No S1/S2 acceptance yet.
+same-key append (#158) require follow-up in their owning stages. Full gate passed:
+1,396 library tests, 92.56% coverage, examples, package and wheel smoke.
+
+**S0B #155 (partial):** two native probes passed with `--extra rag`: parameterized
+Cypher, explicit subclass/inverse reasoning separate from stored edges, and typed
+LanceDB prefilters on BM25 and vector search. Next: costs, consumer inventory and
+regression budgets. No S1/S2 acceptance yet.
 
 ## Decision and motivation
 
