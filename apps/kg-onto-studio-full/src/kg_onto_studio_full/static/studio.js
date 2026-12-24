@@ -125,7 +125,15 @@ async function api(path, body) {
     headers: {"Content-Type": "application/json"},
     body: JSON.stringify(body),
   });
-  const data = await response.json();
+  const text = await response.text();
+  let data;
+  try {
+    data = text ? JSON.parse(text) : null;
+  } catch {
+    // A server fault outside the mapped error handlers must not surface as a
+    // JSON SyntaxError in the browser (Refs #119).
+    data = { detail: `Server returned a non-JSON response (${response.status})` };
+  }
   if (!response.ok) {
     const message = Array.isArray(data.detail)
       ? data.detail.map((entry) => `${entry.loc.join(" · ")}: ${entry.msg}`).join("; ")
@@ -1120,7 +1128,7 @@ function showStructure(output, structure, names) {
   const byId = new Map(nodes.map((row) => [row.id, row]));
   const parts = new Map(edges.filter(([, predicate]) => predicate === "PART_OF").map(([from, , to]) => [from, to]));
   const documents = nodes.filter((node) => node.kind === "Document");
-  const label = (id) => byId.get(id)?.heading ?? "Unheaded section";
+  const label = (id) => byId.get(id)?.heading || "Unheaded section";
   const captures = documents.map((doc) => {
     const chunks = nodes.filter((node) => node.kind === "Chunk" && node.revision_id === doc.revision_id).sort((a, b) => a.span_start - b.span_start);
     const chunkNames = new Map(chunks.map((chunk, index) => [chunk.id, `Chunk ${index + 1} · ${parts.get(chunk.id) === doc.id ? "Document" : label(parts.get(chunk.id))}`]));
