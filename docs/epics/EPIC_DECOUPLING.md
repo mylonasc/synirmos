@@ -35,6 +35,14 @@ continuation recovery remains owned by #16 under #73.
   across chat providers and bounded to 4,096; Strata's shared defaults don't
   override an explicit request cap. Prefer a scoped request setting over
   changing every Strata client's defaults if provider tuning is needed later.
+- **Verified mitigation on one passage:** with the 4,096-token cap, 90 s
+  attempt timeout, no tools, at most 6 entities / 4 relations / 16 evidence
+  spans, and two JERE attempts, the first attempt failed quote validation;
+  the feedback retry staged 5 entities and 2 relations in about 54 s. The
+  schema excluded one relation. Nothing was published by the probe. These
+  settings remain saved in the test workspace; they are not new defaults.
+  Full-chapter acceptance and live progress remain outstanding under #131
+  and #140; inspect the staged proposal before scaling the run.
 
 **KG Onto Studio Full source-text entity & relation annotation sync (`fix/studio-source-annotations`).**
 - Fixed `workflow.py:graph_view()` & `structure.py:approved_structure()` to union
