@@ -134,8 +134,8 @@ def search(path, release, text, day, *projects):
         return session.retrieve(text, top_k=1)
 
 
-def technical(path):
-    release, _ = ingest(
+def seed_technical(path):
+    return ingest(
         path,
         [
             (APOLLO, "guide", GUIDE, 0),
@@ -149,6 +149,10 @@ def technical(path):
         ],
         initialize=True,
     )
+
+
+def technical(path):
+    release, _ = seed_technical(path)
     return {
         "both": search(path, release, QUERY, 0, APOLLO, HERMES),
         "apollo": search(path, release, QUERY, 0, APOLLO),

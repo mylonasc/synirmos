@@ -20,10 +20,14 @@ expected failures. Second-parent labels (#157) and current visibility after
 same-key append (#158) require follow-up in their owning stages. Full gate passed:
 1,396 library tests, 92.56% coverage, examples, package and wheel smoke.
 
-**S0B #155 (partial):** two native probes passed with `--extra rag`: parameterized
+**S0B #155 (PR #166, unmerged):** two native probes passed with `--extra rag` at
+`09f3417`: parameterized
 Cypher, explicit subclass/inverse reasoning separate from stored edges, and typed
-LanceDB prefilters on BM25 and vector search. Next: costs, consumer inventory and
-regression budgets. No S1/S2 acceptance yet.
+LanceDB prefilters on BM25 and vector search. Added [reproducible costs, consumer
+inventory and budgets](S0_REFERENCE_WORKLOADS.md#s0b-repeatable-work-and-quality-gates).
+Focused checks: 13 passed and the two S0A gaps reproduced. Repeated build embeds
+zero rows but returns all 14 visible records; indexed lookup returns five. Full
+S0B gate pending. Next after S0 acceptance: S1A #156 and S2A #157 in parallel.
 
 ## Decision and motivation
 

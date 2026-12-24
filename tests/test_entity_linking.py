@@ -287,6 +287,9 @@ def test_exact_name_linker_matches_class_discourse_and_reviewed_same_as():
     assert p0.target_entity_id == "entity:ada-1"
     assert p0.confidence == 1.0  # 0.95 + 0.05 same_document_boost
 
+    p1 = report.proposal_for("e1")
+    assert p1 is not None and p1.target_entity_id == "entity:obs"
+
     # "A. Vale" resolves through ReviewedSameAs + onto:researcher subclass of onto:person!
     p2 = report.proposal_for("e2")
     assert p2 is not None and p2.status == LinkStatus.LINKED

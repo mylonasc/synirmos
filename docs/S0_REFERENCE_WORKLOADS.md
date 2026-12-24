@@ -1,7 +1,7 @@
 # S0: what works before changing the API?
 
 [Stage S0](EPIC_PRIORITY_ARCH_SIMPLIFICATION.md#s0--establish-reference-workloads-and-measure-current-friction)
-· [#155](https://github.com/mylonasc/synirmos/issues/155) · slice A
+· [#155](https://github.com/mylonasc/synirmos/issues/155) · slices A and B
 
 Run from a checkout. The [example](../examples/onto_kg/reference_workloads.py)
 uses temporary Git objects and GestaltDB stores, synthetic text and explicit
@@ -97,5 +97,79 @@ One local run with concurrent checks, fresh temporary directory per invocation,
 same interpreter throughout. Time each call to `repository`, `technical`, then
 `growing` with `time.perf_counter()` including setup and handle closure but
 excluding imports, printing and directory cleanup. These are exploratory timings,
-not cold-cache numbers or performance gates. S0B still requires controlled cost
-measurements, native capability probes, migration inventory and regression budgets.
+not cold-cache numbers or performance gates.
+
+## S0B: repeatable work and quality gates
+
+```sh
+uv run --extra rag python -m examples.onto_kg.measure_reference
+uv run --extra rag pytest examples/onto_kg/tests/test_native_baselines.py tests/test_entity_linking.py examples/onto_kg/tests/test_extraction_benchmark.py -q
+```
+
+The [measurement harness](../examples/onto_kg/measure_reference.py) observes real
+`TemporalEngine.commit_versions` and `GestaltScopedReader.read` calls in one
+process. Use it only on these temporary fixtures. Counts include repeated logical
+records, not physical KV reads or distinct IDs. Commits count temporal API calls,
+not separate current-view mutations. The indexed trial seeds a **fresh** copy of
+the technical corpus outside its timers, uses the two visible Apollo passages
+and a deterministic 32-dimensional hash fake, and reuses a single pinned session.
+No remote models or inference calls are included in the measurement harness.
+
+| Operation | Commit calls / versions | Scoped reads / returned records | Embeddings | Example ms |
+| --- | ---: | ---: | --- | ---: |
+| Technical, including both lexical reads | 7 / 20 | 6 / 40 | 0 | 130.84 |
+| Growing, all writes and queries | 11 / 32 | 21 / 164 | 0 | 259.19 |
+| New Lance generation | 0 / 0 | 1 / 14 | 2 rows | 425.99 |
+| Same generation build | 0 / 0 | 1 / 14 | 0 | 12.81 |
+| First hybrid question | 0 / 0 | 3 / 5 | 1 query | 16.99 |
+| Each repeated question (median of five) | 0 / 0 | 3 / 5 | 0 | 11.75 |
+
+Linux, Python 3.11.14, GestaltDB 0.18.1, LanceDB 0.29.2. Process high-water RSS
+222,884 KiB including imports, startup and all trials. No filesystem cache flush;
+first invocation is session-cold, not guaranteed disk-cold. Observe timing and RSS
+on matched machines only. [Read path measurements](READ_PATH_PERFORMANCE.md)
+and #71 cover larger workloads. No production latency or scale claim.
+
+**Regression budgets** for these inputs, before changing the API:
+
+- Zero unauthorized or future hits. Technical query recall@1 = 1/1 with the exact
+  Apollo quote on all six invocations (one question, **not** six independent
+  relevance judgments). The quote has 12 whitespace-delimited words. The hash
+  model has no tokenizer or prompt; model tokens are unavailable. S4 must report
+  a tokenizer or estimate and check the caller's budget including citations.
+- Two embedding inputs for a fresh two-row index, zero on unchanged replay,
+  one query embedding per repeated-question session. Fewer graph records returned
+  per indexed query than a full build. Monitor the absolute baseline of five;
+  investigate >5 on the same graph. S7 should eliminate the repeated full read.
+- On the same shape investigate >7 or >11 temporal commit calls respectively.
+  Rebaseline only with explicit evidence when adding deterministic facts changes
+  the graph. Timing and RSS are observations; compare three isolated runs before
+  investigating a median increase above 25%. Never gate CI on wall clock.
+- `tests/test_entity_linking.py`: the three expected exact-ID outcomes including
+  one reviewed alias yield 3 TP / 0 FP / 0 FN (precision and recall 1.0); the
+  ambiguous homonym must abstain. The existing four-chapter Aurora **gold fake**
+  has relation precision/recall 1.0, 12 published supports, 11 linked mentions and
+  zero validation gaps. Require these controlled outcomes. No model quality or
+  surname resolution accuracy can be inferred for the new corpus from these tests.
+
+## Consumer migration inventory
+
+The user currently supplies key, title, body, source instance, write policy and
+revision timing to `ingest_document`, plus explicit approval for this demonstration.
+Reading requires the release, access and read point. Indexed retrieval separately
+requires an indexer, scope, ledger, generation, candidates and ontology provider.
+S1–S5 move these choices into the workspace where safe. S8 verifies the following
+consumers before S9 deletes any superseded entry point.
+
+| Consumer | Decision and next check |
+| --- | --- |
+| `examples/onto_kg/simplified_lifecycle.py`, `00_quickstart.ipynb` | Move review details to a governed tutorial; teach the ordinary local flow first (S1/S3). |
+| `custom_parser.ipynb`, `examples/tf_gnns`, repository scripts | Keep explicit capture; migrate structure to shared enrichment and graph paths (S2/S3). |
+| `indexed_retrieval.py`, `document_hybrid_search.py`, `11_inferred_retrieval.ipynb` | Consolidate public retrieval, retain scored/cited parity and explicit inference; retire redundant orchestration after S4/S5. |
+| Aurora benchmark and JERE examples | Keep independent and graph-assisted comparisons; migrate linking context to S6. |
+| Studio `kg_onto_studio_full/indexed.py` and `jobs.py`, `queued_passage.py`, `job_worker_lifecycle.py` | Keep trusted scope; adopt S7 consistency. Move dispatch, durable review and recovery behind application imports (S8). |
+| `examples/drammar_sherlock/pipeline.py` | Preserve specialist reasoning examples through opt-in APIs, outside ordinary acquisition (S8). |
+| `scripts/characterize_gestaltdb.py`, `scripts/check_package.py` | Keep backend probes; add workspace and parser smoke outside checkout before retiring old imports (S9). |
+
+S0 introduces no store format or public API change. Later stages must rerun the
+same workloads and identify intentional changes in graph shape or visibility.

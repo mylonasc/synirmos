@@ -9,6 +9,20 @@ from gestaltdb.reasoning.engine import DatalogEngine, ReasoningLimits
 from gestaltdb.reasoning.model import Fact
 
 
+def test_reference_search_quality_and_work(tmp_path, monkeypatch):
+    pytest.importorskip("lancedb")
+    monkeypatch.syspath_prepend(str(Path(__file__).resolve().parents[3]))
+    from examples.onto_kg.measure_reference import measure
+
+    data = measure(tmp_path)
+    assert data["correct_quotes"] == data["hits_at_one"] == 6
+    assert data["build"]["embedded_rows"] == 2
+    assert data["repeat_build"].get("embedded_rows", 0) == 0
+    queries = [data[f"query{i}"] for i in range(6)]
+    assert sum(q.get("embedded_queries", 0) for q in queries) == 1
+    assert all(0 < q["returned_records"] < data["build"]["returned_records"] for q in queries)
+
+
 def test_cypher_and_explicit_ontology_evaluation(tmp_path, monkeypatch):
     monkeypatch.syspath_prepend(str(Path(__file__).resolve().parents[3]))
     from examples.onto_kg.reference_workloads import AT, ontology
