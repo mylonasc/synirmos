@@ -31,11 +31,13 @@ tests passed, 2 skipped, 92.56% coverage; 48 example tests passed, 1 skipped,
 2 expected failures; package build and installed-wheel smoke passed. Four CI
 checks passed. #155 closed; #156 and #157 unblocked.
 
-**S1A #156 (implementation, unmerged):** `KnowledgeBase.open`, `ingest_text`
+**S1A #156 ([PR #167](https://github.com/mylonasc/synirmos/pull/167), pushed
+`97cfd3b`, unmerged):** `KnowledgeBase.open`, `ingest_text`
 and `document` support proposed-only local capture and scoped lookup without
 an ontology. Three focused tests and `examples/onto_kg/local_workspace.py`
 passed. Changed keys require explicit future replacement semantics (#158).
-Next: full verification and S1B vocabulary. S2A can proceed independently.
+Full Python 3.11 gate passed: 1,399 library tests, 92.59% coverage, example
+regressions, build and installed wheel. Next: S1B vocabulary. S2A is in PR #168.
 
 ## Decision and motivation
 
