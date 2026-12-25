@@ -255,9 +255,16 @@ def test_metrics_count_methods_once(tmp_path):
     module = tmp_path / "src/synirmos/core/example.py"
     module.parent.mkdir(parents=True)
     module.write_text("def top():\n    pass\nclass A:\n    def method(self):\n        pass\n")
+    (tmp_path / "tests").mkdir()
+    (tmp_path / "tests/test_example.py").write_text("def test_ok():\n    assert True\n")
+    (tmp_path / "docs").mkdir()
+    (tmp_path / "docs/NOTE.md").write_text("# Note\n\nBody.\n")
     report = measure(tmp_path)
     assert report["summary"]["functions"] == 2
     assert report["summary"]["maximum_complexity"] == 1
+    assert report["summary"]["physical_source_lines"] == 5
+    assert report["summary"]["test_lines"] == 2
+    assert report["summary"]["docs_markdown_lines"] == 3
 
 
 def test_metrics_include_nested_integrations(tmp_path):

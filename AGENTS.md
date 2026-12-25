@@ -18,6 +18,14 @@ implementing the old architecture in parallel. Preserve historical evidence and
 distinguish proposed APIs from shipped behavior. Record stage progress in the new
 epic and child issue; cross-link affected legacy trackers.
 
+**Code & docs anti-bloat ([#177](https://github.com/mylonasc/synirmos/issues/177)):**
+Avoid strangler-fig accumulation. Track code, test, and markdown LOC via
+`scripts/metrics.py` and the compact LOC ledger in
+[EPIC_PRIORITY_ARCH_SIMPLIFICATION.md](docs/EPIC_PRIORITY_ARCH_SIMPLIFICATION.md)
+on every slice. Phase out dead/superseded code and redundant markdown early rather
+than deferring all deletions to S8/S9; keep status updates in one-line table rows,
+not growing prose walls.
+
 **Integration branch:** all ongoing #154 work targets
 `priority-api-simplifications`, not `main`. Start topic branches from the current
 remote integration branch and open slice PRs against it. Retarget existing open
@@ -33,69 +41,26 @@ PRs or merge the integration branch into `main` without user approval.
 
 # Agent notes
 
-## Earlier ONTO-KG plan (subject to the priority epic above)
+## Core architectural invariants (historical ONTO-KG context)
 
-- Read `docs/epics/EPIC_DECOUPLING.md` before ONTO-KG work. Its execution-status
-  section is the current progress record; sections 7–9 define scope, acceptance,
-  ownership, and dependencies. Also read `docs/GESTALTDB_SCALE_REVIEW.md`,
-  `docs/epics/EPIC_ONTO_KG.md`, and relevant parts of `docs/epics/EPIC_REPOSITORY.md`.
-- Product scope: [PROJECT_SPEC.md](PROJECT_SPEC.md) defines Synirmos as an
-  ontology-enabled layer for building and indexing knowledge graphs, providing
-  agents with scoped graph context, and growing ontologies through review.
-- This epic's target: standalone documents and captured repository text share capture,
-  parsing/chunking, scoped context, extraction, validation, resolution,
-  staging/approval, temporal persistence, and cited retrieval. Documents must not
-  require fabricated repository identities. Context providers must be usable and
-  testable without an agent, Git, a database, or a real model as appropriate.
+The earlier ONTO-KG roadmap (`docs/epics/EPIC_DECOUPLING.md`, `EPIC_ONTO_KG.md`,
+`docs/GESTALTDB_SCALE_REVIEW.md`, `EPIC_REPOSITORY.md`) is superseded in forward
+ordering by [#154](docs/EPIC_PRIORITY_ARCH_SIMPLIFICATION.md), while its core
+correctness guarantees remain binding:
+
 - Keep responsibilities separate: sources capture; parsers describe; context
   providers read/select; agents propose; validation/resolution/approval decide;
   storage persists; runtime composes. No monolithic universal context object.
-- **User priority revision (2026-11-28):** prefer a cleaner, more general and
-  capable replacement over preserving the old Git/GitHub v1 implementation or
-  APIs. Breaking/removing old support is authorized once the replacement is at
-  least as capable. Do not build/maintain parallel legacy implementations or add
-  compatibility-only work. Migrate in-tree consumers to the neutral path and
-  remove superseded code; retain tests for capabilities, not frozen old shapes.
-  Evidence, source horizons, isolation, bounded work, corrections and replay
-  remain required. Document breaking/version decisions; this does not authorize
-  destructive conversion of existing user data or broaden provider scope.
-
-### Implementation order
-
-| Order | Delivery | Required outcome |
-| --- | --- | --- |
-| 1 | D0 / #11 | Neutral document/graph/context/extraction contracts, identity/time rules, resource lifetimes, budgets, serialization and import-boundary tests |
-| 2 | D1 / #12 | Generic storage with repository mappings separated, composable profiles, bounded native batches, history/current transactions, explicit index readiness, repository capability parity on the neutral path |
-| 3 | D2 / #13 | Explicit text/bytes/file capture, pure Markdown/plain-text parsing, source spans, deterministic reusable chunking without Git/DB/LLM |
-| 4 | D3 / #14 | Scope-enforcing pinned readers; interchangeable empty, in-memory and graph-backed contexts; independent conformance tests |
-| 5 | Complete #2; #3 and #4 | Finish ontology artifact/consistency/merge acceptance; persist exact release membership and native compilation; lexical graph and embedding/search ports |
-| 6 | D4 / #15, then #5 | Adapt JERE to neutral subjects/profiles/context; add ontology-guided validation, actual exposure/evidence checks, and persistent staging |
-| 7 | #6 | Conservative canonical resolution, distinct supports, reviewed reversible merges, idempotent publication |
-| 8 | D5 and #7 | Standalone/repository composition and scoped cited retrieval; shared crash/budget recovery is deferred in #16 under #73 |
-| 9 | D6 / #17 | Synthetic end-to-end, isolation, migration and packaging gates; performance benchmarking is deferred to #71 |
-| 10 | #8 | Sole final public-document demonstration, executed explanatory notebooks, reproducible offline path and measured findings |
-
-- The table is a recommended traversal, not extra blocking edges: D1 and D2 are
-  independent after D0; D3 follows D1; #3 and #4 can proceed when their own
-  prerequisites pass. D4 needs D0/D2/D3 and the #9 prototype, not completion of
-  the whole JERE tracker. D5 and #7 can proceed independently once ready.
-- Settle D0's precise identity, source-validity/observation/DB-time mapping,
-  collection/access/approval visibility, and read-session ownership in executable
-  examples before dependent implementations. A DB commit clock is not a source
-  information horizon; names are not canonical entity identity.
-- Separate extraction constraints from native entailment. Multiple allowed
-  registry domain/range classes are alternatives, not multiple conjunctive native
-  domain/range axioms. Native scoped equality never approves physical merges.
-- Reuse GestaltDB transactions, temporal/history readers, indexes and selected
-  ontology/reasoning capabilities behind neutral ports. Do not build a parallel
-  generic engine. Preserve source horizons and repository capabilities; API/ID
-  changes need explicit version/breaking-change notes, not legacy emulation.
+- Breaking/removing old support is authorized once the replacement is at least as
+  capable (no parallel legacy shims; retain tests for capabilities, not frozen old
+  shapes; no destructive conversion of existing user data).
+- A DB commit clock is not a source information horizon; names are not canonical
+  entity identity. Separate extraction constraints (alternative domains/ranges)
+  from native GestaltDB entailment; native equality never approves physical merges.
 - Scope before ranking/traversal; reuse bounded pinned sessions; never silently
-  fall back to current data or repair indexes from a scoped reader. Output caps
-  are not physical-work/RSS/time guarantees. Define workload/SLO targets before
-  claiming scale readiness; exact vector search is only a bounded reference.
-- Do not start another broad rewrite or activate every optional backend feature.
-  Full OWL/SHACL, new hosting providers and autonomous publication are not goals.
+  fall back to current data or repair indexes from a scoped reader. Reuse GestaltDB
+  capabilities behind neutral ports; full OWL/SHACL and autonomous publication are
+  not goals.
 
 ## Branches
 
