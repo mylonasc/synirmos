@@ -31,7 +31,8 @@ graph-only batches with no document or passages.
 **Integration:** #169 and #168 reviewed and merged into
 `priority-api-simplifications`. S2B/C add tested Python AST, selected listing,
 Markdown, structured rows and Git comparison adapters. The S0 repository
-workload verifies shared file identity without doing persistence yet.
+workload verifies shared file identity. PR #170 passed the full local gate at
+`5385bca`; the S3 persistence slice builds on that branch.
 
 **S2A #157:** After S0 merge `610aa1e`, the [repository extension plan](EPIC_REPOSITORY.md#parser-extension-target)
 introduced bounded graph contributions. Four

@@ -190,8 +190,12 @@ spans from one syntax parse. Selected paths, Markdown and structured records
 have bounded adapters. Captured Git comparisons emit facts with their actual
 parent, old/new versions and deletion semantics. The S0 Git merge workload now
 checks two labeled parent comparisons and composes the changed file with its
-AST definitions. 69 focused cases passed; the sole expected failure is S3
-same-key replacement. Full gate and S3 durable mapping next.
+AST definitions. [PR #170](https://github.com/mylonasc/synirmos/pull/170), tested
+revision `5385bca`: 1,432 library tests and 92.42% coverage, 49 example passes,
+one expected S3 replacement gap, build and installed-wheel smoke. The first
+full run exposed an import-boundary violation; parser implementations now use
+their domain module directly, while the public import remains unchanged.
+S3 structural persistence is stacked on #170, not blocked on its merge.
 
 Dependencies are **direct completion gates**, not a ban on early design or fixture
 work. S1 and S2 run in parallel. After S5, S6 and S7 can proceed independently:
