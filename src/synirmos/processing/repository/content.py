@@ -11,7 +11,6 @@ from __future__ import annotations
 
 import ast
 import hashlib
-import re
 from collections.abc import Callable
 from pathlib import PurePosixPath
 from typing import Literal
@@ -27,6 +26,7 @@ from ...core.models import (
     FrozenModel,
 )
 from ...parsing.markdown import MarkdownDocument, MarkdownParser
+from ...parsing.python import docstring_expression, parse_python_ast
 from ...sources.git import GitHistory, GitIndex, TreeEntryRecord
 
 ParseStatus = Literal[
@@ -671,7 +671,7 @@ class ContentExtractor:
             return CodeDocument(language=language, shebang=shebang)
 
         try:
-            tree = ast.parse(text)
+            tree, starts = parse_python_ast(text, data)
         except (SyntaxError, ValueError) as error:
             return CodeDocument(
                 language=language,
@@ -679,10 +679,6 @@ class ContentExtractor:
                 syntax_error=_syntax_error(error),
             )
 
-        # AST columns are UTF-8 bytes. _decode removes a leading BOM, and
-        # Python treats CRLF, bare CR and LF as one physical newline each.
-        starts = [3 if data.startswith(b"\xef\xbb\xbf") else 0]
-        starts.extend(m.end() for m in re.finditer(rb"\r\n?|\n", data))
         symbols: list[CodeSymbol] = []
         truncated = _collect_symbols(
             tree.body,
@@ -876,9 +872,9 @@ def _unparse(node: ast.AST) -> str:
 
 
 def _docstring_span(node, starts: list[int]) -> DocstringSpan | None:
-    if not ast.get_docstring(node, clean=False):
+    value = docstring_expression(node)
+    if value is None:
         return None
-    value = node.body[0].value
     return DocstringSpan(
         start=starts[value.lineno - 1] + value.col_offset,
         end=starts[value.end_lineno - 1] + value.end_col_offset,

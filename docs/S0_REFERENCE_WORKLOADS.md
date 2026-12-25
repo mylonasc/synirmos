@@ -28,10 +28,11 @@ change ID. The current source gets both diffs right but labels the second one
 S2/S3 target: follow `merge → HAS_CHANGE → rename → new file → DEFINES → Gateway`.
 The folder path is `src → auth → gateway.py`. The docstring explicitly says
 “Gateway depends on Keycloak.” The Markdown guide independently supports that
-relationship. An unchanged blob moved between paths is not a new definition
-to extract twice. A deletion has no new file. Today the fixture checks the
-captured blob using Python's AST as an independent oracle; it does not claim the
-relationship was persisted.
+relationship. An unchanged blob moved between paths is not new semantic text.
+A deletion has no new file. S0 used Python's AST only as an oracle. The S2B/C
+regression now also calls the real `enrich_python` and `enrich_git_changes`
+adapters, verifies the change links to the same `File` ID as the AST batch,
+and checks the class owns the exact docstring literal. S3 verifies persistence.
 
 ## Technical corpus: which project supplied this answer?
 

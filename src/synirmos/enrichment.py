@@ -81,6 +81,7 @@ class Enricher:
         self._relations: dict[str, Relation] = {}
         self._passages: dict[str, Passage | NativePassage] = {}
         self._diagnostics: list[str] = []
+        self._limit: str | None = None
         self._document: DocumentRevision | None = None
         self._data = b""
 
@@ -113,9 +114,9 @@ class Enricher:
                 raise ValueError(f"Conflicting contribution: {item.id}")
             return item.id
         size = len(item.model_dump_json().encode())
-        if not self._diagnostics and (not self._remaining or size > self._bytes):
-            self._diagnostics.append("item-limit" if not self._remaining else "byte-limit")
-        if self._diagnostics:
+        if self._limit is None and (not self._remaining or size > self._bytes):
+            self._limit = "item-limit" if not self._remaining else "byte-limit"
+        if self._limit is not None:
             raise EnrichmentLimit("Limit reached; finish() returns the bounded prefix")
         items[item.id] = item
         self._remaining -= 1
@@ -191,6 +192,15 @@ class Enricher:
             ),
         )
 
+    def note(self, code: str) -> None:
+        """Report incomplete coverage without treating it as capacity exhaustion."""
+        if not isinstance(code, str) or not 0 < len(code) <= 80 or not code.strip():
+            raise ValueError("Expected a short diagnostic code")
+        if code not in self._diagnostics:
+            if len(self._diagnostics) >= 32:
+                raise ValueError("Too many diagnostic codes")
+            self._diagnostics.append(code)
+
     def finish(self) -> Enrichment:
         return Enrichment(
             self._source,
@@ -198,7 +208,7 @@ class Enricher:
             tuple(self._entities.values()),
             tuple(self._relations.values()),
             tuple(self._passages.values()),
-            tuple(self._diagnostics),
+            tuple(self._diagnostics) + ((self._limit,) if self._limit else ()),
         )
 
 
@@ -234,8 +244,6 @@ def parse_enriched(
         if parser(source, out) is not None:
             raise TypeError("A joint parser must emit to out and return None")
     except EnrichmentLimit:
-        partial = out.finish()
-        if not partial.diagnostics:
+        if out._limit is None:
             raise
-        return partial
     return out.finish()

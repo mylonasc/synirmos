@@ -119,6 +119,18 @@ submodules, LFS/binary inputs, forks and missing objects explicitly.
 
 ## Parser extension target
 
+**S2B/C adapter path (#157):** `synirmos.parsing.python.enrich_python` emits
+`File → DEFINES → Class/Function/Method` structure, scoped syntactic import
+references and UTF-8 docstring literal spans on a single captured AST. The old
+repository report shares the AST decoder/byte-coordinate helpers. Imports are
+not resolved by loading modules. `parsing.structural` accepts explicit relative
+path listings, captured Markdown and selected rows (unresolved foreign keys are
+reported). `parsing.git.enrich_git_changes` accepts captured comparison records;
+it never fetches or diffs again. `first-parent`, `other-parent`, `explicit-base`
+and `root-empty-tree` describe comparison kind; the actual parent SHA is kept.
+The S0 merge fixture exercises the renamed Python file and the independent
+deletion. Package branches, tags and GitHub capture contracts are unchanged.
+
 ### S2A: contribute known structure without storage mappings
 
 For structure-aware formats prefer a **joint parser-enricher**. Call
