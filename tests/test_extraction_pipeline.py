@@ -361,20 +361,20 @@ def test_pipeline_validation_and_s6_context_guards(tmp_path):
         enrich_python,
     )
     with KnowledgeBase.open(tmp_path / "guards", ontology=ontology) as kb:
-        with pytest.raises(NotImplementedError, match="stage S6"):
-            kb.ingest(
-                batch,
-                capture=capture_text(
-                    'class Gateway:\n    """Gateway depends on Keycloak."""\n',
-                    document=TextDocument(
-                        key=SourceKey(source_instance="repo", native_key="gw.py")
-                    ),
-                    timing=RevisionTiming(
-                        valid=ValidInterval(start=AT), observed_at=AT, info_horizon=AT
-                    ),
+        # Empty first batch with context="hybrid" succeeds cleanly with effective_context="empty".
+        first = kb.ingest(
+            batch,
+            capture=capture_text(
+                'class Gateway:\n    """Gateway depends on Keycloak."""\n',
+                document=TextDocument(key=SourceKey(source_instance="repo", native_key="gw.py")),
+                timing=RevisionTiming(
+                    valid=ValidInterval(start=AT), observed_at=AT, info_horizon=AT
                 ),
-                pipeline=Pipeline(extractor=_gateway_extractor, context="hybrid"),
-            )
+            ),
+            pipeline=Pipeline(extractor=_gateway_extractor, context="hybrid"),
+        )
+        assert first.effective_context == "empty"
+        assert "prior-context-empty-store" in first.diagnostics
     with KnowledgeBase.open(tmp_path / "no-ont") as kb:
         with pytest.raises(ValueError, match="requires an Ontology"):
             kb.ingest_text(

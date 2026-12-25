@@ -81,6 +81,8 @@ class ExtractedEntity:
     evidence: SourceSpan | str
     quote: str
     attributes: Mapping[str, Any] = field(default_factory=dict)
+    reuse_entity_id: str | None = None
+    source_id: str | None = None
 
 
 @dataclass(frozen=True)
@@ -131,6 +133,7 @@ def _build_operation(
     *,
     limits: ExtractionLimits,
     ontology_release: str,
+    exposure: ExposureSet | None = None,
 ) -> tuple[ExtractionOperation, bytes, bool]:
     """Construct a pinned neutral ExtractionOperation without host boilerplate."""
     if passage.byte_backed:
@@ -170,31 +173,44 @@ def _build_operation(
         timing = revision.timing
         is_native = True
 
-    collection = f"{source}:local"
-    visibility = Visibility(
-        source_instance=source,
-        collection_ids=(collection,),
-        approval=ApprovalStatus.PROPOSED,
-        timing=timing,
-    )
-    subject = subject_for_span(revision, span, passage.text, visibility)
-    point = ReadPoint(valid_time=timing.observed_at, info_horizon=timing.info_horizon)
-    pin = SnapshotPin(
-        database_id="local:extract",
-        snapshot_id="s:local",
-        provenance_fingerprint=json_fingerprint({"source": source, "rev": revision.revision_id}),
-        graph_profile_fingerprint=json_fingerprint("local-extract-v1"),
-        point=point,
-        ontology_release=ontology_release,
-    )
-    scope = ScopeGrant(
-        principal_id="local",
-        authorization_fingerprint=json_fingerprint([source, "local-extract"]),
-        snapshot=pin,
-        collection_ids=(collection,),
-        source_instances=(source,),
-        approvals=(ApprovalStatus.PROPOSED,),
-    ).restrict(ScopeRequest(point=point, approvals=(ApprovalStatus.PROPOSED,)))
+    if exposure is not None:
+        visibility = Visibility(
+            source_instance=source,
+            collection_ids=exposure.scope.collection_ids,
+            approval=exposure.scope.approvals[0],
+            timing=timing,
+        )
+        subject = subject_for_span(revision, span, passage.text, visibility)
+        active_exposure = exposure
+    else:
+        collection = f"{source}:local"
+        visibility = Visibility(
+            source_instance=source,
+            collection_ids=(collection,),
+            approval=ApprovalStatus.PROPOSED,
+            timing=timing,
+        )
+        subject = subject_for_span(revision, span, passage.text, visibility)
+        point = ReadPoint(valid_time=timing.observed_at, info_horizon=timing.info_horizon)
+        pin = SnapshotPin(
+            database_id="local:extract",
+            snapshot_id="s:local",
+            provenance_fingerprint=json_fingerprint(
+                {"source": source, "rev": revision.revision_id}
+            ),
+            graph_profile_fingerprint=json_fingerprint("local-extract-v1"),
+            point=point,
+            ontology_release=ontology_release,
+        )
+        scope = ScopeGrant(
+            principal_id="local",
+            authorization_fingerprint=json_fingerprint([source, "local-extract"]),
+            snapshot=pin,
+            collection_ids=(collection,),
+            source_instances=(source,),
+            approvals=(ApprovalStatus.PROPOSED,),
+        ).restrict(ScopeRequest(point=point, approvals=(ApprovalStatus.PROPOSED,)))
+        active_exposure = ExposureSet(scope=scope, contexts=())
     profile = profile_for_schema(
         schema,
         ontology_release=ontology_release,
@@ -208,7 +224,7 @@ def _build_operation(
         ExtractionOperation(
             subject=subject,
             profile=profile,
-            exposure=ExposureSet(scope=scope, contexts=()),
+            exposure=active_exposure,
         ),
         original,
         is_native,
@@ -288,6 +304,7 @@ def _extract_via_port(
     limits: ExtractionLimits,
     ontology_release: str,
     run_id: str,
+    exposure: ExposureSet | None = None,
 ) -> ExtractionResult:
     operation, original, is_native = _build_operation(
         passage,
@@ -295,6 +312,7 @@ def _extract_via_port(
         extractor,
         limits=limits,
         ontology_release=ontology_release,
+        exposure=exposure,
     )
     valid, gaps = propose_and_validate(operation, extractor, schema, original, run_id=run_id)
     rejected = tuple(gap.message for gap in gaps)
@@ -318,6 +336,7 @@ def _extract_via_port(
                 evidence=native_locator if is_native else ev.span,
                 quote=ev.quote,
                 attributes=item.attributes.to_dict(),
+                reuse_entity_id=item.reuse_entity_id,
             )
         )
     relations: list[ExtractedRelation] = []
@@ -384,6 +403,8 @@ def _validate_callable_entities(
             by_name.setdefault(name, []).append(local_key)
             rejected.append(f"entity {local_key} excluded: {exc}")
             continue
+        raw_reuse = item.get("reuse_entity_id")
+        raw_source_id = item.get("source_id")
         entity = ExtractedEntity(
             local_key=local_key,
             name=name,
@@ -392,6 +413,10 @@ def _validate_callable_entities(
             evidence=evidence,
             quote=quote,
             attributes=attrs,
+            reuse_entity_id=raw_reuse if isinstance(raw_reuse, str) and raw_reuse.strip() else None,
+            source_id=raw_source_id
+            if isinstance(raw_source_id, str) and raw_source_id.strip()
+            else None,
         )
         kept.append(entity)
         by_key[local_key] = entity
@@ -524,6 +549,7 @@ def extract(
     extractor: Extractor | Callable[..., Any],
     *,
     context: Mapping[str, Any] | None = None,
+    exposure: ExposureSet | None = None,
     on_schema_error: SchemaErrorPolicy = "report",
     limits: ExtractionLimits | None = None,
     ontology_release: str = "local-v1",
@@ -543,6 +569,7 @@ def extract(
             limits=active_limits,
             ontology_release=ontology_release,
             run_id=run_id,
+            exposure=exposure,
         )
     if callable(extractor):
         return _extract_via_callable(

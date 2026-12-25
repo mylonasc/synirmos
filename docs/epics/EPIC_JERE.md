@@ -117,6 +117,20 @@ pending/rejected proposals, and explicit host handling of abstention. Run it
 offline with `uv run pytest tests/test_jere_publication.py -q`. This proves the
 opt-in composition, not real-model accuracy or production scheduling.
 
+## Local workspace integration (S6)
+
+`Pipeline(extractor=..., context="graph" | "hybrid")` supplies a pinned,
+bounded `ExposureSet` (from the S4/S5 retriever at `as_of=observed_at`, with
+optional `context_filters`) directly into `ExtractionOperation.exposure` for
+neutral `Extractor` ports (including `JereExtractor`), while callable
+extractors receive separate `source` and `prior` sections plus linking hints.
+Prior context never includes the current batch, withdrawn facts, future
+records, or out-of-scope entities; any relevant prior change updates
+`report.exposure_fingerprint` and invalidates cached extraction/linking
+decisions. Conservative link suggestions (`reused_exact_id`, `candidate`,
+`ambiguous`, `new`) are returned on `report.link_candidates` without implicit
+physical merges. Run `uv run --extra rag python -m examples.onto_kg.context_ingestion`.
+
 See the [JERE-to-KG notebook](../../examples/onto_kg/notebooks/07_jere_to_kg.ipynb)
 for a standalone walkthrough that publishes a fictional fact and reads back its
 exact source quote from a temporary graph. It runs offline without credentials.

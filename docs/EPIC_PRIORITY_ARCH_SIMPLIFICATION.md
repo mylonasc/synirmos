@@ -26,9 +26,10 @@ and retire directly superseded code/docs in-slice as new paths reach parity.
 | S3 extraction pipeline & anti-bloat [#158](https://github.com/mylonasc/synirmos/issues/158) / [#177](https://github.com/mylonasc/synirmos/issues/177) ([PR #176](https://github.com/mylonasc/synirmos/pull/176)) | Merged `a4be516` | 44,621 (34,713) | 38,013 | 10,248 (incl. root MDs) | 1,463 tests (92.09%), 54 example tests, wheel smoke; `Pipeline` + `extract()` + LOC metrics |
 | Early phase-out Buckets 1A–1C [#177](https://github.com/mylonasc/synirmos/issues/177) ([PR #178](https://github.com/mylonasc/synirmos/pull/178)) | Merged `e62209f` | **35,772 (27,387)** | **29,960** | **5,579** | 1,128 tests (91.65%), 51 example tests, wheel smoke; `-8,849` src / `-8,053` test / `-4,670` MD LOC |
 | S4 unified retrieval & agent context [#159](https://github.com/mylonasc/synirmos/issues/159) ([PR #179](https://github.com/mylonasc/synirmos/pull/179)) | Merged `a31e2fb` · closed | **37,458 (28,912)** | **30,587** | **5,615** | 1,137 tests (91.55%), 47 example tests, wheel smoke; `kb.sync_index`, `kb.retrieve` (4 modes), `RetrievalContext` |
-| S5 filters & bounded reasoning [#160](https://github.com/mylonasc/synirmos/issues/160) (`feat/s5-filters-and-reasoning`) | Open | **38,943 (30,248)** | **31,132** | **5,638** | 1,144 tests (91.41%), 48 example tests, wheel smoke; SQL pushdown, `filters`/`seed_filters`, support isolation, `entity_types`, `reasoning=True` |
+| S5 filters & bounded reasoning [#160](https://github.com/mylonasc/synirmos/issues/160) ([PR #180](https://github.com/mylonasc/synirmos/pull/180)) | Merged `3cf9bcd` · closed | **38,943 (30,248)** | **31,132** | **5,638** | 1,144 tests (91.41%), 48 example tests, wheel smoke; SQL pushdown, `filters`/`seed_filters`, support isolation, `entity_types`, `reasoning=True` |
+| S6 context-assisted ingestion [#161](https://github.com/mylonasc/synirmos/issues/161) (`feat/s6-context-assisted-ingestion`) | Open | **39,995 (31,218)** | **31,697** | **5,653** | 1,149 tests (91.34%), 49 example tests, wheel smoke; `Pipeline` 4 contexts, `ExposureSet`, conservative `#121` linking & feedback safety |
 
-**Next:** merge S5 PR after review, then start S6 ([#161](https://github.com/mylonasc/synirmos/issues/161)) context-assisted ingestion (or S7 [#162](https://github.com/mylonasc/synirmos/issues/162) incremental sync).
+**Next:** merge S6 PR after review, then start S7 ([#162](https://github.com/mylonasc/synirmos/issues/162)) incremental GestaltDB/LanceDB synchronization and recovery.
 
 ## Decision and motivation
 
@@ -478,29 +479,29 @@ report = kb.ingest(next_batch, pipeline=pipeline)
 
 ### A. Task-specific prior context
 
-- [ ] Support `none` (independent), `structural` (owner and parser hints, default),
+- [x] Support `none` (independent), `structural` (owner and parser hints, default),
   `graph` (eligible identities/neighbors) and `hybrid` (also relevant passages).
   Show effective strategy and missing-index behavior. Never trigger a model or
   external call merely by opening a workspace.
-- [ ] Pin the eligible prior view for a batch. Detect mentions, find exact IDs,
+- [x] Pin the eligible prior view for a batch. Detect mentions, find exact IDs,
   aliases and compatible types, then use bounded contextual evidence for ambiguous
   cases and relationship extraction. Use the S4/S5 retriever with task-specific
   budgets; do not send whole graphs or generic agent messages to every model.
-- [ ] GLiNER/Relex use labels and linking hints; JERE receives grounded context
+- [x] GLiNER/Relex use labels and linking hints; JERE receives grounded context
   with separate prior and source fields. Record actual exposure/config identity
   for cache invalidation. Verify with recorded inputs, no provider credentials.
 
 ### B. Conservative linking and feedback safety
 
-- [ ] Coordinate #121. Ingest “John Smith leads Apollo”, then “Smith introduced
+- [x] Coordinate #121. Ingest “John Smith leads Apollo”, then “Smith introduced
   the gateway” in Apollo. Show an eligible candidate, explain match features and
   preserve ambiguity with a second Smith. Exact source IDs, not names alone,
   support deterministic reuse. No implicit physical merge or approved publication.
-- [ ] Exclude the current occurrence as independent evidence, disallowed or
+- [x] Exclude the current occurrence as independent evidence, disallowed or
   withdrawn facts, future records, out-of-scope identities and unapproved context
   in governed reads. Inferences may guide selection but cannot support themselves.
   Re-run after correction; invalidate cached decisions when relevant context changes.
-- [ ] Compare independent, structural, graph and hybrid strategies on S0 ground
+- [x] Compare independent, structural, graph and hybrid strategies on S0 ground
   truth; report linking errors, relation quality, model calls, tokens and latency.
   Demonstrate stable batch replay and document batch-order effects, including the
   empty first batch. Update `docs/epics/EPIC_JERE.md` and extraction examples.
