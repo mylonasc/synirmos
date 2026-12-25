@@ -2,22 +2,27 @@
 
 from __future__ import annotations
 
-from collections.abc import Iterator
+from collections.abc import Callable, Iterator
 from contextlib import contextmanager
 from dataclasses import dataclass
 from datetime import UTC, datetime
 from pathlib import Path
-from typing import Self
+from typing import Self, TypeVar
 from uuid import UUID, uuid4
 
 from .core.context import ContextRequest, KnowledgeQuery, ResultStatus
 from .core.contracts import SourceKey, json_fingerprint
 from .core.documents import ContentReference
-from .core.graph import ApprovalStatus
+from .core.graph import ApprovalStatus, Visibility, WriteLimits
 from .core.primitives import ensure_utc
 from .core.temporal import ReadPoint, RevisionTiming, ValidInterval
 from .facade import KnowledgeStore, Synirmos, TrustedAccess
+from .parsing.enrichment import Enricher, Enrichment, parse_enriched
+from .sources.text_document import CapturedDocument
+from .storage.mappings.enrichment import map_enrichment
 from .storage.write_policy import WritePolicy
+
+_Source = TypeVar("_Source")
 
 
 @dataclass(frozen=True)
@@ -41,11 +46,21 @@ class IngestReport:
     diagnostics: tuple[str, ...]
 
 
+@dataclass(frozen=True)
+class StructureReport:
+    revision_id: str
+    entities: int
+    relationships: int
+    passages: int
+    diagnostics: tuple[str, ...]
+
+
 class KnowledgeBase:
     """An isolated local workspace; the caller owns and trusts the directory."""
 
     def __init__(self, store: KnowledgeStore, identity: UUID) -> None:
         self._store = store
+        self._graph = store._store
         self._source = f"local:{identity}"
         self._policy = WritePolicy(
             principal_id="local",
@@ -90,6 +105,79 @@ class KnowledgeBase:
                     with target.open("x", encoding="ascii") as file:
                         file.write(identity.hex)
             yield cls(store, identity)
+
+    def ingest(
+        self,
+        source: _Source | Enrichment,
+        *,
+        parser: Callable[[_Source, Enricher], None] | None = None,
+        source_instance: str | None = None,
+        revision_id: str | None = None,
+        capture: CapturedDocument | None = None,
+        observed_at: datetime | None = None,
+    ) -> StructureReport:
+        """Persist one observation, parsing once or reusing a pre-parsed contribution.
+
+        Supply the original capture for byte spans; native observations carry
+        their capture timestamp explicitly so retries cannot change knowledge time.
+        The isolated local view stores proposed records only.
+        """
+        if isinstance(source, Enrichment):
+            if parser is not None or source_instance is not None or revision_id is not None:
+                raise ValueError("An enrichment already supplies parser output and source identity")
+            batch = source
+        else:
+            if parser is None or capture is not None:
+                raise ValueError("Supply a parser for an input, or capture= for a pre-parsed batch")
+            if isinstance(source, CapturedDocument):
+                capture = source
+            batch = parse_enriched(
+                source, parser, source_instance=source_instance, revision_id=revision_id
+            )
+        if capture is not None:
+            revision = capture.revision
+            if (batch.source_instance, batch.revision_id) != (
+                revision.document.key.source_instance,
+                revision.revision_id,
+            ):
+                raise ValueError("Capture does not match the enrichment observation")
+            if observed_at is not None:
+                raise ValueError("A captured document already supplies its observation time")
+            timing = revision.timing
+        else:
+            if observed_at is None:
+                raise ValueError("Native observations require observed_at for exact replay")
+            instant = ensure_utc(observed_at)
+            timing = RevisionTiming(
+                valid=ValidInterval(start=instant), observed_at=instant, info_horizon=instant
+            )
+        if timing.observed_at > datetime.now(UTC):
+            raise ValueError("An observation cannot come from the future")
+        if timing.info_horizon != timing.observed_at:
+            raise ValueError("Local ingestion does not authenticate earlier source availability")
+        visibility = Visibility(
+            source_instance=self._source,
+            collection_ids=self._policy.collection_ids,
+            timing=timing,
+            approval=ApprovalStatus.PROPOSED,
+        )
+        limits = WriteLimits()
+        profile, writes = map_enrichment(
+            batch, capture=capture, visibility=visibility, run_id=self._graph.run_id, limits=limits
+        )
+        self._graph.writer(profile=profile, policy=self._policy, limits=limits).write(writes)
+        self._graph.prepare_reads()
+        return StructureReport(
+            batch.revision_id,
+            len(batch.entities),
+            len(batch.relations),
+            len(batch.passages),
+            batch.diagnostics,
+        )
+
+    def cypher(self, query: str, *, params: dict | None = None):
+        """Read the trusted local native graph. Not scoped agent or as-of context."""
+        return self._graph.query_local(query, params)
 
     def document(self, key: str, *, at: datetime | None = None) -> LocalDocument | None:
         """Read one document at an instant, using that instant as the knowledge cutoff."""

@@ -67,7 +67,7 @@ def repository(path: Path) -> dict:
         }
 
 
-def repository_ast(result: dict):
+def repository_ast(result: dict, *, with_capture=False):
     """Actual joint parser run against the rename fixture, not an AST oracle."""
     renamed = next(change for change in result["changes"] if change["status"] == "renamed")
     captured = capture_bytes(
@@ -78,7 +78,8 @@ def repository_ast(result: dict):
         native_revision=result["merge"],
         timing=RevisionTiming(valid=ValidInterval(start=AT), observed_at=AT, info_horizon=AT),
     )
-    return parse_enriched(captured, enrich_python)
+    batch = parse_enriched(captured, enrich_python)
+    return (batch, captured) if with_capture else batch
 
 
 def repository_changes(result: dict):

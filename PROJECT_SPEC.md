@@ -16,8 +16,9 @@ entities, relationships, layout metadata and optional passages directly during
 reading. Native records use stable source and observation keys and native evidence
 locators. Captured documents additionally support verified byte spans. A separate
 enrichment pass and a text projection are optional. See the [listing](examples/onto_kg/custom_enrichment.py)
-and [layout parser](examples/onto_kg/joint_parser.py). Persistence of these batches
-is planned in S3.
+and [layout parser](examples/onto_kg/joint_parser.py). `KnowledgeBase.ingest`
+persists one bounded observation with evidence and scope in the existing
+GestaltDB transaction. See the [structural graph guide](docs/STRUCTURAL_GRAPH.md).
 
 ## Local workspace
 

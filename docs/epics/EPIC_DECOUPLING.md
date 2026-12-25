@@ -34,6 +34,12 @@ Markdown, structured rows and Git comparison adapters. The S0 repository
 workload verifies shared file identity. PR #170 passed the full local gate at
 `5385bca`; the S3 persistence slice builds on that branch.
 
+**S3A #158 checkpoint:** local acquisition can write joint parser results and
+query the native graph without going through publication. The structural graph
+example verifies Git plus AST across persisted observations. PR #171 is stacked
+on #170; full local gate passed at `4b29ec4` (1,436 library tests, 92.38%). Replacement and
+scoped agent retrieval are not covered by local Cypher.
+
 **S2A #157:** After S0 merge `610aa1e`, the [repository extension plan](EPIC_REPOSITORY.md#parser-extension-target)
 introduced bounded graph contributions. Four
 focused tests and the offline example passed. Full gate at `30fc7f7` passed with
