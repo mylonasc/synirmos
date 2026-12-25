@@ -33,6 +33,6 @@ Run `uv run --locked pytest -qs tests/test_temporal_story.py` to follow one beli
 | Local workspace, structural graph & migration | [Migration & governance boundaries](MIGRATION.md), [Structural graph, multi-language parsing & `Pipeline`](STRUCTURAL_GRAPH.md), [Direct `Ontology` API](ONTOLOGY_API.md) |
 | Model providers and search | [LLMProviderFactory (OpenAI/Ollama) and LanceDB hybrid retrieval](LLM_HYBRID_RAG.md) |
 | Interactive ontology and graph lifecycle | [KG Onto Studio Full](../apps/kg-onto-studio-full/README.md), [KG Studio](../apps/kg-studio/README.md) |
-| Backend and release | [GestaltDB capabilities/measurements](GESTALTDB_SCALE_REVIEW.md), [read costs and profiling](READ_PATH_PERFORMANCE.md), [PyPI publishing](PUBLISHING.md) |
+| Backend and release | [S9 release evidence](S9_RELEASE_EVIDENCE.md), [GestaltDB capabilities/measurements](GESTALTDB_SCALE_REVIEW.md), [read costs and profiling](READ_PATH_PERFORMANCE.md), [PyPI publishing](PUBLISHING.md) |
 
 [Project specification](../PROJECT_SPEC.md) · [Release notes](../CHANGELOG.md) · [Epic trackers](epics/README.md)

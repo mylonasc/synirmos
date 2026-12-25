@@ -14,13 +14,13 @@ from unittest.mock import patch
 
 from gestaltdb.temporal_engine import TemporalEngine
 
-from synirmos import Synirmos
 from synirmos.core.budgets import BudgetLedger
 from synirmos.core.contracts import json_fingerprint
 from synirmos.core.models import Budgets
 from synirmos.core.temporal import ReadPoint
 from synirmos.embeddings.hybrid import IndexerConfig
 from synirmos.facade import open_graph_store
+from synirmos.governance import Synirmos
 from synirmos.integrations.lancedb import LanceDBHybridIndex
 from synirmos.retrieval.graph_hybrid import DEFAULT_PROJECTION, GraphHybridIndexer
 from synirmos.retrieval.indexed import retrieve_indexed

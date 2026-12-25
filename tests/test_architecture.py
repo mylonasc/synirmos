@@ -281,7 +281,7 @@ def test_project_name_matches_the_default_uv_module_layout():
     assert not (ROOT / "src/repo_history").exists()
 
 
-def test_top_level_package_lazily_exports_facade_and_resolution_is_measured(tmp_path):
+def test_top_level_package_lazily_exports_ordinary_api_and_retires_governance(tmp_path):
     code = """
 import sys
 import synirmos
@@ -291,9 +291,17 @@ for name in sys.modules:
         'synirmos.storage', 'synirmos.facade', 'synirmos.governance',
         'synirmos.staging', 'synirmos.runtime',
     )), name
-assert 'Synirmos' in dir(synirmos)
-assert 'TrustedAccess' in synirmos.__all__
-from synirmos import KnowledgeStore, OntologyGateway, PublishedRelease, Session, Synirmos, TrustedAccess
+assert {'KnowledgeBase', 'Ontology', 'Pipeline', 'RetrievalContext'} <= set(synirmos.__all__)
+assert 'Synirmos' not in synirmos.__all__
+assert 'TrustedAccess' not in dir(synirmos)
+from synirmos.governance import (
+    KnowledgeStore,
+    OntologyGateway,
+    PublishedRelease,
+    Session,
+    Synirmos,
+    TrustedAccess,
+)
 from synirmos.facade import Synirmos as FacadeSynirmos
 assert Synirmos is FacadeSynirmos
 assert all(
@@ -307,6 +315,8 @@ assert all(
         env={**os.environ, "PYTHONPATH": str(ROOT / "src")},
         check=True,
     )
+    with pytest.raises(AttributeError):
+        _ = importlib.import_module("synirmos").Synirmos
     with pytest.raises(AttributeError):
         _ = importlib.import_module("synirmos").NoSuchExport
     report = measure(ROOT)

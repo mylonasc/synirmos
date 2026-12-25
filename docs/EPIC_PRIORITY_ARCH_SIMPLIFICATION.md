@@ -29,9 +29,10 @@ and retire directly superseded code/docs in-slice as new paths reach parity.
 | S5 filters & bounded reasoning [#160](https://github.com/mylonasc/synirmos/issues/160) ([PR #180](https://github.com/mylonasc/synirmos/pull/180)) | Merged `3cf9bcd` · closed | **38,943 (30,248)** | **31,132** | **5,638** | 1,144 tests (91.41%), 48 example tests, wheel smoke; SQL pushdown, `filters`/`seed_filters`, support isolation, `entity_types`, `reasoning=True` |
 | S6 context-assisted ingestion [#161](https://github.com/mylonasc/synirmos/issues/161) ([PR #181](https://github.com/mylonasc/synirmos/pull/181)) | Merged `367f1e0` · closed | **39,995 (31,218)** | **31,697** | **5,653** | 1,149 tests (91.34%), 49 example tests, wheel smoke; `Pipeline` 4 contexts, `ExposureSet`, conservative `#121` linking & feedback safety |
 | S7 incremental index sync & recovery [#162](https://github.com/mylonasc/synirmos/issues/162) ([PR #182](https://github.com/mylonasc/synirmos/pull/182)) | Merged `2669f43` · closed | **40,645 (31,778)** | **32,122** | **5,669** | 1,154 tests (91.30%), 50 example tests, wheel smoke; incremental vector reuse, `index_ready`/`index_status`/`last_sync`/`retire_index`, crash-safe resume & S6+S7 fixture |
-| S8 governance separation & consumer migration [#163](https://github.com/mylonasc/synirmos/issues/163) (`feat/s8-governance-and-migration`) | Open | **40,896 (31,995)** | **32,526** | **5,740** | 1,159 tests (91.30%), 53 example tests, 42 Studio tests, wheel smoke; `synirmos.governance`, migrated Studio/S0/notebooks/wheel smoke, S6+S7+S8 crash/withdrawal fix & [MIGRATION.md](MIGRATION.md) |
+| S8 governance separation & consumer migration [#163](https://github.com/mylonasc/synirmos/issues/163) ([PR #183](https://github.com/mylonasc/synirmos/pull/183)) | Merged `9f7c018` · closed | **40,896 (31,995)** | **32,526** | **5,740** | 1,159 tests (91.30%), 53 example tests, 42 Studio tests, wheel smoke; `synirmos.governance`, migrated Studio/S0/notebooks/wheel smoke, S6+S7+S8 crash/withdrawal fix & [MIGRATION.md](MIGRATION.md) |
+| S9 retire superseded exports & release verification [#164](https://github.com/mylonasc/synirmos/issues/164) (`feat/s9-retire-and-verify`) | Open | **40,857 (31,995)** | **32,723** | **5,744** | 1,163 tests (91.31%), 53 example tests, 42 Studio tests, wheel smoke; top-level governance exports retired, store refusal tests, S0 vs S9 [release evidence](S9_RELEASE_EVIDENCE.md), `README`/`CHANGELOG`/`AGENTS` reconciled |
 
-**Next:** merge S8 PR after review, then execute final stage S9 ([#164](https://github.com/mylonasc/synirmos/issues/164)) retiring superseded paths and re-running S0 baselines.
+**Next:** merge S9 PR after review, close `#164`, and request user approval before closing epic `#154` and merging `priority-api-simplifications` into `main`.
 
 ## Decision and motivation
 
@@ -598,29 +599,29 @@ one taught construction path, one retrieval service and explicit advanced tools.
 
 ### A. Remove obsolete requirements and implementations
 
-- [ ] Reconcile S0 inventory with S8 migrations. Remove superseded adapters,
+- [x] Reconcile S0 inventory with S8 migrations. Remove superseded adapters,
   duplicate workflows, obsolete public exports and compatibility-only fixtures.
   Retain capability tests. Explain any remaining reference implementation and
   which measured need distinguishes it. No removal based on line count alone.
-- [ ] Verify a clean install and a documented existing-store scenario. Publish
+- [x] Verify a clean install and a documented existing-store scenario. Publish
   breaking API, ID, schema, dependency and artifact version decisions in
   `CHANGELOG.md`. Refuse incompatible stores safely; no destructive upgrades.
-- [ ] Replace default README paths with tested acquisition → query → contextual
+- [x] Replace default README paths with tested acquisition → query → contextual
   re-ingestion examples; preserve a distinct governed tutorial. Cross-check all
   tracker statuses and remove contradictory forward instructions in `AGENTS.md`.
 
 ### B. Demonstrate usefulness and close only with evidence
 
-- [ ] Re-run S0 on comparable hardware and inputs. Report user steps, required
+- [x] Re-run S0 on comparable hardware and inputs. Report user steps, required
   imports, throughput, latency, memory, rebuild work, citation quality, retrieval
   recall, extraction/linking accuracy and tokens. Resolve regressions against S0
   budgets or record an explicit scope decision. Separate fake, recorded and live
   results. No live calls without consent and cost limits.
-- [ ] Target ≤3 lines to open or load an ontology, ≤10 per basic ingestion or
+- [x] Target ≤3 lines to open or load an ontology, ≤10 per basic ingestion or
   retrieval, ≤15 for configured extraction, ≤30 for a custom enricher, one option
   for context reuse and **zero required governance objects** in local examples.
   Count user code consistently, including required configuration.
-- [ ] Run focused and full quality gates (`uv run python scripts/check.py`),
+- [x] Run focused and full quality gates (`uv run python scripts/check.py`),
   offline notebooks, hybrid-extra and Studio regressions, installed-wheel examples
   and repository CI matrix. Link evidence for each child to #154. Document
   limitations and remaining issues before requesting parent closure.

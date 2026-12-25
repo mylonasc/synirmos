@@ -7,12 +7,12 @@ from tempfile import TemporaryDirectory
 
 import pygit2
 
-from synirmos import KnowledgeStore, Synirmos, TrustedAccess
 from synirmos.core.contracts import SourceKey, json_fingerprint
 from synirmos.core.documents import TextDocument
 from synirmos.core.graph import ApprovalStatus
 from synirmos.core.temporal import ReadPoint, RevisionTiming, ValidInterval
 from synirmos.enrichment import parse_enriched
+from synirmos.governance import KnowledgeStore, Synirmos, TrustedAccess
 from synirmos.parsing.git import enrich_git_changes
 from synirmos.parsing.python import enrich_python
 from synirmos.processing.ontology.document import OntologyDocument

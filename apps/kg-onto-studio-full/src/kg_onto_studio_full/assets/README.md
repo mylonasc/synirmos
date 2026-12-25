@@ -22,7 +22,7 @@ when they differ):
 ```python
 # from the repository root, with the synirmos package importable
 from datetime import UTC, datetime
-from synirmos import Synirmos
+from synirmos.governance import Synirmos
 import sys; sys.path.insert(0, "examples/drammar_sherlock")
 from drammar_ontology import build_drammar_document
 
