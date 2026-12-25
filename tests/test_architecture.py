@@ -66,6 +66,7 @@ MODULES = {
     "map": "resolution",
     "resolved": "storage.mappings",
     "common": "retrieval",
+    "local": "retrieval",
     "retriever": "retrieval",
     "hash": "embeddings",
     "index": "embeddings",

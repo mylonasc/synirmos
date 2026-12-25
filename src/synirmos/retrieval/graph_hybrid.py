@@ -48,6 +48,8 @@ _NON_DOMAIN_NODE_LABELS: frozenset[str] = frozenset(
         "ReviewedSynthesis",
         "RulePack",
         "WorldAccessibility",
+        "EnrichmentObservation",
+        "LocalOntologyDefinition",
     }
 )
 _STRUCTURAL_PREDICATES: frozenset[str] = frozenset({"PART_OF", "NEXT_CHUNK"})
@@ -116,9 +118,9 @@ class GraphHybridUnavailable(RuntimeError):
         super().__init__("hybrid indexing requires a complete, gap-free graph selection")
 
 
-def _read(reader: KnowledgeReader) -> ContextResult:
+def _read(reader: KnowledgeReader, *, allow_proposed: bool = False) -> ContextResult:
     scope = reader.scope
-    if scope.approvals != (ApprovalStatus.APPROVED,):
+    if not allow_proposed and scope.approvals != (ApprovalStatus.APPROVED,):
         raise ValueError("graph hybrid retrieval requires an approved-only scope")
     request = ContextRequest(subject_id=_PROJECTION, scope=scope)
     result = reader.read(request)
@@ -200,7 +202,7 @@ def _project(context: ContextResult) -> dict[str, tuple[IndexItem, GraphRecord]]
         fields = (
             _text_fields(entity, "text")
             if kind == "chunk"
-            else _text_fields(entity, "name", "class_id", "description")
+            else _text_fields(entity, "name", "qualname", "path", "class_id", "description")
         )
         peers = same_as_peers.get(entity.entity_id, ())
         key = contract_id("hybrid-item", "node", entity.entity_id)
@@ -211,6 +213,10 @@ def _project(context: ContextResult) -> dict[str, tuple[IndexItem, GraphRecord]]
             "labels": list(entity.labels),
             "evidence_ids": list(entity.evidence_ids),
         }
+        if kind == "chunk":
+            owner = entity.properties.to_dict().get("owner")
+            if isinstance(owner, str) and owner:
+                metadata["owner_id"] = owner
         if kind == "entity":
             class_id = entity.properties.to_dict().get("class_id")
             if isinstance(class_id, str) and class_id:
@@ -234,8 +240,8 @@ def _project(context: ContextResult) -> dict[str, tuple[IndexItem, GraphRecord]]
             continue
         source = entities[edge.source_id]
         target = entities[edge.target_id]
-        source_label = (_text_fields(source, "name") or [source.entity_id])[0]
-        target_label = (_text_fields(target, "name") or [target.entity_id])[0]
+        source_label = (_text_fields(source, "name", "qualname", "path") or [source.entity_id])[0]
+        target_label = (_text_fields(target, "name", "qualname", "path") or [target.entity_id])[0]
         pred_label = humanize_term(edge.predicate_id) or edge.predicate_id
         key = contract_id("hybrid-item", "edge", edge.relationship_id)
         metadata = {
@@ -306,6 +312,7 @@ class GraphHybridIndexer:
     backend: type[HybridIndex]
     embedder: EmbeddingModel
     text_projection: GraphTextProjection | None = None
+    allow_proposed: bool = False
 
     def __post_init__(self) -> None:
         if (self.config.projection == DEFAULT_PROJECTION) != (self.text_projection is None):
@@ -314,7 +321,7 @@ class GraphHybridIndexer:
             )
 
     def prepare(self, reader: KnowledgeReader) -> PreparedGraphIndex:
-        context = _read(reader)
+        context = _read(reader, allow_proposed=self.allow_proposed)
         projected = _project_with_text(context, self.text_projection)
         identity = IndexIdentity(
             scope_fingerprint=context.request.scope.fingerprint,

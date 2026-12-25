@@ -17,11 +17,14 @@ from .core.graph import ApprovalStatus, Visibility, WriteLimits
 from .core.limits import ReadLimits
 from .core.primitives import ensure_utc
 from .core.temporal import ReadPoint, RevisionTiming, ValidInterval
+from .embeddings.hybrid import EmbeddingModel, ItemKind
 from .facade import KnowledgeStore, Synirmos, TrustedAccess
 from .ontology import Ontology
 from .parsing.enrichment import Enricher, Enrichment, parse_enriched
 from .parsing.registry import ParserRegistry
 from .pipeline import Pipeline, enrich_with_pipeline
+from .retrieval.context import RetrievalContext, RetrievalMode
+from .retrieval.local import retrieve_local, sync_local_index
 from .sources.text_document import CapturedDocument, capture_text
 from .storage.errors import ReadIntegrityError
 from .storage.local_replacement import document_records, lexical_projection, replacement_batch
@@ -104,11 +107,19 @@ class KnowledgeBase:
     """An isolated local workspace; the caller owns and trusts the directory."""
 
     def __init__(
-        self, store: KnowledgeStore, identity: UUID, ontology: Ontology | None = None
+        self,
+        store: KnowledgeStore,
+        identity: UUID,
+        ontology: Ontology | None = None,
+        *,
+        root: Path | None = None,
+        embeddings: EmbeddingModel | None = None,
     ) -> None:
         self._store = store
         self._graph = store._store
         self._ontology = ontology
+        self._root = root
+        self._embeddings = embeddings
         self._source = f"local:{identity}"
         self._policy = WritePolicy(
             principal_id="local",
@@ -120,10 +131,24 @@ class KnowledgeBase:
 
     @classmethod
     @contextmanager
-    def open(cls, path: str | Path, *, ontology: Ontology | None = None) -> Iterator[Self]:
-        """Open a local workspace with an optional definition for new structural writes."""
+    def open(
+        cls,
+        path: str | Path,
+        *,
+        ontology: Ontology | None = None,
+        embeddings: EmbeddingModel | None = None,
+    ) -> Iterator[Self]:
+        """Open a local workspace with an optional ontology and embedding model.
+
+        Opening a workspace never invokes the embedding model or builds an index.
+        """
         if ontology is not None and not isinstance(ontology, Ontology):
             raise TypeError("ontology must be an Ontology definition")
+        if embeddings is not None and not (
+            callable(getattr(embeddings, "embed_documents", None))
+            and callable(getattr(embeddings, "embed_query", None))
+        ):
+            raise TypeError("embeddings must implement embed_documents and embed_query")
         root = Path(path)
         if root.is_symlink():
             raise ValueError("Expected a local workspace directory, not a symlink")
@@ -154,7 +179,7 @@ class KnowledgeBase:
                 for target in (marker, manifest):
                     with target.open("x", encoding="ascii") as file:
                         file.write(identity.hex)
-            yield cls(store, identity, ontology)
+            yield cls(store, identity, ontology, root=root, embeddings=embeddings)
 
     def ingest(
         self,
@@ -415,6 +440,74 @@ class KnowledgeBase:
     def cypher(self, query: str, *, params: dict | None = None):
         """Read the trusted local native graph. Not scoped agent or as-of context."""
         return self._graph.query_local(query, params)
+
+    @property
+    def _index_dir(self) -> Path:
+        if self._root is None:
+            raise ValueError("Workspace root directory is required for local search indexing")
+        return self._root / "index"
+
+    def sync_index(
+        self,
+        *,
+        as_of: datetime | None = None,
+        valid_time: datetime | None = None,
+        info_horizon: datetime | None = None,
+    ) -> str:
+        """Build or verify a sealed LanceDB generation for the requested workspace view."""
+        return sync_local_index(
+            self._graph,
+            self._policy,
+            self._index_dir,
+            embedder=self._embeddings,
+            ontology_fingerprint=None if self._ontology is None else self._ontology.fingerprint,
+            as_of=as_of,
+            valid_time=valid_time,
+            info_horizon=info_horizon,
+        )
+
+    def retrieve(
+        self,
+        query: str = "",
+        *,
+        mode: RetrievalMode = "hybrid",
+        top_k: int = 5,
+        hops: int = 1,
+        fanout: int = 10,
+        max_tokens: int | None = None,
+        as_of: datetime | None = None,
+        valid_time: datetime | None = None,
+        info_horizon: datetime | None = None,
+        seed_kinds: tuple[ItemKind, ...] = ("chunk", "entity", "relation"),
+        entity_ids: Iterable[str] | None = None,
+        relationship_ids: Iterable[str] | None = None,
+        labels: Iterable[str] | None = None,
+        predicates: Iterable[str] | None = None,
+        candidate_k: int | None = None,
+    ) -> RetrievalContext:
+        """Retrieve bounded, cited context across lexical, vector, hybrid, or graph modes."""
+        return retrieve_local(
+            self._graph,
+            self._policy,
+            self._index_dir,
+            query,
+            mode=mode,
+            embedder=self._embeddings,
+            ontology_fingerprint=None if self._ontology is None else self._ontology.fingerprint,
+            top_k=top_k,
+            hops=hops,
+            fanout=fanout,
+            max_tokens=max_tokens,
+            as_of=as_of,
+            valid_time=valid_time,
+            info_horizon=info_horizon,
+            seed_kinds=seed_kinds,
+            entity_ids=entity_ids,
+            relationship_ids=relationship_ids,
+            labels=labels,
+            predicates=predicates,
+            candidate_k=candidate_k,
+        )
 
     def document(self, key: str, *, at: datetime | None = None) -> LocalDocument | None:
         """Read one document at an instant, using that instant as the knowledge cutoff."""
