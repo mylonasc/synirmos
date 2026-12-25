@@ -1,5 +1,6 @@
 """A structural observation reopens with the parser and vocabulary it used."""
 
+from dataclasses import replace
 from datetime import UTC, datetime, timedelta
 
 import pytest
@@ -9,6 +10,7 @@ from synirmos.core.contracts import ArtifactSpec, json_fingerprint
 from synirmos.enrichment import parse_enriched
 from synirmos.parsing.structural import enrich_paths
 from synirmos.storage.backends.gestaltdb_writes import WriteConflictError
+from synirmos.storage.local_supports import SupportStats
 
 AT = datetime(2026, 1, 1, tzinfo=UTC)
 
@@ -24,6 +26,14 @@ def _ingest(kb, revision_id, *, at=AT, **options):
     )
 
 
+def _replayed(kb, first, revision_id, *, at=AT, **options):
+    """An exact replay is identical except that its supports are already recorded."""
+    replay = _ingest(kb, revision_id, at=at, **options)
+    already = first.supports.new + first.supports.supported
+    assert replay.supports == SupportStats(new=0, supported=0, recorded=already)
+    assert replace(replay, supports=first.supports) == first
+
+
 def test_definition_reused_and_old_observations_keep_their_ontology(tmp_path):
     old = Ontology.from_dict({"entities": ["Service"]})
     new = Ontology.from_dict({"entities": ["Service", "Module"]})
@@ -31,7 +41,7 @@ def test_definition_reused_and_old_observations_keep_their_ontology(tmp_path):
     with KnowledgeBase.open(tmp_path, ontology=old) as kb:
         assert not kb.cypher("MATCH (n:LocalOntologyDefinition) RETURN n.id").records
         first = _ingest(kb, "v1")
-        assert _ingest(kb, "v1") == first
+        _replayed(kb, first, "v1")
         _ingest(kb, "v2", at=future)
         assert kb.cypher("MATCH (n:LocalOntologyDefinition) RETURN count(n) AS n").records == [
             {"n": 1}
@@ -54,7 +64,7 @@ def test_definition_reused_and_old_observations_keep_their_ontology(tmp_path):
         )
         assert kb.observation("repo", "v3").ontology.fingerprint == new.fingerprint
     with KnowledgeBase.open(tmp_path, ontology=observation.ontology) as kb:
-        assert _ingest(kb, "v1") == first
+        _replayed(kb, first, "v1")
 
 
 def test_backdated_delivery_reuses_bytes_without_leaking_binding_before_observation(tmp_path):
@@ -64,7 +74,7 @@ def test_backdated_delivery_reuses_bytes_without_leaking_binding_before_observat
         _ingest(kb, "earlier")
         assert kb.observation("repo", "earlier", at=AT).ontology.fingerprint == ontology.fingerprint
         assert kb.observation("repo", "later", at=AT) is None
-        assert _ingest(kb, "later", at=AT + timedelta(days=1)) == later
+        _replayed(kb, later, "later", at=AT + timedelta(days=1))
         assert kb.cypher("MATCH (n:LocalOntologyDefinition) RETURN count(n) AS n").records == [
             {"n": 1}
         ]
