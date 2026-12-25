@@ -234,7 +234,8 @@ tests (92.39% coverage), 51 example passes, build and installed-wheel smoke.
 Next: validated semantic extraction and independent supports. Scoped hybrid
 retrieval is not part of this checkpoint.
 
-**S3 #158 semantic supports (stacked on #173):** repeated observations of the
+**S3 #158 semantic supports ([PR #174](https://github.com/mylonasc/synirmos/pull/174),
+stacked on #173):** repeated observations of the
 same payload keep one current row whose `evidence_ids` union through an
 unreviewed `CORRECT` of the current version; an exact replay writes nothing
 (writer retry key) and reports `recorded` supports; a different payload stays
@@ -246,9 +247,10 @@ reinforces rows that keep other supports and retracts only rows losing their
 last support; unknown or already-withdrawn returns `None`. Merges and
 withdrawals stamp at the writer's wall-clock pin, so earlier as-of views keep
 the supports known then. `StructureReport.supports` reports new/supported/
-recorded counts. Probe plus 8 focused lifecycle checks passed; the full local
-suite (1,451 tests) and ruff pass at this checkpoint. Remaining S3 work:
-ontology-guided extraction/validation surface and larger bounded batches.
+recorded counts. Full local gate with CI extras passed at `1b15533`: 1,453
+library tests (92% coverage), 39 example regressions, build and
+installed-wheel smoke. Remaining S3 work: ontology-guided extraction/validation
+surface and larger bounded batches.
 
 Dependencies are **direct completion gates**, not a ban on early design or fixture
 work. S1 and S2 run in parallel. After S5, S6 and S7 can proceed independently:
