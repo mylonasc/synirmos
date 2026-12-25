@@ -5,11 +5,12 @@ from tempfile import TemporaryDirectory
 from threading import Event
 from time import monotonic, sleep
 
-from synirmos.runtime.job_worker import JobDispatcher, TaskContext
-from synirmos.runtime.jobs import (
+from synirmos.governance import (
     Dependency,
+    JobDispatcher,
     JobSpec,
     SqliteJobQueue,
+    TaskContext,
     TaskProgress,
     TaskResult,
     TaskSpec,

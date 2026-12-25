@@ -23,7 +23,13 @@ from synirmos.core.extraction import ExtractionSubject
 from synirmos.core.graph import ApprovalStatus, GraphScope
 from synirmos.core.limits import ReadLimits
 from synirmos.core.temporal import ReadPoint, RevisionTiming, ValidInterval
-from synirmos.facade import KnowledgeStore, PublishedRelease, Session, TrustedAccess
+from synirmos.governance import (
+    KnowledgeStore,
+    PublishedRelease,
+    Session,
+    TrustedAccess,
+    WritePolicy,
+)
 from synirmos.parsing.chunking import ChunkingSettings, LangChainChunker
 from synirmos.parsing.text import TextParser
 from synirmos.processing.ontology.document import OntologyDocument
@@ -35,7 +41,6 @@ from synirmos.storage.mappings.ontology import GraphOntologyContextProvider
 from synirmos.storage.mappings.rule_pack import RulePackMapper
 from synirmos.storage.ontology import ontology_bundle_profile
 from synirmos.storage.readers import GestaltReadSessionFactory
-from synirmos.storage.write_policy import WritePolicy
 
 from .structure import captured_sections
 

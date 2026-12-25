@@ -287,7 +287,9 @@ import sys
 import synirmos
 for name in sys.modules:
     assert not name.startswith((
-        'gestaltdb', 'pygit2', 'langchain', 'synirmos.storage', 'synirmos.facade',
+        'gestaltdb', 'lancedb', 'pyarrow', 'pygit2', 'langchain',
+        'synirmos.storage', 'synirmos.facade', 'synirmos.governance',
+        'synirmos.staging', 'synirmos.runtime',
     )), name
 assert 'Synirmos' in dir(synirmos)
 assert 'TrustedAccess' in synirmos.__all__
@@ -309,6 +311,35 @@ assert all(
         _ = importlib.import_module("synirmos").NoSuchExport
     report = measure(ROOT)
     assert "src/synirmos/resolution/map.py" in report["modules"]
+
+
+def test_ordinary_workspace_and_governance_queue_have_clean_import_boundaries(tmp_path):
+    ordinary_code = """
+import sys
+from synirmos import KnowledgeBase, Ontology, Pipeline, RetrievalContext
+from synirmos.enrichment import parse_enriched
+for name in sys.modules:
+    assert not name.startswith((
+        'lancedb', 'pyarrow', 'synirmos.governance', 'synirmos.staging',
+        'synirmos.runtime.jobs', 'synirmos.runtime.job_worker',
+        'synirmos.runtime.extraction_jobs',
+    )), name
+assert all(obj is not None for obj in (KnowledgeBase, Ontology, Pipeline, RetrievalContext, parse_enriched))
+"""
+    queue_code = """
+import sys
+from synirmos.governance import JobDispatcher, SqliteJobQueue, TaskSpec
+for name in sys.modules:
+    assert not name.startswith(('gestaltdb', 'lancedb', 'pyarrow', 'synirmos.facade')), name
+assert all(obj is not None for obj in (JobDispatcher, SqliteJobQueue, TaskSpec))
+"""
+    for script in (ordinary_code, queue_code):
+        subprocess.run(
+            [sys.executable, "-c", script],
+            cwd=tmp_path,
+            env={**os.environ, "PYTHONPATH": str(ROOT / "src")},
+            check=True,
+        )
 
 
 def test_storage_does_not_import_context_providers():

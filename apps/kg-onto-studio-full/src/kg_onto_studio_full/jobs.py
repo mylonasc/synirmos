@@ -12,12 +12,12 @@ from fastapi.encoders import jsonable_encoder
 
 from synirmos.core.contracts import json_fingerprint
 from synirmos.core.graph import GraphScope
-from synirmos.runtime.extraction_jobs import PassageArtifacts
-from synirmos.runtime.job_worker import JobDispatcher
-from synirmos.runtime.jobs import (
+from synirmos.governance import (
     Dependency,
+    JobDispatcher,
     JobQueueError,
     JobSpec,
+    PassageArtifacts,
     RecoveryDecision,
     SqliteJobQueue,
     TaskProgress,
