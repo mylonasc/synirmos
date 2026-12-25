@@ -10,13 +10,16 @@ from .parsing.enrichment import (
     Relation,
     parse_enriched,
 )
+from .parsing.registry import LanguageEnricher, ParserRegistry
 
 __all__ = [
     "Enricher",
     "Enrichment",
     "EnrichmentLimit",
     "Entity",
+    "LanguageEnricher",
     "NativePassage",
+    "ParserRegistry",
     "Passage",
     "Relation",
     "parse_enriched",

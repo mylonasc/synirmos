@@ -9,6 +9,12 @@ from pathlib import Path
 from pydantic import Field, JsonValue
 
 from .core.primitives import FrozenModel
+from .parsing.ontology import (
+    StructuralPack,
+    native_label_map,
+    native_predicate_map,
+    structural_release,
+)
 from .processing.ontology.artifacts import validate_release
 from .processing.ontology.models import (
     ONTOLOGY_ID_PATTERN,
@@ -145,6 +151,49 @@ class Ontology:
             at=_DEFINITION_TIME,
         )
         return cls._from_registry(imported.registry)
+
+    @classmethod
+    def structural(cls, *packs: StructuralPack) -> "Ontology":
+        """Build the built-in structural ontology for document, code, and/or git enrichments."""
+        return cls(structural_release(*packs))
+
+    @classmethod
+    def compose(cls, *ontologies: "Ontology") -> "Ontology":
+        """Merge compatible ontology definitions without silently dropping conflicts."""
+        if not ontologies:
+            raise ValueError("Expected at least one Ontology to compose")
+        if any(not isinstance(item, Ontology) for item in ontologies):
+            raise TypeError("Ontology.compose expects Ontology instances")
+        classes: dict[str, OntologyClass] = {}
+        properties: dict[str, OntologyProperty] = {}
+        for item in ontologies:
+            for member in item._release.classes:
+                existing = classes.get(member.class_id)
+                if existing is not None and existing != member:
+                    raise ValueError(f"Conflicting ontology class definition: {member.class_id!r}")
+                classes[member.class_id] = member
+            for member in item._release.properties:
+                existing = properties.get(member.property_id)
+                if existing is not None and existing != member:
+                    raise ValueError(
+                        f"Conflicting ontology property definition: {member.property_id!r}"
+                    )
+                properties[member.property_id] = member
+        return cls._from_registry(
+            OntologyRegistry(
+                updated_at=_DEFINITION_TIME,
+                classes=tuple(classes.values()),
+                properties=tuple(properties.values()),
+            )
+        )
+
+    def native_labels(self) -> dict[str, str]:
+        """Collision-checked ``onto:class_id -> NativeLabel`` mapping for this ontology."""
+        return native_label_map(self._release)
+
+    def native_predicates(self) -> dict[str, str]:
+        """Collision-checked ``onto:property_id -> NATIVE_PREDICATE`` map for object properties."""
+        return native_predicate_map(self._release)
 
     @property
     def fingerprint(self) -> str:

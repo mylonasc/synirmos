@@ -217,3 +217,48 @@ def test_future_withdrawal_is_refused(tmp_path):
         _ingest(kb, "rev1", at=now)
         with pytest.raises(ValueError, match="from the future"):
             kb.withdraw_observation("repo", "rev1", at=datetime.now(UTC) + timedelta(days=1))
+
+
+def test_backdated_withdrawal_before_newer_support_is_refused(tmp_path):
+    now = _anchor()
+    with KnowledgeBase.open(tmp_path) as kb:
+        _ingest(kb, "rev1", at=now)
+        _ingest(kb, "rev2", at=now + DAY, payload="other")
+        with pytest.raises(ValueError, match="backdate a withdrawal"):
+            kb.withdraw_observation("repo", "rev1", at=now + HOUR)
+        assert len(_edge_rows(kb)) == 1
+        assert len(_edge_rows(kb)[0]["e"]) == 2
+        assert kb.observation("repo", "rev1") is not None
+        assert kb.observation("repo", "rev2") is not None
+
+
+def test_qualified_multi_edges_and_evidence_budget_check(tmp_path):
+    from synirmos.core.contracts import SourceKey
+    from synirmos.core.documents import TextDocument
+    from synirmos.core.temporal import RevisionTiming, ValidInterval
+    from synirmos.parsing.python import enrich_python
+    from synirmos.sources.text_document import capture_text
+
+    now = _anchor()
+    source = capture_text(
+        "def run():\n    import os as x, os as y\n",
+        document=TextDocument(key=SourceKey(source_instance="repo", native_key="src/run.py")),
+        timing=RevisionTiming(valid=ValidInterval(start=now), observed_at=now, info_horizon=now),
+    )
+    with KnowledgeBase.open(tmp_path) as kb:
+        report = kb.ingest(source, parser=enrich_python)
+        assert report.relationships == 4  # OF_FILE + DEFINES + 2 aliased IMPORTS
+        aliases = sorted(
+            row["alias"]
+            for row in kb.cypher("MATCH ()-[r:IMPORTS]->() RETURN r.alias AS alias").records
+        )
+        assert aliases == ["x", "y"]
+
+        def emit_many(n: int, out: Enricher) -> None:
+            for i in range(n):
+                out.entity("Item", key=f"k{i}", evidence=f"ev:{i}")
+
+        with pytest.raises(ValueError, match="native write record limit"):
+            kb.ingest(
+                130, parser=emit_many, source_instance="bulk", revision_id="r", observed_at=now
+            )

@@ -98,9 +98,9 @@ def current_rows(reader, node_ids: Sequence[str], edges: dict[str, Sequence[str]
     for nodes in _chunks(node_ids):
         read_page(nodes, ())
     ordered = sorted(edges)
-    endpoints: set[str] = set()
     for start in range(0, len(ordered), _PAGE):
         page = ordered[start : start + _PAGE]
+        endpoints: set[str] = set()
         for edge_id in page:
             endpoints.update(edges[edge_id])
         read_page(tuple(sorted(endpoints)), page)
@@ -279,6 +279,12 @@ def withdrawal(
     ]
     if unreadable:
         raise ReadIntegrityError("A supported relationship lost an endpoint outside this change")
+    cutoff = visibility.timing.observed_at
+    if recorded.visibility.timing.observed_at > cutoff or any(
+        record.visibility.timing.observed_at > cutoff
+        for record in (*rows.entities.values(), *rows.relationships.values())
+    ):
+        raise ValueError("Cannot backdate a withdrawal before a recorded support")
     discovered = _evidence_nodes(graph, supports)
 
     entities: list[EntityWrite] = []

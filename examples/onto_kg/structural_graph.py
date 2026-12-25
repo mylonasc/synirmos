@@ -16,8 +16,9 @@ def main(root: Path):
         kb.ingest(changes, observed_at=AT)
         kb.ingest(syntax, capture=capture)
         result = kb.cypher(
-            "MATCH (c:Commit)-[:HAS_CHANGE]->(d:Change)-[:MODIFIES]->(f:File) "
-            "MATCH (f)-[:DEFINES]->(s:Class) MATCH (p:Chunk)-[:PART_OF]->(s) "
+            "MATCH (c:Commit)-[:HAS_CHANGE]->(d:Change)-[:NEW_VERSION]->(v:FileVersion)"
+            "-[:OF_FILE]->(f:File) "
+            "MATCH (v)-[:DEFINES]->(s:Class) MATCH (p:Chunk)-[:PART_OF]->(s) "
             "WHERE c.sha = $sha RETURN f.path AS path, s.name AS symbol, p.text AS quote",
             params={"sha": source["merge"]},
         )

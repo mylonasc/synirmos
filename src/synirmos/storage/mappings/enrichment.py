@@ -29,9 +29,17 @@ def observation_id(source_instance: str, revision_id: str) -> str:
     return contract_id("enrichment-observation", source_instance, revision_id)
 
 
-def relation_id(source_instance: str, source_id: str, predicate: str, target_id: str) -> str:
-    """Name a relationship by its fact, so re-observing it adds a support, not a duplicate."""
-    return contract_id("relation", source_instance, source_id, predicate, target_id)
+def relation_id(
+    source_instance: str,
+    source_id: str,
+    predicate: str,
+    target_id: str,
+    qualifier: str | None = None,
+) -> str:
+    """Name a relationship by its fact (plus optional qualifier) so supports accumulate."""
+    if qualifier is None:
+        return contract_id("relation", source_instance, source_id, predicate, target_id)
+    return contract_id("relation", source_instance, source_id, predicate, target_id, qualifier)
 
 
 def domain_identity(row) -> str:
@@ -147,7 +155,7 @@ def map_enrichment(
         )
 
     for r in batch.relations:
-        identifier = relation_id(batch.source_instance, r.source, r.predicate, r.target)
+        identifier = relation_id(batch.source_instance, r.source, r.predicate, r.target, r.key)
         add_edge(
             RelationshipWrite(
                 relationship_id=identifier,
@@ -222,6 +230,11 @@ def map_enrichment(
             ),
         )
     )
+    total_writes = len(evidence) + len(nodes) + len(edges) + (1 if definition is not None else 0)
+    if total_writes > limits.max_records:
+        raise ValueError(
+            "Enrichment exceeds the native write record limit; use a smaller observation"
+        )
     profile = GraphProfile(
         profile_id="enrichment",
         version="1",

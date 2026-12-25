@@ -31,10 +31,11 @@ def test_merge_has_two_distinct_comparisons_and_a_grounded_symbol(workload, tmp_
     assert symbol.name == "Gateway"
     assert ast.get_docstring(symbol) == "Gateway depends on Keycloak."
     enriched = workload.repository_ast(result)
-    file, klass = enriched.entities
-    [definition] = enriched.relations
-    assert (file.label, definition.predicate, klass.label) == ("File", "DEFINES", "Class")
-    assert (definition.source, definition.target) == (file.id, klass.id)
+    file, version, klass = enriched.entities
+    of_file, definition = enriched.relations
+    assert (version.label, of_file.predicate, file.label) == ("FileVersion", "OF_FILE", "File")
+    assert (version.label, definition.predicate, klass.label) == ("FileVersion", "DEFINES", "Class")
+    assert (definition.source, definition.target) == (version.id, klass.id)
     [docstring] = enriched.passages
     assert docstring.owner == klass.id
     assert (
@@ -55,12 +56,15 @@ def test_two_parents_and_diffs_emit_composable_graph_facts(workload, tmp_path):
     ]
     assert comparisons == result["parents"]
     [renamed] = [e for e in batch.relations if e.predicate == "MODIFIES"]
+    [new_version] = [e for e in batch.relations if e.predicate == "NEW_VERSION"]
     [deleted] = [e for e in batch.relations if e.predicate == "DELETES"]
     assert source[deleted.target].key == "docs/legacy.md"
     assert not any(
         e.source == deleted.source and e.predicate == "NEW_VERSION" for e in batch.relations
     )
-    assert renamed.target == workload.repository_ast(result).entities[0].id
+    ast_entities = workload.repository_ast(result).entities
+    assert renamed.target == ast_entities[0].id
+    assert new_version.target == ast_entities[1].id
 
 
 def test_scoping_before_top_one_and_citation(workload, tmp_path):
