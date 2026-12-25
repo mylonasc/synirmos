@@ -1,52 +1,25 @@
-<priority-architecture-simplification>
-
-**Synirmos is in simplification refactoring mode.** Read
-[EPIC_PRIORITY_ARCH_SIMPLIFICATION.md](docs/EPIC_PRIORITY_ARCH_SIMPLIFICATION.md)
-first. It is the primary architecture, sequencing and acceptance reference for
-[epic #154](https://github.com/mylonasc/synirmos/issues/154). It takes precedence
-over conflicting target designs and implementation orders below and in older specs.
-
-Prioritize enriched acquisition, ontology-guided extraction, GestaltDB graph reuse
-and LanceDB hybrid + graph context for agents and subsequent ingestion. Lifecycle,
-review, audit and governance abstractions are secondary: keep them out of the
-ordinary construction and retrieval APIs. Preserve evidence, isolation, source
-horizons, bounded work, corrections and replay. Simplifying never implies approval.
-
-Each slice must reconcile affected ongoing specs, examples and issue dependencies
-with the new direction. Edit or mark obsolete requirements superseded rather than
-implementing the old architecture in parallel. Preserve historical evidence and
-distinguish proposed APIs from shipped behavior. Record stage progress in the new
-epic and child issue; cross-link affected legacy trackers.
-
-**Code & docs anti-bloat ([#177](https://github.com/mylonasc/synirmos/issues/177)):**
-Avoid strangler-fig accumulation. Track code, test, and markdown LOC via
-`scripts/metrics.py` and the compact LOC ledger in
-[EPIC_PRIORITY_ARCH_SIMPLIFICATION.md](docs/EPIC_PRIORITY_ARCH_SIMPLIFICATION.md)
-on every slice. Phase out dead/superseded code and redundant markdown early rather
-than deferring all deletions to S8/S9; keep status updates in one-line table rows,
-not growing prose walls.
-
-**Integration branch:** all ongoing #154 work targets
-`priority-api-simplifications`, not `main`. Start topic branches from the current
-remote integration branch and open slice PRs against it. Retarget existing open
-epic PRs to that branch. When a slice needs another open PR, build on its head or
-merge that topic branch into the dependent topic branch, record the dependency,
-and synchronize once it lands in integration. Do not force-push or discard work.
-Keep ordinary acquisition/retrieval simplification ahead of lifecycle/governance
-features. Historical context and AST parsing remain required capabilities within
-the existing stages, not reasons to broaden the refactor. Do not auto-merge slice
-PRs or merge the integration branch into `main` without user approval.
-
-</priority-architecture-simplification>
-
 # Agent notes
 
-## Core architectural invariants (historical ONTO-KG context)
+## Architecture and API boundaries
 
-The earlier ONTO-KG roadmap (`docs/epics/EPIC_DECOUPLING.md`, `EPIC_ONTO_KG.md`,
-`docs/GESTALTDB_SCALE_REVIEW.md`, `EPIC_REPOSITORY.md`) is superseded in forward
-ordering by [#154](docs/EPIC_PRIORITY_ARCH_SIMPLIFICATION.md), while its core
-correctness guarantees remain binding:
+[Epic #154](https://github.com/mylonasc/synirmos/issues/154)
+([EPIC_PRIORITY_ARCH_SIMPLIFICATION.md](docs/EPIC_PRIORITY_ARCH_SIMPLIFICATION.md))
+established Synirmos's primary architecture:
+
+- **Ordinary workflow (`synirmos`):** `KnowledgeBase`, `Ontology`, `Pipeline`,
+  `RetrievalContext`, and `synirmos.enrichment` (`Enricher`, `parse_enriched`,
+  `ParserRegistry`) for enriched acquisition, ontology-guided extraction,
+  GestaltDB graph reuse, and incremental LanceDB hybrid + reasoning retrieval.
+  Ordinary local runs must never require or create job queues, staging journals,
+  write policies, or ontology release exports; local candidates stay `proposed`.
+- **Governed / hosted workflow (`synirmos.governance`):** `Synirmos`,
+  `KnowledgeStore`, `KnowledgePublisher`, `OntologyGateway`, `Session`,
+  `TrustedAccess`, `WritePolicy`, `StagingStore`, `ReviewDecision`,
+  `SqliteJobQueue`, `JobDispatcher`, and specialist reasoning contracts. Keep
+  governance out of ordinary construction/retrieval paths without duplicating
+  storage or extraction logic. See [docs/MIGRATION.md](docs/MIGRATION.md).
+
+Core correctness invariants (binding across all changes):
 
 - Keep responsibilities separate: sources capture; parsers describe; context
   providers read/select; agents propose; validation/resolution/approval decide;
@@ -61,13 +34,17 @@ correctness guarantees remain binding:
   fall back to current data or repair indexes from a scoped reader. Reuse GestaltDB
   capabilities behind neutral ports; full OWL/SHACL and autonomous publication are
   not goals.
+- **Anti-bloat ([#177](https://github.com/mylonasc/synirmos/issues/177)):**
+  Avoid strangler-fig accumulation. Track code, test, and markdown LOC via
+  `scripts/metrics.py` and retire superseded code/docs promptly rather than
+  maintaining parallel pipelines or growing prose walls.
 
 ## Branches
 
-- For the priority simplification epic, use `priority-api-simplifications` as
-  both the topic-branch starting point and PR target (see the section above).
-  Other follow-ups start from current `main` and target `main`. Record ownership
-  and acceptance in the [relevant epic](docs/epics/README.md).
+- Ongoing #154 integration work targets `priority-api-simplifications` until the
+  user approves merging into `main`. Other follow-ups start from current `main`
+  and target `main`. Never auto-merge PRs or merge `priority-api-simplifications`
+  into `main` without explicit user approval.
 - Synchronize the working branch with merged upstream work before continuing;
   inspect divergence and preserve user changes. Never reset/clean/force-push to
   hide a conflict. Leave untracked `ref_ontokg_files/` untouched and uncommitted.

@@ -36,37 +36,10 @@ from .core.models import (
 )
 
 if TYPE_CHECKING:
-    from .facade import (
-        IngestedDocument,
-        KnowledgePublisher,
-        KnowledgeStore,
-        OntologyGateway,
-        PublicationTrace,
-        PublishedRelease,
-        Session,
-        Synirmos,
-        TrustedAccess,
-        ValidatedProposal,
-    )
     from .ontology import Ontology
     from .pipeline import Pipeline
     from .retrieval.context import RetrievalContext
     from .workspace import KnowledgeBase
-
-_FACADE_EXPORTS = frozenset(
-    {
-        "IngestedDocument",
-        "KnowledgePublisher",
-        "KnowledgeStore",
-        "OntologyGateway",
-        "PublicationTrace",
-        "PublishedRelease",
-        "Session",
-        "Synirmos",
-        "TrustedAccess",
-        "ValidatedProposal",
-    }
-)
 
 __all__ = [
     "Budgets",
@@ -78,27 +51,17 @@ __all__ = [
     "GitSettings",
     "GraphSettings",
     "IngestEvent",
-    "IngestedDocument",
     "KnowledgeBase",
-    "KnowledgePublisher",
-    "KnowledgeStore",
     "LOG_LEVEL_ENV",
     "LabelingSettings",
     "LinkingSettings",
     "Ontology",
-    "OntologyGateway",
     "OrchestrationSettings",
     "Pipeline",
-    "PublicationTrace",
-    "PublishedRelease",
     "RepositorySpec",
     "RetrievalContext",
     "RuntimeConfig",
-    "Session",
-    "Synirmos",
     "TimeWindow",
-    "TrustedAccess",
-    "ValidatedProposal",
     "configure_logging",
     "get_log_level",
     "get_logger",
@@ -117,8 +80,6 @@ def __getattr__(name: str):
         return import_module(".pipeline", __name__).Pipeline
     if name == "RetrievalContext":
         return import_module(".retrieval.context", __name__).RetrievalContext
-    if name in _FACADE_EXPORTS:
-        return getattr(import_module(".facade", __name__), name)
     raise AttributeError(f"module {__name__!r} has no attribute {name!r}")
 
 
