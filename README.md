@@ -49,16 +49,13 @@ provides `ontology.schema` and `ontology.compiled.native`; see the
 
 From a checkout, run `uv run --with jupyter jupyter lab examples/onto_kg/notebooks/` and open `00_quickstart.ipynb`. See the [notebook paths](examples/onto_kg/README.md) and [technical guides](docs/README.md) for other workflows.
 
-## Repository and SDLC specialization
+## Repository and multi-language indexing
 
-The repository pipeline analyzes Git history, source code, documentation, and
-GitHub issues and pull requests. It reads captured blobs, parses Python and
-Markdown without executing target code, and links commits, files, topics, and
-work items with evidence. Use the [repository setup](docs/REPOSITORY_ANALYSIS.md#analyze-your-own-repository)
-or the [`tf_gnns` example](examples/tf_gnns/README.md) to produce an inspection
-report and SVG. The inspection workflow can run without a graph database and
-does not invoke JERE by default. The shared writer is available for temporal
-persistence.
+Use the language- and source-agnostic `ParserRegistry` + version-addressed
+`FileVersion` graph (`enrich_git_changes`, `enrich_python`, `enrich_typescript`,
+`enrich_markdown`) with `KnowledgeBase.ingest_many(...)` and `Ontology.structural()`.
+See [examples/onto_kg/multilang_repository.py](examples/onto_kg/multilang_repository.py)
+and [docs/STRUCTURAL_GRAPH.md](docs/STRUCTURAL_GRAPH.md).
 
 See the [project specification](PROJECT_SPEC.md) for architecture and guarantees,
 including how source time and access scope affect historical queries.
@@ -132,25 +129,26 @@ lockfile updates, retries, and trusted-publisher configuration.
 
 ```text
 src/synirmos/
-  facade.py              # high-level Synirmos.open() entry point, publisher, sessions
+  workspace.py           # simplified KnowledgeBase local workspace, ingest, ingest_many, cypher
+  ontology.py            # direct Ontology authoring, structural packs, compose, native label maps
+  pipeline.py            # Pipeline configuration connecting parsers, ontologies and extractors
+  facade.py              # governed Synirmos.open() entry point, publisher, sessions
   core/                  # domain contracts, primitives, paging, config, budgets, logging, ports
-  sources/               # explicit document capture/projections, Git and GitHub adapters
-  parsing/               # shared pure document parsing and deterministic chunking
+  sources/               # explicit document capture and Git history capture
+  parsing/               # pure enrichment, structural ontology packs, Python/TS/MD/Git/registry
   context/               # empty/in-memory/graph-backed scoped selection
-  extraction/            # neutral schema/profile/validation seam, GLiNER, explicit fakes
+  extraction/            # neutral schema/profile/validation seam, simple extract(), GLiNER, fakes
   staging/               # durable candidates, gaps and guarded reviews
   resolution/            # pluggable entity linkers, qualified identities, reviewed reversible merges
   embeddings/            # hybrid/vector index contracts, budgets and brute-force oracle
-  retrieval/             # ontology-guided traversal, indexed retrieval, N-Quads snapshots
+  retrieval/             # ontology-guided traversal, indexed retrieval, hybrid projection
   integrations/          # LLMProvider/LLMProviderFactory (OpenAI/Ollama) and LanceDB sidecars
-  platform_integrations/ # provider-neutral hosting interfaces and GitLab/Jira placeholders
-  processing/            # ontology lifecycle/induction, JERE agent, repo content/linking
-  storage/               # GestaltDB persistence, mappers, scoped readers, reasoning, hybrid
-  runtime/               # journal/replay orchestration, publication, amendments, workers
-  reporting/             # inspection queries, SVG rendering, evaluation metrics
+  processing/            # ontology lifecycle/induction, JERE agent, general entity linking
+  storage/               # GestaltDB persistence, mappers, scoped readers, reasoning, local supports
+  runtime/               # publication, amendments, job queue and worker for governed apps
 ```
 
 Implementations and imports use these domain packages directly, such as
-`synirmos.sources.git` and `synirmos.processing.repository.content`. There is no separate
+`synirmos.sources.git` and `synirmos.parsing.python`. There is no separate
 legacy namespace or flat compatibility layer to package. Boundary tests prevent
 example dependencies or provider imports from entering `core`.

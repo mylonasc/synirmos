@@ -375,7 +375,6 @@ def test_compose_builtin_profiles_and_uniform_mapper_capture_id():
     from synirmos.storage.mappings.accessibility import WorldAccessMapper
     from synirmos.storage.mappings.equality import EqualityMapper
     from synirmos.storage.mappings.evidence import EvidenceMapper
-    from synirmos.storage.mappings.knowledge_import import knowledge_import_profile
     from synirmos.storage.mappings.rule_pack import RulePackMapper
     from synirmos.storage.mappings.synthesis import SynthesisMapper
     from synirmos.storage.ontology import ontology_bundle_profile
@@ -384,7 +383,6 @@ def test_compose_builtin_profiles_and_uniform_mapper_capture_id():
         document_profile(),
         evidence_profile(),
         ontology_bundle_profile(),
-        knowledge_import_profile(labels=("Imported",)),
     )
     with pytest.raises(ProfileConflictError, match="identity"):
         compose_profiles(
@@ -402,7 +400,7 @@ def test_compose_builtin_profiles_and_uniform_mapper_capture_id():
         identity_version="combined-v1",
         allow_mixed_identity_versions=True,
     )
-    assert {"Document", "Evidence", "OntologyBundle", "Imported"} <= set(merged.labels)
+    assert {"Document", "Evidence", "OntologyBundle"} <= set(merged.labels)
 
     for mapper in (
         EvidenceMapper(),

@@ -23,9 +23,10 @@ and retire directly superseded code/docs in-slice as new paths reach parity.
 | S2A–C [#157](https://github.com/mylonasc/synirmos/issues/157) ([PR #168](https://github.com/mylonasc/synirmos/pull/168), [PR #170](https://github.com/mylonasc/synirmos/pull/170)) | Merged `c0b965a`, `35af71f` | — | — | — | 1,432 tests (92.42%); `Enricher` + Python/Git/MD/path/row adapters |
 | S3 structural, replacement, binding, supports [#158](https://github.com/mylonasc/synirmos/issues/158) ([#171](https://github.com/mylonasc/synirmos/pull/171)–[#174](https://github.com/mylonasc/synirmos/pull/174)) | Merged `428492c`..`7058084` | — | — | — | 1,453 tests (92%); `ingest`, `cypher`, `replace_text`, `observation`, `withdraw_observation` |
 | S3 versioned multi-lang & ontology [#158](https://github.com/mylonasc/synirmos/issues/158) ([PR #175](https://github.com/mylonasc/synirmos/pull/175)) | Merged `7cfb2ea` | 43,962 (33,992) | 37,650 | 9,854 (`docs/`) | 1,457 tests (92.28%); `Ontology.structural`/`compose`, `FileVersion`, TS/JS, `ParserRegistry`, `ingest_many` |
-| S3 extraction pipeline & anti-bloat [#158](https://github.com/mylonasc/synirmos/issues/158) / [#177](https://github.com/mylonasc/synirmos/issues/177) ([PR #176](https://github.com/mylonasc/synirmos/pull/176)) | Open (`feat/s3-extraction-pipeline`) | 44,621 (34,713) | 38,013 | 10,248 (incl. root MDs) | 1,463 tests (92.09%), 54 example tests, wheel smoke; `Pipeline` + `extract()` + LOC metrics |
+| S3 extraction pipeline & anti-bloat [#158](https://github.com/mylonasc/synirmos/issues/158) / [#177](https://github.com/mylonasc/synirmos/issues/177) ([PR #176](https://github.com/mylonasc/synirmos/pull/176)) | Merged `a4be516` | 44,621 (34,713) | 38,013 | 10,248 (incl. root MDs) | 1,463 tests (92.09%), 54 example tests, wheel smoke; `Pipeline` + `extract()` + LOC metrics |
+| Early phase-out Buckets 1A–1C [#177](https://github.com/mylonasc/synirmos/issues/177) (`refactor/anti-bloat-early-phaseout`) | Open | **35,772 (27,387)** | **29,960** | **5,578** | 1,128 tests (91.65%), 51 example tests, wheel smoke; `-8,849` src / `-8,053` test / `-4,670` MD LOC |
 
-**Next:** merge #176 after review, run [#177](https://github.com/mylonasc/synirmos/issues/177) Task 1 phase-out triage, and start S4 ([#159](https://github.com/mylonasc/synirmos/issues/159)) unified `kb.retrieve(...)`.
+**Next:** merge early phase-out PR after review, then start S4 ([#159](https://github.com/mylonasc/synirmos/issues/159)) unified `kb.retrieve(...)` with in-slice Bucket 2 retirements.
 
 ## Decision and motivation
 

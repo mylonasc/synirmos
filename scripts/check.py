@@ -29,7 +29,6 @@ def main() -> None:
             "--cov-report=xml",
             "--cov-report=html",
         ],
-        ["pytest", "examples/tf_gnns/tests"],
         ["pytest", "examples/onto_kg/tests"],
         ["pytest", "examples/drammar_sherlock/tests"],
         [sys.executable, "scripts/metrics.py"],
