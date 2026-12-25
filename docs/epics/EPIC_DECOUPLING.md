@@ -22,6 +22,18 @@ use: direct definitions, local file loading and shared vocabulary/native views.
 Full gate on `5a0ca66` passed (1,419 library tests, 92.64% coverage, examples,
 build and installed-wheel smoke). PR #169 awaits review; CI tracked separately.
 
+**S2A #157 joint parser follow-up:** `parse_enriched(source, parser, ...)` supports
+native input streams and captured documents. Eight focused tests and both
+offline examples passed. Full local gate passed (1,407 tests, 92.58% coverage).
+S3 owns direct persistence and index reuse, including
+graph-only batches with no document or passages.
+
+**S2A #157:** After S0 merge `610aa1e`, the [repository extension plan](EPIC_REPOSITORY.md#parser-extension-target)
+introduced bounded graph contributions. Four
+focused tests and the offline example passed. Full gate at `30fc7f7` passed with
+1,400 tests (92.56% coverage), PR #168 unmerged. Source adapters and Git projection
+remain S2B/C; see the priority epic for status.
+
 **Synirmos Job Runtime ([#142](https://github.com/mylonasc/synirmos/issues/142),
 single implementation [draft PR #148](https://github.com/mylonasc/synirmos/pull/148)).**
 - **Integration:** documentation PR #141 merged first, preserving historical

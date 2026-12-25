@@ -91,7 +91,7 @@ or silently declare old acceptance satisfied. Avoid a second permanent pipeline.
 
 ```mermaid
 flowchart TD
-    S[Explicit source capture] --> P[Pure parsing and enrichment]
+    S[Explicit source capture] --> P[Parse and emit structure in one pass]
     P --> D[Deterministic facts]
     P --> T[Passages with owners and metadata]
     T --> E[NER and relation extraction]
@@ -166,6 +166,23 @@ promise that every newly proposed fact appears in the answer.
 | Conservative identity and claim status | Never use name similarity, ontology equality or model confidence as approval |
 
 ## Stage dependencies and ownership
+
+**S2A update #157:** Joint parsing is source-first. `parse_enriched` passes the
+original source to the parser once with a bounded output collector. Eight focused
+tests and both the listing and synthetic PDF examples passed, including a
+single-use stream and a Git comparison without documents. No live Docling test.
+S3 consumes this result without re-parsing. Full gate with CI extras passed:
+1,407 library tests, 92.58% coverage, examples, build and installed-wheel smoke.
+
+**S2A #157 ([PR #168](https://github.com/mylonasc/synirmos/pull/168), pushed
+`30fc7f7`, unmerged):** after S0 merge `610aa1e`, added
+`synirmos.enrichment.Enricher` for bounded source-qualified entities, supported
+edges and owned passages. Four focused tests and `custom_enrichment.py` passed
+offline. Full Python 3.11 gate with CI extras passed on `30fc7f7`: 1,400 library
+tests, 92.56% coverage, examples, package and installed wheel. The test suite
+includes both the existing LLM and new parser enrichment cases. S2B owns source
+adapters; S2C owns Git comparisons
+including the S0 second-parent regression. Persistent mapping belongs to S3.
 
 Dependencies are **direct completion gates**, not a ban on early design or fixture
 work. S1 and S2 run in parallel. After S5, S6 and S7 can proceed independently:
@@ -284,14 +301,26 @@ captures `FileChangeRecord`; the Git projection in `storage/mappings/repository.
 connects snapshots, parents and branches without exposing those changes as facts.
 
 ```python
-# Target: a pure enricher; owner and evidence refer to captured inputs
-def enrich(file, out):
-    folder = out.entity("Folder", key=file.parent_key, evidence=file.path_evidence)
-    out.relate(folder, "CONTAINS", file.id, evidence=file.path_evidence)
-    out.passage(file.span, owner=file.id, metadata={"project": file.project})
+from synirmos.enrichment import parse_enriched
+
+def parse_rows(rows, out):
+    for key, description in rows:
+        owner = out.entity("Product", key=key, evidence=key)
+        out.native_passage(description, owner=owner, locator=f"{key}:description")
+
+batch = parse_enriched(rows, parse_rows, source_instance="inventory", revision_id="snapshot:42")
 ```
 
 ### A. Bounded enrichment contract
+
+- [ ] Accept a joint parser-enricher. Enrichment describes **what a parser emits**,
+  not a mandatory processing stage. One conversion and one visit per layout item
+  can emit entities, edges, metadata and passages. Do not require a flat text
+  representation, a second enrichment walk or a generic splitter. Standalone
+  enrichers remain useful when facts come from independent inputs.
+- [ ] Native Git comparisons, listings and record streams must work without a
+  document, text, byte offsets or even passages. Source plus revision identifies
+  the observation. Captured documents are one specialization with byte evidence.
 
 - [ ] Keep parsing pure. Allow incremental entity, relationship and owned passage
   contributions with stable keys, typed metadata, diagnostics and original spans
@@ -338,6 +367,13 @@ report = kb.ingest(notes, pipeline=Pipeline(extractor=extractor))
 ```
 
 ### A. One bounded construction path
+
+- [ ] Accept S2 joint output directly, including batches with no passages or document.
+  Prove one parser invocation during ingestion
+  and no re-conversion for graph projection, indexing or extraction. Retain the
+  revision, parser/config identity, owner, native locator and layout metadata.
+  Rendered text offsets refer to that rendering only. Never manufacture PDF byte
+  spans, or pass native-only evidence into a byte-grounding check as verified text.
 
 - [ ] Map S2 batches and ordinary document ingestion through shared GestaltDB
   writers. Persist structural, semantic and evidence links in one graph. No
