@@ -171,6 +171,11 @@ class GestaltGraphStore:
         found = self._db.temporal.get_node_as_of(logical_id, valid_time=ensure_utc(valid_time))
         return dict(found.node.properties) if found is not None else None
 
+    def query_local(self, query: str, parameters: dict[str, object] | None = None):
+        """Native read-snapshot query; never use as an application scope boundary."""
+        self.check_ready()
+        return self._db.query(query, parameters, read_snapshot=True)
+
     def edge_as_of(self, edge_id: str, valid_time: datetime) -> dict[str, Any] | None:
         self.check_ready()
         found = self._db.temporal.get_edge_as_of(edge_id, valid_time=ensure_utc(valid_time))

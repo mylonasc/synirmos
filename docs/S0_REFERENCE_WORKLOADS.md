@@ -33,7 +33,8 @@ relationship. An unchanged blob moved between paths is not new semantic text.
 A deletion has no new file. S0 used Python's AST only as an oracle. The S2B/C
 regression now also calls the real `enrich_python` and `enrich_git_changes`
 adapters, verifies the change links to the same `File` ID as the AST batch,
-and checks the class owns the exact docstring literal. S3 verifies persistence.
+and checks the class owns the exact docstring literal. The [S3 example](STRUCTURAL_GRAPH.md)
+persists both batches and queries the change-to-class path using native Cypher.
 
 ## Technical corpus: which project supplied this answer?
 

@@ -197,6 +197,15 @@ full run exposed an import-boundary violation; parser implementations now use
 their domain module directly, while the public import remains unchanged.
 S3 structural persistence is stacked on #170, not blocked on its merge.
 
+**S3A #158 (first checkpoint, stacked on #170):** `KnowledgeBase.ingest`
+persists one bounded structural observation from a joint parser or its result,
+without staging, approval, model calls or reparsing. Evidence, owned passages
+and graph edges share the native transaction. Trusted-local parameterized
+`cypher` queries the graph; it is not an agent or historical visibility API.
+The S0 merge-to-AST path returns `Gateway` and its original docstring. Remaining
+S3 work: explicit replacement and independent support changes, parser/config
+binding, ontology-aware extraction and validation, and larger bounded batches.
+
 Dependencies are **direct completion gates**, not a ban on early design or fixture
 work. S1 and S2 run in parallel. After S5, S6 and S7 can proceed independently:
 S6 initially uses frozen, explicitly rebuilt generations; integrated continuous
@@ -433,6 +442,12 @@ print(ctx.to_markdown())
 ```
 
 ### A. One request path and explicit strategies
+
+- [ ] Make the existing same-pin historical context requirement visible in the
+  API: a local `as_of` shortcut may set both validity and knowledge time; advanced
+  reads can use separate instants. Graph/evidence, ontology and search generation
+  must match the requested view. Missing historical index is explicit, never
+  a current-data fallback. This is not the native local Cypher snapshot option.
 
 - [ ] `lexical` (BM25), `vector`, `hybrid` (fusion) and `graph` (IDs/structured
   selection) share selection and assembly. `hops=0` permits seed-only retrieval.
