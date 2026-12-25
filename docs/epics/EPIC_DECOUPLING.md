@@ -50,7 +50,9 @@ priority epic.
 **S3 #158 observation binding:** parser configuration and optional ontology now
 travel with structural observations. Historical local lookup restores the exact
 definition without treating it as an approved activation. Existing governed
-release semantics are unchanged; full verification tracked in the priority epic.
+release semantics are unchanged. PR #173 passed the full local gate at
+`56d9866` (1,443 library tests, 92.39% coverage). Next: validated semantic
+extraction and independent supports.
 
 **S2A #157:** After S0 merge `610aa1e`, the [repository extension plan](EPIC_REPOSITORY.md#parser-extension-target)
 introduced bounded graph contributions. Four

@@ -222,14 +222,17 @@ with CI extras passed at `bced70b`: 1,439 library tests (92.38% coverage),
 51 example tests, package build and installed-wheel smoke. Next: parser/config
 and ontology binding, followed by semantic-support handling.
 
-**S3 #158 observation binding (stacked on #172):** joint results carry the
+**S3 #158 observation binding ([PR #173](https://github.com/mylonasc/synirmos/pull/173),
+stacked on #172):** joint results carry the
 parser/version/configuration when known. Optional `KnowledgeBase.open(ontology=...)`
 binds a content-addressed definition to each structural observation, with no
 activation or review step. `kb.observation(..., at=...)` restores that exact
 definition, including after reopen and out-of-order capture delivery. Conflicting
-replay fails without replacing either the graph or its definition. 108 focused
-checks passed. Full gate pending. Semantic extraction/supports and scoped hybrid
-retrieval are not part of this checkpoint.
+replay fails without replacing either the graph or its definition. 114 focused
+checks passed. Full local gate with CI extras passed at `56d9866`: 1,443 library
+tests (92.39% coverage), 51 example passes, build and installed-wheel smoke.
+Next: validated semantic extraction and independent supports. Scoped hybrid
+retrieval is not part of this checkpoint.
 
 Dependencies are **direct completion gates**, not a ban on early design or fixture
 work. S1 and S2 run in parallel. After S5, S6 and S7 can proceed independently:
