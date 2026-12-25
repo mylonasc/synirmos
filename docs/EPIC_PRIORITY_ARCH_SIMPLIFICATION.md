@@ -197,12 +197,16 @@ full run exposed an import-boundary violation; parser implementations now use
 their domain module directly, while the public import remains unchanged.
 S3 structural persistence is stacked on #170, not blocked on its merge.
 
-**S3A #158 (first checkpoint, stacked on #170):** `KnowledgeBase.ingest`
+**S3A #158 ([PR #171](https://github.com/mylonasc/synirmos/pull/171), stacked
+on #170):** `KnowledgeBase.ingest`
 persists one bounded structural observation from a joint parser or its result,
 without staging, approval, model calls or reparsing. Evidence, owned passages
 and graph edges share the native transaction. Trusted-local parameterized
 `cypher` queries the graph; it is not an agent or historical visibility API.
-The S0 merge-to-AST path returns `Gateway` and its original docstring. Remaining
+The S0 merge-to-AST path returns `Gateway` and its original docstring. Full local
+gate with CI extras passed at `4b29ec4`: 1,436 library tests (92.38% coverage),
+49 example passes, one expected replacement gap; build and installed wheel.
+Remaining
 S3 work: explicit replacement and independent support changes, parser/config
 binding, ontology-aware extraction and validation, and larger bounded batches.
 

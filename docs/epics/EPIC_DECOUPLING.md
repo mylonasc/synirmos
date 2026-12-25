@@ -36,7 +36,8 @@ workload verifies shared file identity. PR #170 passed the full local gate at
 
 **S3A #158 checkpoint:** local acquisition can write joint parser results and
 query the native graph without going through publication. The structural graph
-example verifies Git plus AST across persisted observations. Replacement and
+example verifies Git plus AST across persisted observations. PR #171 is stacked
+on #170; full local gate passed at `4b29ec4` (1,436 library tests, 92.38%). Replacement and
 scoped agent retrieval are not covered by local Cypher.
 
 **S2A #157:** After S0 merge `610aa1e`, the [repository extension plan](EPIC_REPOSITORY.md#parser-extension-target)
