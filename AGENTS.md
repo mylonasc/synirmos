@@ -18,6 +18,17 @@ implementing the old architecture in parallel. Preserve historical evidence and
 distinguish proposed APIs from shipped behavior. Record stage progress in the new
 epic and child issue; cross-link affected legacy trackers.
 
+**Integration branch:** all ongoing #154 work targets
+`priority-api-simplifications`, not `main`. Start topic branches from the current
+remote integration branch and open slice PRs against it. Retarget existing open
+epic PRs to that branch. When a slice needs another open PR, build on its head or
+merge that topic branch into the dependent topic branch, record the dependency,
+and synchronize once it lands in integration. Do not force-push or discard work.
+Keep ordinary acquisition/retrieval simplification ahead of lifecycle/governance
+features. Historical context and AST parsing remain required capabilities within
+the existing stages, not reasons to broaden the refactor. Do not auto-merge slice
+PRs or merge the integration branch into `main` without user approval.
+
 </priority-architecture-simplification>
 
 # Agent notes
@@ -88,8 +99,10 @@ epic and child issue; cross-link affected legacy trackers.
 
 ## Branches
 
-- Start follow-ups on a topic branch from current `main` and open a PR against
-  `main`. Record ownership and acceptance in the [relevant epic](docs/epics/README.md).
+- For the priority simplification epic, use `priority-api-simplifications` as
+  both the topic-branch starting point and PR target (see the section above).
+  Other follow-ups start from current `main` and target `main`. Record ownership
+  and acceptance in the [relevant epic](docs/epics/README.md).
 - Synchronize the working branch with merged upstream work before continuing;
   inspect divergence and preserve user changes. Never reset/clean/force-push to
   hide a conflict. Leave untracked `ref_ontokg_files/` untouched and uncommitted.

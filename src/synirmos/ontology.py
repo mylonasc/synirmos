@@ -1,0 +1,163 @@
+"""Use ontology-guided extraction without authoring or publishing release artifacts."""
+
+import json
+from dataclasses import dataclass
+from datetime import UTC, datetime
+from functools import cached_property
+from pathlib import Path
+
+from pydantic import Field, JsonValue
+
+from .core.primitives import FrozenModel
+from .processing.ontology.artifacts import validate_release
+from .processing.ontology.models import (
+    ONTOLOGY_ID_PATTERN,
+    OntologyClass,
+    OntologyProperty,
+    OntologyRelease,
+)
+from .processing.ontology.native import CompiledRelease, NativeOntologyCompiler
+from .processing.ontology.rdf import DEFAULT_BASE_IRI, RDFReadLimits, import_ontology_document
+from .processing.ontology.registry import OntologyRegistry
+from .processing.ontology.vocabulary import Vocabulary, natural_phrase_label
+
+# Definition metadata only, never an assertion of source availability.
+_DEFINITION_TIME = datetime(1970, 1, 1, tzinfo=UTC)
+
+
+class _Specification(FrozenModel):
+    entities: tuple[str, ...] | dict[str, dict[str, JsonValue]] = ()
+    relations: dict[str, dict[str, JsonValue]] = Field(default_factory=dict)
+
+
+def _identifier(name: str) -> str:
+    if not isinstance(name, str):
+        raise ValueError("Ontology term names must be strings")
+    identifier = (
+        name
+        if name.startswith("onto:")
+        else "onto:" + natural_phrase_label(name).lower().replace(" ", "_")
+    )
+    if not ONTOLOGY_ID_PATTERN.fullmatch(identifier):
+        raise ValueError(f"Expected an onto: ID or a simple name, got {name!r}")
+    return identifier
+
+
+def _references(value) -> tuple[str, ...]:
+    values = (value,) if isinstance(value, str) else value
+    if not isinstance(values, (list, tuple)):
+        raise ValueError("Expected a term name or a sequence of term names")
+    return tuple(_identifier(name) for name in values)
+
+
+def _member(name: str, definition: dict, kind: str):
+    data = dict(definition)
+    if "class_id" in data or "property_id" in data:
+        raise ValueError("Use a canonical onto: ID as the mapping key, not an ID field")
+    data.setdefault("name", name.removeprefix("onto:").replace("_", " "))
+    if "parents" in data:
+        if "parent_ids" in data:
+            raise ValueError("Choose parents or parent_ids, not both")
+        data["parent_ids"] = _references(data.pop("parents"))
+    if kind == "class":
+        return OntologyClass(class_id=_identifier(name), **data)
+    for single, plural in (("domain", "domains"), ("range", "ranges")):
+        if single in data:
+            if plural in data:
+                raise ValueError(f"Choose {single} or {plural}, not both")
+            data[plural] = _references(data.pop(single))
+    return OntologyProperty(property_id=_identifier(name), **data)
+
+
+def _unique_object(pairs):
+    result = {}
+    for key, value in pairs:
+        if key in result:
+            raise ValueError(f"Duplicate JSON key: {key!r}")
+        result[key] = value
+    return result
+
+
+@dataclass(frozen=True)
+class Ontology:
+    """One immutable definition with shared extraction and native reasoning views."""
+
+    _release: OntologyRelease
+
+    def __post_init__(self):
+        validate_release(self._release)
+
+    @classmethod
+    def _from_registry(cls, registry: OntologyRegistry):
+        # One internal definition snapshot, no export/import or persistence lifecycle.
+        registry = registry.model_copy(
+            update={
+                "classes": tuple(sorted(registry.classes, key=lambda c: c.class_id)),
+                "properties": tuple(sorted(registry.properties, key=lambda p: p.property_id)),
+            }
+        )
+        return cls(
+            registry.release("local-v1", at=_DEFINITION_TIME, created_by="synirmos:ontology")
+        )
+
+    @classmethod
+    def from_dict(cls, definition: dict):
+        spec = _Specification.model_validate(definition)
+        entities = spec.entities
+        if not isinstance(entities, dict):
+            # Do not collapse duplicate declarations into a dictionary.
+            classes = tuple(_member(name, {}, "class") for name in entities)
+        else:
+            classes = tuple(_member(name, item, "class") for name, item in entities.items())
+        registry = OntologyRegistry(
+            updated_at=_DEFINITION_TIME,
+            classes=classes,
+            properties=tuple(
+                _member(name, item, "property") for name, item in spec.relations.items()
+            ),
+        )
+        return cls._from_registry(registry)
+
+    @classmethod
+    def load(
+        cls, path: str | Path, *, base_iri: str = DEFAULT_BASE_IRI, max_bytes: int = 1_048_576
+    ):
+        """Read one local JSON, Turtle or N-Triples file, strictly and without imports."""
+        if type(max_bytes) is not int or max_bytes < 1:
+            raise ValueError("max_bytes must be a positive integer")
+        target = Path(path)
+        formats = {".ttl": "turtle", ".nt": "nt", ".json": "json"}
+        if target.suffix not in formats:
+            raise ValueError("Expected .json, .ttl or .nt ontology file")
+        if not target.is_file():
+            raise ValueError("Expected a local regular file")
+        with target.open("rb") as file:
+            data = file.read(max_bytes + 1)
+        if len(data) > max_bytes:
+            raise ValueError("Ontology exceeds max_bytes")
+        if target.suffix == ".json":
+            return cls.from_dict(json.loads(data, object_pairs_hook=_unique_object))
+        imported = import_ontology_document(
+            data,
+            document_format=formats[target.suffix],
+            base_iri=base_iri,
+            limits=RDFReadLimits(max_bytes=max_bytes),
+            at=_DEFINITION_TIME,
+        )
+        return cls._from_registry(imported.registry)
+
+    @property
+    def fingerprint(self) -> str:
+        return self._release.fingerprint
+
+    @cached_property
+    def compiled(self) -> CompiledRelease:
+        return NativeOntologyCompiler().compile(self._release)
+
+    @property
+    def schema(self):
+        return self.compiled.schema
+
+    @cached_property
+    def vocabulary(self) -> Vocabulary:
+        return Vocabulary.from_release(self._release, self.schema)

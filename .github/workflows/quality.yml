@@ -2,7 +2,7 @@ name: Python quality
 
 on:
   push:
-    branches: [main]
+    branches: [main, priority-api-simplifications]
   pull_request:
   workflow_call:
 

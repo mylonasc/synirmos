@@ -4,6 +4,12 @@
 
 ## Execution status
 
+**Integration:** #154 slice PRs now target `priority-api-simplifications`.
+It starts at merged `bd69703` (S0 and S1A). Open S2A PR #168 was retargeted;
+dependent topics can build on open slice heads with explicit dependencies.
+Governance/lifecycle simplification remains the absolute priority. Historical
+context and AST enriched parsing stay in the existing scope and stages.
+
 Planning baseline: `9051be9` (Synirmos 0.6.1, GestaltDB 0.18.1). Treat target
 examples as proposals except where verified below. Update this section with stage, slice, PR,
 evidence, remaining checks and blockers at each handoff. Distinguish implementation,
@@ -31,13 +37,25 @@ tests passed, 2 skipped, 92.56% coverage; 48 example tests passed, 1 skipped,
 2 expected failures; package build and installed-wheel smoke passed. Four CI
 checks passed. #155 closed; #156 and #157 unblocked.
 
-**S1A #156 ([PR #167](https://github.com/mylonasc/synirmos/pull/167), pushed
-`97cfd3b`, unmerged):** `KnowledgeBase.open`, `ingest_text`
+**S1A #156 ([PR #167](https://github.com/mylonasc/synirmos/pull/167), merged
+`bd69703`):** `KnowledgeBase.open`, `ingest_text`
 and `document` support proposed-only local capture and scoped lookup without
 an ontology. Three focused tests and `examples/onto_kg/local_workspace.py`
 passed. Changed keys require explicit future replacement semantics (#158).
 Full Python 3.11 gate passed: 1,399 library tests, 92.59% coverage, example
-regressions, build and installed wheel. Next: S1B vocabulary. S2A is in PR #168.
+regressions, build and installed wheel.
+
+**S1B #156 ([PR #169](https://github.com/mylonasc/synirmos/pull/169), pushed
+`5a0ca66`, locally verified, unmerged):**
+`Ontology.from_dict` and local `Ontology.load` now derive shared vocabulary,
+extraction and native plans without artifact export/import or activation.
+Existing GLiNER/Relex construction shares that vocabulary. 56 focused tests and
+`examples/onto_kg/simple_ontology.py` passed. Full Python 3.11 gate with CI extras:
+1,419 library tests passed, 92.64% coverage, 48 example tests passed, 1 skipped,
+2 expected S0 gaps; package and new installed-wheel smoke passed. CI push coverage
+now includes integration. Next: review S1B, continue S2 adapters in #168's line,
+and retain S3 ownership of graph persistence, selection and ingestion. S1 is not
+closed by this PR; combined scoped ingestion/retrieval remains to verify.
 
 ## Decision and motivation
 

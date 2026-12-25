@@ -7,6 +7,12 @@ available on PyPI.
 
 ### Added
 
+- Direct `Ontology.from_dict` / local `Ontology.load` entry points with a shared
+  vocabulary, extraction schema and cached GestaltDB compilation (#156 / S1B).
+  No database activation or artifact export is required. GLiNER/Relex factories
+  reuse the same vocabulary projection; description-free model options are
+  explicit and fingerprinted. No stored data, approval or ID migration is implied.
+
 - Natural-phrase label projection for GLiNER-family extractors (#149, refs
   #119): `natural_phrase_label` in `synirmos.processing.ontology.gliner`
   deterministically maps release names to model-facing phrases
