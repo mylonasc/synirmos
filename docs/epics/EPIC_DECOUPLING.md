@@ -54,6 +54,15 @@ release semantics are unchanged. PR #173 passed the full local gate at
 `56d9866` (1,443 library tests, 92.39% coverage). Next: validated semantic
 extraction and independent supports.
 
+**S3 #158 semantic supports:** repeated observations of one payload keep a
+single current row whose supports accumulate; an exact replay writes nothing.
+Relation identity is now observation-independent (`enrichment-v2`), and
+`withdraw_observation` retires only facts left without any support while
+reinforcing the rest. Merges stamp at the learning time, so earlier pins keep
+the supports known then. The full local gate passed on this branch (1,453
+library tests, 92% coverage, example regressions, build and wheel smoke).
+Older workspaces keep pre-v2 edges as history; see the structural graph guide.
+
 **S2A #157:** After S0 merge `610aa1e`, the [repository extension plan](EPIC_REPOSITORY.md#parser-extension-target)
 introduced bounded graph contributions. Four
 focused tests and the offline example passed. Full gate at `30fc7f7` passed with
