@@ -11,6 +11,7 @@ from ..core.documents import DocumentRevision, SourceSpan
 from ..core.graph import Properties
 from ..core.primitives import FrozenModel
 from ..sources.text_document import CapturedDocument
+from .ontology import native_class_label, native_predicate_label
 
 SourceT = TypeVar("SourceT")
 
@@ -30,6 +31,7 @@ class Relation(FrozenModel):
     target: NonBlank
     evidence: SourceSpan | NonBlank
     metadata: Properties
+    key: NonBlank | None = None
 
 
 class Passage(FrozenModel):
@@ -127,12 +129,13 @@ class Enricher:
 
     def entity(self, label: str, *, key: str, evidence: SourceSpan | str, metadata=None) -> str:
         self._check(evidence)
-        uid = contract_id("entity", self._source, label, key)
+        resolved = native_class_label(label) if label.startswith("onto:") else label
+        uid = contract_id("entity", self._source, resolved, key)
         return self._add(
             self._entities,
             Entity(
                 id=uid,
-                label=label,
+                label=resolved,
                 key=key,
                 evidence=evidence,
                 metadata=Properties({} if metadata is None else metadata),
@@ -140,24 +143,36 @@ class Enricher:
         )
 
     def relate(
-        self, source: str, predicate: str, target: str, *, evidence: SourceSpan | str, metadata=None
+        self,
+        source: str,
+        predicate: str,
+        target: str,
+        *,
+        evidence: SourceSpan | str,
+        key: str | None = None,
+        metadata=None,
     ) -> str:
         if source not in self._entities or target not in self._entities:
             raise ValueError("Declare both relation endpoints in this batch")
         self._check(evidence)
+        resolved = native_predicate_label(predicate) if predicate.startswith("onto:") else predicate
+        if key is not None and (not isinstance(key, str) or not key.strip()):
+            raise ValueError("Relation key must be a nonblank string when provided")
         support = evidence if isinstance(evidence, str) else evidence.model_dump(mode="json")
-        uid = contract_id(
-            "relation", self._scope, source, predicate, target, json_fingerprint(support)
-        )
+        parts = [self._scope, source, resolved, target, json_fingerprint(support)]
+        if key is not None:
+            parts.append(key)
+        uid = contract_id("relation", *parts)
         return self._add(
             self._relations,
             Relation(
                 id=uid,
                 source=source,
-                predicate=predicate,
+                predicate=resolved,
                 target=target,
                 evidence=evidence,
                 metadata=Properties({} if metadata is None else metadata),
+                key=key,
             ),
         )
 

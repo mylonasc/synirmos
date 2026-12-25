@@ -7,6 +7,7 @@ from pathlib import PurePosixPath
 from ..core.contracts import ArtifactSpec, canonical_json, json_fingerprint
 from ..sources.text_document import CapturedDocument
 from .enrichment import Enricher
+from .ontology import emit_file, emit_file_version, git_blob_oid
 from .text import TextParser
 
 _MAX_FOREIGN_KEYS = 4096
@@ -66,16 +67,18 @@ def enrich_paths(paths: Iterable[str], out: Enricher) -> None:
         previous = None
         for depth in range(1, len(path.parts) + 1):
             key = "/".join(path.parts[:depth])
-            label = "File" if depth == len(path.parts) else "Folder"
             locator = f"path:{key}"
-            owner = out.entity(label, key=key, evidence=locator, metadata={"path": key})
+            if depth == len(path.parts):
+                owner = emit_file(out, key, evidence=locator)
+            else:
+                owner = out.entity("Folder", key=key, evidence=locator, metadata={"path": key})
             if previous is not None:
                 out.relate(previous, "CONTAINS", owner, evidence=locator)
             previous = owner
 
 
 def enrich_markdown(source: CapturedDocument, out: Enricher) -> None:
-    """Use the shared Markdown parser once; sections own source-backed passages."""
+    """Use the shared Markdown parser once; sections attach to the versioned file."""
     revision = source.revision
     if revision.media_type != "text/markdown":
         raise ValueError("Expected an explicitly captured Markdown document")
@@ -83,39 +86,39 @@ def enrich_markdown(source: CapturedDocument, out: Enricher) -> None:
     out.describe_parser(
         ArtifactSpec(
             implementation="synirmos.parsing.structural.enrich_markdown",
-            implementation_version="1",
-            config_fingerprint=json_fingerprint({"text_parser": parsed.parser.fingerprint}),
+            implementation_version="2",
+            config_fingerprint=json_fingerprint(
+                {"text_parser": parsed.parser.fingerprint, "version_addressed": True}
+            ),
         )
     )
-    doc = revision.document.document_id
-    owner = out.entity(
-        "Document",
-        key=doc,
-        evidence="document",
-        metadata={
-            "path": revision.document.key.native_key,
-            "media_type": revision.media_type,
-        },
-    )
+    path = revision.document.key.native_key
+    blob_oid = git_blob_oid(source.data)
+    _, version = emit_file_version(out, path, blob_oid)
     for section in parsed.sections:
         if section.span.start == section.span.end:
             continue
-        meta = {"heading": section.heading, "level": section.level, "slug": section.slug}
+        meta = {
+            "language": "markdown",
+            "heading": section.heading,
+            "level": section.level,
+            "slug": section.slug,
+        }
         child = out.entity(
             "Section",
-            key=canonical_json([doc, section.ordinal]),
+            key=canonical_json([path, blob_oid, section.ordinal]),
             evidence=section.span,
             metadata=meta,
         )
-        out.relate(owner, "CONTAINS", child, evidence=section.span)
+        out.relate(version, "CONTAINS", child, evidence=section.span)
         out.passage(section.span, owner=child, metadata=meta)
     for link in parsed.links:
         reference = out.entity(
             "LinkReference",
-            key=canonical_json([doc, link.target]),
+            key=canonical_json([path, blob_oid, link.target]),
             evidence=f"link:{link.target}",
             metadata={"target": link.target},
         )
-        out.relate(owner, "REFERENCES", reference, evidence=link.span)
+        out.relate(version, "REFERENCES", reference, evidence=link.span)
     if parsed.truncated:
         out.note("markdown-truncated")

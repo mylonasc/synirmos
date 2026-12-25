@@ -32,7 +32,7 @@ def test_captured_python_persists_once_with_owned_quote_and_native_relationship(
     parsed = parse_enriched(capture, parser)
     with KnowledgeBase.open(tmp_path) as kb:
         report = kb.ingest(parsed, capture=capture)
-        assert (report.entities, report.relationships, report.passages) == (3, 2, 1)
+        assert (report.entities, report.relationships, report.passages) == (4, 3, 1)
         with pytest.raises(ValueError, match="Byte evidence requires"):
             kb.ingest(parsed, observed_at=AT)
         with pytest.raises(ValueError, match="Cypher writes"):
@@ -40,15 +40,16 @@ def test_captured_python_persists_once_with_owned_quote_and_native_relationship(
     with KnowledgeBase.open(tmp_path) as kb:
         replay = kb.ingest(parsed, capture=capture)
         assert replace(replay, supports=report.supports) == report
-        assert replay.supports == SupportStats(new=0, supported=0, recorded=7)
+        assert replay.supports == SupportStats(new=0, supported=0, recorded=9)
         result = kb.cypher(
-            "MATCH (f:File)-[:DEFINES]->(c:Class)-[:DEFINES]->(m:Method) "
+            "MATCH (v:FileVersion)-[:OF_FILE]->(f:File) "
+            "MATCH (v)-[:DEFINES]->(c:Class)-[:DEFINES]->(m:Method) "
             "MATCH (p:Chunk)-[:PART_OF]->(m) WHERE f.path = $path "
-            "RETURN c.name AS c, m.name AS m, p.text AS quote",
+            "RETURN c.name AS c, m.name AS m, p.text AS quote, c.language AS lang",
             params={"path": "src/auth.py"},
         )
         assert result.records == [
-            {"c": "Gateway", "m": "authenticate", "quote": '"""Check tokens."""'}
+            {"c": "Gateway", "m": "authenticate", "quote": '"""Check tokens."""', "lang": "python"}
         ]
         assert kb.cypher("MATCH (n:EnrichmentObservation) RETURN count(n) AS n").records == [
             {"n": 1}

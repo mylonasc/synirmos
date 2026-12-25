@@ -118,7 +118,13 @@ flowchart TD
 | Host / Studio | Trust boundaries, review decisions, job dispatch, progress, operational recovery | Mandatory application setup in the library quickstart |
 
 GestaltDB is a deliberate dependency. Pure parsers and proposers still run without
-opening it. LanceDB is the supported hybrid engine; retain the explicit `rag`
+opening it. The long-term enrichment architecture is **language- and source-agnostic**:
+`Enricher`, pure structural `Ontology` fragments (`document`, `code`, `git`) with
+typed `DatatypeProperty` metadata, version-addressed `FileVersion` identities, and
+`ParserRegistry` define one stable contract toward storage, retrieval and reasoning.
+Specialized Git/GitHub or language-specific adapters (such as future optional
+Tree-sitter grammars) build richer observations on top of that same interface rather
+than introducing parallel storage pipelines. LanceDB is the supported hybrid engine; retain the explicit `rag`
 install path so deterministic use needs no embedding service. No automatic remote
 calls, hidden crawling or execution of indexed code. No requirement for another
 backend, full OWL/SHACL, unrestricted agent Cypher or general reasoning engine.
@@ -251,6 +257,23 @@ recorded counts. Full local gate with CI extras passed at `1b15533`: 1,453
 library tests (92% coverage), 39 example regressions, build and
 installed-wheel smoke. Remaining S3 work: ontology-guided extraction/validation
 surface and larger bounded batches.
+
+**S3 #158 version-addressed multi-language enrichment (`feat/s3-versioned-multilang-enrichment`,
+stacked on #174):** unified structural parser emissions under Synirmos's pure
+`Ontology` model (`Ontology.structural("document", "code", "git")`,
+`Ontology.compose(...)`, collision-safe `native_labels()` / `native_predicates()`,
+and `onto:` normalization in `Enricher`). Adopted a **version-addressed code and
+document graph**: `FileVersion` keyed by `(path, git_blob_oid)` links
+`OF_FILE -> File`, so `enrich_git_changes`, `enrich_python`, `enrich_typescript`
+(new zero-dependency TypeScript/JavaScript second language), and `enrich_markdown`
+compose on the same immutable `FileVersion` without leaking stale symbols across
+commits or branches. Added the language- and source-agnostic `ParserRegistry` /
+`LanguageEnricher` plugin seam and bounded multi-observation `KnowledgeBase.ingest_many`.
+Fixed PR #174 review findings: optional edge qualifier `key` on `Enricher.relate`
+(fixing multi-alias Python/TS `IMPORTS`), refusal of backdated withdrawals that
+would erase newer supports, paginated endpoint scoping in `current_rows`, and
+full write-count checking in `map_enrichment`. Verified offline in
+`examples/onto_kg/multilang_repository.py` and `tests/test_multilang_versioned_graph.py`.
 
 Dependencies are **direct completion gates**, not a ban on early design or fixture
 work. S1 and S2 run in parallel. After S5, S6 and S7 can proceed independently:

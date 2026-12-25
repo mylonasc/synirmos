@@ -8,16 +8,18 @@ from ..core.contracts import ArtifactSpec, canonical_json, json_fingerprint
 from ..core.documents import DocumentLimitError, SourceSpan
 from ..sources.text_document import CapturedDocument
 from .enrichment import Enricher
+from .ontology import emit_file_version, git_blob_oid
 
 _DEFINITIONS = (ast.ClassDef, ast.FunctionDef, ast.AsyncFunctionDef)
 _MAX_INPUT_BYTES = 2 * 1024 * 1024
 _ARTIFACT = ArtifactSpec(
     implementation="synirmos.parsing.python.enrich_python",
-    implementation_version="1",
+    implementation_version="2",
     config_fingerprint=json_fingerprint(
         {
             "ast_runtime": [sys.implementation.name, *sys.version_info[:3]],
-            "encoding": "utf-8-bom-crlf-byte-spans-v1",
+            "encoding": "utf-8-bom-crlf-byte-spans-v2",
+            "version_addressed": True,
             "max_input_bytes": _MAX_INPUT_BYTES,
         }
     ),
@@ -60,21 +62,31 @@ def _import(node, span, owner, path, out):
         # An import is a syntactic reference, not evidence that a module resolved.
         level = node.level if isinstance(node, ast.ImportFrom) else 0
         module = node.module if isinstance(node, ast.ImportFrom) else alias.name
-        key = canonical_json([path if level else None, level, module, alias.name])
+        key = canonical_json(["python", path if level else None, level, module, alias.name])
         locator = f"import:{key}"
         reference = out.entity(
             "ImportReference",
             key=key,
             evidence=locator,
-            metadata={"module": module, "level": level, "name": alias.name},
+            metadata={
+                "language": "python",
+                "module": module,
+                "level": level,
+                "name": alias.name,
+            },
         )
-        # Alias spans distinguish repeated imports with different local aliases.
+        # Explicit qualifier distinguishes repeated imports with different local aliases.
         out.relate(
-            owner, "IMPORTS", reference, evidence=span(alias), metadata={"alias": alias.asname}
+            owner,
+            "IMPORTS",
+            reference,
+            evidence=span(alias),
+            key=canonical_json(["alias", alias.asname]),
+            metadata={"alias": alias.asname},
         )
 
 
-def _walk(node, owner, path, starts, revision, out):
+def _walk(node, owner, path, blob_oid, starts, revision, out):
     """Visit statement blocks without descending into irrelevant expressions."""
     stack = [(iter(node.body), owner, (), False, {})]
     while stack:
@@ -92,9 +104,10 @@ def _walk(node, owner, path, starts, revision, out):
             location = _span(revision, starts, member)
             symbol = out.entity(
                 label,
-                key=canonical_json([path, [list(segment) for segment in scope]]),
+                key=canonical_json([path, blob_oid, [list(segment) for segment in scope]]),
                 evidence=location,
                 metadata={
+                    "language": "python",
                     "name": member.name,
                     "qualname": ".".join(name for name, _ in scope),
                     "line": member.lineno,
@@ -111,7 +124,7 @@ def _walk(node, owner, path, starts, revision, out):
 
 
 def enrich_python(source: CapturedDocument, out: Enricher) -> None:
-    """Emit definitions, import references and exact docstring literal spans in one parse."""
+    """Emit version-addressed definitions, imports and docstring spans in one parse."""
     revision, data = source.revision, source.data
     out.describe_parser(_ARTIFACT)
     if len(data) > _MAX_INPUT_BYTES:
@@ -119,7 +132,8 @@ def enrich_python(source: CapturedDocument, out: Enricher) -> None:
     if revision.encoding.lower() not in {"utf-8", "utf-8-sig"}:
         raise ValueError("Python enrichment expects UTF-8 source")
     path = revision.document.key.native_key
-    file = out.entity("File", key=path, evidence=f"path:{path}", metadata={"path": path})
+    blob_oid = git_blob_oid(data)
+    _, version = emit_file_version(out, path, blob_oid)
     try:
         tree, starts = parse_python_ast(data.decode("utf-8-sig"), data)
     except UnicodeDecodeError:
@@ -128,5 +142,5 @@ def enrich_python(source: CapturedDocument, out: Enricher) -> None:
     except (SyntaxError, ValueError, RecursionError):
         out.note("python-syntax")
         return
-    _docstring(tree, file, revision, starts, out)
-    _walk(tree, file, path, starts, revision, out)
+    _docstring(tree, version, revision, starts, out)
+    _walk(tree, version, path, blob_oid, starts, revision, out)

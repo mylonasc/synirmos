@@ -100,8 +100,14 @@ constraints remain in `ontology.schema`. Alternatives do not compile as multiple
 conjunctive domain/range axioms.
 
 `KnowledgeBase.open(path, ontology=ontology)` binds the definition to new
-structural observations without publishing or approving it. Inspect the saved
-version with `kb.observation(source_instance, revision_id, at=...)`. See the
+structural observations without publishing or approving it. Built-in structural
+enrichments share the same `Ontology` abstraction via `Ontology.structural("document", "code", "git")`
+(including `CodeSymbol` / `Artifact` hierarchies and typed `DatatypeProperty`
+metadata such as `language`, `path`, `blob_oid`, `qualname` and `line`) and can
+be merged cleanly with any domain ontology via `Ontology.compose(Ontology.structural(), domain)`.
+`ontology.native_labels()` and `ontology.native_predicates()` provide collision-checked
+canonical `onto:` ↔ native Cypher mappings. Inspect the saved version with
+`kb.observation(source_instance, revision_id, at=...)`. See the
 [structural graph guide](STRUCTURAL_GRAPH.md#bind-parser-and-ontology-provenance).
 This does not enable unreviewed facts in governed reads or replace the
 ontology-aware extraction pipeline, which is a separate S3 checkpoint.

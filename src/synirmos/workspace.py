@@ -2,7 +2,7 @@
 
 from __future__ import annotations
 
-from collections.abc import Callable, Iterator
+from collections.abc import Callable, Iterable, Iterator
 from contextlib import contextmanager
 from dataclasses import dataclass, replace
 from datetime import UTC, datetime
@@ -20,6 +20,7 @@ from .core.temporal import ReadPoint, RevisionTiming, ValidInterval
 from .facade import KnowledgeStore, Synirmos, TrustedAccess
 from .ontology import Ontology
 from .parsing.enrichment import Enricher, Enrichment, parse_enriched
+from .parsing.registry import ParserRegistry
 from .sources.text_document import CapturedDocument, capture_text
 from .storage.errors import ReadIntegrityError
 from .storage.local_replacement import document_records, lexical_projection, replacement_batch
@@ -67,6 +68,17 @@ class StructureReport:
     passages: int
     diagnostics: tuple[str, ...]
     supports: SupportStats
+
+
+@dataclass(frozen=True)
+class IngestManyReport:
+    observations: int
+    entities: int
+    relationships: int
+    passages: int
+    skipped: int
+    supports: SupportStats
+    diagnostics: tuple[str, ...]
 
 
 @dataclass(frozen=True)
@@ -151,6 +163,7 @@ class KnowledgeBase:
         parser_artifact: ArtifactSpec | None = None,
         capture: CapturedDocument | None = None,
         observed_at: datetime | None = None,
+        limits: WriteLimits | None = None,
     ) -> StructureReport:
         """Persist one observation, parsing once or reusing a pre-parsed contribution.
 
@@ -206,14 +219,14 @@ class KnowledgeBase:
             timing=timing,
             approval=ApprovalStatus.PROPOSED,
         )
-        limits = WriteLimits()
-        ontology_fingerprint, definition = self._ontology_binding(visibility, limits)
+        effective_limits = limits if limits is not None else WriteLimits()
+        ontology_fingerprint, definition = self._ontology_binding(visibility, effective_limits)
         profile, writes = map_enrichment(
             batch,
             capture=capture,
             visibility=visibility,
             run_id=self._graph.run_id,
-            limits=limits,
+            limits=effective_limits,
             ontology_fingerprint=ontology_fingerprint,
             definition=definition,
         )
@@ -221,7 +234,9 @@ class KnowledgeBase:
         with self._read_at(now, limits=SUPPORT_READ_LIMITS) as reader:
             writes, supports = merge_supports(reader, writes, at=now)
         if writes.entities or writes.relationships:
-            self._graph.writer(profile=profile, policy=self._policy, limits=limits).write(writes)
+            self._graph.writer(profile=profile, policy=self._policy, limits=effective_limits).write(
+                writes
+            )
             self._graph.prepare_reads()
         return StructureReport(
             batch.revision_id,
@@ -230,6 +245,57 @@ class KnowledgeBase:
             len(batch.passages),
             batch.diagnostics,
             supports,
+        )
+
+    def ingest_many(
+        self,
+        sources: Iterable[CapturedDocument],
+        *,
+        registry: ParserRegistry | None = None,
+        fallback: Callable[[CapturedDocument, Enricher], None] | None = None,
+        max_observations: int = 256,
+        limits: WriteLimits | None = None,
+    ) -> IngestManyReport:
+        """Ingest a bounded stream of captured documents via a language-agnostic registry.
+
+        Each matched document commits atomically as its own observation, so large
+        multi-language repositories stay within per-transaction limits without
+        buffering a whole-corpus Python graph.
+        """
+        if type(max_observations) is not int or max_observations < 1:
+            raise ValueError("max_observations must be a positive integer")
+        active = registry if registry is not None else ParserRegistry.default()
+        observations = entities = relationships = passages = skipped = 0
+        new_s = supported_s = recorded_s = 0
+        diagnostics: list[str] = []
+        for source in sources:
+            if not isinstance(source, CapturedDocument):
+                raise TypeError("ingest_many expects CapturedDocument items")
+            batch = active.parse(source, fallback=fallback)
+            if batch is None:
+                skipped += 1
+                continue
+            if observations >= max_observations:
+                raise ValueError("Source stream exceeds max_observations")
+            report = self.ingest(batch, capture=source, limits=limits)
+            observations += 1
+            entities += report.entities
+            relationships += report.relationships
+            passages += report.passages
+            new_s += report.supports.new
+            supported_s += report.supports.supported
+            recorded_s += report.supports.recorded
+            for code in report.diagnostics:
+                if code not in diagnostics:
+                    diagnostics.append(code)
+        return IngestManyReport(
+            observations=observations,
+            entities=entities,
+            relationships=relationships,
+            passages=passages,
+            skipped=skipped,
+            supports=SupportStats(new=new_s, supported=supported_s, recorded=recorded_s),
+            diagnostics=tuple(diagnostics),
         )
 
     def _ontology_binding(self, visibility, limits):
@@ -285,11 +351,14 @@ class KnowledgeBase:
         self, source_instance: str, revision_id: str, *, at: datetime | None = None
     ) -> WithdrawalReport | None:
         """Retire one observation's supports and only the facts left without any support."""
-        instant = datetime.now(UTC) if at is None else ensure_utc(at)
-        if instant > datetime.now(UTC):
+        now = datetime.now(UTC)
+        instant = now if at is None else ensure_utc(at)
+        if instant > now:
             raise ValueError("A withdrawal cannot come from the future")
         limits = WriteLimits()
-        with self._read_at(instant, limits=SUPPORT_READ_LIMITS) as reader:
+        # Always authenticate active supports at write time (`now`) so a backdated
+        # timestamp can never hide a newer observation's independent support.
+        with self._read_at(now, limits=SUPPORT_READ_LIMITS) as reader:
             planned = withdrawal(
                 self._graph,
                 reader,

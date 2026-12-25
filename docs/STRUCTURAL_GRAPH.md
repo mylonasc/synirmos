@@ -1,22 +1,37 @@
 # Persist and query one structural observation
 
-Run `uv run python -m examples.onto_kg.structural_graph`. The offline S0 Git
-fixture and a captured Python blob produce separate comparison and syntax
-batches. Their `File` identity matches, so a native Cypher pattern can traverse
-from a commit to a changed file to the class and its docstring. No model,
-publication journal, release, or user-created policy is needed.
+Run `uv run python -m examples.onto_kg.structural_graph` or
+`uv run python -m examples.onto_kg.multilang_repository`. Structural parsers emit
+a **version-addressed code and document graph** using one language- and
+source-agnostic contract: every file capture computes its canonical 40-hex Git
+blob OID and emits `FileVersion(path, blob_oid) -[:OF_FILE]-> File(path)`.
+Git comparisons, Python AST, TypeScript/JavaScript, and Markdown all land on the
+exact same `FileVersion`, so native Cypher can traverse from a commit to the exact
+file version modified by that commit without leaking stale symbols across edits or
+branches. No model, publication journal, release, or user-created policy is needed.
 
 ```python
-from synirmos import KnowledgeBase
+from synirmos import KnowledgeBase, Ontology
 from synirmos.parsing.python import enrich_python
 
-with KnowledgeBase.open("./repo-graph") as kb:
+with KnowledgeBase.open("./repo-graph", ontology=Ontology.structural()) as kb:
     report = kb.ingest(captured_python, parser=enrich_python)
     rows = kb.cypher(
-        "MATCH (f:File)-[:DEFINES]->(c:Class) WHERE f.path = $path RETURN c.name",
+        "MATCH (v:FileVersion)-[:OF_FILE]->(f:File) "
+        "MATCH (v)-[:DEFINES]->(c:Class) WHERE f.path = $path RETURN c.name, c.language",
         params={"path": "src/auth/gateway.py"},
     ).records
 ```
+
+For multi-language repositories, use `ParserRegistry` (pre-registered with Python,
+TypeScript, JavaScript, and Markdown; extensible via `registry.register(LanguageEnricher(...))`)
+with bounded `kb.ingest_many(captures, registry=..., max_observations=...)`. Each
+matched document commits atomically as its own observation, reusing unchanged
+`FileVersion` nodes via support unioning. Custom parsers may also pass an explicit
+`key=` qualifier to `out.relate(...)` when multiple edges between the same endpoints
+carry distinct metadata (for example aliased `IMPORTS`), and may emit either native
+names (`"FileVersion"`, `"DEFINES"`) or canonical ontology IDs (`"onto:file_version"`,
+`"onto:defines"`).
 
 Native sources provide `source_instance`, `revision_id` and `observed_at` when
 calling a parser without a `CapturedDocument`. Pass the original observation
@@ -107,13 +122,15 @@ and a backdated observation cannot leak its supports into an earlier read.
 Withdrawal works the same way. `kb.withdraw_observation` retires that
 observation's evidence nodes and its observation record, reinforces with the
 remaining supports every fact another observation still supports, and retracts
-only the facts left without any support. Reads pinned before the withdrawal
-still see the earlier supports. An unknown or already-withdrawn observation
-returns `None`, and a withdrawal from the future is refused. Nothing outside
-that observation's supports is rewritten.
+only the facts left without any support. reads pinned before the withdrawal still see the earlier supports. An unknown or
+already-withdrawn observation returns `None`, and both future withdrawals and
+backdated withdrawals earlier than any active recorded support are refused.
+Nothing outside that observation's supports is rewritten.
 
 Relation identity no longer includes the observation: one
-`(source, predicate, target)` keeps one logical edge across observations.
+`(source, predicate, target)` (plus optional `Relation.key` qualifier when
+distinct metadata edges coexist between the same endpoints) keeps one logical
+edge across observations.
 This is the `enrichment-v2` mapping (`implementation_version="2"`,
 `identity_version="enrichment-v2"`). Workspaces written with the earlier
 mapping keep their observation-scoped edges as readable history, but a

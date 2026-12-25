@@ -48,7 +48,12 @@ def test_python_ast_joint_run_reuses_exact_source_spans_and_scope(monkeypatch):
         for e in batch.relations
         if e.predicate == "DEFINES"
     ]
-    assert definitions == [("File", "Class"), ("Class", "Method"), ("Method", "Function")]
+    assert definitions == [("FileVersion", "Class"), ("Class", "Method"), ("Method", "Function")]
+    assert [
+        (nodes[e.source].label, nodes[e.target].label)
+        for e in batch.relations
+        if e.predicate == "OF_FILE"
+    ] == [("FileVersion", "File")]
     [passage] = batch.passages
     assert passage.span.extract(source.data) == '"""Valide π."""'.encode()
     assert nodes[passage.owner].metadata.to_dict()["async"] is True
@@ -66,7 +71,8 @@ def test_python_ast_joint_run_reuses_exact_source_spans_and_scope(monkeypatch):
 
 def test_incomplete_python_is_not_successful_empty_coverage():
     bad = parse_enriched(capture("def (", "broken.py"), python_parser.enrich_python)
-    assert bad.diagnostics == ("python-syntax",) and not bad.relations
+    assert bad.diagnostics == ("python-syntax",)
+    assert [r.predicate for r in bad.relations] == ["OF_FILE"]
     partial = parse_enriched(
         capture(PYTHON, "src/gateway.py"), python_parser.enrich_python, max_items=2
     )
@@ -95,7 +101,8 @@ def test_markdown_structural_passages_and_unresolved_links():
     [passage] = batch.passages
     assert passage.span.extract(source.data) == source.data
     assert passage.metadata.to_dict()["heading"] == "Π"
-    assert [edge.predicate for edge in batch.relations] == ["CONTAINS", "REFERENCES"]
+    assert [edge.predicate for edge in batch.relations] == ["OF_FILE", "CONTAINS", "REFERENCES"]
+    assert batch.entities[0].label == "File" and batch.entities[1].label == "FileVersion"
     assert batch.entities[-1].metadata.to_dict()["target"] == "other.md"
 
 
