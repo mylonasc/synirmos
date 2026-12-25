@@ -210,6 +210,18 @@ Remaining
 S3 work: explicit replacement and independent support changes, parser/config
 binding, ontology-aware extraction and validation, and larger bounded batches.
 
+**S3 #158 local replacement ([PR #172](https://github.com/mylonasc/synirmos/pull/172),
+stacked on #171):** `replace_text` atomically
+replaces an exact local text revision and retires only its lexical records and
+owned evidence. Pinned reads, independent same-text sources, restart/replay,
+multiple chunks, empty edits and refusal of oversized edits are covered. A
+native sequence probe measured one commit for replacement and zero for replay.
+Governed append remains append. Separate local/original S0 assertions now pass;
+this does not retire semantic supports or synchronize LanceDB. Full local gate
+with CI extras passed at `bced70b`: 1,439 library tests (92.38% coverage),
+51 example tests, package build and installed-wheel smoke. Next: parser/config
+and ontology binding, followed by semantic-support handling.
+
 Dependencies are **direct completion gates**, not a ban on early design or fixture
 work. S1 and S2 run in parallel. After S5, S6 and S7 can proceed independently:
 S6 initially uses frozen, explicitly rebuilt generations; integrated continuous

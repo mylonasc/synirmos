@@ -33,9 +33,13 @@ explicit grants and policies; no automatic adoption or format conversion.
 Validity defaults to first capture. Backdating `valid_from` never backdates
 knowledge. A `document(key, at=...)` lookup uses that instant for both source
 validity and knowledge. Repeating the same text and validity reuses the original
-observation. Different text or validity at an existing key is refused; writing a
-new key is independent evidence, not replacement. Explicit replacement belongs
-to S3. A missing visible key returns `None`; incomplete reads fail explicitly.
+observation. Different text or validity at an existing key is refused by
+`ingest_text`; writing a new key is independent evidence, not replacement. Use
+`replace_text(text, key=..., replacing=revision_id)` to replace a local plain-text
+revision atomically. It retires only that revision's lexical records and evidence
+from the replacement time onward. Older scoped reads remain reproducible, and a
+retry cannot overwrite a newer revision. A missing visible key returns `None`;
+incomplete reads fail explicitly.
 
 ## Ontology without publication
 

@@ -37,5 +37,25 @@ Exact replay is idempotent; conflicting use of an observation identity fails.
   ordinary agent context, or a Synirmos historical knowledge cutoff. Do not
   expose it as an unrestricted agent tool. Pinned scoped retrieval is separate.
 - Ingestion adds an observation; it does not replace older source support.
-  This API does not auto-approve anything. Replacement, ontology-aware extraction
-  and larger streaming ingress remain in S3; as-of hybrid context is in S4–S7.
+  This API does not auto-approve anything. Ontology-aware extraction and larger
+  streaming ingress remain in S3; as-of hybrid context is in S4–S7.
+
+## Replace a local note explicitly
+
+```python
+with KnowledgeBase.open("./notes") as kb:
+    first = kb.ingest_text("Ada uses the alias JSmith.", key="note").document
+    report = kb.replace_text("Ada withdrew the alias.", key="note", replacing=first.revision_id)
+    assert kb.document("note", at=first.observed_at) == first
+```
+
+Run `uv run python -m examples.onto_kg.replace_note`. Only the replacement text
+appears in current local Cypher. The previous text and citations remain visible
+at their historical cutoff. An independent key holding identical text keeps its
+own chunks and evidence. The expected revision ID prevents a stale request
+from overwriting a later edit. Replay succeeds if that exact replacement is
+still current. The whole replacement must fit one native transaction; an
+oversized or incompletely read revision is refused without retiring the old one.
+This is limited to local plain text. It does not replace arbitrary parser
+observations, change governed append semantics, revise semantic supports or
+synchronize a hybrid index.

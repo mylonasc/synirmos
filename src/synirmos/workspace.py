@@ -4,7 +4,7 @@ from __future__ import annotations
 
 from collections.abc import Callable, Iterator
 from contextlib import contextmanager
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from datetime import UTC, datetime
 from pathlib import Path
 from typing import Self, TypeVar
@@ -12,13 +12,15 @@ from uuid import UUID, uuid4
 
 from .core.context import ContextRequest, KnowledgeQuery, ResultStatus
 from .core.contracts import SourceKey, json_fingerprint
-from .core.documents import ContentReference
+from .core.documents import ContentReference, TextDocument
 from .core.graph import ApprovalStatus, Visibility, WriteLimits
+from .core.limits import ReadLimits
 from .core.primitives import ensure_utc
 from .core.temporal import ReadPoint, RevisionTiming, ValidInterval
 from .facade import KnowledgeStore, Synirmos, TrustedAccess
 from .parsing.enrichment import Enricher, Enrichment, parse_enriched
-from .sources.text_document import CapturedDocument
+from .sources.text_document import CapturedDocument, capture_text
+from .storage.local_replacement import document_records, lexical_projection, replacement_batch
 from .storage.mappings.enrichment import map_enrichment
 from .storage.write_policy import WritePolicy
 
@@ -36,6 +38,7 @@ class LocalDocument:
     valid_from: datetime
     observed_at: datetime
     approval: ApprovalStatus
+    supersedes_revision_id: str | None = None
 
 
 @dataclass(frozen=True)
@@ -183,6 +186,12 @@ class KnowledgeBase:
         """Read one document at an instant, using that instant as the knowledge cutoff."""
         instant = datetime.now(UTC) if at is None else ensure_utc(at)
         identifier = SourceKey(source_instance=self._source, native_key=key).identifier("document")
+        with self._read_at(instant) as reader:
+            entity = self._document_record(identifier, reader)
+        return self._summary(entity) if entity is not None else None
+
+    @contextmanager
+    def _read_at(self, instant, *, limits: ReadLimits | None = None):
         policy = self._policy
         access = TrustedAccess(
             principal_id=policy.principal_id,
@@ -190,6 +199,7 @@ class KnowledgeBase:
             source_instances=policy.source_instances,
             collection_ids=policy.collection_ids,
             approvals=policy.approvals,
+            limits=limits or ReadLimits(),
         )
         with self._store._scoped_read(
             activation_id=None,
@@ -197,18 +207,28 @@ class KnowledgeBase:
             ontology_profile=None,
             known_at=ReadPoint(valid_time=instant, info_horizon=instant),
         ) as session:
-            result = session.reader.read(
-                ContextRequest(
-                    scope=session.scope,
-                    subject_id=identifier,
-                    query=KnowledgeQuery(entity_ids=(identifier,), relationship_ids=()),
-                )
+            yield session.reader
+
+    @staticmethod
+    def _document_record(identifier, reader):
+        result = reader.read(
+            ContextRequest(
+                scope=reader.scope,
+                subject_id=identifier,
+                query=KnowledgeQuery(entity_ids=(identifier,), relationship_ids=()),
             )
+        )
         if result.status != ResultStatus.COMPLETE or result.gaps:
             raise RuntimeError("Incomplete local document read")
         if not result.entities:
             return None
         (entity,) = result.entities
+        if entity.labels != ("Document",):
+            raise ValueError("Key does not name a local text document")
+        return entity
+
+    @staticmethod
+    def _summary(entity):
         props = entity.properties.to_dict()
         timing = entity.visibility.timing
         return LocalDocument(
@@ -219,6 +239,74 @@ class KnowledgeBase:
             timing.valid.start,
             timing.observed_at,
             entity.visibility.approval,
+            props.get("supersedes_revision_id"),
+        )
+
+    def replace_text(self, text: str, *, key: str, replacing: str) -> IngestReport:
+        """Replace one exact text revision; retire its lexical projection in one commit."""
+        now = datetime.now(UTC)
+        source_key = SourceKey(source_instance=self._source, native_key=key)
+        identifier = source_key.identifier("document")
+        limits = WriteLimits()
+        digest = ContentReference.from_bytes(text.encode()).digest
+        read_limits = ReadLimits(
+            max_results=limits.max_records, max_output_bytes=limits.max_payload_bytes
+        )
+        with self._read_at(now, limits=read_limits) as reader:
+            current = self._document_record(identifier, reader)
+            if current is None:
+                raise ValueError("Cannot replace a missing local document")
+            props = current.properties.to_dict()
+            replay = (
+                props.get("supersedes_revision_id") == replacing
+                and props["content_digest"] == digest
+            )
+            if not replay and props["revision_id"] != replacing:
+                raise ValueError("Local text has a different current revision")
+            prior = (
+                None
+                if replay
+                else document_records(
+                    self._graph, reader, identifier, replacing, limit=limits.max_records
+                )
+            )
+        timing = (
+            current.visibility.timing
+            if replay
+            else RevisionTiming(
+                valid=ValidInterval(start=now),
+                observed_at=now,
+                info_horizon=now,
+            )
+        )
+        captured = capture_text(
+            text, document=TextDocument(key=source_key, title=key), timing=timing
+        )
+        revision = captured.revision.model_copy(update={"supersedes_revision_id": replacing})
+        captured = replace(captured, revision=revision)
+        visibility = current.visibility.model_copy(update={"timing": timing})
+        if prior is None:
+            parsed, chunks, _ = lexical_projection(captured, visibility, limits=limits)
+            return IngestReport(self._summary(current), len(chunks), len(parsed.sections), ())
+        profile, batch, chunks, sections = replacement_batch(
+            captured, visibility, prior, run_id=self._graph.run_id, limits=limits
+        )
+        self._graph.writer(profile=profile, policy=self._policy, limits=limits).write(batch)
+        self._graph.prepare_reads()
+        return IngestReport(
+            LocalDocument(
+                identifier,
+                revision.revision_id,
+                revision.content.digest,
+                revision.content.byte_length,
+                now,
+                now,
+                visibility.approval,
+                replacing,
+            ),
+            chunks,
+            sections,
+            (),
         )
 
     def ingest_text(
@@ -234,9 +322,9 @@ class KnowledgeBase:
             if prior.content_digest != ContentReference.from_bytes(text.encode()).digest or (
                 valid_from is not None and start != prior.valid_from
             ):
-                raise ValueError(
-                    "Document key already used; choose a new key for a new observation"
-                )
+                raise ValueError("Document key already used; use replace_text or choose a new key")
+            if prior.supersedes_revision_id is not None:
+                return self.replace_text(text, key=key, replacing=prior.supersedes_revision_id)
             start, now = prior.valid_from, prior.observed_at
         doc = self._store.ingest_document(
             key,

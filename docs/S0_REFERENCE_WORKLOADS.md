@@ -69,9 +69,11 @@ semantics; S6/S7 must verify the old alias disappears from current feedback and
 search after replacement, without erasing history or independent support
 ([evidence](https://github.com/mylonasc/synirmos/issues/158#issuecomment-8046530437)).
 
-The remaining strict expected failure covers missing replacement behavior.
-Convert it to a passing regression when S3 implements replacement. This is not
-a waiver of acceptance. No existing store or API migration in S0A.
+S3 splits the append oracle from the replacement oracle: governed append keeps
+both observations, while the [local replacement example](STRUCTURAL_GRAPH.md#replace-a-local-note-explicitly)
+retires the superseded lexical evidence from current reads. Scoped regressions
+cover pinned historical reads and independent owners. Governed support and
+indexed context are separate acceptance checks; the S0 run still measures append.
 
 ## Initial observations for S0B
 

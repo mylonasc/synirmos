@@ -89,6 +89,14 @@ def test_timing_owners_and_replay(workload, history):
         assert workload.quotes(history[key]) == [workload.ALIAS]
 
 
-@pytest.mark.xfail(strict=True, reason="S3 #158: same-key ingest alone does not retire old text")
-def test_prior_alias_is_not_a_current_hit(history):
-    assert all(not history[key]["chunk_ids"] for key in ("after", "replayed"))
+def test_governed_append_does_not_imply_replacement(workload, history):
+    for key in ("after", "replayed"):
+        assert workload.quotes(history[key]) == [workload.ALIAS]
+
+
+def test_local_replacement_retires_the_exact_prior_occurrence(monkeypatch, tmp_path):
+    monkeypatch.syspath_prepend(str(Path(__file__).resolve().parents[3]))
+    from examples.onto_kg.replace_note import run
+
+    current = run(tmp_path / "local")
+    assert current == ["John Smith withdrew the previous alias."]
