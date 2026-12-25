@@ -11,17 +11,20 @@ from typing import Self, TypeVar
 from uuid import UUID, uuid4
 
 from .core.context import ContextRequest, KnowledgeQuery, ResultStatus
-from .core.contracts import SourceKey, json_fingerprint
+from .core.contracts import ArtifactSpec, SourceKey, json_fingerprint
 from .core.documents import ContentReference, TextDocument
 from .core.graph import ApprovalStatus, Visibility, WriteLimits
 from .core.limits import ReadLimits
 from .core.primitives import ensure_utc
 from .core.temporal import ReadPoint, RevisionTiming, ValidInterval
 from .facade import KnowledgeStore, Synirmos, TrustedAccess
+from .ontology import Ontology
 from .parsing.enrichment import Enricher, Enrichment, parse_enriched
 from .sources.text_document import CapturedDocument, capture_text
+from .storage.errors import ReadIntegrityError
 from .storage.local_replacement import document_records, lexical_projection, replacement_batch
-from .storage.mappings.enrichment import map_enrichment
+from .storage.mappings.enrichment import OBSERVATION_LABEL, map_enrichment, observation_id
+from .storage.mappings.local_ontology import definition_id, definition_write, read_definition
 from .storage.write_policy import WritePolicy
 
 _Source = TypeVar("_Source")
@@ -58,12 +61,25 @@ class StructureReport:
     diagnostics: tuple[str, ...]
 
 
+@dataclass(frozen=True)
+class Observation:
+    source_instance: str
+    revision_id: str
+    observed_at: datetime
+    parser_artifact: ArtifactSpec | None
+    ontology: Ontology | None
+    diagnostics: tuple[str, ...]
+
+
 class KnowledgeBase:
     """An isolated local workspace; the caller owns and trusts the directory."""
 
-    def __init__(self, store: KnowledgeStore, identity: UUID) -> None:
+    def __init__(
+        self, store: KnowledgeStore, identity: UUID, ontology: Ontology | None = None
+    ) -> None:
         self._store = store
         self._graph = store._store
+        self._ontology = ontology
         self._source = f"local:{identity}"
         self._policy = WritePolicy(
             principal_id="local",
@@ -75,8 +91,10 @@ class KnowledgeBase:
 
     @classmethod
     @contextmanager
-    def open(cls, path: str | Path) -> Iterator[Self]:
-        """Create in an empty directory or reopen a known local workspace only."""
+    def open(cls, path: str | Path, *, ontology: Ontology | None = None) -> Iterator[Self]:
+        """Open a local workspace with an optional definition for new structural writes."""
+        if ontology is not None and not isinstance(ontology, Ontology):
+            raise TypeError("ontology must be an Ontology definition")
         root = Path(path)
         if root.is_symlink():
             raise ValueError("Expected a local workspace directory, not a symlink")
@@ -107,7 +125,7 @@ class KnowledgeBase:
                 for target in (marker, manifest):
                     with target.open("x", encoding="ascii") as file:
                         file.write(identity.hex)
-            yield cls(store, identity)
+            yield cls(store, identity, ontology)
 
     def ingest(
         self,
@@ -116,6 +134,7 @@ class KnowledgeBase:
         parser: Callable[[_Source, Enricher], None] | None = None,
         source_instance: str | None = None,
         revision_id: str | None = None,
+        parser_artifact: ArtifactSpec | None = None,
         capture: CapturedDocument | None = None,
         observed_at: datetime | None = None,
     ) -> StructureReport:
@@ -126,7 +145,10 @@ class KnowledgeBase:
         The isolated local view stores proposed records only.
         """
         if isinstance(source, Enrichment):
-            if parser is not None or source_instance is not None or revision_id is not None:
+            if any(
+                value is not None
+                for value in (parser, source_instance, revision_id, parser_artifact)
+            ):
                 raise ValueError("An enrichment already supplies parser output and source identity")
             batch = source
         else:
@@ -135,7 +157,11 @@ class KnowledgeBase:
             if isinstance(source, CapturedDocument):
                 capture = source
             batch = parse_enriched(
-                source, parser, source_instance=source_instance, revision_id=revision_id
+                source,
+                parser,
+                source_instance=source_instance,
+                revision_id=revision_id,
+                parser_artifact=parser_artifact,
             )
         if capture is not None:
             revision = capture.revision
@@ -165,8 +191,15 @@ class KnowledgeBase:
             approval=ApprovalStatus.PROPOSED,
         )
         limits = WriteLimits()
+        ontology_fingerprint, definition = self._ontology_binding(visibility, limits)
         profile, writes = map_enrichment(
-            batch, capture=capture, visibility=visibility, run_id=self._graph.run_id, limits=limits
+            batch,
+            capture=capture,
+            visibility=visibility,
+            run_id=self._graph.run_id,
+            limits=limits,
+            ontology_fingerprint=ontology_fingerprint,
+            definition=definition,
         )
         self._graph.writer(profile=profile, policy=self._policy, limits=limits).write(writes)
         self._graph.prepare_reads()
@@ -176,6 +209,55 @@ class KnowledgeBase:
             len(batch.relations),
             len(batch.passages),
             batch.diagnostics,
+        )
+
+    def _ontology_binding(self, visibility, limits):
+        if self._ontology is None:
+            return None, None
+        fingerprint = self._ontology.fingerprint
+        with self._read_at(
+            visibility.timing.observed_at, limits=self._binding_limits(limits)
+        ) as reader:
+            existing = self._record_at(definition_id(fingerprint), reader)
+        if existing is not None:
+            read_definition(existing, fingerprint)
+            return fingerprint, None
+        return fingerprint, definition_write(self._ontology._release, visibility)
+
+    @staticmethod
+    def _binding_limits(limits):
+        return ReadLimits(max_results=2, max_output_bytes=limits.max_payload_bytes)
+
+    def observation(
+        self, source_instance: str, revision_id: str, *, at: datetime | None = None
+    ) -> Observation | None:
+        """Read a pinned local structural observation and the exact definition it used."""
+        instant = datetime.now(UTC) if at is None else ensure_utc(at)
+        with self._read_at(instant, limits=self._binding_limits(WriteLimits())) as reader:
+            selected = self._record_at(observation_id(source_instance, revision_id), reader)
+            if selected is None:
+                return None
+            props = selected.properties.to_dict()
+            if selected.labels != (OBSERVATION_LABEL,) or (
+                props["source_instance"],
+                props["revision_id"],
+            ) != (source_instance, revision_id):
+                raise ReadIntegrityError(
+                    "Stored structural observation does not match its identity"
+                )
+            fingerprint = props.get("ontology_fingerprint")
+            ontology = None
+            if fingerprint is not None:
+                record = self._record_at(definition_id(fingerprint), reader)
+                ontology = Ontology(read_definition(record, fingerprint))
+        artifact = props.get("parser_artifact")
+        return Observation(
+            source_instance,
+            revision_id,
+            selected.visibility.timing.observed_at,
+            ArtifactSpec.model_validate(artifact) if artifact is not None else None,
+            ontology,
+            tuple(props["diagnostics"]),
         )
 
     def cypher(self, query: str, *, params: dict | None = None):
@@ -210,7 +292,7 @@ class KnowledgeBase:
             yield session.reader
 
     @staticmethod
-    def _document_record(identifier, reader):
+    def _record_at(identifier, reader):
         result = reader.read(
             ContextRequest(
                 scope=reader.scope,
@@ -219,10 +301,17 @@ class KnowledgeBase:
             )
         )
         if result.status != ResultStatus.COMPLETE or result.gaps:
-            raise RuntimeError("Incomplete local document read")
+            raise ReadIntegrityError("Incomplete local record read")
         if not result.entities:
             return None
         (entity,) = result.entities
+        return entity
+
+    @classmethod
+    def _document_record(cls, identifier, reader):
+        entity = cls._record_at(identifier, reader)
+        if entity is None:
+            return None
         if entity.labels != ("Document",):
             raise ValueError("Key does not name a local text document")
         return entity

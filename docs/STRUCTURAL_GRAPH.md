@@ -40,6 +40,38 @@ Exact replay is idempotent; conflicting use of an observation identity fails.
   This API does not auto-approve anything. Ontology-aware extraction and larger
   streaming ingress remain in S3; as-of hybrid context is in S4–S7.
 
+## Bind parser and ontology provenance
+
+```python
+with KnowledgeBase.open("./repo-graph", ontology=ontology) as kb:
+    kb.ingest(captured_python, parser=enrich_python)
+    observation = kb.observation(
+        captured_python.revision.document.key.source_instance,
+        captured_python.revision.revision_id,
+        at=captured_python.revision.timing.observed_at,
+    )
+```
+
+See `uv run python -m examples.onto_kg.observation_binding`. Built-in adapters
+describe their configuration without another parser call. A caller can supply
+`parser_artifact=` for a custom parser or wrapper; unknown identity is recorded
+as absent, not guessed. Observation and definition are written atomically. An
+existing definition is reused when visible at the observation's cutoff,
+including when another observation used it. A late-arriving earlier observation
+can add an earlier version of the same definition without redating other facts.
+
+The ontology is optional and binds new structural ingests only. It is not an
+activation, approval, new stored-data interpretation, or instruction to reject
+structural labels outside the schema. `kb.observation` uses one local pinned view
+and resolves the exact definition used, not the workspace's current default.
+`at` sets both visibility times; this is not as-of hybrid search. Exact ingest
+replay requires the recorded parser and ontology identities. A changed identity
+under the same observation key conflicts even if the output is identical; use
+a distinct observation for a new configuration. No rewrite of old data is
+implied. Older observations lacking either binding remain inspectable. Replaying
+a pre-binding batch can use that same batch; reparsing it with a built-in that
+now emits provenance is not an exact replay.
+
 ## Replace a local note explicitly
 
 ```python

@@ -47,6 +47,13 @@ maintenance are unchanged. PR #172 passed the full local gate at `bced70b`
 (1,439 library tests and 92.38% coverage); remaining S3 work is tracked in the
 priority epic.
 
+**S3 #158 observation binding:** parser configuration and optional ontology now
+travel with structural observations. Historical local lookup restores the exact
+definition without treating it as an approved activation. Existing governed
+release semantics are unchanged. PR #173 passed the full local gate at
+`56d9866` (1,443 library tests, 92.39% coverage). Next: validated semantic
+extraction and independent supports.
+
 **S2A #157:** After S0 merge `610aa1e`, the [repository extension plan](EPIC_REPOSITORY.md#parser-extension-target)
 introduced bounded graph contributions. Four
 focused tests and the offline example passed. Full gate at `30fc7f7` passed with

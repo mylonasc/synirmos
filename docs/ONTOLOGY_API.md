@@ -99,6 +99,9 @@ that a model's extracted endpoints were admissible or grounded. Extraction
 constraints remain in `ontology.schema`. Alternatives do not compile as multiple
 conjunctive domain/range axioms.
 
-S3 will bind these definitions to persistent graph ingestion. Current
-`KnowledgeBase.open` does not yet accept `ontology=` and this API does not alter
-historical context or enable unreviewed facts in governed reads.
+`KnowledgeBase.open(path, ontology=ontology)` binds the definition to new
+structural observations without publishing or approving it. Inspect the saved
+version with `kb.observation(source_instance, revision_id, at=...)`. See the
+[structural graph guide](STRUCTURAL_GRAPH.md#bind-parser-and-ontology-provenance).
+This does not enable unreviewed facts in governed reads or replace the
+ontology-aware extraction pipeline, which is a separate S3 checkpoint.

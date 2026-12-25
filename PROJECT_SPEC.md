@@ -50,8 +50,11 @@ constraints; `compiled.native` supplies the existing GestaltDB ontology program.
 Normal construction uses the existing registry validation and native compiler
 internally, not another engine. No source availability is inferred from definition
 metadata. Compilation is reused for that object. See [input formats and examples](docs/ONTOLOGY_API.md).
-Persisting and selecting the definition for graph ingestion is S3; do not mistake
-an in-memory definition for an approved ontology activation in a governed store.
+Local structural writes bind the optional `KnowledgeBase.open(ontology=...)`
+definition and known parser/configuration identity. `observation` resolves the
+exact definition visible at the requested time; loading a new default does not
+reinterpret existing observations. This is not an approved ontology activation
+in a governed store, nor does it constrain source-derived structural labels.
 
 ## Core capabilities
 

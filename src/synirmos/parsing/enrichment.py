@@ -6,7 +6,7 @@ from collections.abc import Callable
 from dataclasses import dataclass
 from typing import TypeVar
 
-from ..core.contracts import NonBlank, contract_id, json_fingerprint
+from ..core.contracts import ArtifactSpec, NonBlank, contract_id, json_fingerprint
 from ..core.documents import DocumentRevision, SourceSpan
 from ..core.graph import Properties
 from ..core.primitives import FrozenModel
@@ -57,6 +57,7 @@ class Enrichment:
     relations: tuple[Relation, ...]
     passages: tuple[Passage | NativePassage, ...]
     diagnostics: tuple[str, ...]
+    parser_artifact: ArtifactSpec | None = None
 
 
 class Enricher:
@@ -84,6 +85,7 @@ class Enricher:
         self._limit: str | None = None
         self._document: DocumentRevision | None = None
         self._data = b""
+        self._parser_artifact: ArtifactSpec | None = None
 
     @classmethod
     def for_document(cls, revision: DocumentRevision, data: bytes, **limits):
@@ -201,6 +203,11 @@ class Enricher:
                 raise ValueError("Too many diagnostic codes")
             self._diagnostics.append(code)
 
+    def describe_parser(self, artifact: ArtifactSpec) -> None:
+        """Record an adapter's default identity, unless its caller described the composition."""
+        if self._parser_artifact is None:
+            self._parser_artifact = ArtifactSpec.model_validate(artifact.model_dump(mode="json"))
+
     def finish(self) -> Enrichment:
         return Enrichment(
             self._source,
@@ -209,6 +216,7 @@ class Enricher:
             tuple(self._relations.values()),
             tuple(self._passages.values()),
             tuple(self._diagnostics) + ((self._limit,) if self._limit else ()),
+            self._parser_artifact,
         )
 
 
@@ -222,6 +230,7 @@ def parse_enriched(
     *,
     source_instance: str | None = None,
     revision_id: str | None = None,
+    parser_artifact: ArtifactSpec | None = None,
     **limits: int,
 ) -> Enrichment:
     """Call ``parser(source, out)`` once, without inspecting or buffering the input stream.
@@ -230,7 +239,8 @@ def parse_enriched(
     a Git comparison or an iterator over a bounded database snapshot. The caller
     owns acquisition, input limits and cleanup. Captured documents supply both
     identifiers and support checked original-byte spans. Output limits return a
-    partial batch; parser errors propagate without retrying the input.
+    partial batch; parser errors propagate without retrying the input. Supply
+    ``parser_artifact`` to describe a custom parser or a wrapped composition.
     """
     if isinstance(source, CapturedDocument):
         if source_instance is not None or revision_id is not None:
@@ -240,6 +250,8 @@ def parse_enriched(
         if source_instance is None or revision_id is None:
             raise ValueError("Native sources require source_instance and revision_id")
         out = Enricher(source_instance, revision_id, **limits)
+    if parser_artifact is not None:
+        out.describe_parser(parser_artifact)
     try:
         if parser(source, out) is not None:
             raise TypeError("A joint parser must emit to out and return None")
