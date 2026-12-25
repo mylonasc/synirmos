@@ -62,6 +62,7 @@ Install the optional `rag` extra (`uv sync --extra rag`) for `lexical`, `vector`
 | First graph in a notebook (ingest, Cypher, replace, optional hybrid) | [00_quickstart.ipynb](examples/onto_kg/notebooks/00_quickstart.ipynb) |
 | Custom parser emitting structured entities & exact byte spans | [custom_parser.ipynb](examples/onto_kg/notebooks/custom_parser.ipynb) · [custom_enrichment.py](examples/onto_kg/custom_enrichment.py) |
 | Multi-language Git repository (Python + TS/JS + Markdown + Cypher) | [multilang_repository.py](examples/onto_kg/multilang_repository.py) |
+| PDF & document ingestion via local `docling-serve-cpu` | [docling_pdf.py](examples/onto_kg/docling_pdf.py) · [Docling README](src/synirmos/integrations/docling/README.md) |
 | Unified hybrid + graph retrieval for agents | [agent_context.py](examples/onto_kg/agent_context.py) |
 | Metadata SQL pushdown & bounded ontology reasoning | [filtered_reasoning.py](examples/onto_kg/filtered_reasoning.py) |
 | Context-assisted extraction & conservative entity linking | [context_ingestion.py](examples/onto_kg/context_ingestion.py) |
