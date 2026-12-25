@@ -18,6 +18,7 @@ from .core.limits import ReadLimits
 from .core.primitives import ensure_utc
 from .core.temporal import ReadPoint, RevisionTiming, ValidInterval
 from .embeddings.hybrid import EmbeddingModel, ItemKind
+from .extraction.prior_context import LinkSuggestion, select_prior_context
 from .facade import KnowledgeStore, Synirmos, TrustedAccess
 from .ontology import Ontology
 from .parsing.enrichment import Enricher, Enrichment, parse_enriched
@@ -62,6 +63,9 @@ class IngestReport:
     chunks: int
     sections: int
     diagnostics: tuple[str, ...]
+    effective_context: str = "none"
+    exposure_fingerprint: str | None = None
+    link_candidates: tuple[LinkSuggestion, ...] = ()
 
 
 @dataclass(frozen=True)
@@ -73,6 +77,9 @@ class StructureReport:
     diagnostics: tuple[str, ...]
     supports: SupportStats
     rejected: tuple[str, ...] = ()
+    effective_context: str = "none"
+    exposure_fingerprint: str | None = None
+    link_candidates: tuple[LinkSuggestion, ...] = ()
 
 
 @dataclass(frozen=True)
@@ -85,6 +92,9 @@ class IngestManyReport:
     supports: SupportStats
     diagnostics: tuple[str, ...]
     rejected: tuple[str, ...] = ()
+    effective_context: str = "none"
+    exposure_fingerprint: str | None = None
+    link_candidates: tuple[LinkSuggestion, ...] = ()
 
 
 @dataclass(frozen=True)
@@ -251,19 +261,59 @@ class KnowledgeBase:
         )
         if pipeline is not None and not isinstance(pipeline, Pipeline):
             raise TypeError("pipeline must be a Pipeline instance")
-        rejected: tuple[str, ...] = ()
-        if pipeline is not None:
-            batch, rejected = enrich_with_pipeline(
-                batch,
-                capture=capture,
-                ontology=self._ontology,
-                pipeline=pipeline,
-            )
         effective_ontology = (
             pipeline.ontology
             if pipeline is not None and pipeline.ontology is not None
             else self._ontology
         )
+        rejected: tuple[str, ...] = ()
+        effective_context = "none"
+        exposure_fingerprint: str | None = None
+        link_candidates: tuple[LinkSuggestion, ...] = ()
+        if pipeline is not None:
+            prior_provider = None
+            if pipeline.context in {"graph", "hybrid"}:
+                strategy = pipeline.context
+
+                def _prior(passage_text: str):
+                    return select_prior_context(
+                        self._graph,
+                        self._policy,
+                        self._index_dir,
+                        strategy=strategy,
+                        passage_text=passage_text,
+                        observed_at=timing.observed_at,
+                        embedder=self._embeddings,
+                        ontology_fingerprint=(
+                            None if effective_ontology is None else effective_ontology.fingerprint
+                        ),
+                        ontology_release=(
+                            None if effective_ontology is None else effective_ontology._release
+                        ),
+                        filters=pipeline.context_filters,
+                        top_k=pipeline.context_top_k,
+                        hops=pipeline.context_hops,
+                        max_tokens=pipeline.context_max_tokens,
+                        reasoning=pipeline.context_reasoning,
+                        on_missing_index=pipeline.on_missing_index,
+                        subject_source_instance=batch.source_instance,
+                    )
+
+                prior_provider = _prior
+
+            run = enrich_with_pipeline(
+                batch,
+                capture=capture,
+                ontology=self._ontology,
+                pipeline=pipeline,
+                prior_provider=prior_provider,
+                observation_metadata=metadata,
+            )
+            batch = run.enrichment
+            rejected = run.rejected
+            effective_context = run.effective_context
+            exposure_fingerprint = run.exposure_fingerprint
+            link_candidates = run.link_candidates
         effective_limits = limits if limits is not None else WriteLimits()
         ontology_fingerprint, definition = self._ontology_binding(
             visibility, effective_limits, ontology=effective_ontology
@@ -294,6 +344,9 @@ class KnowledgeBase:
             batch.diagnostics,
             supports,
             rejected,
+            effective_context,
+            exposure_fingerprint,
+            link_candidates,
         )
 
     def ingest_many(
@@ -320,6 +373,9 @@ class KnowledgeBase:
         new_s = supported_s = recorded_s = 0
         diagnostics: list[str] = []
         rejected: list[str] = []
+        links: list[LinkSuggestion] = []
+        exposure_fps: list[str] = []
+        effective_context = "none"
         for source in sources:
             if not isinstance(source, CapturedDocument):
                 raise TypeError("ingest_many expects CapturedDocument items")
@@ -339,6 +395,10 @@ class KnowledgeBase:
             new_s += report.supports.new
             supported_s += report.supports.supported
             recorded_s += report.supports.recorded
+            effective_context = report.effective_context
+            if report.exposure_fingerprint is not None:
+                exposure_fps.append(report.exposure_fingerprint)
+            links.extend(report.link_candidates)
             for code in report.diagnostics:
                 if code not in diagnostics:
                     diagnostics.append(code)
@@ -352,6 +412,9 @@ class KnowledgeBase:
             supports=SupportStats(new=new_s, supported=supported_s, recorded=recorded_s),
             diagnostics=tuple(diagnostics),
             rejected=tuple(rejected),
+            effective_context=effective_context,
+            exposure_fingerprint=json_fingerprint(exposure_fps) if exposure_fps else None,
+            link_candidates=tuple(links),
         )
 
     def _ontology_binding(self, visibility, limits, *, ontology: Ontology | None = None):
@@ -703,6 +766,9 @@ class KnowledgeBase:
         )
         revision = doc.revision
         diagnostics: list[str] = ["parse-truncated"] if doc.parsed.truncated else []
+        effective_context = "none"
+        exposure_fingerprint: str | None = None
+        link_candidates: tuple[LinkSuggestion, ...] = ()
         if pipeline is not None and pipeline.extractor is not None and doc.chunks:
             captured = capture_text(
                 text,
@@ -717,6 +783,9 @@ class KnowledgeBase:
             extracted = self.ingest(
                 out.finish(), capture=captured, pipeline=pipeline, metadata=metadata
             )
+            effective_context = extracted.effective_context
+            exposure_fingerprint = extracted.exposure_fingerprint
+            link_candidates = extracted.link_candidates
             for code in extracted.diagnostics:
                 if code not in diagnostics:
                     diagnostics.append(code)
@@ -733,4 +802,7 @@ class KnowledgeBase:
             len(doc.chunks),
             len(doc.parsed.sections),
             tuple(diagnostics),
+            effective_context,
+            exposure_fingerprint,
+            link_candidates,
         )

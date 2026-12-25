@@ -1,14 +1,22 @@
-"""Acquisition pipeline configuration connecting parsers, ontologies and extractors."""
+"""Acquisition pipeline configuration connecting parsers, ontologies, prior context, and extractors."""
 
 from __future__ import annotations
 
-from collections.abc import Callable
+from collections.abc import Callable, Mapping
 from dataclasses import dataclass, field
 from typing import Any, Literal
 
-from .core.contracts import canonical_json
+from .core.context import ExposureSet
+from .core.contracts import canonical_json, json_fingerprint
 from .core.extraction import ExtractionLimits
 from .core.ports.extraction import Extractor
+from .extraction.prior_context import (
+    LinkSuggestion,
+    MissingIndexPolicy,
+    PriorContextBundle,
+    build_extractor_context,
+    suggest_links,
+)
 from .extraction.simple import (
     ExtractionResult,
     PassageInput,
@@ -21,55 +29,57 @@ from .parsing.enrichment import Enricher, Enrichment, NativePassage
 from .sources.text_document import CapturedDocument
 
 ContextStrategy = Literal["none", "structural", "graph", "hybrid"]
-_SUPPORTED_S3_CONTEXTS = frozenset({"none", "structural"})
 
 
 @dataclass(frozen=True)
 class Pipeline:
-    """Describe acquisition and extraction choices without creating a job queue."""
+    """Describe acquisition, prior-context, and extraction choices without a job queue."""
 
     extractor: Extractor | Callable[..., Any] | None = None
-    context: ContextStrategy = "none"
+    context: ContextStrategy = "structural"
     on_schema_error: SchemaErrorPolicy = "report"
     limits: ExtractionLimits = field(default_factory=ExtractionLimits)
     ontology: Ontology | None = None
+    context_filters: Mapping[str, Any] | None = None
+    context_top_k: int = 5
+    context_hops: int = 1
+    context_max_tokens: int = 800
+    context_reasoning: bool = False
+    on_missing_index: MissingIndexPolicy = "error"
 
     def __post_init__(self) -> None:
         if self.context not in {"none", "structural", "graph", "hybrid"}:
             raise ValueError("context must be one of 'none', 'structural', 'graph', or 'hybrid'")
         if self.on_schema_error not in {"report", "strict"}:
             raise ValueError("on_schema_error must be 'report' or 'strict'")
+        if self.on_missing_index not in {"error", "degrade"}:
+            raise ValueError("on_missing_index must be 'error' or 'degrade'")
         if self.ontology is not None and not isinstance(self.ontology, Ontology):
             raise TypeError("Pipeline.ontology must be an Ontology instance")
         if self.extractor is not None and not (
             isinstance(self.extractor, Extractor) or callable(self.extractor)
         ):
             raise TypeError("Pipeline.extractor must implement Extractor.propose or be callable")
+        if type(self.context_top_k) is not int or self.context_top_k < 1:
+            raise ValueError("Pipeline.context_top_k must be a positive integer")
+        if type(self.context_hops) is not int or self.context_hops < 0:
+            raise ValueError("Pipeline.context_hops must be a non-negative integer")
+        if type(self.context_max_tokens) is not int or self.context_max_tokens < 1:
+            raise ValueError("Pipeline.context_max_tokens must be a positive integer")
 
 
-def enrich_with_pipeline(
-    batch: Enrichment,
-    *,
-    capture: CapturedDocument | None,
-    ontology: Ontology | None,
-    pipeline: Pipeline,
-) -> tuple[Enrichment, tuple[str, ...]]:
-    """Run ``pipeline.extractor`` over already-emitted passages without re-parsing.
+@dataclass(frozen=True)
+class PipelineRun:
+    """Result of executing a Pipeline over an Enrichment batch."""
 
-    Returns a combined ``Enrichment`` containing both structural and validated
-    semantic entities/relations (with ``MENTIONS`` provenance edges from each
-    passage owner) plus any rejected schema-violation messages.
-    """
-    if pipeline.extractor is None or not batch.passages:
-        return batch, ()
-    if pipeline.context not in _SUPPORTED_S3_CONTEXTS:
-        raise NotImplementedError(
-            f"Pipeline context={pipeline.context!r} requires prior-context retrieval (stage S6)"
-        )
-    active_ontology = pipeline.ontology or ontology
-    if active_ontology is None:
-        raise ValueError("Semantic extraction requires an Ontology on KnowledgeBase or Pipeline")
+    enrichment: Enrichment
+    rejected: tuple[str, ...]
+    effective_context: str
+    exposure_fingerprint: str | None
+    link_candidates: tuple[LinkSuggestion, ...]
 
+
+def _replay_structural(batch: Enrichment, capture: CapturedDocument | None) -> Enricher:
     out = (
         Enricher.for_document(capture.revision, capture.data)
         if capture is not None
@@ -77,9 +87,6 @@ def enrich_with_pipeline(
     )
     if batch.parser_artifact is not None:
         out.describe_parser(batch.parser_artifact)
-
-    # Replay structural items verbatim so no parser runs a second time.
-    entities_by_id = {e.id: e for e in batch.entities}
     for entity in batch.entities:
         out.entity(
             entity.label,
@@ -108,50 +115,118 @@ def enrich_with_pipeline(
             out.passage(passage.span, owner=passage.owner, metadata=passage.metadata.to_dict())
     for diag in batch.diagnostics:
         out.note(diag)
+    return out
 
+
+def _passage_input(passage, capture: CapturedDocument | None) -> PassageInput:
+    if isinstance(passage, NativePassage):
+        return PassageInput(
+            text=passage.text,
+            owner_id=passage.owner,
+            metadata=passage.metadata.to_dict(),
+            locator=passage.locator,
+        )
+    if capture is None:
+        raise ValueError("Byte-backed passage extraction requires the original capture")
+    quote = passage.span.extract(capture.data).decode(capture.revision.encoding)
+    return PassageInput(
+        text=quote,
+        owner_id=passage.owner,
+        metadata=passage.metadata.to_dict(),
+        span=passage.span,
+        revision=capture.revision,
+        original_bytes=capture.data,
+    )
+
+
+def enrich_with_pipeline(
+    batch: Enrichment,
+    *,
+    capture: CapturedDocument | None,
+    ontology: Ontology | None,
+    pipeline: Pipeline,
+    prior_provider: Callable[[str], PriorContextBundle] | None = None,
+    observation_metadata: Mapping[str, Any] | None = None,
+) -> PipelineRun:
+    """Run ``pipeline.extractor`` over already-emitted passages without re-parsing."""
+    if pipeline.extractor is None or not batch.passages:
+        return PipelineRun(
+            enrichment=batch,
+            rejected=(),
+            effective_context="none",
+            exposure_fingerprint=None,
+            link_candidates=(),
+        )
+    active_ontology = pipeline.ontology or ontology
+    if active_ontology is None:
+        raise ValueError("Semantic extraction requires an Ontology on KnowledgeBase or Pipeline")
+    if pipeline.context in {"graph", "hybrid"} and prior_provider is None:
+        raise ValueError(
+            f"Pipeline context={pipeline.context!r} requires a KnowledgeBase prior context provider"
+        )
+
+    out = _replay_structural(batch, capture)
+    entities_by_id = {e.id: e for e in batch.entities}
     rejected_messages: list[str] = []
     declared_semantic: dict[str, str] = {}
+    all_links: list[LinkSuggestion] = []
+    exposure_fps: list[str] = []
+    effective_strategies: list[str] = []
     mention_counter = 0
 
     for passage in batch.passages:
-        if isinstance(passage, NativePassage):
-            p_input = PassageInput(
-                text=passage.text,
-                owner_id=passage.owner,
-                metadata=passage.metadata.to_dict(),
-                locator=passage.locator,
-            )
-        else:
-            if capture is None:
-                raise ValueError("Byte-backed passage extraction requires the original capture")
-            quote = passage.span.extract(capture.data).decode(capture.revision.encoding)
-            p_input = PassageInput(
-                text=quote,
-                owner_id=passage.owner,
-                metadata=passage.metadata.to_dict(),
-                span=passage.span,
-                revision=capture.revision,
-                original_bytes=capture.data,
-            )
+        p_input = _passage_input(passage, capture)
+        owner_entity = entities_by_id.get(passage.owner)
+        owner_info = {
+            "id": passage.owner,
+            "label": owner_entity.label if owner_entity else None,
+            "key": owner_entity.key if owner_entity else None,
+            "metadata": owner_entity.metadata.to_dict() if owner_entity else {},
+        }
+        merged_p_meta = {
+            **(dict(observation_metadata) if observation_metadata else {}),
+            **dict(p_input.metadata),
+        }
 
-        ctx = None
-        if pipeline.context == "structural":
-            owner_entity = entities_by_id.get(passage.owner)
-            ctx = {
-                "owner": {
-                    "id": passage.owner,
-                    "label": owner_entity.label if owner_entity else None,
-                    "key": owner_entity.key if owner_entity else None,
-                    "metadata": owner_entity.metadata.to_dict() if owner_entity else {},
-                },
-                "passage_metadata": dict(p_input.metadata),
-            }
+        prior_bundle: PriorContextBundle | None = None
+        exposure_set: ExposureSet | None = None
+        ctx: dict[str, Any] | None = None
+        if pipeline.context == "none":
+            effective_strategies.append("none")
+            exposure_fps.append(json_fingerprint(["none", passage.id]))
+        elif pipeline.context == "structural":
+            ctx = build_extractor_context(
+                owner_info=owner_info,
+                passage_metadata=merged_p_meta,
+                prior=None,
+                ontology_release=active_ontology._release,
+            )
+            effective_strategies.append("structural")
+            exposure_fps.append(ctx["exposure_fingerprint"])
+        else:
+            assert prior_provider is not None
+            prior_bundle = prior_provider(p_input.text)
+            for diag in prior_bundle.diagnostics:
+                out.note(diag)
+            ctx = build_extractor_context(
+                owner_info=owner_info,
+                passage_metadata=merged_p_meta,
+                prior=prior_bundle,
+                ontology_release=active_ontology._release,
+            )
+            effective_strategies.append(prior_bundle.effective_strategy)
+            exposure_fps.append(prior_bundle.exposure_fingerprint)
+            if prior_bundle.scope is not None and prior_bundle.exposure_result is not None:
+                exposure_set = ExposureSet(
+                    scope=prior_bundle.scope, contexts=(prior_bundle.exposure_result.exposure(),)
+                )
 
         result: ExtractionResult = extract(
             p_input,
             active_ontology.schema,
             pipeline.extractor,
             context=ctx,
+            exposure=exposure_set,
             on_schema_error=pipeline.on_schema_error,
             limits=pipeline.limits,
             ontology_release=active_ontology._release.version,
@@ -160,9 +235,33 @@ def enrich_with_pipeline(
             out.note(code)
         rejected_messages.extend(result.rejected)
 
+        reused_keys: dict[str, str] = {}
+        if prior_bundle is not None and result.entities:
+            suggestions = suggest_links(
+                result.entities,
+                prior_bundle,
+                ontology_release=active_ontology._release,
+                passage_text=p_input.text,
+                passage_metadata=merged_p_meta,
+            )
+            all_links.extend(suggestions)
+            prior_by_id = {e.entity_id: e for e in prior_bundle.entities}
+            for sug in suggestions:
+                if sug.status == "reused_exact_id" and sug.candidates:
+                    target_rec = prior_by_id.get(sug.candidates[0].entity_id)
+                    sk = (
+                        None
+                        if target_rec is None
+                        else target_rec.properties.to_dict().get("source_key")
+                    )
+                    if isinstance(sk, str) and sk:
+                        reused_keys[sug.mention_key] = sk
+
         local_to_uid: dict[str, str] = {}
         for item in result.entities:
-            skey = semantic_entity_key(item.class_id, item.name)
+            skey = reused_keys.get(item.local_key) or (
+                item.source_id if item.source_id else semantic_entity_key(item.class_id, item.name)
+            )
             uid = declared_semantic.get(skey)
             if uid is None:
                 uid = out.entity(
@@ -200,4 +299,12 @@ def enrich_with_pipeline(
                 },
             )
 
-    return out.finish(), tuple(rejected_messages)
+    effective = effective_strategies[-1] if effective_strategies else pipeline.context
+    combined_fp = json_fingerprint(exposure_fps) if exposure_fps else None
+    return PipelineRun(
+        enrichment=out.finish(),
+        rejected=tuple(rejected_messages),
+        effective_context=effective,
+        exposure_fingerprint=combined_fp,
+        link_candidates=tuple(all_links),
+    )

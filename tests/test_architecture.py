@@ -44,6 +44,7 @@ MODULES = {
     "typescript": "parsing",
     "providers": "context",
     "fakes": "extraction",
+    "prior_context": "extraction",
     "subjects": "extraction",
     "schema": "extraction",
     "simple": "extraction",
