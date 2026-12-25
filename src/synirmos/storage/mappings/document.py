@@ -6,6 +6,7 @@ from collections.abc import Iterator, Sequence
 from dataclasses import dataclass, field
 from typing import TypeVar
 
+from ...core.context import EvidenceRecord
 from ...core.contracts import contract_id, json_fingerprint
 from ...core.documents import ChunkOccurrence, DocumentRevision
 from ...core.graph import (
@@ -23,8 +24,31 @@ from ...core.graph import (
 from ...core.parsing import ParsedDocument
 from ..batches import MappingItem
 from ..document import NEXT_CHUNK, PART_OF, document_profile
+from .evidence import EvidenceMapper
 
 T = TypeVar("T", EntityValue, RelationshipValue)
+
+
+def chunk_evidence_ids(chunks: Sequence[ChunkOccurrence]) -> dict[str, tuple[str, ...]]:
+    return {
+        chunk.occurrence_id: (contract_id("evidence", chunk.occurrence_id),) for chunk in chunks
+    }
+
+
+def project_chunk_evidence(revision, chunks, data, visibility, evidence_ids):
+    mapper = EvidenceMapper()
+    for chunk in chunks:
+        yield mapper.project(
+            EvidenceRecord(
+                evidence_id=evidence_ids[chunk.occurrence_id][0],
+                version_id=contract_id("capture", chunk.occurrence_id, visibility.approval.value),
+                visibility=visibility,
+                span=chunk.span,
+                properties=Properties(
+                    {"quote": chunk.span.extract(data).decode(revision.encoding)}
+                ),
+            )
+        )
 
 
 @dataclass(frozen=True)
@@ -113,6 +137,11 @@ class DocumentMapper:
                         "parser_implementation": parsed.parser.implementation,
                         "parser_version": parsed.parser.implementation_version,
                         "parser_fingerprint": parsed.parser.fingerprint,
+                        **(
+                            {"supersedes_revision_id": revision.supersedes_revision_id}
+                            if revision.supersedes_revision_id
+                            else {}
+                        ),
                     }
                 ),
                 visibility=visibility,

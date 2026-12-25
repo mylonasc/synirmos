@@ -17,8 +17,8 @@ from pathlib import Path
 from tempfile import TemporaryDirectory
 from types import MappingProxyType
 
-from .core.context import EvidenceRecord, ExposureSet
-from .core.contracts import SourceKey, contract_id, json_fingerprint
+from .core.context import ExposureSet
+from .core.contracts import SourceKey, json_fingerprint
 from .core.documents import ChunkOccurrence, DocumentRevision, SourceSpan, TextDocument
 from .core.extraction import (
     ExtractionCandidates,
@@ -29,7 +29,6 @@ from .core.extraction import (
 )
 from .core.graph import (
     ApprovalStatus,
-    Properties,
     ScopeGrant,
     ScopeRequest,
     Visibility,
@@ -63,7 +62,7 @@ from .sources.text_document import capture_bytes, capture_text
 from .staging.store import StagingStore
 from .storage.batches import MappingItem, iter_write_batches
 from .storage.composition import open_graph_store, publish_items, scoped_session
-from .storage.mappings.document import DocumentMapper
+from .storage.mappings.document import DocumentMapper, chunk_evidence_ids, project_chunk_evidence
 from .storage.mappings.evidence import EvidenceMapper
 from .storage.write_policy import WritePolicy
 
@@ -774,32 +773,12 @@ class KnowledgeStore:
         parsed = active_parser.parse(captured.revision, captured.data)
         chunks = tuple(active_chunker.chunk(captured.revision, captured.data))
         evidence_mapper = EvidenceMapper()
-        evidence_ids = {
-            chunk.occurrence_id: (contract_id("evidence", chunk.occurrence_id),) for chunk in chunks
-        }
+        evidence_ids = chunk_evidence_ids(chunks)
         revision_id = captured.revision.revision_id
         effective_run_id = run_id or self._run_id
         doc_stream = mapper.project(
             captured.revision, parsed, chunks, captured.data, chunk_evidence_ids=evidence_ids
         )
-
-        def evidence_stream():
-            for chunk in chunks:
-                evidence_id = evidence_ids[chunk.occurrence_id][0]
-                record = EvidenceRecord(
-                    evidence_id=evidence_id,
-                    version_id=contract_id("capture", chunk.occurrence_id, approval.value),
-                    visibility=visibility,
-                    span=chunk.span,
-                    properties=Properties(
-                        {
-                            "quote": chunk.span.extract(captured.data).decode(
-                                captured.revision.encoding
-                            )
-                        }
-                    ),
-                )
-                yield evidence_mapper.project(record)
 
         evidence_writer = self._store.writer(
             profile=evidence_mapper.profile, policy=policy, limits=limits
@@ -807,7 +786,9 @@ class KnowledgeStore:
         doc_writer = self._store.writer(profile=mapper.profile, policy=policy, limits=limits)
         batches_written = 0
         for batch in iter_write_batches(
-            evidence_stream(),
+            project_chunk_evidence(
+                captured.revision, chunks, captured.data, visibility, evidence_ids
+            ),
             context=evidence_mapper.context(run_id=effective_run_id, operation_id=revision_id),
             payload_size=evidence_writer.encoded_payload_bytes,
             limits=limits,

@@ -210,6 +210,14 @@ Remaining
 S3 work: explicit replacement and independent support changes, parser/config
 binding, ontology-aware extraction and validation, and larger bounded batches.
 
+**S3 #158 local replacement (stacked on #171):** `replace_text` atomically
+replaces an exact local text revision and retires only its lexical records and
+owned evidence. Pinned reads, independent same-text sources, restart/replay,
+multiple chunks, empty edits and refusal of oversized edits are covered.
+Governed append remains append. Separate local/original S0 assertions now pass;
+this does not retire semantic supports or synchronize LanceDB. Next: full gates,
+then parser/config/ontology binding and semantic-support handling.
+
 Dependencies are **direct completion gates**, not a ban on early design or fixture
 work. S1 and S2 run in parallel. After S5, S6 and S7 can proceed independently:
 S6 initially uses frozen, explicitly rebuilt generations; integrated continuous
