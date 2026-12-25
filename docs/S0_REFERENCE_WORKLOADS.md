@@ -22,16 +22,18 @@ entity linking or hybrid quality score can be deduced from those operations.
 Four commits, fixed timestamps, one merge. Relative to the rename branch the
 merge deletes `docs/legacy.md`; relative to the delete branch it renames
 `src/auth/login.py` to `src/auth/gateway.py`. Use the actual parent SHA in each
-change ID. The current source gets both diffs right but labels the second one
-`first-parent` too ([S2 evidence](https://github.com/mylonasc/synirmos/issues/157#issuecomment-8046530418)).
+change ID. The S0 baseline got both diffs right but mislabeled the second one
+`first-parent` ([evidence](https://github.com/mylonasc/synirmos/issues/157#issuecomment-8046530418)).
+S2 now reports `other-parent` and promotes the expected failure to a regression test.
 
 S2/S3 target: follow `merge → HAS_CHANGE → rename → new file → DEFINES → Gateway`.
 The folder path is `src → auth → gateway.py`. The docstring explicitly says
 “Gateway depends on Keycloak.” The Markdown guide independently supports that
-relationship. An unchanged blob moved between paths is not a new definition
-to extract twice. A deletion has no new file. Today the fixture checks the
-captured blob using Python's AST as an independent oracle; it does not claim the
-relationship was persisted.
+relationship. An unchanged blob moved between paths is not new semantic text.
+A deletion has no new file. S0 used Python's AST only as an oracle. The S2B/C
+regression now also calls the real `enrich_python` and `enrich_git_changes`
+adapters, verifies the change links to the same `File` ID as the AST batch,
+and checks the class owns the exact docstring literal. S3 verifies persistence.
 
 ## Technical corpus: which project supplied this answer?
 
@@ -66,9 +68,9 @@ semantics; S6/S7 must verify the old alias disappears from current feedback and
 search after replacement, without erasing history or independent support
 ([evidence](https://github.com/mylonasc/synirmos/issues/158#issuecomment-8046530437)).
 
-The two strict expected failures capture missing target behavior. Convert each to
-a passing regression when its owning stage implements it. They do not waive those
-stages' correctness requirements. No existing store or API migration in S0A.
+The remaining strict expected failure covers missing replacement behavior.
+Convert it to a passing regression when S3 implements replacement. This is not
+a waiver of acceptance. No existing store or API migration in S0A.
 
 ## Initial observations for S0B
 

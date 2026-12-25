@@ -30,11 +30,37 @@ def test_merge_has_two_distinct_comparisons_and_a_grounded_symbol(workload, tmp_
     symbol = ast.parse(result["source"]).body[0]
     assert symbol.name == "Gateway"
     assert ast.get_docstring(symbol) == "Gateway depends on Keycloak."
+    enriched = workload.repository_ast(result)
+    file, klass = enriched.entities
+    [definition] = enriched.relations
+    assert (file.label, definition.predicate, klass.label) == ("File", "DEFINES", "Class")
+    assert (definition.source, definition.target) == (file.id, klass.id)
+    [docstring] = enriched.passages
+    assert docstring.owner == klass.id
+    assert (
+        docstring.span.extract(result["source"].encode()) == b'"""Gateway depends on Keycloak."""'
+    )
 
 
-@pytest.mark.xfail(strict=True, reason="S2 #157: explicit second parent mislabeled first-parent")
-def test_second_parent_label(workload, tmp_path):
-    assert workload.repository(tmp_path / "repo")["changes"][1]["comparison"] != "first-parent"
+def test_two_parents_and_diffs_emit_composable_graph_facts(workload, tmp_path):
+    result = workload.repository(tmp_path / "repo")
+    assert [c["comparison"] for c in result["changes"]] == ["first-parent", "other-parent"]
+    batch = workload.repository_changes(result)
+    assert batch == workload.repository_changes(result)
+    source = {e.id: e for e in batch.entities}
+    change_ids = {e.id for e in batch.entities if e.label == "Change"}
+    assert len(change_ids) == 2
+    comparisons = [
+        source[e.target].key for e in batch.relations if e.predicate == "COMPARED_AGAINST"
+    ]
+    assert comparisons == result["parents"]
+    [renamed] = [e for e in batch.relations if e.predicate == "MODIFIES"]
+    [deleted] = [e for e in batch.relations if e.predicate == "DELETES"]
+    assert source[deleted.target].key == "docs/legacy.md"
+    assert not any(
+        e.source == deleted.source and e.predicate == "NEW_VERSION" for e in batch.relations
+    )
+    assert renamed.target == workload.repository_ast(result).entities[0].id
 
 
 def test_scoping_before_top_one_and_citation(workload, tmp_path):

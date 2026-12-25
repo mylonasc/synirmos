@@ -28,6 +28,12 @@ offline examples passed. Full local gate passed (1,407 tests, 92.58% coverage).
 S3 owns direct persistence and index reuse, including
 graph-only batches with no document or passages.
 
+**Integration:** #169 and #168 reviewed and merged into
+`priority-api-simplifications`. S2B/C add tested Python AST, selected listing,
+Markdown, structured rows and Git comparison adapters. The S0 repository
+workload verifies shared file identity. PR #170 passed the full local gate at
+`5385bca`; the S3 persistence slice builds on that branch.
+
 **S2A #157:** After S0 merge `610aa1e`, the [repository extension plan](EPIC_REPOSITORY.md#parser-extension-target)
 introduced bounded graph contributions. Four
 focused tests and the offline example passed. Full gate at `30fc7f7` passed with

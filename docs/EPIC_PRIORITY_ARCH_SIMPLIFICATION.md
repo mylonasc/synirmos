@@ -5,8 +5,9 @@
 ## Execution status
 
 **Integration:** #154 slice PRs now target `priority-api-simplifications`.
-It starts at merged `bd69703` (S0 and S1A). Open S2A PR #168 was retargeted;
-dependent topics can build on open slice heads with explicit dependencies.
+It starts at merged `bd69703` (S0 and S1A). Reviewed and merged S1B #169
+(`ae686ea`) and S2A #168 (`c0b965a`) after all four GitHub checks passed.
+Dependent topics can build on open slice heads with explicit dependencies.
 Governance/lifecycle simplification remains the absolute priority. Historical
 context and AST enriched parsing stay in the existing scope and stages.
 
@@ -46,7 +47,7 @@ Full Python 3.11 gate passed: 1,399 library tests, 92.59% coverage, example
 regressions, build and installed wheel.
 
 **S1B #156 ([PR #169](https://github.com/mylonasc/synirmos/pull/169), pushed
-`5a0ca66`, locally verified, unmerged):**
+`5a0ca66`, merged `ae686ea`):**
 `Ontology.from_dict` and local `Ontology.load` now derive shared vocabulary,
 extraction and native plans without artifact export/import or activation.
 Existing GLiNER/Relex construction shares that vocabulary. 56 focused tests and
@@ -174,15 +175,27 @@ single-use stream and a Git comparison without documents. No live Docling test.
 S3 consumes this result without re-parsing. Full gate with CI extras passed:
 1,407 library tests, 92.58% coverage, examples, build and installed-wheel smoke.
 
-**S2A #157 ([PR #168](https://github.com/mylonasc/synirmos/pull/168), pushed
-`30fc7f7`, unmerged):** after S0 merge `610aa1e`, added
+**S2A #157 ([PR #168](https://github.com/mylonasc/synirmos/pull/168), merged
+`c0b965a`):** after S0 merge `610aa1e`, added
 `synirmos.enrichment.Enricher` for bounded source-qualified entities, supported
 edges and owned passages. Four focused tests and `custom_enrichment.py` passed
 offline. Full Python 3.11 gate with CI extras passed on `30fc7f7`: 1,400 library
 tests, 92.56% coverage, examples, package and installed wheel. The test suite
 includes both the existing LLM and new parser enrichment cases. S2B owns source
-adapters; S2C owns Git comparisons
-including the S0 second-parent regression. Persistent mapping belongs to S3.
+adapters; S2C owns Git comparisons. Persistent mapping belongs to S3.
+
+**S2B/C #157 (source adapters implemented, unmerged):** the actual Python AST
+joint parser emits definitions, unresolved import references and owned docstring
+spans from one syntax parse. Selected paths, Markdown and structured records
+have bounded adapters. Captured Git comparisons emit facts with their actual
+parent, old/new versions and deletion semantics. The S0 Git merge workload now
+checks two labeled parent comparisons and composes the changed file with its
+AST definitions. [PR #170](https://github.com/mylonasc/synirmos/pull/170), tested
+revision `5385bca`: 1,432 library tests and 92.42% coverage, 49 example passes,
+one expected S3 replacement gap, build and installed-wheel smoke. The first
+full run exposed an import-boundary violation; parser implementations now use
+their domain module directly, while the public import remains unchanged.
+S3 structural persistence is stacked on #170, not blocked on its merge.
 
 Dependencies are **direct completion gates**, not a ban on early design or fixture
 work. S1 and S2 run in parallel. After S5, S6 and S7 can proceed independently:
@@ -337,6 +350,9 @@ batch = parse_enriched(rows, parse_rows, source_instance="inventory", revision_i
 - [ ] Map a structured record ID and foreign key without a model. Test missing
   targets and ambiguous references; distinguish syntax from inferred semantics.
   Propagate owner, project, path, language and heading to extraction passages.
+- [ ] Execute the joint Python AST adapter in the repository workload; prove one
+  AST parse of the captured blob, real `DEFINES` edges, scoped import references
+  and original-byte docstring evidence. Never run indexed source code.
 
 ### C. Git comparisons
 
