@@ -14,6 +14,12 @@ from radon.visitors import Class
 ROOT = Path(__file__).resolve().parents[1]
 
 
+def _line_count(paths) -> int:
+    return sum(
+        len(path.read_text(encoding="utf-8").splitlines()) for path in paths if path.is_file()
+    )
+
+
 def measure(root: Path) -> dict:
     modules = {}
     functions = []
@@ -43,10 +49,20 @@ def measure(root: Path) -> dict:
             "functions": entries,
         }
         functions.extend(entries)
+    physical_source_lines = _line_count(sorted(package_root.rglob("*.py")))
+    tests_root = root / "tests"
+    test_lines = _line_count(sorted(tests_root.rglob("*.py"))) if tests_root.is_dir() else 0
+    docs_root = root / "docs"
+    doc_paths = sorted(docs_root.rglob("*.md")) if docs_root.is_dir() else []
+    root_docs = [root / name for name in ("AGENTS.md", "PROJECT_SPEC.md", "README.md")]
+    docs_markdown_lines = _line_count([*doc_paths, *root_docs])
     return {
         "summary": {
             "modules": len(modules),
             "source_lines": sum(module["source_lines"] for module in modules.values()),
+            "physical_source_lines": physical_source_lines,
+            "test_lines": test_lines,
+            "docs_markdown_lines": docs_markdown_lines,
             "functions": len(functions),
             "average_complexity": round(mean(f["complexity"] for f in functions), 2),
             "maximum_complexity": max(f["complexity"] for f in functions),

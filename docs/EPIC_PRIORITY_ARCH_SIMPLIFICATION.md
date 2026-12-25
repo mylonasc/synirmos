@@ -2,61 +2,30 @@
 
 **Parent: [#154](https://github.com/mylonasc/synirmos/issues/154) · `arch-refactor`**
 
-## Execution status
+## Execution status and LOC ledger
 
-**Integration:** #154 slice PRs now target `priority-api-simplifications`.
-It starts at merged `bd69703` (S0 and S1A). Reviewed and merged S1B #169
-(`ae686ea`) and S2A #168 (`c0b965a`) after all four GitHub checks passed.
-Dependent topics can build on open slice heads with explicit dependencies.
-Governance/lifecycle simplification remains the absolute priority. Historical
-context and AST enriched parsing stay in the existing scope and stages.
+**Integration branch:** `priority-api-simplifications` (planning baseline `9051be9`,
+Synirmos 0.6.1, GestaltDB 0.18.1). Treat target examples as proposals except where
+verified below. Keep this table terse (one row per milestone; link PRs/issues for
+details instead of appending prose walls).
 
-Planning baseline: `9051be9` (Synirmos 0.6.1, GestaltDB 0.18.1). Treat target
-examples as proposals except where verified below. Update this section with stage, slice, PR,
-evidence, remaining checks and blockers at each handoff. Distinguish implementation,
-verification and merge. An issue closing is not proof of acceptance.
+**Code & docs anti-bloat ([#177](https://github.com/mylonasc/synirmos/issues/177)):**
+Track physical LOC (`src/synirmos`, `tests`, `docs` + root markdown) and Radon SLOC
+via `scripts/metrics.py` on every slice. Do not defer all legacy deletions to S8/S9:
+triage early vs. incremental (S4–S7) vs. deferred (S8–S9) retirements under #177,
+and retire directly superseded code/docs in-slice as new paths reach parity.
 
-Planning checkpoint: created and verified ten native sub-issues and eleven direct
-blocking relationships under #154. All use `arch-refactor`. No external tracker
-is a blanket prerequisite.
+| Milestone / PR | Status | `src` LOC (SLOC) | `tests` LOC | Docs MD LOC | Verification |
+| --- | --- | ---: | ---: | ---: | --- |
+| Baseline `9051be9` | Planning | 40,314 | ~35,944 | 8,511 (`docs/`) | 10 sub-issues (#155–#164) |
+| S0 [#155](https://github.com/mylonasc/synirmos/issues/155) ([PR #166](https://github.com/mylonasc/synirmos/pull/166)) | Merged `610aa1e` · closed | — | — | — | 1,396 tests (92.56%), probes + [S0 workloads](S0_REFERENCE_WORKLOADS.md) |
+| S1A/B [#156](https://github.com/mylonasc/synirmos/issues/156) ([PR #167](https://github.com/mylonasc/synirmos/pull/167), [PR #169](https://github.com/mylonasc/synirmos/pull/169)) | Merged `bd69703`, `ae686ea` | — | — | — | 1,419 tests (92.64%); `KnowledgeBase` + `Ontology` |
+| S2A–C [#157](https://github.com/mylonasc/synirmos/issues/157) ([PR #168](https://github.com/mylonasc/synirmos/pull/168), [PR #170](https://github.com/mylonasc/synirmos/pull/170)) | Merged `c0b965a`, `35af71f` | — | — | — | 1,432 tests (92.42%); `Enricher` + Python/Git/MD/path/row adapters |
+| S3 structural, replacement, binding, supports [#158](https://github.com/mylonasc/synirmos/issues/158) ([#171](https://github.com/mylonasc/synirmos/pull/171)–[#174](https://github.com/mylonasc/synirmos/pull/174)) | Merged `428492c`..`7058084` | — | — | — | 1,453 tests (92%); `ingest`, `cypher`, `replace_text`, `observation`, `withdraw_observation` |
+| S3 versioned multi-lang & ontology [#158](https://github.com/mylonasc/synirmos/issues/158) ([PR #175](https://github.com/mylonasc/synirmos/pull/175)) | Merged `7cfb2ea` | 43,962 (33,992) | 37,650 | 9,854 (`docs/`) | 1,457 tests (92.28%); `Ontology.structural`/`compose`, `FileVersion`, TS/JS, `ParserRegistry`, `ingest_many` |
+| S3 extraction pipeline & anti-bloat [#158](https://github.com/mylonasc/synirmos/issues/158) / [#177](https://github.com/mylonasc/synirmos/issues/177) ([PR #176](https://github.com/mylonasc/synirmos/pull/176)) | Open (`feat/s3-extraction-pipeline`) | 44,621 (34,713) | 38,013 | 10,248 (incl. root MDs) | 1,463 tests (92.09%), 54 example tests, wheel smoke; `Pipeline` + `extract()` + LOC metrics |
 
-**S0A #155 (pushed `d4917b7`, [PR #166](https://github.com/mylonasc/synirmos/pull/166), merged):** [three executable fixtures and
-hand-labeled outcomes](S0_REFERENCE_WORKLOADS.md). Focused tests: 3 pass, 2 strict
-expected failures. Second-parent labels (#157) and current visibility after
-same-key append (#158) require follow-up in their owning stages. Full gate passed:
-1,396 library tests, 92.56% coverage, examples, package and wheel smoke.
-
-**S0B #155 (PR #166, merged `610aa1e`):** two native probes
-passed with `--extra rag` at `09f3417`: parameterized Cypher, explicit
-subclass/inverse reasoning separate from stored edges, and typed
-LanceDB prefilters on BM25 and vector search. Added [reproducible costs, consumer
-inventory and budgets](S0_REFERENCE_WORKLOADS.md#s0b-repeatable-work-and-quality-gates).
-Focused checks: 13 passed and the two S0A gaps reproduced. Repeated build embeds
-zero rows but returns all 14 visible records; indexed lookup returns five.
-`1964eb0` passed `uv run python scripts/check.py` on Python 3.11: 1,396 library
-tests passed, 2 skipped, 92.56% coverage; 48 example tests passed, 1 skipped,
-2 expected failures; package build and installed-wheel smoke passed. Four CI
-checks passed. #155 closed; #156 and #157 unblocked.
-
-**S1A #156 ([PR #167](https://github.com/mylonasc/synirmos/pull/167), merged
-`bd69703`):** `KnowledgeBase.open`, `ingest_text`
-and `document` support proposed-only local capture and scoped lookup without
-an ontology. Three focused tests and `examples/onto_kg/local_workspace.py`
-passed. Changed keys require explicit future replacement semantics (#158).
-Full Python 3.11 gate passed: 1,399 library tests, 92.59% coverage, example
-regressions, build and installed wheel.
-
-**S1B #156 ([PR #169](https://github.com/mylonasc/synirmos/pull/169), pushed
-`5a0ca66`, merged `ae686ea`):**
-`Ontology.from_dict` and local `Ontology.load` now derive shared vocabulary,
-extraction and native plans without artifact export/import or activation.
-Existing GLiNER/Relex construction shares that vocabulary. 56 focused tests and
-`examples/onto_kg/simple_ontology.py` passed. Full Python 3.11 gate with CI extras:
-1,419 library tests passed, 92.64% coverage, 48 example tests passed, 1 skipped,
-2 expected S0 gaps; package and new installed-wheel smoke passed. CI push coverage
-now includes integration. Next: review S1B, continue S2 adapters in #168's line,
-and retain S3 ownership of graph persistence, selection and ingestion. S1 is not
-closed by this PR; combined scoped ingestion/retrieval remains to verify.
+**Next:** merge #176 after review, run [#177](https://github.com/mylonasc/synirmos/issues/177) Task 1 phase-out triage, and start S4 ([#159](https://github.com/mylonasc/synirmos/issues/159)) unified `kb.retrieve(...)`.
 
 ## Decision and motivation
 
@@ -173,122 +142,6 @@ promise that every newly proposed fact appears in the answer.
 | Conservative identity and claim status | Never use name similarity, ontology equality or model confidence as approval |
 
 ## Stage dependencies and ownership
-
-**S2A update #157:** Joint parsing is source-first. `parse_enriched` passes the
-original source to the parser once with a bounded output collector. Eight focused
-tests and both the listing and synthetic PDF examples passed, including a
-single-use stream and a Git comparison without documents. No live Docling test.
-S3 consumes this result without re-parsing. Full gate with CI extras passed:
-1,407 library tests, 92.58% coverage, examples, build and installed-wheel smoke.
-
-**S2A #157 ([PR #168](https://github.com/mylonasc/synirmos/pull/168), merged
-`c0b965a`):** after S0 merge `610aa1e`, added
-`synirmos.enrichment.Enricher` for bounded source-qualified entities, supported
-edges and owned passages. Four focused tests and `custom_enrichment.py` passed
-offline. Full Python 3.11 gate with CI extras passed on `30fc7f7`: 1,400 library
-tests, 92.56% coverage, examples, package and installed wheel. The test suite
-includes both the existing LLM and new parser enrichment cases. S2B owns source
-adapters; S2C owns Git comparisons. Persistent mapping belongs to S3.
-
-**S2B/C #157 (source adapters implemented, unmerged):** the actual Python AST
-joint parser emits definitions, unresolved import references and owned docstring
-spans from one syntax parse. Selected paths, Markdown and structured records
-have bounded adapters. Captured Git comparisons emit facts with their actual
-parent, old/new versions and deletion semantics. The S0 Git merge workload now
-checks two labeled parent comparisons and composes the changed file with its
-AST definitions. [PR #170](https://github.com/mylonasc/synirmos/pull/170), tested
-revision `5385bca`: 1,432 library tests and 92.42% coverage, 49 example passes,
-one expected S3 replacement gap, build and installed-wheel smoke. The first
-full run exposed an import-boundary violation; parser implementations now use
-their domain module directly, while the public import remains unchanged.
-S3 structural persistence is stacked on #170, not blocked on its merge.
-
-**S3A #158 ([PR #171](https://github.com/mylonasc/synirmos/pull/171), stacked
-on #170):** `KnowledgeBase.ingest`
-persists one bounded structural observation from a joint parser or its result,
-without staging, approval, model calls or reparsing. Evidence, owned passages
-and graph edges share the native transaction. Trusted-local parameterized
-`cypher` queries the graph; it is not an agent or historical visibility API.
-The S0 merge-to-AST path returns `Gateway` and its original docstring. Full local
-gate with CI extras passed at `4b29ec4`: 1,436 library tests (92.38% coverage),
-49 example passes, one expected replacement gap; build and installed wheel.
-Remaining
-S3 work: explicit replacement and independent support changes, parser/config
-binding, ontology-aware extraction and validation, and larger bounded batches.
-
-**S3 #158 local replacement ([PR #172](https://github.com/mylonasc/synirmos/pull/172),
-stacked on #171):** `replace_text` atomically
-replaces an exact local text revision and retires only its lexical records and
-owned evidence. Pinned reads, independent same-text sources, restart/replay,
-multiple chunks, empty edits and refusal of oversized edits are covered. A
-native sequence probe measured one commit for replacement and zero for replay.
-Governed append remains append. Separate local/original S0 assertions now pass;
-this does not retire semantic supports or synchronize LanceDB. Full local gate
-with CI extras passed at `bced70b`: 1,439 library tests (92.38% coverage),
-51 example tests, package build and installed-wheel smoke. Next: parser/config
-and ontology binding, followed by semantic-support handling.
-
-**S3 #158 observation binding ([PR #173](https://github.com/mylonasc/synirmos/pull/173),
-stacked on #172):** joint results carry the
-parser/version/configuration when known. Optional `KnowledgeBase.open(ontology=...)`
-binds a content-addressed definition to each structural observation, with no
-activation or review step. `kb.observation(..., at=...)` restores that exact
-definition, including after reopen and out-of-order capture delivery. Conflicting
-replay fails without replacing either the graph or its definition. 114 focused
-checks passed. Full local gate with CI extras passed at `56d9866`: 1,443 library
-tests (92.39% coverage), 51 example passes, build and installed-wheel smoke.
-Next: validated semantic extraction and independent supports. Scoped hybrid
-retrieval is not part of this checkpoint.
-
-**S3 #158 semantic supports ([PR #174](https://github.com/mylonasc/synirmos/pull/174),
-stacked on #173):** repeated observations of the
-same payload keep one current row whose `evidence_ids` union through an
-unreviewed `CORRECT` of the current version; an exact replay writes nothing
-(writer retry key) and reports `recorded` supports; a different payload stays
-a competing version with readable history. Relation identity became
-observation-independent (`enrichment-v2` mapping), so one
-`(source, predicate, target)` edge accumulates supports across observations.
-`kb.withdraw_observation` retires one observation's evidence and record,
-reinforces rows that keep other supports and retracts only rows losing their
-last support; unknown or already-withdrawn returns `None`. Merges and
-withdrawals stamp at the writer's wall-clock pin, so earlier as-of views keep
-the supports known then. `StructureReport.supports` reports new/supported/
-recorded counts. Full local gate with CI extras passed at `1b15533`: 1,453
-library tests (92% coverage), 39 example regressions, build and
-installed-wheel smoke. Remaining S3 work: ontology-guided extraction/validation
-surface and larger bounded batches.
-
-**S3 #158 version-addressed multi-language enrichment (`feat/s3-versioned-multilang-enrichment`,
-stacked on #174):** unified structural parser emissions under Synirmos's pure
-`Ontology` model (`Ontology.structural("document", "code", "git")`,
-`Ontology.compose(...)`, collision-safe `native_labels()` / `native_predicates()`,
-and `onto:` normalization in `Enricher`). Adopted a **version-addressed code and
-document graph**: `FileVersion` keyed by `(path, git_blob_oid)` links
-`OF_FILE -> File`, so `enrich_git_changes`, `enrich_python`, `enrich_typescript`
-(new zero-dependency TypeScript/JavaScript second language), and `enrich_markdown`
-compose on the same immutable `FileVersion` without leaking stale symbols across
-commits or branches. Added the language- and source-agnostic `ParserRegistry` /
-`LanguageEnricher` plugin seam and bounded multi-observation `KnowledgeBase.ingest_many`.
-Fixed PR #174 review findings: optional edge qualifier `key` on `Enricher.relate`
-(fixing multi-alias Python/TS `IMPORTS`), refusal of backdated withdrawals that
-would erase newer supports, paginated endpoint scoping in `current_rows`, and
-full write-count checking in `map_enrichment`. Verified offline in
-`examples/onto_kg/multilang_repository.py` and `tests/test_multilang_versioned_graph.py`.
-
-**S3 #158 extraction pipeline (`feat/s3-extraction-pipeline`, targeting
-`priority-api-simplifications`):** added `synirmos.Pipeline` and the pure
-`synirmos.extraction.simple.extract(passage, schema, extractor, ...)` adapter
-supporting both existing `Extractor` port implementers (`CapitalizedMentionFake`,
-`GlinerExtractor`, `GlinerRelexExtractor`, `JereExtractor`) and simple callable
-extractors without manual host ceremony. `KnowledgeBase.ingest`, `ingest_many`,
-and `ingest_text` accept `pipeline=Pipeline(...)` and persist structural facts,
-validated `PROPOSED` semantic entities/relations, `MENTIONS` provenance edges,
-and exact original-byte (or native-rendered, `source_span=None`) evidence in one
-atomic graph without re-parsing or staging. Mandatory byte grounding always fails
-closed; `on_schema_error="report" | "strict"` controls schema violations.
-Context modes `"none"` and `"structural"` run offline; `"graph"`/`"hybrid"`
-fail explicitly until S6. Added `examples/onto_kg/extract_pipeline.py` and
-`tests/test_extraction_pipeline.py`.
 
 Dependencies are **direct completion gates**, not a ban on early design or fixture
 work. S1 and S2 run in parallel. After S5, S6 and S7 can proceed independently:
