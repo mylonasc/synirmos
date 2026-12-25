@@ -48,6 +48,7 @@ if TYPE_CHECKING:
         TrustedAccess,
         ValidatedProposal,
     )
+    from .ontology import Ontology
     from .workspace import KnowledgeBase
 
 _FACADE_EXPORTS = frozenset(
@@ -82,6 +83,7 @@ __all__ = [
     "LOG_LEVEL_ENV",
     "LabelingSettings",
     "LinkingSettings",
+    "Ontology",
     "OntologyGateway",
     "OrchestrationSettings",
     "PublicationTrace",
@@ -103,6 +105,8 @@ __all__ = [
 
 
 def __getattr__(name: str):
+    if name == "Ontology":
+        return import_module(".ontology", __name__).Ontology
     if name == "KnowledgeBase":
         return import_module(".workspace", __name__).KnowledgeBase
     if name in _FACADE_EXPORTS:

@@ -22,6 +22,22 @@ use `at=` with an aware datetime for a historical lookup. Repeating identical
 input reuses the observation. A changed body needs a different key. See the
 [local workspace contract](PROJECT_SPEC.md#local-workspace) before migrating.
 
+Use a vocabulary directly, without publishing ontology artifacts:
+
+```python
+from synirmos import Ontology
+
+ontology = Ontology.from_dict({
+    "entities": ["Person", "Organization"],
+    "relations": {"worksFor": {"domain": "Person", "range": "Organization"}},
+})
+print(ontology.vocabulary.relation_labels())  # {'onto:works_for': 'works for'}
+```
+
+Or load a local JSON/Turtle file with `Ontology.load(path)`. The same definition
+provides `ontology.schema` and `ontology.compiled.native`; see the
+[ontology guide](docs/ONTOLOGY_API.md). This does not publish or approve facts.
+
 | What you have | Where to start |
 | --- | --- |
 | A sentence and a relationship to model | [Build and query your first graph](examples/onto_kg/notebooks/00_quickstart.ipynb) offline. |

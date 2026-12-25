@@ -24,6 +24,18 @@ observation. Different text or validity at an existing key is refused; writing a
 new key is independent evidence, not replacement. Explicit replacement belongs
 to S3. A missing visible key returns `None`; incomplete reads fail explicitly.
 
+## Ontology without publication
+
+`Ontology.from_dict` and `Ontology.load` create one immutable definition without
+an export/manifest round trip, database, model or release activation. Its
+`vocabulary` supplies labels, definitions and aliases; `schema` supplies extraction
+constraints; `compiled.native` supplies the existing GestaltDB ontology program.
+Normal construction uses the existing registry validation and native compiler
+internally, not another engine. No source availability is inferred from definition
+metadata. Compilation is reused for that object. See [input formats and examples](docs/ONTOLOGY_API.md).
+Persisting and selecting the definition for graph ingestion is S3; do not mistake
+an in-memory definition for an approved ontology activation in a governed store.
+
 ## Core capabilities
 
 1. **Build and index KGs from source evidence.** Specialized source adapters and
@@ -59,6 +71,7 @@ importer. See the [documentation](docs/README.md) for supported workflows.
 
 | Package | Responsibility |
 | --- | --- |
+| `synirmos.ontology` | Direct definition, vocabulary and extraction/native compilation without lifecycle administration |
 | `synirmos.facade` | High-level composition entry point (`Synirmos.open`, `KnowledgeStore`, `KnowledgePublisher`, `Session`, `TrustedAccess`) |
 | `synirmos.core` | Validated contracts, primitives, paging, identity, provenance, configuration, budgets, events, ports |
 | `synirmos.sources` | Explicit document capture/projections, Git history and bounded GitHub evidence discovery |

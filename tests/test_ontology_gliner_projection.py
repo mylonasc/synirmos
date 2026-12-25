@@ -15,13 +15,13 @@ import pytest
 
 from synirmos.extraction.gliner_relex import _RelexBackend
 from synirmos.processing.ontology.gliner import (
-    _projected_names,
     gliner_for_release,
     natural_phrase_label,
     relex_for_release,
 )
 from synirmos.processing.ontology.models import OntologyClass, OntologyProperty
 from synirmos.processing.ontology.registry import OntologyRegistry
+from synirmos.processing.ontology.vocabulary import _projected_names
 from tests.test_gliner_extractor import StubBackend
 
 NOW = datetime(2026, 12, 24, tzinfo=UTC)

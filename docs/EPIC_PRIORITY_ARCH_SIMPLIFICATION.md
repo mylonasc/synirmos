@@ -43,8 +43,15 @@ and `document` support proposed-only local capture and scoped lookup without
 an ontology. Three focused tests and `examples/onto_kg/local_workspace.py`
 passed. Changed keys require explicit future replacement semantics (#158).
 Full Python 3.11 gate passed: 1,399 library tests, 92.59% coverage, example
-regressions, build and installed wheel. S1B is active: direct ontology construction,
-loading and vocabulary compilation without release administration. S2A is in PR #168.
+regressions, build and installed wheel.
+
+**S1B #156 ([PR #169](https://github.com/mylonasc/synirmos/pull/169), implementation):**
+`Ontology.from_dict` and local `Ontology.load` now derive shared vocabulary,
+extraction and native plans without artifact export/import or activation.
+Existing GLiNER/Relex construction shares that vocabulary. 56 focused tests and
+`examples/onto_kg/simple_ontology.py` passed. Updated installed-wheel smoke and
+CI push coverage for integration; full gate pending. Next: verify S1B and retain
+S3 ownership of graph persistence, selection and ingestion. S2A is in PR #168.
 
 ## Decision and motivation
 

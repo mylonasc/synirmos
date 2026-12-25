@@ -28,7 +28,7 @@ from datetime import UTC, datetime
 from importlib.metadata import version
 from importlib.util import find_spec
 import synirmos
-from synirmos import load_config
+from synirmos import Ontology, load_config
 from synirmos.core.models import RuntimeConfig
 from synirmos.core.contracts import ArtifactSpec, SourceKey, json_fingerprint
 from synirmos.core.documents import ContentReference, DocumentRevision, TextDocument
@@ -50,6 +50,13 @@ from synirmos.parsing.chunking import LangChainChunker
 assert version("synirmos") == EXPECTED_VERSION
 assert "site-packages" in synirmos.__file__
 assert find_spec("repo_history") is None
+ontology = Ontology.from_dict({
+    "entities": ["Person", "Organization"],
+    "relations": {"worksFor": {"domain": "Person", "range": "Organization"}},
+})
+ontology.schema.check_predicate("onto:works_for", "onto:person", "onto:organization")
+assert ontology.compiled is ontology.compiled
+assert ontology.vocabulary.relation_labels() == {"onto:works_for": "works for"}
 document = TextDocument(key=SourceKey(source_instance="wheel:smoke", native_key="text"))
 assert document.document_id.startswith("document:")
 content = ContentReference.from_bytes(b"installed wheel")
