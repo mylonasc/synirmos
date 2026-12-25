@@ -1,7 +1,7 @@
 """Map a bounded parser result to evidence, nodes and edges in one native batch."""
 
 from ...core.context import EvidenceRecord
-from ...core.contracts import ArtifactSpec, contract_id, json_fingerprint
+from ...core.contracts import ArtifactSpec, canonical_json, contract_id, json_fingerprint
 from ...core.documents import SourceSpan
 from ...core.graph import (
     EntityWrite,
@@ -18,8 +18,8 @@ from .local_ontology import LABEL as DEFINITION_LABEL
 
 _MAPPING = ArtifactSpec(
     implementation="synirmos.storage.mappings.enrichment",
-    implementation_version="1",
-    config_fingerprint=json_fingerprint("structural-enrichment-v1"),
+    implementation_version="2",
+    config_fingerprint=json_fingerprint("structural-enrichment-v2"),
 )
 OBSERVATION_LABEL = "EnrichmentObservation"
 _LABELS = {"Evidence", "Chunk", OBSERVATION_LABEL, DEFINITION_LABEL}
@@ -27,6 +27,27 @@ _LABELS = {"Evidence", "Chunk", OBSERVATION_LABEL, DEFINITION_LABEL}
 
 def observation_id(source_instance: str, revision_id: str) -> str:
     return contract_id("enrichment-observation", source_instance, revision_id)
+
+
+def relation_id(source_instance: str, source_id: str, predicate: str, target_id: str) -> str:
+    """Name a relationship by its fact, so re-observing it adds a support, not a duplicate."""
+    return contract_id("relation", source_instance, source_id, predicate, target_id)
+
+
+def domain_identity(row) -> str:
+    """Compare one payload version's meaning, ignoring its supports, timing and retry key."""
+    if getattr(row, "entity_id", None) is not None:
+        return canonical_json(["node", row.entity_id, sorted(row.labels), row.properties.to_dict()])
+    return canonical_json(
+        [
+            "edge",
+            row.relationship_id,
+            row.predicate_id,
+            row.source_id,
+            row.target_id,
+            row.properties.to_dict(),
+        ]
+    )
 
 
 def _properties(metadata, **reserved):
@@ -110,19 +131,35 @@ def map_enrichment(
         )
         for e in batch.entities
     ]
-    edges = [
-        RelationshipWrite(
-            relationship_id=r.id,
-            source_id=r.source,
-            target_id=r.target,
-            predicate_id=r.predicate,
-            visibility=visibility,
-            properties=_properties(r.metadata),
-            evidence_ids=(support(r.evidence),),
-            intent=intent(r.id),
+    edges: dict[str, RelationshipWrite] = {}
+
+    def add_edge(write: RelationshipWrite) -> None:
+        previous = edges.get(write.relationship_id)
+        if previous is None:
+            edges[write.relationship_id] = write
+            return
+        if domain_identity(previous) != domain_identity(write):
+            raise ValueError("One observation gives one relationship two payloads")
+        edges[write.relationship_id] = previous.model_copy(
+            update={
+                "evidence_ids": tuple(sorted(set(previous.evidence_ids) | set(write.evidence_ids)))
+            }
         )
-        for r in batch.relations
-    ]
+
+    for r in batch.relations:
+        identifier = relation_id(batch.source_instance, r.source, r.predicate, r.target)
+        add_edge(
+            RelationshipWrite(
+                relationship_id=identifier,
+                source_id=r.source,
+                target_id=r.target,
+                predicate_id=r.predicate,
+                visibility=visibility,
+                properties=_properties(r.metadata),
+                evidence_ids=(support(r.evidence),),
+                intent=intent(identifier),
+            )
+        )
     for passage in batch.passages:
         native = isinstance(passage, NativePassage)
         location = passage.locator if native else passage.span
@@ -139,7 +176,7 @@ def map_enrichment(
             )
         )
         rid = contract_id("enriched-passage-owner", passage.id, passage.owner)
-        edges.append(
+        add_edge(
             RelationshipWrite(
                 relationship_id=rid,
                 source_id=passage.id,
@@ -154,7 +191,7 @@ def map_enrichment(
         [
             sorted(
                 n.intent.version_key + json_fingerprint(n.model_dump(mode="json"))
-                for n in (*nodes, *edges)
+                for n in (*nodes, *edges.values())
             ),
             list(batch.diagnostics),
         ]
@@ -188,14 +225,14 @@ def map_enrichment(
     profile = GraphProfile(
         profile_id="enrichment",
         version="1",
-        identity_version="enrichment-v1",
+        identity_version="enrichment-v2",
         mapping=_MAPPING,
         labels=(
             "Evidence",
             *(n.labels[0] for n in nodes),
             *((DEFINITION_LABEL,) if ontology_fingerprint is not None else ()),
         ),
-        predicates=tuple(e.predicate_id for e in edges),
+        predicates=tuple(e.predicate_id for e in edges.values()),
     )
     context = WriteContext(
         operation_id=scope, run_id=run_id, mapping=_MAPPING, profile_fingerprint=profile.fingerprint
@@ -203,6 +240,6 @@ def map_enrichment(
     return profile, GraphWriteBatch(
         context=context,
         entities=(*evidence.values(), *nodes, *((definition,) if definition is not None else ())),
-        relationships=tuple(edges),
+        relationships=tuple(edges.values()),
         limits=limits,
     )

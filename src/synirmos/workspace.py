@@ -23,6 +23,13 @@ from .parsing.enrichment import Enricher, Enrichment, parse_enriched
 from .sources.text_document import CapturedDocument, capture_text
 from .storage.errors import ReadIntegrityError
 from .storage.local_replacement import document_records, lexical_projection, replacement_batch
+from .storage.local_supports import (
+    SUPPORT_READ_LIMITS,
+    SupportStats,
+    WithdrawalStats,
+    merge_supports,
+    withdrawal,
+)
 from .storage.mappings.enrichment import OBSERVATION_LABEL, map_enrichment, observation_id
 from .storage.mappings.local_ontology import definition_id, definition_write, read_definition
 from .storage.write_policy import WritePolicy
@@ -59,6 +66,13 @@ class StructureReport:
     relationships: int
     passages: int
     diagnostics: tuple[str, ...]
+    supports: SupportStats
+
+
+@dataclass(frozen=True)
+class WithdrawalReport:
+    revision_id: str
+    supports: WithdrawalStats
 
 
 @dataclass(frozen=True)
@@ -142,6 +156,8 @@ class KnowledgeBase:
 
         Supply the original capture for byte spans; native observations carry
         their capture timestamp explicitly so retries cannot change knowledge time.
+        A fact another observation already recorded keeps one current version whose
+        supports accumulate; its merge becomes visible from now, never before.
         The isolated local view stores proposed records only.
         """
         if isinstance(source, Enrichment):
@@ -201,14 +217,19 @@ class KnowledgeBase:
             ontology_fingerprint=ontology_fingerprint,
             definition=definition,
         )
-        self._graph.writer(profile=profile, policy=self._policy, limits=limits).write(writes)
-        self._graph.prepare_reads()
+        now = datetime.now(UTC)
+        with self._read_at(now, limits=SUPPORT_READ_LIMITS) as reader:
+            writes, supports = merge_supports(reader, writes, at=now)
+        if writes.entities or writes.relationships:
+            self._graph.writer(profile=profile, policy=self._policy, limits=limits).write(writes)
+            self._graph.prepare_reads()
         return StructureReport(
             batch.revision_id,
             len(batch.entities),
             len(batch.relations),
             len(batch.passages),
             batch.diagnostics,
+            supports,
         )
 
     def _ontology_binding(self, visibility, limits):
@@ -258,6 +279,41 @@ class KnowledgeBase:
             ArtifactSpec.model_validate(artifact) if artifact is not None else None,
             ontology,
             tuple(props["diagnostics"]),
+        )
+
+    def withdraw_observation(
+        self, source_instance: str, revision_id: str, *, at: datetime | None = None
+    ) -> WithdrawalReport | None:
+        """Retire one observation's supports and only the facts left without any support."""
+        instant = datetime.now(UTC) if at is None else ensure_utc(at)
+        if instant > datetime.now(UTC):
+            raise ValueError("A withdrawal cannot come from the future")
+        limits = WriteLimits()
+        with self._read_at(instant, limits=SUPPORT_READ_LIMITS) as reader:
+            planned = withdrawal(
+                self._graph,
+                reader,
+                source_instance=source_instance,
+                revision_id=revision_id,
+                visibility=self._availability(instant),
+                run_id=self._graph.run_id,
+                limits=limits,
+            )
+        if planned is None:
+            return None
+        profile, batch, stats = planned
+        self._graph.writer(profile=profile, policy=self._policy, limits=limits).write(batch)
+        self._graph.prepare_reads()
+        return WithdrawalReport(revision_id, stats)
+
+    def _availability(self, instant: datetime) -> Visibility:
+        return Visibility(
+            source_instance=self._source,
+            collection_ids=self._policy.collection_ids,
+            approval=ApprovalStatus.PROPOSED,
+            timing=RevisionTiming(
+                valid=ValidInterval(start=instant), observed_at=instant, info_horizon=instant
+            ),
         )
 
     def cypher(self, query: str, *, params: dict | None = None):

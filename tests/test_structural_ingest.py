@@ -12,6 +12,7 @@ from synirmos.parsing.python import enrich_python
 from synirmos.parsing.structural import enrich_paths
 from synirmos.sources.text_document import capture_text
 from synirmos.storage.backends.gestaltdb_writes import WriteConflictError
+from synirmos.storage.local_supports import SupportStats
 
 AT = datetime(2026, 1, 1, tzinfo=UTC)
 
@@ -37,7 +38,9 @@ def test_captured_python_persists_once_with_owned_quote_and_native_relationship(
         with pytest.raises(ValueError, match="Cypher writes"):
             kb.cypher("CREATE (n:Injected {name: 'x'}) RETURN n")
     with KnowledgeBase.open(tmp_path) as kb:
-        assert kb.ingest(parsed, capture=capture) == report
+        replay = kb.ingest(parsed, capture=capture)
+        assert replace(replay, supports=report.supports) == report
+        assert replay.supports == SupportStats(new=0, supported=0, recorded=7)
         result = kb.cypher(
             "MATCH (f:File)-[:DEFINES]->(c:Class)-[:DEFINES]->(m:Method) "
             "MATCH (p:Chunk)-[:PART_OF]->(m) WHERE f.path = $path "

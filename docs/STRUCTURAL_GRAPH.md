@@ -36,8 +36,13 @@ Exact replay is idempotent; conflicting use of an observation identity fails.
   rejects mutations and includes local proposed data. It is **not** authorization,
   ordinary agent context, or a Synirmos historical knowledge cutoff. Do not
   expose it as an unrestricted agent tool. Pinned scoped retrieval is separate.
-- Ingestion adds an observation; it does not replace older source support.
-  This API does not auto-approve anything. Ontology-aware extraction and larger
+  Every native row keeps its approval status in `prov_visibility`; this local
+  workspace writes only `PROPOSED`, so candidate and eligible views differ by
+  visibility, not by a second graph. Governance-aware selection belongs to the
+  scoped readers, never to a raw Cypher handle.
+- Ingestion adds an observation; a fact another observation already recorded
+  keeps one current row whose distinct supports accumulate (see below). This
+  API does not auto-approve anything. Ontology-aware extraction and larger
   streaming ingress remain in S3; as-of hybrid context is in S4–S7.
 
 ## Bind parser and ontology provenance
@@ -71,6 +76,50 @@ a distinct observation for a new configuration. No rewrite of old data is
 implied. Older observations lacking either binding remain inspectable. Replaying
 a pre-binding batch can use that same batch; reparsing it with a built-in that
 now emits provenance is not an exact replay.
+
+## Share supports and withdraw one observation
+
+Run `uv run python -m examples.onto_kg.share_supports`.
+
+```python
+with KnowledgeBase.open("./repo-graph") as kb:
+    first = kb.ingest("a", parser=enrich_paths, source_instance="repo",
+                      revision_id="rev1", observed_at=when)
+    second = kb.ingest("b", parser=enrich_paths, source_instance="repo",
+                       revision_id="rev2", observed_at=later)
+    assert second.supports.supported > 0  # rows reused, not duplicated
+    report = kb.withdraw_observation("repo", "rev1")
+    assert kb.observation("repo", "rev1") is None
+```
+
+Each ingested fact keeps one logical row. Re-observing the same payload adds
+the new observation's evidence to the existing row's supports instead of
+writing a duplicate; the accumulation is recorded as an unreviewed correction
+of the current version. An identical replay of an observation writes nothing
+new and reports its supports as already recorded. A different payload under
+the same identity stays a competing version, so as-of reads still show what
+each observation said. `StructureReport.supports` distinguishes `new`,
+`supported` and `recorded` rows.
+
+Support merges are stamped at the moment the workspace learns them, never at
+an earlier `observed_at`: an as-of view shows only the supports known then,
+and a backdated observation cannot leak its supports into an earlier read.
+Withdrawal works the same way. `kb.withdraw_observation` retires that
+observation's evidence nodes and its observation record, reinforces with the
+remaining supports every fact another observation still supports, and retracts
+only the facts left without any support. Reads pinned before the withdrawal
+still see the earlier supports. An unknown or already-withdrawn observation
+returns `None`, and a withdrawal from the future is refused. Nothing outside
+that observation's supports is rewritten.
+
+Relation identity no longer includes the observation: one
+`(source, predicate, target)` keeps one logical edge across observations.
+This is the `enrichment-v2` mapping (`implementation_version="2"`,
+`identity_version="enrichment-v2"`). Workspaces written with the earlier
+mapping keep their observation-scoped edges as readable history, but a
+re-ingest under v2 creates the shared edge identity instead; the old edges
+retire when their last support is withdrawn. No destructive conversion of
+existing data is performed.
 
 ## Replace a local note explicitly
 
