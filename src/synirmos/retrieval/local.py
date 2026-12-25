@@ -18,10 +18,17 @@ from ..core.models import Budgets
 from ..core.ports.knowledge import KnowledgeReader
 from ..core.primitives import ensure_utc
 from ..core.temporal import ReadPoint
-from ..embeddings.hybrid import EmbeddingModel, IndexerConfig, ItemKind, SearchMode
+from ..embeddings.hybrid import EmbeddingModel, IndexerConfig, ItemKind, SearchMode, VectorSearch
 from ..processing.ontology.models import OntologyRelease
 from ..storage.backends.gestaltdb import GestaltGraphStore
 from ..storage.hybrid import ScopedGraphCandidates, StaleIndexError
+from ..storage.index_sync import (
+    IndexStatus,
+    SyncReport,
+    inspect_index_status,
+    retire_local_generation,
+    run_incremental_sync,
+)
 from ..storage.mappings.ontology_bundle import OntologyBundleMapper
 from ..storage.readers import GestaltReadSessionFactory, current_commit
 from ..storage.write_policy import WritePolicy
@@ -60,6 +67,7 @@ LOCAL_RETRIEVAL_READ_LIMITS = ReadLimits(
     max_output_bytes=32 * 1024 * 1024,
 )
 _PINS_FILE = "pins.json"
+_PENDING_FILE = "pending.json"
 _VALID_MODES: frozenset[str] = frozenset({"lexical", "vector", "hybrid", "graph"})
 _VALID_SEED_KINDS: frozenset[str] = frozenset({"chunk", "entity", "relation"})
 _NON_SUPPORT_FILTER_FIELDS: frozenset[str] = frozenset({"ontology_class", "labels", "predicate"})
@@ -302,7 +310,10 @@ def _embedder_dimension(embedder: EmbeddingModel, *, fallback: int | None = None
 
 
 def _embedder_config(
-    embedder: EmbeddingModel, *, fallback_dimension: int | None = None
+    embedder: EmbeddingModel,
+    *,
+    fallback_dimension: int | None = None,
+    vector_search: VectorSearch = "exact",
 ) -> IndexerConfig:
     cls = type(embedder)
     provider = str(getattr(embedder, "provider", f"{cls.__module__}.{cls.__qualname__}"))
@@ -321,6 +332,7 @@ def _embedder_config(
         model_options_fingerprint=json_fingerprint(options),
         dimension=dimension,
         projection=DEFAULT_PROJECTION,
+        vector_search=vector_search,
     )
 
 
@@ -377,6 +389,71 @@ def _sync_budget() -> BudgetLedger:
     )
 
 
+def local_index_status(
+    graph: GestaltGraphStore,
+    index_dir: Path,
+    *,
+    embedder: EmbeddingModel | None,
+    ontology_fingerprint: str | None,
+    as_of: datetime | None = None,
+    valid_time: datetime | None = None,
+    info_horizon: datetime | None = None,
+) -> IndexStatus:
+    """Inspect index readiness without mutating files or calling the embedding model."""
+    local_pin = resolve_read_point(as_of=as_of, valid_time=valid_time, info_horizon=info_horizon)
+    pins = _load_pins(index_dir)
+    hkey = _historical_key(local_pin.point) if local_pin.is_historical else None
+    entry = (
+        (pins.get("historical") or {}).get(hkey) if local_pin.is_historical else pins.get("current")
+    )
+    emb_fp: str | None = None
+    if embedder is not None:
+        saved_dim = None
+        if isinstance(entry, dict) and isinstance(entry.get("indexer_config"), dict):
+            saved_dim = entry["indexer_config"].get("dimension")
+        # Never call embedder.embed_query during read-only status inspection.
+        has_dim = any(
+            type(getattr(embedder, attr, None)) is int and getattr(embedder, attr) > 0
+            for attr in ("dimension", "dimensions")
+        )
+        if has_dim or saved_dim is not None:
+            emb_fp = _embedder_config(embedder, fallback_dimension=saved_dim).embedding_fingerprint
+    return inspect_index_status(
+        graph,
+        index_dir,
+        pins,
+        point=local_pin.point,
+        is_historical=local_pin.is_historical,
+        historical_key=hkey,
+        ontology_fingerprint=ontology_fingerprint,
+        embedder_fingerprint=emb_fp,
+    )
+
+
+def _load_pending(index_dir: Path) -> dict[str, Any] | None:
+    path = index_dir / _PENDING_FILE
+    if not path.is_file():
+        return None
+    try:
+        return json.loads(path.read_text(encoding="utf-8"))
+    except (OSError, ValueError):
+        return None
+
+
+def _save_pending(index_dir: Path, data: dict[str, Any]) -> None:
+    index_dir.mkdir(mode=0o700, parents=True, exist_ok=True)
+    path = index_dir / _PENDING_FILE
+    tmp = path.with_suffix(".tmp")
+    tmp.write_text(json.dumps(data, indent=2, sort_keys=True), encoding="utf-8")
+    tmp.replace(path)
+
+
+def _clear_pending(index_dir: Path) -> None:
+    path = index_dir / _PENDING_FILE
+    if path.exists():
+        path.unlink(missing_ok=True)
+
+
 def sync_local_index(
     graph: GestaltGraphStore,
     policy: WritePolicy,
@@ -387,42 +464,87 @@ def sync_local_index(
     as_of: datetime | None = None,
     valid_time: datetime | None = None,
     info_horizon: datetime | None = None,
-) -> str:
-    """Build or verify a sealed LanceDB generation for the requested local workspace pin."""
+    force_rebuild: bool = False,
+    retire_previous: bool = False,
+    vector_search: VectorSearch = "exact",
+) -> SyncReport:
+    """Incrementally synchronize or rebuild a sealed LanceDB generation for the requested pin."""
     if embedder is None:
         raise ValueError(
             "sync_index requires embeddings configured on KnowledgeBase.open(..., embeddings=...)"
         )
-    from ..integrations.lancedb import LanceDBHybridIndex
-    from ..storage.hybrid import HybridVectorGraphStore
-
     local_pin = resolve_read_point(as_of=as_of, valid_time=valid_time, info_horizon=info_horizon)
-    config = _embedder_config(embedder)
-    scope = _local_scope(graph, policy, local_pin.point)
-    indexer = GraphHybridIndexer(
-        config=config,
-        backend=LanceDBHybridIndex,
-        embedder=embedder,
-        allow_proposed=True,
-    )
-    generation = HybridVectorGraphStore(graph, index_dir, indexer).build(scope, _sync_budget())
-    entry = {
-        "generation_id": generation.generation_id,
-        "valid_time": local_pin.point.valid_time.isoformat(),
-        "info_horizon": local_pin.point.info_horizon.isoformat(),
-        "commit_horizon": scope.snapshot.commit_horizon,
-        "ontology_fingerprint": ontology_fingerprint,
-        "embedder_fingerprint": config.embedding_fingerprint,
-        "indexer_config": config.model_dump(mode="json"),
-        "scope_fingerprint": scope.fingerprint,
-    }
+    config = _embedder_config(embedder, vector_search=vector_search)
     pins = _load_pins(index_dir)
-    if local_pin.is_historical:
-        pins.setdefault("historical", {})[_historical_key(local_pin.point)] = entry
-    else:
-        pins["current"] = entry
-    _save_pins(index_dir, pins)
-    return generation.generation_id
+    hkey = _historical_key(local_pin.point) if local_pin.is_historical else None
+    prev_entry = (
+        (pins.get("historical") or {}).get(hkey) if local_pin.is_historical else pins.get("current")
+    )
+
+    # Resume an interrupted current-view sync at its exact pinned point so already-staged
+    # sealed generations recover with zero duplicate writes and zero extra embeddings.
+    active_point = local_pin.point
+    profile = OntologyBundleMapper().profile
+    head = current_commit(graph, active_point, profile.fingerprint)
+    if not local_pin.is_historical and not force_rebuild:
+        pending = _load_pending(index_dir)
+        if (
+            isinstance(pending, dict)
+            and pending.get("commit_horizon") == head
+            and pending.get("ontology_fingerprint") == ontology_fingerprint
+            and pending.get("embedder_fingerprint") == config.embedding_fingerprint
+            and pending.get("vector_search") == vector_search
+        ):
+            active_point = ReadPoint(
+                valid_time=datetime.fromisoformat(pending["valid_time"]),
+                info_horizon=datetime.fromisoformat(pending["info_horizon"]),
+            )
+        else:
+            _save_pending(
+                index_dir,
+                {
+                    "commit_horizon": head,
+                    "valid_time": active_point.valid_time.isoformat(),
+                    "info_horizon": active_point.info_horizon.isoformat(),
+                    "ontology_fingerprint": ontology_fingerprint,
+                    "embedder_fingerprint": config.embedding_fingerprint,
+                    "vector_search": vector_search,
+                },
+            )
+
+    scope = _local_scope(graph, policy, active_point)
+
+    def _publish(entry: dict[str, Any]) -> None:
+        if local_pin.is_historical:
+            assert hkey is not None
+            pins.setdefault("historical", {})[hkey] = entry
+        else:
+            pins["current"] = entry
+        _save_pins(index_dir, pins)
+        if not local_pin.is_historical:
+            _clear_pending(index_dir)
+
+    _, report = run_incremental_sync(
+        graph,
+        index_dir,
+        scope,
+        config,
+        embedder,
+        _sync_budget(),
+        prev_entry=prev_entry,
+        ontology_fingerprint=ontology_fingerprint,
+        force_rebuild=force_rebuild,
+        retire_previous=retire_previous,
+        publish_hook=_publish,
+    )
+    if not local_pin.is_historical and report.mode == "noop":
+        _clear_pending(index_dir)
+    return report
+
+
+def retire_local_index(index_dir: Path, generation_id: str) -> None:
+    """Logically retire a local generation (fail closed even after restart)."""
+    retire_local_generation(index_dir, generation_id)
 
 
 class _Hydrator:
@@ -753,7 +875,11 @@ def _resolve_pin_entry(
     saved_config = IndexerConfig.model_validate(entry["indexer_config"])
     active_embedder: EmbeddingModel
     if embedder is not None:
-        config = _embedder_config(embedder, fallback_dimension=saved_config.dimension)
+        config = _embedder_config(
+            embedder,
+            fallback_dimension=saved_config.dimension,
+            vector_search=saved_config.vector_search,
+        )
         if config.embedding_fingerprint != entry.get("embedder_fingerprint"):
             raise StaleIndexError(
                 "Embedding model or configuration changed since index was built; "

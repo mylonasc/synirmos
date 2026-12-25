@@ -54,6 +54,7 @@ MODULES = {
     "mappings.document": "storage",
     "mappings.enrichment": "storage",
     "evidence": "storage",
+    "index_sync": "storage",
     "mappings.evidence": "storage",
     "readers": "storage",
     "backends.gestaltdb": "storage",
