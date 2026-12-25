@@ -43,7 +43,9 @@ scoped agent retrieval are not covered by local Cypher.
 **S3 #158 local text replacement:** scoped reads authorize retiring one exact
 revision's lexical records in the same commit as its replacement. A prior pin
 and independent same-text owners remain unchanged. Governed append and support
-maintenance are unchanged. Full verification tracked in the priority epic.
+maintenance are unchanged. PR #172 passed the full local gate at `bced70b`
+(1,439 library tests and 92.38% coverage); remaining S3 work is tracked in the
+priority epic.
 
 **S2A #157:** After S0 merge `610aa1e`, the [repository extension plan](EPIC_REPOSITORY.md#parser-extension-target)
 introduced bounded graph contributions. Four
