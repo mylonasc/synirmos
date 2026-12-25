@@ -1,9 +1,9 @@
-"""Unified local retrieval (lexical, vector, hybrid, graph) and index pin management."""
+"""Unified local retrieval (lexical, vector, hybrid, graph), filters, and bounded reasoning."""
 
 from __future__ import annotations
 
 import json
-from collections.abc import Iterable
+from collections.abc import Iterable, Mapping
 from dataclasses import dataclass, field
 from datetime import UTC, datetime
 from pathlib import Path
@@ -12,7 +12,6 @@ from typing import Any
 from ..core.budgets import BudgetLedger
 from ..core.context import ContextRequest, EvidenceRecord, KnowledgeQuery, ResultStatus
 from ..core.contracts import json_fingerprint
-from ..core.extraction import is_positive_world_claim
 from ..core.graph import EntityRecord, GraphScope, RelationshipRecord
 from ..core.limits import ReadLimitError, ReadLimits
 from ..core.models import Budgets
@@ -20,6 +19,7 @@ from ..core.ports.knowledge import KnowledgeReader
 from ..core.primitives import ensure_utc
 from ..core.temporal import ReadPoint
 from ..embeddings.hybrid import EmbeddingModel, IndexerConfig, ItemKind, SearchMode
+from ..processing.ontology.models import OntologyRelease
 from ..storage.backends.gestaltdb import GestaltGraphStore
 from ..storage.hybrid import ScopedGraphCandidates, StaleIndexError
 from ..storage.mappings.ontology_bundle import OntologyBundleMapper
@@ -30,14 +30,30 @@ from .context import (
     RetrievalContext,
     RetrievalMode,
     RetrievedEntity,
+    RetrievedInference,
     RetrievedPassage,
     RetrievedRelation,
     assemble_context,
     build_citations,
     display_name,
 )
-from .graph_hybrid import DEFAULT_PROJECTION, GraphCandidate, GraphHybridIndexer, GraphLink
+from .filters import CompiledFilter, combine_callbacks, combine_sql, compile_filter
+from .graph_hybrid import (
+    DEFAULT_PROJECTION,
+    GraphCandidate,
+    GraphHybridIndexer,
+    GraphLink,
+    evidence_filter_metadata,
+    record_filter_metadata,
+)
 from .indexed import IndexedRetrievalError
+from .reasoning import (
+    ReasoningPlan,
+    ResolvedEntityTypes,
+    compile_reasoning_plan,
+    derive_inferences,
+    resolve_entity_types,
+)
 
 LOCAL_RETRIEVAL_READ_LIMITS = ReadLimits(
     max_results=4096,
@@ -46,6 +62,19 @@ LOCAL_RETRIEVAL_READ_LIMITS = ReadLimits(
 _PINS_FILE = "pins.json"
 _VALID_MODES: frozenset[str] = frozenset({"lexical", "vector", "hybrid", "graph"})
 _VALID_SEED_KINDS: frozenset[str] = frozenset({"chunk", "entity", "relation"})
+_NON_SUPPORT_FILTER_FIELDS: frozenset[str] = frozenset({"ontology_class", "labels", "predicate"})
+_SUPPORT_ISOLATION_FIELDS: frozenset[str] = frozenset(
+    {
+        "project",
+        "repository",
+        "path",
+        "language",
+        "author",
+        "source_kind",
+        "date",
+        "source_instance",
+    }
+)
 _INTERNAL_LABELS: frozenset[str] = frozenset(
     {
         "Evidence",
@@ -78,6 +107,31 @@ class _LexicalOnlyEmbedder:
 class LocalPin:
     point: ReadPoint
     is_historical: bool
+
+
+@dataclass(frozen=True)
+class _QueryPlan:
+    global_filter: CompiledFilter
+    support_filter: CompiledFilter
+    seed_filter: CompiledFilter
+    entity_types: ResolvedEntityTypes | None
+    entity_type_sql: str | None
+    requested_predicates: tuple[str, ...] | None
+    reasoning_plan: ReasoningPlan | None
+    max_inferences: int
+    max_reasoning_steps: int
+
+    @property
+    def fetch_forward(self) -> tuple[str, ...] | None:
+        if self.reasoning_plan is not None:
+            return self.reasoning_plan.fetch_forward
+        return self.requested_predicates
+
+    @property
+    def fetch_reverse(self) -> tuple[str, ...] | None:
+        if self.reasoning_plan is not None:
+            return self.reasoning_plan.fetch_reverse
+        return self.requested_predicates
 
 
 @dataclass
@@ -137,6 +191,101 @@ def resolve_read_point(
         ih = ensure_utc(info_horizon) if info_horizon is not None else now
         return LocalPin(ReadPoint(valid_time=vt, info_horizon=ih), True)
     return LocalPin(ReadPoint(valid_time=now, info_horizon=now), False)
+
+
+def _entity_types_sql(resolved: ResolvedEntityTypes | None) -> str | None:
+    if resolved is None:
+        return None
+    parts: list[str] = []
+    if resolved.class_ids:
+        quoted = ", ".join("'" + cid.replace("'", "''") + "'" for cid in resolved.class_ids)
+        parts.append(f"col_ontology_class IN ({quoted})")
+    for lbl in resolved.labels:
+        escaped = "'" + lbl.replace("'", "''") + "'"
+        parts.append(f"array_has(col_labels, {escaped})")
+    return "(" + " OR ".join(parts) + ")" if parts else "FALSE"
+
+
+def _relation_sql(predicates: tuple[str, ...] | None) -> str:
+    if predicates is None:
+        return "is_positive = true"
+    if not predicates:
+        return "FALSE"
+    quoted = ", ".join("'" + p.replace("'", "''") + "'" for p in predicates)
+    return f"is_positive = true AND col_predicate IN ({quoted})"
+
+
+def _matches_entity_types(entity: EntityRecord, resolved: ResolvedEntityTypes | None) -> bool:
+    if resolved is None:
+        return True
+    props = entity.properties.to_dict()
+    ont_cls = props.get("ontology_class") or props.get("class_id")
+    if isinstance(ont_cls, str) and ont_cls in resolved.class_ids:
+        return True
+    return bool(set(entity.labels).intersection(resolved.labels))
+
+
+def _support_only_filter(global_filter: CompiledFilter) -> CompiledFilter:
+    clauses = tuple(c for c in global_filter.clauses if c.field not in _NON_SUPPORT_FILTER_FIELDS)
+    return CompiledFilter(clauses=clauses, sql_predicate=None, residual_clauses=clauses)
+
+
+def _build_query_plan(
+    *,
+    ontology_release: OntologyRelease | None,
+    predicates: Iterable[str] | None,
+    relations: Iterable[str] | None,
+    filters: Mapping[str, Any] | None,
+    seed_filters: Mapping[str, Any] | None,
+    entity_types: Iterable[str] | None,
+    include_subclasses: bool,
+    reasoning: bool,
+    max_inferences: int,
+    max_reasoning_steps: int,
+) -> _QueryPlan:
+    if predicates is not None and relations is not None:
+        raise ValueError("Pass either relations or predicates, not both")
+    if reasoning and ontology_release is None:
+        raise ValueError(
+            "reasoning=True requires an Ontology configured on KnowledgeBase.open(..., ontology=...)"
+        )
+    if type(max_inferences) is not int or max_inferences < 1:
+        raise ValueError("max_inferences must be a positive integer")
+    if type(max_reasoning_steps) is not int or max_reasoning_steps < 1:
+        raise ValueError("max_reasoning_steps must be a positive integer")
+
+    global_filter = compile_filter(filters)
+    seed_filter = compile_filter(seed_filters)
+    resolved_types = (
+        resolve_entity_types(
+            tuple(entity_types), ontology_release, include_subclasses=include_subclasses
+        )
+        if entity_types is not None
+        else None
+    )
+    raw_rels = (
+        tuple(relations)
+        if relations is not None
+        else (tuple(predicates) if predicates is not None else None)
+    )
+    reasoning_plan: ReasoningPlan | None = None
+    requested_predicates: tuple[str, ...] | None = raw_rels
+    if ontology_release is not None and (reasoning or raw_rels is not None):
+        compiled = compile_reasoning_plan(ontology_release, requested_relations=raw_rels)
+        requested_predicates = compiled.requested_predicates
+        if reasoning:
+            reasoning_plan = compiled
+    return _QueryPlan(
+        global_filter=global_filter,
+        support_filter=_support_only_filter(global_filter),
+        seed_filter=seed_filter,
+        entity_types=resolved_types,
+        entity_type_sql=_entity_types_sql(resolved_types),
+        requested_predicates=requested_predicates,
+        reasoning_plan=reasoning_plan,
+        max_inferences=max_inferences,
+        max_reasoning_steps=max_reasoning_steps,
+    )
 
 
 def _embedder_dimension(embedder: EmbeddingModel, *, fallback: int | None = None) -> int:
@@ -361,33 +510,55 @@ def _passage_locator(
     return None
 
 
-def _finalize_context(
-    sel: _Selection,
-    *,
-    query: str,
-    mode: RetrievalMode,
-    point: ReadPoint,
-    entities_map: dict[str, EntityRecord],
-    edges_map: dict[str, RelationshipRecord],
+def _record_passes_global(
+    record: EntityRecord | RelationshipRecord,
     evidence_map: dict[str, EvidenceRecord],
-    max_tokens: int | None,
-    metadata_scans: int,
-    hydrated_records: int,
-    embed_calls: int,
-    generation_id: str | None = None,
-) -> RetrievalContext:
-    records_to_cite: list[EntityRecord | RelationshipRecord] = [
-        *(entities_map[cid] for cid in sel.chunk_ids if cid in entities_map),
-        *(entities_map[eid] for eid in sorted(sel.entity_ids) if eid in entities_map),
-        *(edges_map[rid] for rid in sel.edge_ids if rid in edges_map),
-    ]
-    citations_by_id, uncited = build_citations(records_to_cite, evidence_map)
+    plan: _QueryPlan,
+    *,
+    owner_props: list[dict] | None = None,
+) -> bool:
+    if plan.global_filter.is_empty:
+        return True
+    return plan.global_filter.matches(
+        record_filter_metadata(record, evidence_map, owner_props=owner_props)
+    )
 
-    passages = []
-    for cid in sel.chunk_ids:
-        rec = entities_map.get(cid)
-        if rec is None:
-            continue
+
+def _evidence_passes_support_filter(ev: EvidenceRecord, support_filter: CompiledFilter) -> bool:
+    if support_filter.is_empty:
+        return True
+    ev_meta = evidence_filter_metadata(ev)
+    for clause in support_filter.clauses:
+        if clause.field in _SUPPORT_ISOLATION_FIELDS or clause.field in ev_meta:
+            if not CompiledFilter((clause,), None, (clause,)).matches(ev_meta):
+                return False
+    return True
+
+
+def _visible_evidence_map(
+    evidence_map: dict[str, EvidenceRecord],
+    plan: _QueryPlan,
+) -> dict[str, EvidenceRecord]:
+    if plan.support_filter.is_empty:
+        return evidence_map
+    return {
+        ev_id: ev
+        for ev_id, ev in evidence_map.items()
+        if _evidence_passes_support_filter(ev, plan.support_filter)
+    }
+
+
+def _materialize_context_items(
+    sel: _Selection,
+    admitted_chunks: list[str],
+    output_entity_ids: set[str],
+    output_edges: list[RelationshipRecord],
+    entities_map: dict[str, EntityRecord],
+    citations_by_id: dict,
+) -> tuple[list[RetrievedPassage], list[RetrievedEntity], list[RetrievedRelation]]:
+    passages: list[RetrievedPassage] = []
+    for cid in admitted_chunks:
+        rec = entities_map[cid]
         props = rec.properties.to_dict()
         cids = tuple(ev for ev in rec.evidence_ids if ev in citations_by_id)
         owner = props.get("owner") or props.get("document_id")
@@ -404,7 +575,6 @@ def _finalize_context(
                 metadata={k: v for k, v in props.items() if k != "text"},
             )
         )
-
     entities = [
         RetrievedEntity(
             id=rec.entity_id,
@@ -416,27 +586,123 @@ def _finalize_context(
             citation_ids=tuple(ev for ev in rec.evidence_ids if ev in citations_by_id),
             properties=rec.properties.to_dict(),
         )
-        for eid in sorted(sel.entity_ids)
-        if (rec := entities_map.get(eid)) is not None and "Chunk" not in rec.labels
+        for eid in sorted(output_entity_ids)
+        if (rec := entities_map[eid]) is not None
     ]
-
     relations = [
         RetrievedRelation(
-            id=rec.relationship_id,
-            source_id=rec.source_id,
-            predicate=rec.predicate_id,
-            target_id=rec.target_id,
-            score=sel.edge_scores.get(rid),
-            hop=sel.edge_hop.get(rid, 0),
-            why=sel.edge_why.get(rid, "selected relation"),
-            status=rec.visibility.approval.value,
-            citation_ids=tuple(ev for ev in rec.evidence_ids if ev in citations_by_id),
-            properties=rec.properties.to_dict(),
+            id=rel.relationship_id,
+            source_id=rel.source_id,
+            predicate=rel.predicate_id,
+            target_id=rel.target_id,
+            score=sel.edge_scores.get(rel.relationship_id),
+            hop=sel.edge_hop.get(rel.relationship_id, 0),
+            why=sel.edge_why.get(rel.relationship_id, "selected relation"),
+            status=rel.visibility.approval.value,
+            citation_ids=tuple(ev for ev in rel.evidence_ids if ev in citations_by_id),
+            properties=rel.properties.to_dict(),
         )
+        for rel in output_edges
+    ]
+    return passages, entities, relations
+
+
+def _run_reasoning(
+    plan: _QueryPlan,
+    admitted_edges: list[RelationshipRecord],
+    citations_by_id: dict,
+    output_entity_ids: set[str],
+) -> tuple[list[RetrievedInference], list[str]]:
+    if plan.reasoning_plan is None or not admitted_edges:
+        return [], []
+    visible_cites = {
+        rel.relationship_id: tuple(ev for ev in rel.evidence_ids if ev in citations_by_id)
+        for rel in admitted_edges
+    }
+    derived, truncated = derive_inferences(
+        plan.reasoning_plan,
+        admitted_edges,
+        visible_cites,
+        max_steps=plan.max_reasoning_steps,
+        max_inferences=plan.max_inferences,
+    )
+    kept = [
+        inf
+        for inf in derived
+        if inf.source_id in output_entity_ids and inf.target_id in output_entity_ids
+    ]
+    gaps = ["reasoning work limit reached; inferred edges truncated"] if truncated else []
+    return kept, gaps
+
+
+def _finalize_context(
+    sel: _Selection,
+    plan: _QueryPlan,
+    *,
+    query: str,
+    mode: RetrievalMode,
+    point: ReadPoint,
+    entities_map: dict[str, EntityRecord],
+    edges_map: dict[str, RelationshipRecord],
+    evidence_map: dict[str, EvidenceRecord],
+    max_tokens: int | None,
+    metadata_scans: int,
+    hydrated_records: int,
+    embed_calls: int,
+    generation_id: str | None = None,
+) -> RetrievalContext:
+    visible_evidence = _visible_evidence_map(evidence_map, plan)
+    admitted_chunks = [
+        cid
+        for cid in sel.chunk_ids
+        if (rec := entities_map.get(cid)) is not None
+        and _record_passes_global(rec, evidence_map, plan)
+    ]
+    admitted_entity_ids = {
+        eid
+        for eid in sel.entity_ids
+        if (rec := entities_map.get(eid)) is not None
+        and "Chunk" not in rec.labels
+        and _record_passes_global(rec, evidence_map, plan)
+    }
+    admitted_edges = [
+        edges_map[rid]
         for rid in sel.edge_ids
-        if (rec := edges_map.get(rid)) is not None
+        if (rel := edges_map.get(rid)) is not None
+        and positive_edge(rel)
+        and _record_passes_global(rel, evidence_map, plan)
     ]
 
+    records_to_cite: list[EntityRecord | RelationshipRecord] = [
+        *(entities_map[cid] for cid in admitted_chunks),
+        *(entities_map[eid] for eid in sorted(admitted_entity_ids)),
+        *admitted_edges,
+    ]
+    citations_by_id, uncited = build_citations(records_to_cite, visible_evidence)
+    if not plan.support_filter.is_empty:
+        for rec in records_to_cite:
+            rec_id = rec.entity_id if isinstance(rec, EntityRecord) else rec.relationship_id
+            if any(ev_id in citations_by_id for ev_id in rec.evidence_ids):
+                uncited.discard(rec_id)
+
+    output_entity_ids = {
+        eid
+        for eid in admitted_entity_ids
+        if _matches_entity_types(entities_map[eid], plan.entity_types)
+    }
+    output_edges = [
+        rel
+        for rel in admitted_edges
+        if (plan.requested_predicates is None or rel.predicate_id in plan.requested_predicates)
+        and rel.source_id in output_entity_ids
+        and rel.target_id in output_entity_ids
+    ]
+    inferences, extra_gaps = _run_reasoning(
+        plan, admitted_edges, citations_by_id, output_entity_ids
+    )
+    passages, entities, relations = _materialize_context_items(
+        sel, admitted_chunks, output_entity_ids, output_edges, entities_map, citations_by_id
+    )
     return assemble_context(
         query=query,
         mode=mode,
@@ -445,7 +711,7 @@ def _finalize_context(
         passages=passages,
         entities=entities,
         relations=relations,
-        inferences=[],
+        inferences=inferences,
         citations_by_id=citations_by_id,
         uncited_record_ids=uncited,
         max_tokens=max_tokens,
@@ -453,6 +719,7 @@ def _finalize_context(
         hydrated_records=hydrated_records,
         embed_calls=embed_calls,
         generation_id=generation_id,
+        extra_gaps=tuple(extra_gaps),
     )
 
 
@@ -506,110 +773,203 @@ def _resolve_pin_entry(
     return entry, config, active_embedder
 
 
+def _seed_chunk_channel(
+    candidates: ScopedGraphCandidates,
+    hydrator: _Hydrator,
+    sel: _Selection,
+    plan: _QueryPlan,
+    query: str,
+    *,
+    mode: SearchMode,
+    top_k: int,
+    fanout: int,
+    sql_filter: str | None,
+    metadata_filter,
+    ranking_kwargs: dict[str, Any],
+) -> None:
+    hits = candidates.search(
+        query,
+        top_k=top_k,
+        mode=mode,
+        kind="chunk",
+        sql_filter=sql_filter,
+        metadata_filter=metadata_filter,
+        **ranking_kwargs,
+    )
+    hydrator.hydrate(hit.record_id for hit in hits)
+    chunk_owners: list[str] = []
+    for hit in hits:
+        rec = hydrator.entities.get(hit.record_id)
+        if rec is None or rec.version_id != hit.version_id or "Chunk" not in rec.labels:
+            raise IndexedRetrievalError("candidate chunk differs from the pinned graph record")
+        sel.add_chunk(hit.record_id, _rank_reason(mode, "chunk", hit), hit.score)
+        owner_id = rec.properties.to_dict().get("owner")
+        if isinstance(owner_id, str) and owner_id:
+            chunk_owners.append(owner_id)
+    if sel.chunk_ids or chunk_owners:
+        mention_sources = tuple(sorted(set(sel.chunk_ids) | set(chunk_owners)))
+        mentions = candidates.outgoing(mention_sources, ("MENTIONS",), fanout=fanout)
+        hydrator.hydrate(chunk_owners, mentions)
+        for owner_id in chunk_owners:
+            owner_rec = hydrator.entities.get(owner_id)
+            if owner_rec is not None and _record_passes_global(owner_rec, hydrator.evidence, plan):
+                sel.add_entity(owner_id, "passage owner")
+        for link in mentions:
+            edge = hydrator.edges[link.relationship_id]
+            target = hydrator.entities.get(link.target_id)
+            if (
+                positive_edge(edge)
+                and target is not None
+                and _record_passes_global(edge, hydrator.evidence, plan)
+                and _record_passes_global(target, hydrator.evidence, plan)
+            ):
+                sel.add_entity(link.target_id, "mentioned by passage")
+
+
+def _seed_relation_channel(
+    candidates: ScopedGraphCandidates,
+    hydrator: _Hydrator,
+    sel: _Selection,
+    plan: _QueryPlan,
+    query: str,
+    *,
+    mode: SearchMode,
+    top_k: int,
+    sql_filter: str | None,
+    metadata_filter,
+    ranking_kwargs: dict[str, Any],
+) -> None:
+    hits = candidates.search(
+        query,
+        top_k=top_k,
+        mode=mode,
+        kind="relation",
+        sql_filter=combine_sql(sql_filter, _relation_sql(plan.fetch_forward)),
+        metadata_filter=metadata_filter,
+        **ranking_kwargs,
+    )
+    links = []
+    for hit in hits:
+        if not (hit.source_id and hit.target_id and hit.predicate_id):
+            raise IndexedRetrievalError("candidate relation lacks endpoint metadata")
+        links.append(
+            GraphLink(hit.record_id, hit.version_id, hit.source_id, hit.target_id, hit.predicate_id)
+        )
+    hydrator.hydrate(links=links)
+    for hit, link in zip(hits, links, strict=True):
+        edge = hydrator.edges[link.relationship_id]
+        src = hydrator.entities.get(link.source_id)
+        dst = hydrator.entities.get(link.target_id)
+        if (
+            not positive_edge(edge)
+            or src is None
+            or dst is None
+            or not _record_passes_global(edge, hydrator.evidence, plan)
+            or not _record_passes_global(src, hydrator.evidence, plan)
+            or not _record_passes_global(dst, hydrator.evidence, plan)
+        ):
+            continue
+        sel.add_edge(link.relationship_id, 0, _rank_reason(mode, "relation", hit), hit.score)
+        sel.add_entity(link.source_id, "relation endpoint")
+        sel.add_entity(link.target_id, "relation endpoint")
+
+
 def _seed_indexed_channels(
     candidates: ScopedGraphCandidates,
     hydrator: _Hydrator,
     sel: _Selection,
+    plan: _QueryPlan,
     query: str,
     *,
     mode: SearchMode,
     top_k: int,
     fanout: int,
     seed_kinds: tuple[ItemKind, ...],
-    predicates: tuple[str, ...] | None,
     ranking_kwargs: dict[str, Any],
 ) -> None:
+    base_sql = combine_sql(plan.global_filter.sql_predicate, plan.seed_filter.sql_predicate)
+    base_cb = combine_callbacks(
+        plan.global_filter.residual_callback(), plan.seed_filter.residual_callback()
+    )
     if "chunk" in seed_kinds:
-        hits = candidates.search(query, top_k=top_k, mode=mode, kind="chunk", **ranking_kwargs)
-        hydrator.hydrate(hit.record_id for hit in hits)
-        for hit in hits:
-            rec = hydrator.entities.get(hit.record_id)
-            if rec is None or rec.version_id != hit.version_id or "Chunk" not in rec.labels:
-                raise IndexedRetrievalError("candidate chunk differs from the pinned graph record")
-            sel.add_chunk(hit.record_id, _rank_reason(mode, "chunk", hit), hit.score)
-            owner_id = rec.properties.to_dict().get("owner")
-            if isinstance(owner_id, str) and owner_id:
-                sel.add_entity(owner_id, "passage owner")
-        if sel.chunk_ids:
-            mentions = candidates.outgoing(tuple(sel.chunk_ids), ("MENTIONS",), fanout=fanout)
-            hydrator.hydrate(sel.entity_ids, mentions)
-            for link in mentions:
-                if positive_edge(hydrator.edges[link.relationship_id]):
-                    sel.add_entity(link.target_id, "mentioned by passage")
-        elif sel.entity_ids:
-            hydrator.hydrate(sel.entity_ids)
-
+        _seed_chunk_channel(
+            candidates,
+            hydrator,
+            sel,
+            plan,
+            query,
+            mode=mode,
+            top_k=top_k,
+            fanout=fanout,
+            sql_filter=base_sql,
+            metadata_filter=base_cb,
+            ranking_kwargs=ranking_kwargs,
+        )
     if "entity" in seed_kinds:
-        hits = candidates.search(query, top_k=top_k, mode=mode, kind="entity", **ranking_kwargs)
+        hits = candidates.search(
+            query,
+            top_k=top_k,
+            mode=mode,
+            kind="entity",
+            sql_filter=combine_sql(base_sql, plan.entity_type_sql),
+            metadata_filter=base_cb,
+            **ranking_kwargs,
+        )
         hydrator.hydrate(hit.record_id for hit in hits)
         for hit in hits:
             rec = hydrator.entities.get(hit.record_id)
             if rec is None or rec.version_id != hit.version_id or "Chunk" in rec.labels:
                 raise IndexedRetrievalError("candidate entity differs from the pinned graph record")
             sel.add_entity(hit.record_id, _rank_reason(mode, "entity", hit), hit.score)
-
     if "relation" in seed_kinds:
-        pred_set = set(predicates) if predicates is not None else None
-
-        def _rel_filter(meta: dict) -> bool:
-            return is_positive_world_claim(meta) and (
-                pred_set is None or meta.get("predicate_id") in pred_set
-            )
-
-        hits = candidates.search(
+        _seed_relation_channel(
+            candidates,
+            hydrator,
+            sel,
+            plan,
             query,
-            top_k=top_k,
             mode=mode,
-            kind="relation",
-            metadata_filter=_rel_filter,
-            **ranking_kwargs,
+            top_k=top_k,
+            sql_filter=base_sql,
+            metadata_filter=base_cb,
+            ranking_kwargs=ranking_kwargs,
         )
-        links = []
-        for hit in hits:
-            if not (hit.source_id and hit.target_id and hit.predicate_id):
-                raise IndexedRetrievalError("candidate relation lacks endpoint metadata")
-            links.append(
-                GraphLink(
-                    hit.record_id, hit.version_id, hit.source_id, hit.target_id, hit.predicate_id
-                )
-            )
-        hydrator.hydrate(links=links)
-        for hit, link in zip(hits, links, strict=True):
-            if not positive_edge(hydrator.edges[link.relationship_id]):
-                continue
-            sel.add_edge(link.relationship_id, 0, _rank_reason(mode, "relation", hit), hit.score)
-            sel.add_entity(link.source_id, "relation endpoint")
-            sel.add_entity(link.target_id, "relation endpoint")
 
 
 def _expand_indexed_hops(
     candidates: ScopedGraphCandidates,
     hydrator: _Hydrator,
     sel: _Selection,
+    plan: _QueryPlan,
     *,
     hops: int,
     fanout: int,
-    predicates: tuple[str, ...] | None,
 ) -> None:
     frontier = set(sel.entity_ids)
     for hop in range(1, hops + 1):
         if not frontier:
             break
         batch = tuple(sorted(frontier)[:fanout])
-        out_links = candidates.outgoing(batch, predicates, fanout=fanout)
-        in_links = candidates.incoming(batch, predicates, fanout=fanout)
+        out_links = candidates.outgoing(batch, plan.fetch_forward, fanout=fanout)
+        in_links = candidates.incoming(batch, plan.fetch_reverse, fanout=fanout)
         if not (out_links or in_links):
             break
         hydrator.hydrate(links=(*out_links, *in_links))
         next_frontier: set[str] = set()
         for direction, group in (("outgoing", out_links), ("incoming", in_links)):
             for link in group:
-                if not positive_edge(hydrator.edges[link.relationship_id]):
+                edge = hydrator.edges[link.relationship_id]
+                if not positive_edge(edge) or not _record_passes_global(
+                    edge, hydrator.evidence, plan
+                ):
+                    continue
+                peer = link.target_id if direction == "outgoing" else link.source_id
+                peer_rec = hydrator.entities.get(peer)
+                if peer_rec is None or not _record_passes_global(peer_rec, hydrator.evidence, plan):
                     continue
                 sel.add_edge(
                     link.relationship_id, hop, f"hop-{hop} {direction} via {link.predicate_id}"
                 )
-                peer = link.target_id if direction == "outgoing" else link.source_id
                 if peer not in sel.entity_ids:
                     next_frontier.add(peer)
                     sel.add_entity(peer, f"hop-{hop} neighbor via {link.predicate_id}")
@@ -621,6 +981,7 @@ def _retrieve_indexed_local(
     policy: WritePolicy,
     index_dir: Path,
     query: str,
+    plan: _QueryPlan,
     *,
     mode: SearchMode,
     embedder: EmbeddingModel | None,
@@ -631,7 +992,6 @@ def _retrieve_indexed_local(
     fanout: int,
     max_tokens: int | None,
     seed_kinds: tuple[ItemKind, ...],
-    predicates: tuple[str, ...] | None,
     candidate_k: int | None,
 ) -> RetrievalContext:
     if not query.strip():
@@ -669,20 +1029,19 @@ def _retrieve_indexed_local(
             candidates,
             hydrator,
             sel,
+            plan,
             query,
             mode=mode,
             top_k=top_k,
             fanout=fanout,
             seed_kinds=seed_kinds,
-            predicates=predicates,
             ranking_kwargs=ranking_kwargs,
         )
         if hops > 0 and sel.entity_ids:
-            _expand_indexed_hops(
-                candidates, hydrator, sel, hops=hops, fanout=fanout, predicates=predicates
-            )
+            _expand_indexed_hops(candidates, hydrator, sel, plan, hops=hops, fanout=fanout)
         return _finalize_context(
             sel,
+            plan,
             query=query,
             mode=mode,
             point=pinned_point,
@@ -697,16 +1056,29 @@ def _retrieve_indexed_local(
         )
 
 
+def _passes_seed_and_global(
+    record: EntityRecord | RelationshipRecord,
+    evidence_map: dict[str, EvidenceRecord],
+    plan: _QueryPlan,
+) -> bool:
+    if plan.global_filter.is_empty and plan.seed_filter.is_empty:
+        return True
+    meta = record_filter_metadata(record, evidence_map)
+    return plan.global_filter.matches(meta) and plan.seed_filter.matches(meta)
+
+
 def _seed_graph_ids(
     entities_map: dict[str, EntityRecord],
     edges_map: dict[str, RelationshipRecord],
+    evidence_map: dict[str, EvidenceRecord],
     sel: _Selection,
+    plan: _QueryPlan,
     entity_ids: tuple[str, ...] | None,
     relationship_ids: tuple[str, ...] | None,
 ) -> None:
     for eid in entity_ids or ():
         rec = entities_map.get(eid)
-        if rec is None:
+        if rec is None or not _passes_seed_and_global(rec, evidence_map, plan):
             continue
         if "Chunk" in rec.labels:
             sel.add_chunk(eid, "graph seed (entity_id)")
@@ -714,18 +1086,28 @@ def _seed_graph_ids(
             sel.add_entity(eid, "graph seed (entity_id)")
     for rid in relationship_ids or ():
         rel = edges_map.get(rid)
-        if rel is None or not positive_edge(rel):
+        if (
+            rel is None
+            or not positive_edge(rel)
+            or not _passes_seed_and_global(rel, evidence_map, plan)
+        ):
             continue
         sel.add_edge(rid, 0, "graph seed (relationship_id)")
         for ep in (rel.source_id, rel.target_id):
-            if ep in entities_map and "Chunk" not in entities_map[ep].labels:
+            if (
+                ep in entities_map
+                and "Chunk" not in entities_map[ep].labels
+                and _record_passes_global(entities_map[ep], evidence_map, plan)
+            ):
                 sel.add_entity(ep, "relation endpoint")
 
 
 def _seed_graph_nodes_by_filter(
     full_entities: tuple[EntityRecord, ...],
     entities_map: dict[str, EntityRecord],
+    evidence_map: dict[str, EvidenceRecord],
     sel: _Selection,
+    plan: _QueryPlan,
     *,
     label_set: set[str] | None,
     q_lower: str,
@@ -736,6 +1118,8 @@ def _seed_graph_nodes_by_filter(
         for ent in full_entities
         if not _INTERNAL_LABELS.intersection(ent.labels)
         and (label_set is None or bool(label_set.intersection(ent.labels)))
+        and ("Chunk" in ent.labels or _matches_entity_types(ent, plan.entity_types))
+        and _passes_seed_and_global(ent, evidence_map, plan)
         and (
             not q_lower
             or q_lower
@@ -746,7 +1130,11 @@ def _seed_graph_nodes_by_filter(
         if "Chunk" in ent.labels:
             sel.add_chunk(ent.entity_id, "graph seed (chunk match)")
             owner = ent.properties.to_dict().get("owner")
-            if isinstance(owner, str) and owner in entities_map:
+            if (
+                isinstance(owner, str)
+                and owner in entities_map
+                and _record_passes_global(entities_map[owner], evidence_map, plan)
+            ):
                 sel.add_entity(owner, "passage owner")
         else:
             reason = (
@@ -762,49 +1150,84 @@ def _select_graph_seeds(
     full_relationships: tuple[RelationshipRecord, ...],
     entities_map: dict[str, EntityRecord],
     edges_map: dict[str, RelationshipRecord],
+    evidence_map: dict[str, EvidenceRecord],
     sel: _Selection,
+    plan: _QueryPlan,
     *,
     query: str,
     top_k: int,
     entity_ids: tuple[str, ...] | None,
     relationship_ids: tuple[str, ...] | None,
     labels: tuple[str, ...] | None,
-    predicates: tuple[str, ...] | None,
 ) -> None:
-    _seed_graph_ids(entities_map, edges_map, sel, entity_ids, relationship_ids)
+    _seed_graph_ids(entities_map, edges_map, evidence_map, sel, plan, entity_ids, relationship_ids)
     label_set = set(labels) if labels else None
-    pred_set = set(predicates) if predicates else None
     q_lower = query.strip().casefold()
-    if label_set is not None or (q_lower and not entity_ids and not relationship_ids):
+    has_node_selector = (
+        label_set is not None
+        or plan.entity_types is not None
+        or not plan.global_filter.is_empty
+        or not plan.seed_filter.is_empty
+        or bool(q_lower)
+    )
+    if has_node_selector and not entity_ids and not relationship_ids:
         _seed_graph_nodes_by_filter(
-            full_entities, entities_map, sel, label_set=label_set, q_lower=q_lower, top_k=top_k
+            full_entities,
+            entities_map,
+            evidence_map,
+            sel,
+            plan,
+            label_set=label_set,
+            q_lower=q_lower,
+            top_k=top_k,
         )
-    if pred_set is not None and not entity_ids and not relationship_ids and label_set is None:
+    pred_set = set(plan.fetch_forward) if plan.fetch_forward is not None else None
+    if (
+        pred_set is not None
+        and not entity_ids
+        and not relationship_ids
+        and label_set is None
+        and plan.entity_types is None
+        and not q_lower
+    ):
         matched_rels = [
-            rel for rel in full_relationships if positive_edge(rel) and rel.predicate_id in pred_set
+            rel
+            for rel in full_relationships
+            if positive_edge(rel)
+            and rel.predicate_id in pred_set
+            and _passes_seed_and_global(rel, evidence_map, plan)
         ]
         for rel in sorted(matched_rels, key=lambda r: r.relationship_id)[:top_k]:
             sel.add_edge(rel.relationship_id, 0, f"graph seed (predicate:{rel.predicate_id})")
             for ep in (rel.source_id, rel.target_id):
-                if ep in entities_map and "Chunk" not in entities_map[ep].labels:
+                if (
+                    ep in entities_map
+                    and "Chunk" not in entities_map[ep].labels
+                    and _record_passes_global(entities_map[ep], evidence_map, plan)
+                ):
                     sel.add_entity(ep, "relation endpoint")
 
 
 def _expand_graph_hops(
     full_relationships: tuple[RelationshipRecord, ...],
     entities_map: dict[str, EntityRecord],
+    evidence_map: dict[str, EvidenceRecord],
     sel: _Selection,
+    plan: _QueryPlan,
     *,
     hops: int,
     fanout: int,
-    pred_set: set[str] | None,
 ) -> None:
+    fwd_set = set(plan.fetch_forward) if plan.fetch_forward is not None else None
+    rev_set = set(plan.fetch_reverse) if plan.fetch_reverse is not None else None
     out_adj: dict[str, list[RelationshipRecord]] = {}
     in_adj: dict[str, list[RelationshipRecord]] = {}
     for rel in full_relationships:
         if not positive_edge(rel) or rel.predicate_id in _SKIP_GRAPH_PREDICATES:
             continue
-        if rel.predicate_id == "PART_OF" and (pred_set is None or "PART_OF" not in pred_set):
+        if rel.predicate_id == "PART_OF" and (fwd_set is None or "PART_OF" not in fwd_set):
+            continue
+        if not _record_passes_global(rel, evidence_map, plan):
             continue
         out_adj.setdefault(rel.source_id, []).append(rel)
         in_adj.setdefault(rel.target_id, []).append(rel)
@@ -818,22 +1241,23 @@ def _expand_graph_hops(
             break
         next_frontier: set[str] = set()
         for node_id in sorted(frontier)[:fanout]:
-            for direction, adj in (("outgoing", out_adj), ("incoming", in_adj)):
+            for direction, adj, allowed in (
+                ("outgoing", out_adj, fwd_set),
+                ("incoming", in_adj, rev_set),
+            ):
                 rels = [
-                    r
-                    for r in adj.get(node_id, ())
-                    if pred_set is None or r.predicate_id in pred_set
+                    r for r in adj.get(node_id, ()) if allowed is None or r.predicate_id in allowed
                 ][:fanout]
                 for rel in rels:
+                    peer = rel.target_id if direction == "outgoing" else rel.source_id
+                    if peer not in entities_map or "Chunk" in entities_map[peer].labels:
+                        continue
+                    if not _record_passes_global(entities_map[peer], evidence_map, plan):
+                        continue
                     sel.add_edge(
                         rel.relationship_id, hop, f"hop-{hop} {direction} via {rel.predicate_id}"
                     )
-                    peer = rel.target_id if direction == "outgoing" else rel.source_id
-                    if (
-                        peer in entities_map
-                        and "Chunk" not in entities_map[peer].labels
-                        and peer not in sel.entity_ids
-                    ):
+                    if peer not in sel.entity_ids:
                         next_frontier.add(peer)
                         sel.add_entity(peer, f"hop-{hop} neighbor via {rel.predicate_id}")
         frontier = next_frontier
@@ -843,6 +1267,7 @@ def _retrieve_graph_local(
     graph: GestaltGraphStore,
     policy: WritePolicy,
     query: str,
+    plan: _QueryPlan,
     *,
     local_pin: LocalPin,
     top_k: int,
@@ -852,11 +1277,22 @@ def _retrieve_graph_local(
     entity_ids: tuple[str, ...] | None,
     relationship_ids: tuple[str, ...] | None,
     labels: tuple[str, ...] | None,
-    predicates: tuple[str, ...] | None,
 ) -> RetrievalContext:
-    if not any((entity_ids, relationship_ids, labels, predicates, query.strip())):
+    if not any(
+        (
+            entity_ids,
+            relationship_ids,
+            labels,
+            plan.requested_predicates,
+            plan.entity_types,
+            not plan.global_filter.is_empty,
+            not plan.seed_filter.is_empty,
+            query.strip(),
+        )
+    ):
         raise ValueError(
-            "mode='graph' requires entity_ids, relationship_ids, labels, predicates, or a query"
+            "mode='graph' requires entity_ids, relationship_ids, labels, relations, "
+            "entity_types, filters, or a query"
         )
     scope = _local_scope(graph, policy, local_pin.point)
     with GestaltReadSessionFactory(graph).open(scope) as session:
@@ -865,7 +1301,8 @@ def _retrieve_graph_local(
         if (
             hops == 0
             and labels is None
-            and predicates is None
+            and plan.requested_predicates is None
+            and plan.reasoning_plan is None
             and not query.strip()
             and entity_ids is not None
             and relationship_ids is None
@@ -880,19 +1317,23 @@ def _retrieve_graph_local(
             if result.status != ResultStatus.COMPLETE or result.gaps:
                 raise ReadLimitError("graph lookup requires a complete selected read")
             entities_map = {e.entity_id: e for e in result.entities}
+            evidence_map = {ev.evidence_id: ev for ev in result.evidence}
             for eid, rec in entities_map.items():
+                if not _passes_seed_and_global(rec, evidence_map, plan):
+                    continue
                 if "Chunk" in rec.labels:
                     sel.add_chunk(eid, "graph seed (entity_id)")
                 else:
                     sel.add_entity(eid, "graph seed (entity_id)")
             return _finalize_context(
                 sel,
+                plan,
                 query=query,
                 mode="graph",
                 point=local_pin.point,
                 entities_map=entities_map,
                 edges_map={},
-                evidence_map={ev.evidence_id: ev for ev in result.evidence},
+                evidence_map=evidence_map,
                 max_tokens=max_tokens,
                 metadata_scans=0,
                 hydrated_records=len(entities_map),
@@ -910,32 +1351,39 @@ def _retrieve_graph_local(
             full.relationships,
             entities_map,
             edges_map,
+            evidence_map,
             sel,
+            plan,
             query=query,
             top_k=top_k,
             entity_ids=entity_ids,
             relationship_ids=relationship_ids,
             labels=labels,
-            predicates=predicates,
         )
         if hops > 0 and sel.entity_ids:
             _expand_graph_hops(
                 full.relationships,
                 entities_map,
+                evidence_map,
                 sel,
+                plan,
                 hops=hops,
                 fanout=fanout,
-                pred_set=set(predicates) if predicates else None,
             )
         for ent in sorted(full.entities, key=lambda e: e.entity_id):
             if len(sel.chunk_ids) >= top_k:
                 break
             if "Chunk" in ent.labels and ent.entity_id not in sel.chunk_ids:
                 owner = ent.properties.to_dict().get("owner")
-                if isinstance(owner, str) and owner in sel.entity_ids:
+                if (
+                    isinstance(owner, str)
+                    and owner in sel.entity_ids
+                    and _record_passes_global(ent, evidence_map, plan)
+                ):
                     sel.add_chunk(ent.entity_id, "passage of selected entity")
         return _finalize_context(
             sel,
+            plan,
             query=query,
             mode="graph",
             point=local_pin.point,
@@ -958,6 +1406,7 @@ def retrieve_local(
     mode: RetrievalMode = "hybrid",
     embedder: EmbeddingModel | None = None,
     ontology_fingerprint: str | None = None,
+    ontology_release: OntologyRelease | None = None,
     top_k: int = 5,
     hops: int = 1,
     fanout: int = 10,
@@ -970,6 +1419,14 @@ def retrieve_local(
     relationship_ids: Iterable[str] | None = None,
     labels: Iterable[str] | None = None,
     predicates: Iterable[str] | None = None,
+    relations: Iterable[str] | None = None,
+    filters: Mapping[str, Any] | None = None,
+    seed_filters: Mapping[str, Any] | None = None,
+    entity_types: Iterable[str] | None = None,
+    include_subclasses: bool = True,
+    reasoning: bool = False,
+    max_inferences: int = 100,
+    max_reasoning_steps: int = 3,
     candidate_k: int | None = None,
 ) -> RetrievalContext:
     """Unified local retrieval across lexical (BM25), vector, hybrid (RRF), and graph modes."""
@@ -988,12 +1445,24 @@ def retrieve_local(
     if mode != "graph" and any((entity_ids, relationship_ids, labels)):
         raise ValueError("entity_ids, relationship_ids, and labels require mode='graph'")
     local_pin = resolve_read_point(as_of=as_of, valid_time=valid_time, info_horizon=info_horizon)
-    pred_tuple = tuple(predicates) if predicates is not None else None
+    plan = _build_query_plan(
+        ontology_release=ontology_release,
+        predicates=predicates,
+        relations=relations,
+        filters=filters,
+        seed_filters=seed_filters,
+        entity_types=entity_types,
+        include_subclasses=include_subclasses,
+        reasoning=reasoning,
+        max_inferences=max_inferences,
+        max_reasoning_steps=max_reasoning_steps,
+    )
     if mode == "graph":
         return _retrieve_graph_local(
             graph,
             policy,
             query,
+            plan,
             local_pin=local_pin,
             top_k=top_k,
             hops=hops,
@@ -1002,13 +1471,13 @@ def retrieve_local(
             entity_ids=tuple(entity_ids) if entity_ids is not None else None,
             relationship_ids=tuple(relationship_ids) if relationship_ids is not None else None,
             labels=tuple(labels) if labels is not None else None,
-            predicates=pred_tuple,
         )
     return _retrieve_indexed_local(
         graph,
         policy,
         index_dir,
         query,
+        plan,
         mode=mode,
         embedder=embedder,
         ontology_fingerprint=ontology_fingerprint,
@@ -1018,6 +1487,5 @@ def retrieve_local(
         fanout=fanout,
         max_tokens=max_tokens,
         seed_kinds=seed_kinds,
-        predicates=pred_tuple,
         candidate_k=candidate_k,
     )

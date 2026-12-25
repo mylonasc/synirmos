@@ -309,7 +309,7 @@ def test_seed_kinds_hops_fanout_and_no_full_hydration(tmp_path):
         assert len(rel_only.relations) == 1
         assert rel_only.relations[0].hop == 0
         assert {e.name for e in rel_only.entities} == {"AlphaGateway", "BetaAuth"}
-        assert rel_only.diagnostics.metadata_scans > 0
+        assert rel_only.diagnostics.metadata_scans == 0
         assert rel_only.diagnostics.hydrated_records <= 3
 
         # Hops=1 vs hops=2 expansion from AlphaGateway

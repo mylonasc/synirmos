@@ -25,9 +25,10 @@ and retire directly superseded code/docs in-slice as new paths reach parity.
 | S3 versioned multi-lang & ontology [#158](https://github.com/mylonasc/synirmos/issues/158) ([PR #175](https://github.com/mylonasc/synirmos/pull/175)) | Merged `7cfb2ea` | 43,962 (33,992) | 37,650 | 9,854 (`docs/`) | 1,457 tests (92.28%); `Ontology.structural`/`compose`, `FileVersion`, TS/JS, `ParserRegistry`, `ingest_many` |
 | S3 extraction pipeline & anti-bloat [#158](https://github.com/mylonasc/synirmos/issues/158) / [#177](https://github.com/mylonasc/synirmos/issues/177) ([PR #176](https://github.com/mylonasc/synirmos/pull/176)) | Merged `a4be516` | 44,621 (34,713) | 38,013 | 10,248 (incl. root MDs) | 1,463 tests (92.09%), 54 example tests, wheel smoke; `Pipeline` + `extract()` + LOC metrics |
 | Early phase-out Buckets 1A–1C [#177](https://github.com/mylonasc/synirmos/issues/177) ([PR #178](https://github.com/mylonasc/synirmos/pull/178)) | Merged `e62209f` | **35,772 (27,387)** | **29,960** | **5,579** | 1,128 tests (91.65%), 51 example tests, wheel smoke; `-8,849` src / `-8,053` test / `-4,670` MD LOC |
-| S4 unified retrieval & agent context [#159](https://github.com/mylonasc/synirmos/issues/159) (`feat/s4-unified-retrieval`) | Open | **37,458 (28,912)** | **30,587** | **5,615** | 1,137 tests (91.55%), 47 example tests, wheel smoke; `kb.sync_index`, `kb.retrieve` (4 modes), `RetrievalContext` |
+| S4 unified retrieval & agent context [#159](https://github.com/mylonasc/synirmos/issues/159) ([PR #179](https://github.com/mylonasc/synirmos/pull/179)) | Merged `a31e2fb` · closed | **37,458 (28,912)** | **30,587** | **5,615** | 1,137 tests (91.55%), 47 example tests, wheel smoke; `kb.sync_index`, `kb.retrieve` (4 modes), `RetrievalContext` |
+| S5 filters & bounded reasoning [#160](https://github.com/mylonasc/synirmos/issues/160) (`feat/s5-filters-and-reasoning`) | Open | **38,943 (30,248)** | **31,132** | **5,638** | 1,144 tests (91.41%), 48 example tests, wheel smoke; SQL pushdown, `filters`/`seed_filters`, support isolation, `entity_types`, `reasoning=True` |
 
-**Next:** merge S4 PR after review, then start S5 ([#160](https://github.com/mylonasc/synirmos/issues/160)) metadata filters and bounded ontology reasoning.
+**Next:** merge S5 PR after review, then start S6 ([#161](https://github.com/mylonasc/synirmos/issues/161)) context-assisted ingestion (or S7 [#162](https://github.com/mylonasc/synirmos/issues/162) incremental sync).
 
 ## Decision and motivation
 
@@ -433,27 +434,27 @@ kb.retrieve(q, filters={"project": "Apollo"}, seed_filters={"language": "python"
 
 ### A. Filter before ranking and respect boundaries during traversal
 
-- [ ] Propagate S2 owner metadata. Define typed columns for common paths, projects,
+- [x] Propagate S2 owner metadata. Define typed columns for common paths, projects,
   repositories, dates, source/document kind, language, author and ontology IDs.
   Specify missing values, multiple owners, ranges, membership and prefix matching.
   Preserve extra metadata. Reject invalid fields/operators; never interpolate
   arbitrary model-provided expressions into backend queries.
-- [ ] `filters` constrain all returned context; `seed_filters` only narrow starting
+- [x] `filters` constrain all returned context; `seed_filters` only narrow starting
   points. Neither broadens host scope. A Python seed may reach allowed project
   documentation; a shared entity must not expose another project's support.
   Verify rank-before-filter counterexample, mixed-owner citations and scoped
   inference. Apply restrictions to both search channels before top-k.
-- [ ] Push supported predicates into LanceDB and graph restrictions into native
+- [x] Push supported predicates into LanceDB and graph restrictions into native
   lookups. Compare selectivity and scan counts with the callback reference. Keep
   unsupported predicates explicit, never ignore them or silently scan unboundedly.
 
 ### B. Bounded, explainable reasoning
 
-- [ ] Use the S1 ontology for subclass/type selection and predicate expansion.
+- [x] Use the S1 ontology for subclass/type selection and predicate expansion.
   Verify inverse, symmetric and subproperty parity with current examples. Add
   selected transitive steps/property chains only where native support, provenance
   and bounds are verified; document unsupported constructs and query visibility.
-- [ ] Separate asserted and inferred results; include derivation and visible
+- [x] Separate asserted and inferred results; include derivation and visible
   supporting evidence. Test cycles, work-limit truncation, inverse direction,
   stale ontology, restricted premises and withdrawal of the last support.
   Do not imply ordinary Cypher sees inferred edges or persist inferred claims as

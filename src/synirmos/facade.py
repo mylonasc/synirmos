@@ -729,6 +729,7 @@ class KnowledgeStore:
         media_type: str = "text/markdown",
         limits: WriteLimits | None = None,
         prepare_reads: bool = True,
+        evidence_metadata: Mapping[str, object] | None = None,
     ) -> IngestedDocument:
         """Capture, parse, chunk and stream one document with byte-backed evidence.
 
@@ -787,7 +788,12 @@ class KnowledgeStore:
         batches_written = 0
         for batch in iter_write_batches(
             project_chunk_evidence(
-                captured.revision, chunks, captured.data, visibility, evidence_ids
+                captured.revision,
+                chunks,
+                captured.data,
+                visibility,
+                evidence_ids,
+                metadata=evidence_metadata,
             ),
             context=evidence_mapper.context(run_id=effective_run_id, operation_id=revision_id),
             payload_size=evidence_writer.encoded_payload_bytes,

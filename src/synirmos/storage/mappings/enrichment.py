@@ -65,6 +65,21 @@ def _properties(metadata, **reserved):
     return Properties({**data, **reserved})
 
 
+_EVIDENCE_RESERVED: frozenset[str] = frozenset(
+    {"source_instance", "revision_id", "quote", "locator", "text_origin", "encoding"}
+)
+_EVIDENCE_ITEM_KEYS: tuple[str, ...] = (
+    "project",
+    "repository",
+    "path",
+    "language",
+    "author",
+    "source_kind",
+    "kind",
+    "date",
+)
+
+
 def map_enrichment(
     batch,
     *,
@@ -74,6 +89,7 @@ def map_enrichment(
     limits,
     ontology_fingerprint: str | None = None,
     definition: EntityWrite | None = None,
+    observation_metadata: dict | None = None,
 ):
     """Validate and pack one observation. Refuse oversized input before any commit."""
     n_items = len(batch.entities) + len(batch.relations) + 2 * len(batch.passages) + 1
@@ -92,10 +108,17 @@ def map_enrichment(
     scope = observation_id(batch.source_instance, batch.revision_id)
     evidence = {}
 
+    obs_meta: dict[str, object] = {}
+    if observation_metadata:
+        for k, v in observation_metadata.items():
+            if not isinstance(k, str) or k in _EVIDENCE_RESERVED:
+                raise ValueError(f"Invalid or reserved observation metadata key: {k!r}")
+            obs_meta[k] = v
+
     def intent(identifier):
         return VersionIntent(version_key=contract_id("enrichment-write", scope, identifier))
 
-    def support(location, *, rendered=None):
+    def support(location, *, rendered=None, item_meta: dict | None = None):
         span = location if isinstance(location, SourceSpan) else None
         encoded = span.model_dump(mode="json") if span is not None else location
         support_id = contract_id(
@@ -103,7 +126,15 @@ def map_enrichment(
         )
         if support_id in evidence:
             return support_id
-        props = {"source_instance": batch.source_instance, "revision_id": batch.revision_id}
+        props: dict[str, object] = {
+            **obs_meta,
+            "source_instance": batch.source_instance,
+            "revision_id": batch.revision_id,
+        }
+        if item_meta:
+            for key in _EVIDENCE_ITEM_KEYS:
+                if key not in props and key in item_meta and item_meta[key] is not None:
+                    props[key] = item_meta[key]
         if span is not None:
             if capture is None or span.revision_id != capture.revision.revision_id:
                 raise ValueError("Byte evidence requires the original capture for this observation")
@@ -134,7 +165,7 @@ def map_enrichment(
             labels=(e.label,),
             visibility=visibility,
             properties=_properties(e.metadata, source_key=e.key),
-            evidence_ids=(support(e.evidence),),
+            evidence_ids=(support(e.evidence, item_meta=e.metadata.to_dict()),),
             intent=intent(e.id),
         )
         for e in batch.entities
@@ -164,14 +195,18 @@ def map_enrichment(
                 predicate_id=r.predicate,
                 visibility=visibility,
                 properties=_properties(r.metadata),
-                evidence_ids=(support(r.evidence),),
+                evidence_ids=(support(r.evidence, item_meta=r.metadata.to_dict()),),
                 intent=intent(identifier),
             )
         )
     for passage in batch.passages:
         native = isinstance(passage, NativePassage)
         location = passage.locator if native else passage.span
-        eid = support(location, rendered=passage.text if native else None)
+        eid = support(
+            location,
+            rendered=passage.text if native else None,
+            item_meta=passage.metadata.to_dict(),
+        )
         ev = evidence[eid].properties.to_dict()["evidence_properties"]
         nodes.append(
             EntityWrite(

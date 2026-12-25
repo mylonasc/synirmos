@@ -21,6 +21,8 @@ from .processing.ontology.models import (
     OntologyClass,
     OntologyProperty,
     OntologyRelease,
+    PropertyChainDeclaration,
+    PropertyEntailment,
 )
 from .processing.ontology.native import CompiledRelease, NativeOntologyCompiler
 from .processing.ontology.rdf import DEFAULT_BASE_IRI, RDFReadLimits, import_ontology_document
@@ -72,6 +74,34 @@ def _member(name: str, definition: dict, kind: str):
             if plural in data:
                 raise ValueError(f"Choose {single} or {plural}, not both")
             data[plural] = _references(data.pop(single))
+    ent_keys = {k: data.pop(k) for k in ("inverse_of", "symmetric", "transitive") if k in data}
+    if ent_keys:
+        if "entailment" in data:
+            raise ValueError(
+                "Choose entailment or shorthand keys (inverse_of/symmetric/transitive)"
+            )
+        if ent_keys.get("inverse_of") is not None:
+            ent_keys["inverse_of"] = _identifier(ent_keys["inverse_of"])
+        data["entailment"] = PropertyEntailment(**ent_keys)
+    elif isinstance(data.get("entailment"), dict) and data["entailment"].get("inverse_of"):
+        ent_copy = dict(data["entailment"])
+        ent_copy["inverse_of"] = _identifier(ent_copy["inverse_of"])
+        data["entailment"] = PropertyEntailment(**ent_copy)
+    if "chains" in data and isinstance(data["chains"], (list, tuple)):
+        normalized_chains = []
+        for chain in data["chains"]:
+            if isinstance(chain, PropertyChainDeclaration):
+                normalized_chains.append(chain)
+            elif isinstance(chain, dict):
+                steps = tuple(_identifier(s) for s in chain.get("steps", ()))
+                normalized_chains.append(PropertyChainDeclaration(steps=steps))
+            elif isinstance(chain, (list, tuple)):
+                normalized_chains.append(
+                    PropertyChainDeclaration(steps=tuple(_identifier(s) for s in chain))
+                )
+            else:
+                raise ValueError(f"Invalid property chain specification: {chain!r}")
+        data["chains"] = tuple(normalized_chains)
     return OntologyProperty(property_id=_identifier(name), **data)
 
 

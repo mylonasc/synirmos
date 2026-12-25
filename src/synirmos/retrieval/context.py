@@ -364,6 +364,12 @@ def _passage_cost(passage: RetrievedPassage) -> int:
     return estimate_tokens(f"{passage.locator or ''} {passage.why} {passage.text}")
 
 
+def _inference_cost(inf: RetrievedInference) -> int:
+    return estimate_tokens(
+        f"{inf.derivation} {inf.source_id} {inf.predicate} {inf.target_id} {inf.why}"
+    )
+
+
 class _ContextBudget:
     """Track token budget and deduplicated citations during context assembly."""
 
@@ -380,6 +386,7 @@ class _ContextBudget:
         self.truncated = False
         self.entities: dict[str, RetrievedEntity] = {}
         self.relations: list[RetrievedRelation] = []
+        self.inferences: list[RetrievedInference] = []
         self.passages: list[RetrievedPassage] = []
         self.citations: dict[str, RetrievedCitation] = {}
 
@@ -428,6 +435,43 @@ class _ContextBudget:
                 self.used_tokens += _entity_cost(ent)
             self.relations.append(rel)
             self.used_tokens += _relation_cost(rel)
+            self._commit_citations(cids)
+
+    def add_inferences(
+        self, inferences: list[RetrievedInference], entities_by_id: Mapping[str, RetrievedEntity]
+    ) -> None:
+        ordered = sorted(
+            inferences,
+            key=lambda i: (
+                0 if i.citation_ids else 1,
+                i.derivation,
+                i.source_id,
+                i.predicate,
+                i.target_id,
+            ),
+        )
+        for inf in ordered:
+            src = entities_by_id.get(inf.source_id)
+            dst = entities_by_id.get(inf.target_id)
+            if src is None or dst is None:
+                continue
+            needed = [e for e in (src, dst) if e.id not in self.entities]
+            cids = tuple(
+                dict.fromkeys((*inf.citation_ids, *(c for e in needed for c in e.citation_ids)))
+            )
+            cost = (
+                _inference_cost(inf)
+                + sum(_entity_cost(e) for e in needed)
+                + self._citation_delta(cids)
+            )
+            if not self._fits(cost):
+                self.truncated = True
+                continue
+            for ent in needed:
+                self.entities[ent.id] = ent
+                self.used_tokens += _entity_cost(ent)
+            self.inferences.append(inf)
+            self.used_tokens += _inference_cost(inf)
             self._commit_citations(cids)
 
     def add_passages(self, passages: list[RetrievedPassage]) -> None:
@@ -483,15 +527,13 @@ def assemble_context(
         raise ValueError("max_tokens must be a positive integer when provided")
 
     budget = _ContextBudget(query=query, max_tokens=max_tokens, citations_by_id=citations_by_id)
-    budget.add_relations(relations, {e.id: e for e in entities})
+    entities_by_id = {e.id: e for e in entities}
+    budget.add_relations(relations, entities_by_id)
+    budget.add_inferences(inferences, entities_by_id)
     budget.add_passages(passages)
     budget.add_entities(entities)
 
-    kept_inferences = tuple(
-        inf
-        for inf in inferences
-        if inf.source_id in budget.entities and inf.target_id in budget.entities
-    )
+    kept_inferences = tuple(budget.inferences)
     ordered_entities = tuple(
         sorted(budget.entities.values(), key=lambda e: (-(e.score or 0.0), e.id))
     )
