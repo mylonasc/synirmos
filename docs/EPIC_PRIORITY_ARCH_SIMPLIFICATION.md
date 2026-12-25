@@ -45,13 +45,17 @@ passed. Changed keys require explicit future replacement semantics (#158).
 Full Python 3.11 gate passed: 1,399 library tests, 92.59% coverage, example
 regressions, build and installed wheel.
 
-**S1B #156 ([PR #169](https://github.com/mylonasc/synirmos/pull/169), implementation):**
+**S1B #156 ([PR #169](https://github.com/mylonasc/synirmos/pull/169), pushed
+`5a0ca66`, locally verified, unmerged):**
 `Ontology.from_dict` and local `Ontology.load` now derive shared vocabulary,
 extraction and native plans without artifact export/import or activation.
 Existing GLiNER/Relex construction shares that vocabulary. 56 focused tests and
-`examples/onto_kg/simple_ontology.py` passed. Updated installed-wheel smoke and
-CI push coverage for integration; full gate pending. Next: verify S1B and retain
-S3 ownership of graph persistence, selection and ingestion. S2A is in PR #168.
+`examples/onto_kg/simple_ontology.py` passed. Full Python 3.11 gate with CI extras:
+1,419 library tests passed, 92.64% coverage, 48 example tests passed, 1 skipped,
+2 expected S0 gaps; package and new installed-wheel smoke passed. CI push coverage
+now includes integration. Next: review S1B, continue S2 adapters in #168's line,
+and retain S3 ownership of graph persistence, selection and ingestion. S1 is not
+closed by this PR; combined scoped ingestion/retrieval remains to verify.
 
 ## Decision and motivation
 

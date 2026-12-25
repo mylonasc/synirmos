@@ -19,7 +19,8 @@ document summaries; #167 passed the full local gate at `97cfd3b` (92.59%).
 S1A merged at `bd69703`. New #154 PRs target `priority-api-simplifications`,
 including retargeted #168. S1B #169 removes ontology administration from ordinary
 use: direct definitions, local file loading and shared vocabulary/native views.
-Focused tests and offline example passed; full verification pending.
+Full gate on `5a0ca66` passed (1,419 library tests, 92.64% coverage, examples,
+build and installed-wheel smoke). PR #169 awaits review; CI tracked separately.
 
 **Synirmos Job Runtime ([#142](https://github.com/mylonasc/synirmos/issues/142),
 single implementation [draft PR #148](https://github.com/mylonasc/synirmos/pull/148)).**
