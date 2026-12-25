@@ -5,8 +5,8 @@ import re
 
 from ..core.contracts import canonical_json
 from ..core.documents import DocumentLimitError, SourceSpan
-from ..enrichment import Enricher
 from ..sources.text_document import CapturedDocument
+from .enrichment import Enricher
 
 _DEFINITIONS = (ast.ClassDef, ast.FunctionDef, ast.AsyncFunctionDef)
 

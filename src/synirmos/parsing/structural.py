@@ -5,8 +5,8 @@ from dataclasses import dataclass
 from pathlib import PurePosixPath
 
 from ..core.contracts import canonical_json
-from ..enrichment import Enricher
 from ..sources.text_document import CapturedDocument
+from .enrichment import Enricher
 from .text import TextParser
 
 

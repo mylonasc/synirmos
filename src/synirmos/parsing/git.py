@@ -3,8 +3,8 @@
 from collections.abc import Iterable
 
 from ..core.contracts import canonical_json
-from ..enrichment import Enricher
 from ..sources.git import FileChangeRecord
+from .enrichment import Enricher
 
 
 def _file(path: str, out: Enricher) -> str:
