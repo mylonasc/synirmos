@@ -140,9 +140,31 @@ def _project(items: Sequence[IndexItem], dimension: int) -> list[dict]:
     return rows
 
 
-def _write_vectors(table: LanceTable, rows: list[dict], embedder: EmbeddingModel, dim: int) -> None:
-    for offset in range(0, len(rows), _EMBED_BATCH_SIZE):
-        batch = rows[offset : offset + _EMBED_BATCH_SIZE]
+def _write_vectors(
+    table: LanceTable,
+    rows: list[dict],
+    embedder: EmbeddingModel,
+    dim: int,
+    *,
+    precomputed_vectors: dict[str, Sequence[float]] | None = None,
+) -> tuple[int, int]:
+    """Write rows reusing matching precomputed vectors; embed only missing items.
+
+    Returns ``(reused_count, embedded_count)``.
+    """
+    cache = precomputed_vectors or {}
+    reused_rows: list[dict] = []
+    missing_rows: list[dict] = []
+    for row in rows:
+        cached = cache.get(row["item_id"])
+        if cached is not None:
+            reused_rows.append(dict(row, vector=_normalized(cached, dim)))
+        else:
+            missing_rows.append(row)
+    if reused_rows:
+        table.add(reused_rows)
+    for offset in range(0, len(missing_rows), _EMBED_BATCH_SIZE):
+        batch = missing_rows[offset : offset + _EMBED_BATCH_SIZE]
         vectors = embedder.embed_documents([row["embedding_text"] or row["text"] for row in batch])
         if len(vectors) != len(batch):
             raise ValueError("embedding provider returned the wrong number of document vectors")
@@ -152,6 +174,7 @@ def _write_vectors(table: LanceTable, rows: list[dict], embedder: EmbeddingModel
                 for row, vec in zip(batch, vectors, strict=True)
             ]
         )
+    return len(reused_rows), len(missing_rows)
 
 
 def _item(row: dict) -> IndexItem:
@@ -303,6 +326,8 @@ class LanceDBHybridIndex(HybridIndex):
         identity: IndexIdentity,
         items: Sequence[IndexItem],
         embedder: EmbeddingModel,
+        *,
+        precomputed_vectors: dict[str, Sequence[float]] | None = None,
     ) -> Self:
         lancedb, pa = _dependencies()
         path = path.absolute()
@@ -331,7 +356,13 @@ class LanceDBHybridIndex(HybridIndex):
                 table = lancedb.connect(staged).create_table(
                     _TABLE, schema=_schema(pa, identity.dimension)
                 )
-                _write_vectors(table, rows, embedder, identity.dimension)
+                _write_vectors(
+                    table,
+                    rows,
+                    embedder,
+                    identity.dimension,
+                    precomputed_vectors=precomputed_vectors,
+                )
                 if rows:
                     table.create_fts_index("text", use_tantivy=False)
                 if identity.vector_search == "ann":
@@ -436,6 +467,30 @@ class LanceDBHybridIndex(HybridIndex):
             .to_list()
         )
         return tuple(json.loads(row["metadata"]) for row in rows)
+
+    def export_vectors(self) -> tuple[dict[str, tuple[str, list[float]]], dict[str, str]]:
+        """Read existing item text/metadata hashes and vectors from this sealed generation.
+
+        Returns ``(vectors_by_item, item_hashes)`` where ``vectors_by_item`` maps
+        ``item_id -> (effective_embed_text, vector)`` and ``item_hashes`` maps
+        ``item_id -> raw metadata JSON`` for exact change classification.
+        """
+        if not self._count:
+            return {}, {}
+        rows = (
+            self._table.search()
+            .select(["item_id", "text", "embedding_text", "metadata", "vector"])
+            .limit(self._count)
+            .to_list()
+        )
+        vectors: dict[str, tuple[str, list[float]]] = {}
+        meta_by_id: dict[str, str] = {}
+        for row in rows:
+            item_id = row["item_id"]
+            embed_text = row["embedding_text"] or row["text"]
+            vectors[item_id] = (embed_text, list(row["vector"]))
+            meta_by_id[item_id] = row["metadata"]
+        return vectors, meta_by_id
 
     def _prefilter(
         self,

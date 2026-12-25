@@ -17,7 +17,7 @@ from .core.graph import ApprovalStatus, Visibility, WriteLimits
 from .core.limits import ReadLimits
 from .core.primitives import ensure_utc
 from .core.temporal import ReadPoint, RevisionTiming, ValidInterval
-from .embeddings.hybrid import EmbeddingModel, ItemKind
+from .embeddings.hybrid import EmbeddingModel, ItemKind, VectorSearch
 from .extraction.prior_context import LinkSuggestion, select_prior_context
 from .facade import KnowledgeStore, Synirmos, TrustedAccess
 from .ontology import Ontology
@@ -25,9 +25,15 @@ from .parsing.enrichment import Enricher, Enrichment, parse_enriched
 from .parsing.registry import ParserRegistry
 from .pipeline import Pipeline, enrich_with_pipeline
 from .retrieval.context import RetrievalContext, RetrievalMode
-from .retrieval.local import retrieve_local, sync_local_index
+from .retrieval.local import (
+    local_index_status,
+    retire_local_index,
+    retrieve_local,
+    sync_local_index,
+)
 from .sources.text_document import CapturedDocument, capture_text
 from .storage.errors import ReadIntegrityError
+from .storage.index_sync import IndexStatus, SyncReport
 from .storage.local_replacement import document_records, lexical_projection, replacement_batch
 from .storage.local_supports import (
     SUPPORT_READ_LIMITS,
@@ -66,6 +72,7 @@ class IngestReport:
     effective_context: str = "none"
     exposure_fingerprint: str | None = None
     link_candidates: tuple[LinkSuggestion, ...] = ()
+    index_ready: bool = False
 
 
 @dataclass(frozen=True)
@@ -80,6 +87,7 @@ class StructureReport:
     effective_context: str = "none"
     exposure_fingerprint: str | None = None
     link_candidates: tuple[LinkSuggestion, ...] = ()
+    index_ready: bool = False
 
 
 @dataclass(frozen=True)
@@ -95,12 +103,14 @@ class IngestManyReport:
     effective_context: str = "none"
     exposure_fingerprint: str | None = None
     link_candidates: tuple[LinkSuggestion, ...] = ()
+    index_ready: bool = False
 
 
 @dataclass(frozen=True)
 class WithdrawalReport:
     revision_id: str
     supports: WithdrawalStats
+    index_ready: bool = False
 
 
 @dataclass(frozen=True)
@@ -130,6 +140,7 @@ class KnowledgeBase:
         self._ontology = ontology
         self._root = root
         self._embeddings = embeddings
+        self._last_sync: SyncReport | None = None
         self._source = f"local:{identity}"
         self._policy = WritePolicy(
             principal_id="local",
@@ -347,6 +358,7 @@ class KnowledgeBase:
             effective_context,
             exposure_fingerprint,
             link_candidates,
+            self.index_ready,
         )
 
     def ingest_many(
@@ -415,6 +427,7 @@ class KnowledgeBase:
             effective_context=effective_context,
             exposure_fingerprint=json_fingerprint(exposure_fps) if exposure_fps else None,
             link_candidates=tuple(links),
+            index_ready=self.index_ready,
         )
 
     def _ontology_binding(self, visibility, limits, *, ontology: Ontology | None = None):
@@ -493,7 +506,7 @@ class KnowledgeBase:
         profile, batch, stats = planned
         self._graph.writer(profile=profile, policy=self._policy, limits=limits).write(batch)
         self._graph.prepare_reads()
-        return WithdrawalReport(revision_id, stats)
+        return WithdrawalReport(revision_id, stats, self.index_ready)
 
     def _availability(self, instant: datetime) -> Visibility:
         return Visibility(
@@ -515,15 +528,52 @@ class KnowledgeBase:
             raise ValueError("Workspace root directory is required for local search indexing")
         return self._root / "index"
 
+    @property
+    def last_sync(self) -> SyncReport | None:
+        """Operational report of the most recent ``sync_index()`` call on this handle."""
+        return self._last_sync
+
+    @property
+    def index_ready(self) -> bool:
+        """Whether the current view has a ready, unretired LanceDB generation."""
+        if self._root is None:
+            return False
+        return self.index_status().ready
+
+    def index_status(
+        self,
+        *,
+        as_of: datetime | None = None,
+        valid_time: datetime | None = None,
+        info_horizon: datetime | None = None,
+    ) -> IndexStatus:
+        """Inspect index readiness without mutating files or invoking the embedding model."""
+        return local_index_status(
+            self._graph,
+            self._index_dir,
+            embedder=self._embeddings,
+            ontology_fingerprint=None if self._ontology is None else self._ontology.fingerprint,
+            as_of=as_of,
+            valid_time=valid_time,
+            info_horizon=info_horizon,
+        )
+
+    def retire_index(self, generation_id: str) -> None:
+        """Logically retire a generation (fail closed even after reopen; files preserved)."""
+        retire_local_index(self._index_dir, generation_id)
+
     def sync_index(
         self,
         *,
         as_of: datetime | None = None,
         valid_time: datetime | None = None,
         info_horizon: datetime | None = None,
+        force_rebuild: bool = False,
+        retire_previous: bool = False,
+        vector_search: VectorSearch = "exact",
     ) -> str:
-        """Build or verify a sealed LanceDB generation for the requested workspace view."""
-        return sync_local_index(
+        """Incrementally sync or rebuild a sealed LanceDB generation; returns generation_id."""
+        report = sync_local_index(
             self._graph,
             self._policy,
             self._index_dir,
@@ -532,7 +582,12 @@ class KnowledgeBase:
             as_of=as_of,
             valid_time=valid_time,
             info_horizon=info_horizon,
+            force_rebuild=force_rebuild,
+            retire_previous=retire_previous,
+            vector_search=vector_search,
         )
+        self._last_sync = report
+        return report.generation_id
 
     def retrieve(
         self,
@@ -706,7 +761,13 @@ class KnowledgeBase:
         visibility = current.visibility.model_copy(update={"timing": timing})
         if prior is None:
             parsed, chunks, _ = lexical_projection(captured, visibility, limits=limits)
-            return IngestReport(self._summary(current), len(chunks), len(parsed.sections), ())
+            return IngestReport(
+                self._summary(current),
+                len(chunks),
+                len(parsed.sections),
+                (),
+                index_ready=self.index_ready,
+            )
         profile, batch, chunks, sections = replacement_batch(
             captured, visibility, prior, run_id=self._graph.run_id, limits=limits
         )
@@ -726,6 +787,7 @@ class KnowledgeBase:
             chunks,
             sections,
             (),
+            index_ready=self.index_ready,
         )
 
     def ingest_text(
@@ -805,4 +867,5 @@ class KnowledgeBase:
             effective_context,
             exposure_fingerprint,
             link_candidates,
+            self.index_ready,
         )

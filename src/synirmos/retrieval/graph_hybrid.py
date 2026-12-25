@@ -521,13 +521,22 @@ class GraphHybridIndexer:
         )
         return PreparedGraphIndex(identity, projected, {r.evidence_id: r for r in context.evidence})
 
-    def build(self, path: Path, prepared: PreparedGraphIndex, ledger: BudgetLedger) -> None:
+    def build(
+        self,
+        path: Path,
+        prepared: PreparedGraphIndex,
+        ledger: BudgetLedger,
+        *,
+        precomputed_vectors: dict[str, list[float]] | None = None,
+    ) -> None:
         self._check(prepared)
+        kwargs = {"precomputed_vectors": precomputed_vectors} if precomputed_vectors else {}
         self.backend.build(
             path,
             prepared.identity,
             [item for item, _ in prepared.projected.values()],
             BudgetedEmbeddings(self.embedder, ledger),
+            **kwargs,
         )
 
     def open(self, path: Path, prepared: PreparedGraphIndex, ledger: BudgetLedger) -> HybridIndex:

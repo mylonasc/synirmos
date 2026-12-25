@@ -192,14 +192,29 @@ with KnowledgeBase.open(root, ontology=ontology, embeddings=embedder) as kb:
   facts stay in `relations`; inferred facts appear only in `inferences` with
   `derivation`, `base_relationship_ids`, and visible `citation_ids` (never
   persisted or visible to ordinary `kb.cypher(...)`).
-- Run `uv run --extra rag python -m examples.onto_kg.agent_context` and
-  `uv run --extra rag python -m examples.onto_kg.filtered_reasoning` offline.
+- **Incremental sync, recovery & retirement (S7):** every write report exposes
+  `report.index_ready`, and `kb.index_status()` inspects readiness without
+  mutating files or invoking embeddings. `kb.sync_index()` incrementally diffs
+  against the previous sealed generation under matching `embedding_fingerprint`
+  (reusing vectors for unchanged and metadata-only items; `0` embeddings on
+  unchanged replay or deletions), stages atomically in a temporary directory,
+  and publishes `index/pins.json` only after verification so active pinned
+  readers stay consistent across crashes. Pass `force_rebuild=True` as the full
+  repair oracle, `retire_previous=True` or `kb.retire_index(generation_id)` for
+  durable logical retirement (files preserved on disk for backup/audit), and
+  `vector_search="ann"` to opt into IVF_FLAT ANN indexing (characterized
+  separately from exact cosine search). Older schema generations fail closed
+  (`StaleIndexError`) and require an explicit rebuild rather than silent
+  in-place migration.
+- Run `uv run --extra rag python -m examples.onto_kg.agent_context`,
+  `uv run --extra rag python -m examples.onto_kg.filtered_reasoning`, and
+  `uv run --extra rag python -m examples.onto_kg.incremental_sync` offline.
 
 ## Verification
 
-Tests: `tests/test_s5_filters_reasoning.py`, `tests/test_unified_retrieval.py`,
-`tests/test_retrieval.py`, `tests/test_retrieval_policy.py`,
-`tests/test_inferred_retrieval.py` (opt-in inverse/subproperty/symmetric steps,
+Tests: `tests/test_s7_incremental_sync.py`, `tests/test_s5_filters_reasoning.py`,
+`tests/test_unified_retrieval.py`, `tests/test_retrieval.py`,
+`tests/test_retrieval_policy.py`, `tests/test_inferred_retrieval.py` (opt-in inverse/subproperty/symmetric steps,
 negative/unapproved non-grounding, observed-duplicate suppression, native
 point-reasoning conformance and indexed `incoming` parity). The approved
 extraction-to-citation vertical is exercised in `tests/test_publication.py` and

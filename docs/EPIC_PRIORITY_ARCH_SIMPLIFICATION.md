@@ -27,9 +27,10 @@ and retire directly superseded code/docs in-slice as new paths reach parity.
 | Early phase-out Buckets 1A–1C [#177](https://github.com/mylonasc/synirmos/issues/177) ([PR #178](https://github.com/mylonasc/synirmos/pull/178)) | Merged `e62209f` | **35,772 (27,387)** | **29,960** | **5,579** | 1,128 tests (91.65%), 51 example tests, wheel smoke; `-8,849` src / `-8,053` test / `-4,670` MD LOC |
 | S4 unified retrieval & agent context [#159](https://github.com/mylonasc/synirmos/issues/159) ([PR #179](https://github.com/mylonasc/synirmos/pull/179)) | Merged `a31e2fb` · closed | **37,458 (28,912)** | **30,587** | **5,615** | 1,137 tests (91.55%), 47 example tests, wheel smoke; `kb.sync_index`, `kb.retrieve` (4 modes), `RetrievalContext` |
 | S5 filters & bounded reasoning [#160](https://github.com/mylonasc/synirmos/issues/160) ([PR #180](https://github.com/mylonasc/synirmos/pull/180)) | Merged `3cf9bcd` · closed | **38,943 (30,248)** | **31,132** | **5,638** | 1,144 tests (91.41%), 48 example tests, wheel smoke; SQL pushdown, `filters`/`seed_filters`, support isolation, `entity_types`, `reasoning=True` |
-| S6 context-assisted ingestion [#161](https://github.com/mylonasc/synirmos/issues/161) (`feat/s6-context-assisted-ingestion`) | Open | **39,995 (31,218)** | **31,697** | **5,653** | 1,149 tests (91.34%), 49 example tests, wheel smoke; `Pipeline` 4 contexts, `ExposureSet`, conservative `#121` linking & feedback safety |
+| S6 context-assisted ingestion [#161](https://github.com/mylonasc/synirmos/issues/161) ([PR #181](https://github.com/mylonasc/synirmos/pull/181)) | Merged `367f1e0` · closed | **39,995 (31,218)** | **31,697** | **5,653** | 1,149 tests (91.34%), 49 example tests, wheel smoke; `Pipeline` 4 contexts, `ExposureSet`, conservative `#121` linking & feedback safety |
+| S7 incremental index sync & recovery [#162](https://github.com/mylonasc/synirmos/issues/162) (`feat/s7-incremental-index-sync`) | Open | **40,645 (31,778)** | **32,122** | **5,669** | 1,154 tests (91.30%), 50 example tests, wheel smoke; incremental vector reuse, `index_ready`/`index_status`/`last_sync`/`retire_index`, crash-safe resume & S6+S7 fixture |
 
-**Next:** merge S6 PR after review, then start S7 ([#162](https://github.com/mylonasc/synirmos/issues/162)) incremental GestaltDB/LanceDB synchronization and recovery.
+**Next:** merge S7 PR after review, then start S8 ([#163](https://github.com/mylonasc/synirmos/issues/163)) governance separation and consumer migration.
 
 ## Decision and motivation
 
@@ -522,27 +523,27 @@ if not report.index_ready:
 
 ### A. Track affected projections
 
-- [ ] Record bounded changed IDs/tombstones with the graph commit or provide an
+- [x] Record bounded changed IDs/tombstones with the graph commit or provide an
   equivalent replayable native change cursor. Define version, scope, projection,
   model and ontology identity. Include affected ownership, alias, class and
   relation text when an endpoint name, support or visibility changes.
-- [ ] Reuse parsed content and embeddings only under matching content/config;
+- [x] Reuse parsed content and embeddings only under matching content/config;
   retain distinct occurrences and access boundaries. Separate extraction cache
   identity from embedding identity. Test rename, metadata-only edit, deletion,
   retraction, merge reversal and model/dimension changes.
 
 ### B. Safe generation publication and recovery
 
-- [ ] Apply bounded incremental updates/deletes and publish readiness only when
+- [x] Apply bounded incremental updates/deletes and publish readiness only when
   complete. No assumed cross-database atomicity. Inject crashes after graph commit,
   during Lance writes and before publication. Resume without duplicates; leave
   old pinned readers consistent. Never serve stale current answers, widen scope
   or repair from a scoped reader. Surface rebuild requirements explicitly.
-- [ ] Compare eligible rows, IDs, exact-mode results and citations with a clean
+- [x] Compare eligible rows, IDs, exact-mode results and citations with a clean
   rebuild. Characterize ANN recall separately. No embeddings on unchanged replay;
   a one-file edit must not re-embed unrelated records. Measure scan, write and
   storage amplification, including deferred native index maintenance.
-- [ ] Demonstrate incremental reopen and query without a job queue. Document
+- [x] Demonstrate incremental reopen and query without a job queue. Document
   backup, rebuild, retirement and unsupported migration paths. Supply the S8
   integration fixture with consistent graph and index revisions.
 
