@@ -39,7 +39,6 @@ def test_expected_notebooks_exist():
         "D2_text_sources.ipynb",
         "D3_context_providers.ipynb",
         "D4_extraction_profiles.ipynb",
-        "D5_standalone_and_composed.ipynb",
         "D6_integration.ipynb",
         "custom_parser.ipynb",
     } == {path.name for path in NOTEBOOKS}

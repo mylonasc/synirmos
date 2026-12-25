@@ -24,7 +24,6 @@ MODULES = {
     "paging": "core",
     "parsing": "core",
     "primitives": "core",
-    "protocols": "core",
     "temporal": "core",
     "context": "core",
     "limits": "core",
@@ -34,31 +33,29 @@ MODULES = {
     "ports.knowledge": "core",
     "ports.extraction": "core",
     "git": "sources",
-    "github": "sources",
     "text_document": "sources",
-    "projections": "sources",
     "chunking": "parsing",
+    "enrichment": "parsing",
     "markdown": "parsing",
+    "python": "parsing",
+    "registry": "parsing",
+    "structural": "parsing",
     "text": "parsing",
+    "typescript": "parsing",
     "providers": "context",
     "fakes": "extraction",
     "subjects": "extraction",
     "schema": "extraction",
+    "simple": "extraction",
     "validation": "extraction",
-    "repository.content": "processing",
-    "enrichment": "processing",
-    "labeling": "processing",
     "linking": "processing",
-    "repository.linking": "processing",
     "document": "storage",
     "mappings.document": "storage",
+    "mappings.enrichment": "storage",
     "evidence": "storage",
     "mappings.evidence": "storage",
-    "mappings.repository": "storage",
-    "repository": "storage",
     "readers": "storage",
     "backends.gestaltdb": "storage",
-    "capabilities": "storage",
     "ontology": "storage",
     "mappings.ontology": "storage",
     "compiler": "processing.ontology",
@@ -73,13 +70,7 @@ MODULES = {
     "hash": "embeddings",
     "index": "embeddings",
     "amendments": "runtime",
-    "orchestration": "runtime",
-    "document_jobs": "runtime",
-    "worker": "runtime",
     "publication": "runtime",
-    "repository.inspection": "reporting",
-    "viz": "reporting",
-    "evaluate": "reporting",
 }
 ROOT = Path(__file__).resolve().parents[1]
 
@@ -229,9 +220,7 @@ def test_agent_model_factory_has_a_single_shared_owner():
     assert owners == [("src/synirmos/processing/agentic/models.py", "synirmos.processing.agentic")]
 
 
-def test_enrichment_does_not_reintroduce_the_model_factory():
-    enrichment = importlib.import_module("synirmos.processing.enrichment")
-    assert not hasattr(enrichment, "build_chat_model")
+def test_agent_model_factory_is_importable():
     assert importlib.import_module("synirmos.processing.agentic").build_chat_model is not None
 
 

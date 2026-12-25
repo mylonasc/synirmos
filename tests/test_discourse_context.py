@@ -26,14 +26,12 @@ from synirmos.core.graph import (
 from synirmos.core.models import LLMSettings
 from synirmos.core.temporal import RevisionTiming
 from synirmos.extraction.agentic import JereExtractor
-from synirmos.extraction.schema import ExtractionSchema
 from synirmos.processing.agentic import (
     AgentCache,
     DiscourseLimits,
     DiscourseWindow,
     RollingDiscourse,
 )
-from synirmos.runtime.worker import JereJobSpec
 from tests.test_jere_basic import (
     NOW,
     TIMING,
@@ -265,40 +263,6 @@ def captured_topic(*, other=False, overlap=False):
         capture_id=whole.revision_id, info_horizon=NOW, entities=(known,), evidence=(proof,)
     )
     return operation.model_copy(update={"subject": subject, "exposure": exposure}), data, snapshot
-
-
-def test_job_spec_round_trips_discourse_through_the_queue():
-    operation, _, snapshot = captured_topic()
-    spec = JereJobSpec(
-        operation=operation,
-        extraction_schema=ExtractionSchema(
-            allowed_classes=("Person",), allowed_predicates=("worksFor",)
-        ),
-        original_b64="aW5wdXQ=",
-        llm=LLMSettings(enabled=True, privacy_consent=True),
-        discourse=snapshot,
-    )
-    restored = JereJobSpec.model_validate_json(spec.model_dump_json())
-    assert restored.discourse == spec.discourse
-    assert restored.discourse.context_id == spec.discourse.context_id
-    for key, value, error in [
-        ("capture_id", "other", "subject revision"),
-        ("evidence", [], "cited capture evidence"),
-    ]:
-        payload = spec.model_dump(mode="json")
-        payload["discourse"][key] = value
-        with pytest.raises(ValueError, match=error):
-            JereJobSpec.model_validate(payload)
-    for key, value, error in [
-        ("max_entities", 0, "entity cap"),
-        ("approval", "proposed", "not an approved"),
-    ]:
-        payload = spec.model_dump(mode="json")
-        data = payload["discourse"]
-        target = data["limits"] if key == "max_entities" else data["entities"][0]["visibility"]
-        target[key] = value
-        with pytest.raises(ValueError, match=error):
-            JereJobSpec.model_validate(payload)
 
 
 def topic_provider(tmp_path, *, discourse=None):

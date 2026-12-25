@@ -28,10 +28,10 @@ sys.meta_path.insert(0, BlockSources())
 from synirmos.storage.backends.gestaltdb import GestaltGraphStore
 from synirmos.storage.backends.gestaltdb_writes import GestaltGraphWriter
 from synirmos.storage.batches import iter_write_batches
+from synirmos.storage.document import document_profile
 from synirmos.storage.profiles import compose_profiles
-from synirmos.storage.repository import repository_profile
 assert "synirmos.storage.graph" not in sys.modules
-assert repository_profile().labels
+assert document_profile().labels
 """
     subprocess.run([sys.executable, "-c", code], check=True, capture_output=True, text=True)
 
