@@ -4,6 +4,12 @@
 
 ## Execution status
 
+**Integration:** #154 slice PRs now target `priority-api-simplifications`.
+It starts at merged `bd69703` (S0 and S1A). Open S2A PR #168 was retargeted;
+dependent topics can build on open slice heads with explicit dependencies.
+Governance/lifecycle simplification remains the absolute priority. Historical
+context and AST enriched parsing stay in the existing scope and stages.
+
 Planning baseline: `9051be9` (Synirmos 0.6.1, GestaltDB 0.18.1). Treat target
 examples as proposals except where verified below. Update this section with stage, slice, PR,
 evidence, remaining checks and blockers at each handoff. Distinguish implementation,
@@ -31,13 +37,14 @@ tests passed, 2 skipped, 92.56% coverage; 48 example tests passed, 1 skipped,
 2 expected failures; package build and installed-wheel smoke passed. Four CI
 checks passed. #155 closed; #156 and #157 unblocked.
 
-**S1A #156 ([PR #167](https://github.com/mylonasc/synirmos/pull/167), pushed
-`97cfd3b`, unmerged):** `KnowledgeBase.open`, `ingest_text`
+**S1A #156 ([PR #167](https://github.com/mylonasc/synirmos/pull/167), merged
+`bd69703`):** `KnowledgeBase.open`, `ingest_text`
 and `document` support proposed-only local capture and scoped lookup without
 an ontology. Three focused tests and `examples/onto_kg/local_workspace.py`
 passed. Changed keys require explicit future replacement semantics (#158).
 Full Python 3.11 gate passed: 1,399 library tests, 92.59% coverage, example
-regressions, build and installed wheel. Next: S1B vocabulary. S2A is in PR #168.
+regressions, build and installed wheel. S1B is active: direct ontology construction,
+loading and vocabulary compilation without release administration. S2A is in PR #168.
 
 ## Decision and motivation
 
