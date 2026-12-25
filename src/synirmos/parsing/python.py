@@ -2,13 +2,26 @@
 
 import ast
 import re
+import sys
 
-from ..core.contracts import canonical_json
+from ..core.contracts import ArtifactSpec, canonical_json, json_fingerprint
 from ..core.documents import DocumentLimitError, SourceSpan
 from ..sources.text_document import CapturedDocument
 from .enrichment import Enricher
 
 _DEFINITIONS = (ast.ClassDef, ast.FunctionDef, ast.AsyncFunctionDef)
+_MAX_INPUT_BYTES = 2 * 1024 * 1024
+_ARTIFACT = ArtifactSpec(
+    implementation="synirmos.parsing.python.enrich_python",
+    implementation_version="1",
+    config_fingerprint=json_fingerprint(
+        {
+            "ast_runtime": [sys.implementation.name, *sys.version_info[:3]],
+            "encoding": "utf-8-bom-crlf-byte-spans-v1",
+            "max_input_bytes": _MAX_INPUT_BYTES,
+        }
+    ),
+)
 
 
 def parse_python_ast(text: str, data: bytes) -> tuple[ast.Module, list[int]]:
@@ -100,7 +113,8 @@ def _walk(node, owner, path, starts, revision, out):
 def enrich_python(source: CapturedDocument, out: Enricher) -> None:
     """Emit definitions, import references and exact docstring literal spans in one parse."""
     revision, data = source.revision, source.data
-    if len(data) > 2 * 1024 * 1024:
+    out.describe_parser(_ARTIFACT)
+    if len(data) > _MAX_INPUT_BYTES:
         raise DocumentLimitError("Python parser accepts at most 2 MiB per capture")
     if revision.encoding.lower() not in {"utf-8", "utf-8-sig"}:
         raise ValueError("Python enrichment expects UTF-8 source")

@@ -2,9 +2,15 @@
 
 from collections.abc import Iterable
 
-from ..core.contracts import canonical_json
+from ..core.contracts import ArtifactSpec, canonical_json, json_fingerprint
 from ..sources.git import FileChangeRecord
 from .enrichment import Enricher
+
+_ARTIFACT = ArtifactSpec(
+    implementation="synirmos.parsing.git.enrich_git_changes",
+    implementation_version="1",
+    config_fingerprint=json_fingerprint("captured-file-comparisons-v1"),
+)
 
 
 def _file(path: str, out: Enricher) -> str:
@@ -26,6 +32,7 @@ def _file_version(path, oid, revision, out):
 
 def enrich_git_changes(changes: Iterable[FileChangeRecord], out: Enricher) -> None:
     """Keep comparison-qualified change records and both applicable file versions."""
+    out.describe_parser(_ARTIFACT)
     for change in changes:
         locator = change.change_id
         commit = out.entity(

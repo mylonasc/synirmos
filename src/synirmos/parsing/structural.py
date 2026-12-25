@@ -4,10 +4,22 @@ from collections.abc import Iterable
 from dataclasses import dataclass
 from pathlib import PurePosixPath
 
-from ..core.contracts import canonical_json
+from ..core.contracts import ArtifactSpec, canonical_json, json_fingerprint
 from ..sources.text_document import CapturedDocument
 from .enrichment import Enricher
 from .text import TextParser
+
+_MAX_FOREIGN_KEYS = 4096
+_RECORD_ARTIFACT = ArtifactSpec(
+    implementation="synirmos.parsing.structural.enrich_records",
+    implementation_version="1",
+    config_fingerprint=json_fingerprint({"max_foreign_keys": _MAX_FOREIGN_KEYS}),
+)
+_PATH_ARTIFACT = ArtifactSpec(
+    implementation="synirmos.parsing.structural.enrich_paths",
+    implementation_version="1",
+    config_fingerprint=json_fingerprint("normalized-posix-paths-v1"),
+)
 
 
 @dataclass(frozen=True)
@@ -22,6 +34,7 @@ class Record:
 
 def enrich_records(rows: Iterable[Record], out: Enricher) -> None:
     """Read selected rows once; resolve forward keys without creating absent rows."""
+    out.describe_parser(_RECORD_ARTIFACT)
     entities = {}
     pending = []
     for row in rows:
@@ -32,7 +45,7 @@ def enrich_records(rows: Iterable[Record], out: Enricher) -> None:
         owner = out.entity(row.kind, key=row.key, evidence=locator, metadata=row.fields)
         entities[key] = owner
         for predicate, target_kind, target_key in row.references:
-            if len(pending) >= 4096:
+            if len(pending) >= _MAX_FOREIGN_KEYS:
                 out.note("foreign-key-limit")
                 break
             pending.append((owner, predicate, (target_kind, target_key), locator))
@@ -45,6 +58,7 @@ def enrich_records(rows: Iterable[Record], out: Enricher) -> None:
 
 def enrich_paths(paths: Iterable[str], out: Enricher) -> None:
     """Parse an explicit list of file paths; never enumerate or open a filesystem."""
+    out.describe_parser(_PATH_ARTIFACT)
     for name in paths:
         path = PurePosixPath(name)
         if path.is_absolute() or not path.parts or ".." in path.parts or str(path) != name:
@@ -66,6 +80,13 @@ def enrich_markdown(source: CapturedDocument, out: Enricher) -> None:
     if revision.media_type != "text/markdown":
         raise ValueError("Expected an explicitly captured Markdown document")
     parsed = TextParser().parse(revision, source.data)
+    out.describe_parser(
+        ArtifactSpec(
+            implementation="synirmos.parsing.structural.enrich_markdown",
+            implementation_version="1",
+            config_fingerprint=json_fingerprint({"text_parser": parsed.parser.fingerprint}),
+        )
+    )
     doc = revision.document.document_id
     owner = out.entity(
         "Document",

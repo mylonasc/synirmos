@@ -14,13 +14,19 @@ from ...core.graph import (
 )
 from ...parsing.enrichment import NativePassage
 from .evidence import EvidenceMapper
+from .local_ontology import LABEL as DEFINITION_LABEL
 
 _MAPPING = ArtifactSpec(
     implementation="synirmos.storage.mappings.enrichment",
     implementation_version="1",
     config_fingerprint=json_fingerprint("structural-enrichment-v1"),
 )
-_LABELS = {"Evidence", "Chunk", "EnrichmentObservation"}
+OBSERVATION_LABEL = "EnrichmentObservation"
+_LABELS = {"Evidence", "Chunk", OBSERVATION_LABEL, DEFINITION_LABEL}
+
+
+def observation_id(source_instance: str, revision_id: str) -> str:
+    return contract_id("enrichment-observation", source_instance, revision_id)
 
 
 def _properties(metadata, **reserved):
@@ -30,7 +36,16 @@ def _properties(metadata, **reserved):
     return Properties({**data, **reserved})
 
 
-def map_enrichment(batch, *, capture, visibility, run_id, limits):
+def map_enrichment(
+    batch,
+    *,
+    capture,
+    visibility,
+    run_id,
+    limits,
+    ontology_fingerprint: str | None = None,
+    definition: EntityWrite | None = None,
+):
     """Validate and pack one observation. Refuse oversized input before any commit."""
     n_items = len(batch.entities) + len(batch.relations) + 2 * len(batch.passages) + 1
     if n_items > limits.max_records:
@@ -45,7 +60,7 @@ def map_enrichment(batch, *, capture, visibility, run_id, limits):
     if any(p.owner not in ids for p in batch.passages):
         raise ValueError("Enrichment passage owner is missing")
 
-    scope = contract_id("enrichment-observation", batch.source_instance, batch.revision_id)
+    scope = observation_id(batch.source_instance, batch.revision_id)
     evidence = {}
 
     def intent(identifier):
@@ -147,7 +162,7 @@ def map_enrichment(batch, *, capture, visibility, run_id, limits):
     nodes.append(
         EntityWrite(
             entity_id=scope,
-            labels=("EnrichmentObservation",),
+            labels=(OBSERVATION_LABEL,),
             visibility=visibility,
             intent=intent(scope),
             properties=Properties(
@@ -156,6 +171,16 @@ def map_enrichment(batch, *, capture, visibility, run_id, limits):
                     "revision_id": batch.revision_id,
                     "fingerprint": fingerprint,
                     "diagnostics": list(batch.diagnostics),
+                    **(
+                        {"parser_artifact": batch.parser_artifact.model_dump(mode="json")}
+                        if batch.parser_artifact is not None
+                        else {}
+                    ),
+                    **(
+                        {"ontology_fingerprint": ontology_fingerprint}
+                        if ontology_fingerprint is not None
+                        else {}
+                    ),
                 }
             ),
         )
@@ -165,7 +190,11 @@ def map_enrichment(batch, *, capture, visibility, run_id, limits):
         version="1",
         identity_version="enrichment-v1",
         mapping=_MAPPING,
-        labels=("Evidence", *(n.labels[0] for n in nodes)),
+        labels=(
+            "Evidence",
+            *(n.labels[0] for n in nodes),
+            *((DEFINITION_LABEL,) if ontology_fingerprint is not None else ()),
+        ),
         predicates=tuple(e.predicate_id for e in edges),
     )
     context = WriteContext(
@@ -173,7 +202,7 @@ def map_enrichment(batch, *, capture, visibility, run_id, limits):
     )
     return profile, GraphWriteBatch(
         context=context,
-        entities=(*evidence.values(), *nodes),
+        entities=(*evidence.values(), *nodes, *((definition,) if definition is not None else ())),
         relationships=tuple(edges),
         limits=limits,
     )
