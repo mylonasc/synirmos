@@ -138,6 +138,49 @@ re-ingest under v2 creates the shared edge identity instead; the old edges
 retire when their last support is withdrawn. No destructive conversion of
 existing data is performed.
 
+## Extract semantic facts with `Pipeline`
+
+Run `uv run python -m examples.onto_kg.extract_pipeline`.
+
+```python
+from synirmos import KnowledgeBase, Ontology, Pipeline
+
+ontology = Ontology.compose(
+    Ontology.structural(),
+    Ontology.from_dict({
+        "entities": ["Person", "Organization", "Service"],
+        "relations": {
+            "WORKS_FOR": {"domain": "Person", "range": "Organization"},
+            "DEPENDS_ON": {"domain": "Service", "range": "Service"},
+        },
+    }),
+)
+with KnowledgeBase.open("./knowledge", ontology=ontology) as kb:
+    report = kb.ingest(
+        captured_python,
+        parser=enrich_python,
+        pipeline=Pipeline(extractor=extractor, context="structural", on_schema_error="report"),
+    )
+```
+
+- `Pipeline.extractor` accepts either any existing Synirmos `Extractor` port
+  (`CapitalizedMentionFake`, `GlinerExtractor`, `GlinerRelexExtractor`,
+  `JereExtractor`) or a plain callable `fn(passage, schema, context=None)`.
+  The standalone `synirmos.extraction.simple.extract(...)` adapter generates
+  profiles, subjects and limits internally with no database or host ceremony.
+- Structural parsers run once; semantic extraction consumes the already-emitted
+  passages and attaches validated `PROPOSED` entities/relations (`origin="extracted"`)
+  plus `owner -[:MENTIONS]-> entity` links in the same atomic graph write.
+  Distinct observations supporting the same semantic fact union their supports
+  and follow `kb.withdraw_observation(...)` identically to structural facts.
+- Byte grounding and structural integrity are mandatory and always fail closed
+  (`ContentMismatchError` / `ValueError`). Native-rendered passages keep
+  `source_span=None` (`text_origin="parser-rendered"`) and are never verified as
+  original binary bytes. `on_schema_error="report"` drops schema violations into
+  `report.diagnostics` / `report.rejected`; `on_schema_error="strict"` refuses
+  the commit before writing anything. `context="graph"` and `context="hybrid"`
+  fail explicitly until S6 prior-context reuse ships.
+
 ## Replace a local note explicitly
 
 ```python

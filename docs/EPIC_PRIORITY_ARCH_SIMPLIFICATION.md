@@ -275,6 +275,21 @@ would erase newer supports, paginated endpoint scoping in `current_rows`, and
 full write-count checking in `map_enrichment`. Verified offline in
 `examples/onto_kg/multilang_repository.py` and `tests/test_multilang_versioned_graph.py`.
 
+**S3 #158 extraction pipeline (`feat/s3-extraction-pipeline`, targeting
+`priority-api-simplifications`):** added `synirmos.Pipeline` and the pure
+`synirmos.extraction.simple.extract(passage, schema, extractor, ...)` adapter
+supporting both existing `Extractor` port implementers (`CapitalizedMentionFake`,
+`GlinerExtractor`, `GlinerRelexExtractor`, `JereExtractor`) and simple callable
+extractors without manual host ceremony. `KnowledgeBase.ingest`, `ingest_many`,
+and `ingest_text` accept `pipeline=Pipeline(...)` and persist structural facts,
+validated `PROPOSED` semantic entities/relations, `MENTIONS` provenance edges,
+and exact original-byte (or native-rendered, `source_span=None`) evidence in one
+atomic graph without re-parsing or staging. Mandatory byte grounding always fails
+closed; `on_schema_error="report" | "strict"` controls schema violations.
+Context modes `"none"` and `"structural"` run offline; `"graph"`/`"hybrid"`
+fail explicitly until S6. Added `examples/onto_kg/extract_pipeline.py` and
+`tests/test_extraction_pipeline.py`.
+
 Dependencies are **direct completion gates**, not a ban on early design or fixture
 work. S1 and S2 run in parallel. After S5, S6 and S7 can proceed independently:
 S6 initially uses frozen, explicitly rebuilt generations; integrated continuous
@@ -462,26 +477,26 @@ report = kb.ingest(notes, pipeline=Pipeline(extractor=extractor))
 
 ### A. One bounded construction path
 
-- [ ] Accept S2 joint output directly, including batches with no passages or document.
+- [x] Accept S2 joint output directly, including batches with no passages or document.
   Prove one parser invocation during ingestion
   and no re-conversion for graph projection, indexing or extraction. Retain the
   revision, parser/config identity, owner, native locator and layout metadata.
   Rendered text offsets refer to that rendering only. Never manufacture PDF byte
   spans, or pass native-only evidence into a byte-grounding check as verified text.
 
-- [ ] Map S2 batches and ordinary document ingestion through shared GestaltDB
+- [x] Map S2 batches and ordinary document ingestion through shared GestaltDB
   writers. Persist structural, semantic and evidence links in one graph. No
   whole-corpus Python graph, duplicate source capture or staging round trip.
-- [ ] Demonstrate a simple `extract(passage, schema, context=None)` adapter for
+- [x] Demonstrate a simple `extract(passage, schema, context=None)` adapter for
   existing proposers. Generate profiles and budgets internally. Keep independent
   parser/proposer use. Inspect local candidates without claiming approval.
-- [ ] Structural integrity and grounding are mandatory. Strict versus reporting
+- [x] Structural integrity and grounding are mandatory. Strict versus reporting
   policy controls how schema errors surface; rejected items remain diagnostics,
   never eligible facts. Preserve governed publication rechecks at trust boundaries.
 
 ### B. Native graph shape and access
 
-- [ ] Specify collision-safe mapping of ontology IDs to native labels/types and
+- [x] Specify collision-safe mapping of ontology IDs to native labels/types and
   stable IDs. Run parameterized queries for folders, changed files, classes,
   `Person → WORKS_FOR → Organization` and mixed structural/semantic paths on the
   pinned backend. A user need not traverse administrative records.

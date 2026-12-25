@@ -254,6 +254,12 @@ _DOCUMENT_PROPERTIES: tuple[OntologyProperty, ...] = (
         definition="A syntactic document link reference.",
     ),
     OntologyProperty(
+        property_id="onto:mentions",
+        name="mentions",
+        domains=("onto:artifact",),
+        definition="Links a structural owner or passage context to an extracted entity candidate.",
+    ),
+    OntologyProperty(
         property_id="onto:path",
         name="path",
         domains=("onto:folder", "onto:file", "onto:file_version"),

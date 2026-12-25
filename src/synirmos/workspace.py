@@ -21,6 +21,7 @@ from .facade import KnowledgeStore, Synirmos, TrustedAccess
 from .ontology import Ontology
 from .parsing.enrichment import Enricher, Enrichment, parse_enriched
 from .parsing.registry import ParserRegistry
+from .pipeline import Pipeline, enrich_with_pipeline
 from .sources.text_document import CapturedDocument, capture_text
 from .storage.errors import ReadIntegrityError
 from .storage.local_replacement import document_records, lexical_projection, replacement_batch
@@ -68,6 +69,7 @@ class StructureReport:
     passages: int
     diagnostics: tuple[str, ...]
     supports: SupportStats
+    rejected: tuple[str, ...] = ()
 
 
 @dataclass(frozen=True)
@@ -79,6 +81,7 @@ class IngestManyReport:
     skipped: int
     supports: SupportStats
     diagnostics: tuple[str, ...]
+    rejected: tuple[str, ...] = ()
 
 
 @dataclass(frozen=True)
@@ -163,6 +166,7 @@ class KnowledgeBase:
         parser_artifact: ArtifactSpec | None = None,
         capture: CapturedDocument | None = None,
         observed_at: datetime | None = None,
+        pipeline: Pipeline | None = None,
         limits: WriteLimits | None = None,
     ) -> StructureReport:
         """Persist one observation, parsing once or reusing a pre-parsed contribution.
@@ -219,8 +223,25 @@ class KnowledgeBase:
             timing=timing,
             approval=ApprovalStatus.PROPOSED,
         )
+        if pipeline is not None and not isinstance(pipeline, Pipeline):
+            raise TypeError("pipeline must be a Pipeline instance")
+        rejected: tuple[str, ...] = ()
+        if pipeline is not None:
+            batch, rejected = enrich_with_pipeline(
+                batch,
+                capture=capture,
+                ontology=self._ontology,
+                pipeline=pipeline,
+            )
+        effective_ontology = (
+            pipeline.ontology
+            if pipeline is not None and pipeline.ontology is not None
+            else self._ontology
+        )
         effective_limits = limits if limits is not None else WriteLimits()
-        ontology_fingerprint, definition = self._ontology_binding(visibility, effective_limits)
+        ontology_fingerprint, definition = self._ontology_binding(
+            visibility, effective_limits, ontology=effective_ontology
+        )
         profile, writes = map_enrichment(
             batch,
             capture=capture,
@@ -245,6 +266,7 @@ class KnowledgeBase:
             len(batch.passages),
             batch.diagnostics,
             supports,
+            rejected,
         )
 
     def ingest_many(
@@ -253,6 +275,7 @@ class KnowledgeBase:
         *,
         registry: ParserRegistry | None = None,
         fallback: Callable[[CapturedDocument, Enricher], None] | None = None,
+        pipeline: Pipeline | None = None,
         max_observations: int = 256,
         limits: WriteLimits | None = None,
     ) -> IngestManyReport:
@@ -268,6 +291,7 @@ class KnowledgeBase:
         observations = entities = relationships = passages = skipped = 0
         new_s = supported_s = recorded_s = 0
         diagnostics: list[str] = []
+        rejected: list[str] = []
         for source in sources:
             if not isinstance(source, CapturedDocument):
                 raise TypeError("ingest_many expects CapturedDocument items")
@@ -277,7 +301,7 @@ class KnowledgeBase:
                 continue
             if observations >= max_observations:
                 raise ValueError("Source stream exceeds max_observations")
-            report = self.ingest(batch, capture=source, limits=limits)
+            report = self.ingest(batch, capture=source, pipeline=pipeline, limits=limits)
             observations += 1
             entities += report.entities
             relationships += report.relationships
@@ -288,6 +312,7 @@ class KnowledgeBase:
             for code in report.diagnostics:
                 if code not in diagnostics:
                     diagnostics.append(code)
+            rejected.extend(report.rejected)
         return IngestManyReport(
             observations=observations,
             entities=entities,
@@ -296,12 +321,14 @@ class KnowledgeBase:
             skipped=skipped,
             supports=SupportStats(new=new_s, supported=supported_s, recorded=recorded_s),
             diagnostics=tuple(diagnostics),
+            rejected=tuple(rejected),
         )
 
-    def _ontology_binding(self, visibility, limits):
-        if self._ontology is None:
+    def _ontology_binding(self, visibility, limits, *, ontology: Ontology | None = None):
+        active = ontology if ontology is not None else self._ontology
+        if active is None:
             return None, None
-        fingerprint = self._ontology.fingerprint
+        fingerprint = active.fingerprint
         with self._read_at(
             visibility.timing.observed_at, limits=self._binding_limits(limits)
         ) as reader:
@@ -309,7 +336,7 @@ class KnowledgeBase:
         if existing is not None:
             read_definition(existing, fingerprint)
             return fingerprint, None
-        return fingerprint, definition_write(self._ontology._release, visibility)
+        return fingerprint, definition_write(active._release, visibility)
 
     @staticmethod
     def _binding_limits(limits):
@@ -524,9 +551,16 @@ class KnowledgeBase:
         )
 
     def ingest_text(
-        self, text: str, *, key: str, valid_from: datetime | None = None
+        self,
+        text: str,
+        *,
+        key: str,
+        valid_from: datetime | None = None,
+        pipeline: Pipeline | None = None,
     ) -> IngestReport:
         """Capture once per key. Reuse the original clock on exact redelivery."""
+        if pipeline is not None and not isinstance(pipeline, Pipeline):
+            raise TypeError("pipeline must be a Pipeline instance")
         prior = self.document(key)
         now = datetime.now(UTC)
         start = ensure_utc(valid_from) if valid_from is not None else now
@@ -540,6 +574,7 @@ class KnowledgeBase:
             if prior.supersedes_revision_id is not None:
                 return self.replace_text(text, key=key, replacing=prior.supersedes_revision_id)
             start, now = prior.valid_from, prior.observed_at
+        timing = RevisionTiming(valid=ValidInterval(start=start), observed_at=now, info_horizon=now)
         doc = self._store.ingest_document(
             key,
             key,
@@ -547,11 +582,25 @@ class KnowledgeBase:
             media_type="text/plain",
             source_instance=self._source,
             policy=self._policy,
-            timing=RevisionTiming(
-                valid=ValidInterval(start=start), observed_at=now, info_horizon=now
-            ),
+            timing=timing,
         )
         revision = doc.revision
+        diagnostics: list[str] = ["parse-truncated"] if doc.parsed.truncated else []
+        if pipeline is not None and pipeline.extractor is not None and doc.chunks:
+            captured = capture_text(
+                text,
+                document=revision.document,
+                timing=timing,
+                media_type="text/plain",
+            )
+            out = Enricher.for_document(captured.revision, captured.data)
+            owner = out.entity("Note", key=key, evidence=f"note:{key}", metadata={"key": key})
+            for chunk in doc.chunks:
+                out.passage(chunk.span, owner=owner, metadata={"key": key, "kind": "note"})
+            extracted = self.ingest(out.finish(), capture=captured, pipeline=pipeline)
+            for code in extracted.diagnostics:
+                if code not in diagnostics:
+                    diagnostics.append(code)
         return IngestReport(
             LocalDocument(
                 doc.document_id,
@@ -564,5 +613,5 @@ class KnowledgeBase:
             ),
             len(doc.chunks),
             len(doc.parsed.sections),
-            ("parse-truncated",) if doc.parsed.truncated else (),
+            tuple(diagnostics),
         )

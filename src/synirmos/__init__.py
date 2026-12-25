@@ -49,6 +49,7 @@ if TYPE_CHECKING:
         ValidatedProposal,
     )
     from .ontology import Ontology
+    from .pipeline import Pipeline
     from .workspace import KnowledgeBase
 
 _FACADE_EXPORTS = frozenset(
@@ -86,6 +87,7 @@ __all__ = [
     "Ontology",
     "OntologyGateway",
     "OrchestrationSettings",
+    "Pipeline",
     "PublicationTrace",
     "PublishedRelease",
     "RepositorySpec",
@@ -109,6 +111,8 @@ def __getattr__(name: str):
         return import_module(".ontology", __name__).Ontology
     if name == "KnowledgeBase":
         return import_module(".workspace", __name__).KnowledgeBase
+    if name == "Pipeline":
+        return import_module(".pipeline", __name__).Pipeline
     if name in _FACADE_EXPORTS:
         return getattr(import_module(".facade", __name__), name)
     raise AttributeError(f"module {__name__!r} has no attribute {name!r}")
