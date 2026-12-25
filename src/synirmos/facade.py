@@ -16,6 +16,7 @@ from datetime import datetime
 from pathlib import Path
 from tempfile import TemporaryDirectory
 from types import MappingProxyType
+from typing import TYPE_CHECKING
 
 from .core.context import ExposureSet
 from .core.contracts import SourceKey, json_fingerprint
@@ -57,14 +58,16 @@ from .processing.ontology.rdf import import_ontology_document
 from .processing.ontology.registry import OntologyRegistry
 from .resolution import ResolutionMap
 from .retrieval.retriever import retrieve
-from .runtime.publication import PublicationReceipt, publish_approved
 from .sources.text_document import capture_bytes, capture_text
-from .staging.store import StagingStore
 from .storage.batches import MappingItem, iter_write_batches
 from .storage.composition import open_graph_store, publish_items, scoped_session
 from .storage.mappings.document import DocumentMapper, chunk_evidence_ids, project_chunk_evidence
 from .storage.mappings.evidence import EvidenceMapper
 from .storage.write_policy import WritePolicy
+
+if TYPE_CHECKING:
+    from .runtime.publication import PublicationReceipt
+    from .staging.store import StagingStore
 
 __all__ = [
     "IngestedDocument",
@@ -220,6 +223,8 @@ class KnowledgePublisher:
         self._evidence_writer = store.writer(
             profile=self._evidence.profile, policy=policy, limits=limits
         )
+        from .staging.store import StagingStore
+
         self._staging = StagingStore(staging_path)
         self._resolution = resolution if resolution is not None else ResolutionMap()
 
@@ -338,6 +343,8 @@ class KnowledgePublisher:
             raise TypeError("target must be a ValidatedProposal or staged_id")
         staged = self.review(staged_id, decision)
         revision_id = staged["candidates"].operation.subject.revision.revision_id
+        from .runtime.publication import publish_approved
+
         receipt = publish_approved(
             staging=self._staging,
             staged_id=staged_id,

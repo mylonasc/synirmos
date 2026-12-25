@@ -28,9 +28,10 @@ and retire directly superseded code/docs in-slice as new paths reach parity.
 | S4 unified retrieval & agent context [#159](https://github.com/mylonasc/synirmos/issues/159) ([PR #179](https://github.com/mylonasc/synirmos/pull/179)) | Merged `a31e2fb` · closed | **37,458 (28,912)** | **30,587** | **5,615** | 1,137 tests (91.55%), 47 example tests, wheel smoke; `kb.sync_index`, `kb.retrieve` (4 modes), `RetrievalContext` |
 | S5 filters & bounded reasoning [#160](https://github.com/mylonasc/synirmos/issues/160) ([PR #180](https://github.com/mylonasc/synirmos/pull/180)) | Merged `3cf9bcd` · closed | **38,943 (30,248)** | **31,132** | **5,638** | 1,144 tests (91.41%), 48 example tests, wheel smoke; SQL pushdown, `filters`/`seed_filters`, support isolation, `entity_types`, `reasoning=True` |
 | S6 context-assisted ingestion [#161](https://github.com/mylonasc/synirmos/issues/161) ([PR #181](https://github.com/mylonasc/synirmos/pull/181)) | Merged `367f1e0` · closed | **39,995 (31,218)** | **31,697** | **5,653** | 1,149 tests (91.34%), 49 example tests, wheel smoke; `Pipeline` 4 contexts, `ExposureSet`, conservative `#121` linking & feedback safety |
-| S7 incremental index sync & recovery [#162](https://github.com/mylonasc/synirmos/issues/162) (`feat/s7-incremental-index-sync`) | Open | **40,645 (31,778)** | **32,122** | **5,669** | 1,154 tests (91.30%), 50 example tests, wheel smoke; incremental vector reuse, `index_ready`/`index_status`/`last_sync`/`retire_index`, crash-safe resume & S6+S7 fixture |
+| S7 incremental index sync & recovery [#162](https://github.com/mylonasc/synirmos/issues/162) ([PR #182](https://github.com/mylonasc/synirmos/pull/182)) | Merged `2669f43` · closed | **40,645 (31,778)** | **32,122** | **5,669** | 1,154 tests (91.30%), 50 example tests, wheel smoke; incremental vector reuse, `index_ready`/`index_status`/`last_sync`/`retire_index`, crash-safe resume & S6+S7 fixture |
+| S8 governance separation & consumer migration [#163](https://github.com/mylonasc/synirmos/issues/163) (`feat/s8-governance-and-migration`) | Open | **40,896 (31,995)** | **32,526** | **5,740** | 1,159 tests (91.30%), 53 example tests, 42 Studio tests, wheel smoke; `synirmos.governance`, migrated Studio/S0/notebooks/wheel smoke, S6+S7+S8 crash/withdrawal fix & [MIGRATION.md](MIGRATION.md) |
 
-**Next:** merge S7 PR after review, then start S8 ([#163](https://github.com/mylonasc/synirmos/issues/163)) governance separation and consumer migration.
+**Next:** merge S8 PR after review, then execute final stage S9 ([#164](https://github.com/mylonasc/synirmos/issues/164)) retiring superseded paths and re-running S0 baselines.
 
 ## Decision and motivation
 
@@ -564,27 +565,27 @@ report = kb.ingest(source, pipeline=pipeline)
 
 ### A. Separate by responsibility, not by duplicating logic
 
-- [ ] Move queue dispatch, pause/recovery and durable review orchestration behind
+- [x] Move queue dispatch, pause/recovery and durable review orchestration behind
   application/extension imports. Keep the shared extraction/linking functions
   usable synchronously. Verify no queue, review journal or release export created
   by ordinary ingestion. Coordinate Studio #140 and #131; preserve recovery and
   governed revalidation for consumers that need them.
-- [ ] Keep support correction, explicit review decisions, restricted reads and
+- [x] Keep support correction, explicit review decisions, restricted reads and
   replay. Isolate ontology administration, reviewed merges, synthesis, signed and
   possible-world reasoning where still used (#87). Retire unused paths only after
   documenting capability and version decisions. No silent data conversion.
-- [ ] Check minimal import/install boundaries and each relevant extra. Avoid new
+- [x] Check minimal import/install boundaries and each relevant extra. Avoid new
   distributions solely to move files. Keep GestaltDB first-class and the LanceDB
   hybrid workflow documented, tested and accessible through the same workspace.
 
 ### B. Migrate and test end-to-end
 
-- [ ] Port the three S0 examples, quickstart, custom parser, repository example,
+- [x] Port the three S0 examples, quickstart, custom parser, repository example,
   Studio and wheel smoke to their appropriate new entry points. Run S6 against
   S7 updates: A → index → B → correct A → reopen → retrieve → replay. Test failure
   between commits and an active old reader. Confirm withdrawn facts no longer
   influence subsequent ingestion or new agent answers.
-- [ ] Update `PROJECT_SPEC.md`, active epics, API guides and outstanding issues.
+- [x] Update `PROJECT_SPEC.md`, active epics, API guides and outstanding issues.
   Publish an old-to-new call table, data compatibility boundaries and rollback
   guidance. Explicitly name consumers that keep advanced behavior. No unmanaged
   dependency on an API proposed for removal in S9.

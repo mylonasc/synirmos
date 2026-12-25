@@ -91,8 +91,11 @@ importer. See the [documentation](docs/README.md) for supported workflows.
 
 | Package | Responsibility |
 | --- | --- |
-| `synirmos.ontology` | Direct definition, vocabulary and extraction/native compilation without lifecycle administration |
-| `synirmos.facade` | High-level composition entry point (`Synirmos.open`, `KnowledgeStore`, `KnowledgePublisher`, `Session`, `TrustedAccess`) |
+| `synirmos.workspace` | Ordinary single-owner local workspace (`KnowledgeBase.open`, `ingest`, `ingest_text`, `replace_text`, `cypher`, `sync_index`, `retrieve`) |
+| `synirmos.ontology` | Direct definition, structural packs, composition, vocabulary and extraction/native compilation without lifecycle administration |
+| `synirmos.pipeline` | Declarative acquisition & context-assisted extraction pipeline (`Pipeline`, no job queue) |
+| `synirmos.governance` | Explicit application governance, review journals, approved publication, specialist reasoning contracts, and durable SQLite job dispatch (`Synirmos`, `KnowledgePublisher`, `StagingStore`, `SqliteJobQueue`, `JobDispatcher`) |
+| `synirmos.facade` | Governed store/session/publisher implementation re-exported via `synirmos.governance` |
 | `synirmos.core` | Validated contracts, primitives, paging, identity, provenance, configuration, budgets, events, ports |
 | `synirmos.sources` | Explicit document capture/projections, Git history and bounded GitHub evidence discovery |
 | `synirmos.parsing` | Pure shared document parsing, source maps and deterministic chunking |

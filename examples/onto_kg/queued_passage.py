@@ -24,24 +24,27 @@ from synirmos.extraction.fakes import FakeChatMessage, scripted_chat_model
 from synirmos.extraction.profiles import profile_for_extractor
 from synirmos.extraction.schema import ExtractionSchema
 from synirmos.extraction.subjects import subject_for_span
-from synirmos.parsing.text import TextParser
-from synirmos.processing.agentic import AgentCache, JereLimits, ProposerVocabulary
-from synirmos.resolution.linking import ExactNameEntityLinker
-from synirmos.runtime.extraction_jobs import (
+from synirmos.governance import (
     EXTRACT,
     LINK,
     STAGE,
+    Dependency,
+    JobDispatcher,
+    JobSpec,
     PassageArtifacts,
     PassageJobHandlers,
     PreparedExtraction,
     PreparedLinking,
+    SqliteJobQueue,
+    StagingStore,
+    TaskSpec,
     extraction_input_ref,
     linking_input_ref,
 )
-from synirmos.runtime.job_worker import JobDispatcher
-from synirmos.runtime.jobs import Dependency, JobSpec, SqliteJobQueue, TaskSpec
+from synirmos.parsing.text import TextParser
+from synirmos.processing.agentic import AgentCache, JereLimits, ProposerVocabulary
+from synirmos.resolution.linking import ExactNameEntityLinker
 from synirmos.sources.text_document import capture_text
-from synirmos.staging.store import StagingStore
 
 
 def _inputs(root):

@@ -773,6 +773,7 @@ class KnowledgeBase:
         )
         self._graph.writer(profile=profile, policy=self._policy, limits=limits).write(batch)
         self._graph.prepare_reads()
+        self.withdraw_observation(self._source, replacing, at=now)
         return IngestReport(
             LocalDocument(
                 identifier,
@@ -816,6 +817,39 @@ class KnowledgeBase:
                 return self.replace_text(text, key=key, replacing=prior.supersedes_revision_id)
             start, now = prior.valid_from, prior.observed_at
         timing = RevisionTiming(valid=ValidInterval(start=start), observed_at=now, info_horizon=now)
+        diagnostics: list[str] = []
+        effective_context = "none"
+        exposure_fingerprint: str | None = None
+        link_candidates: tuple[LinkSuggestion, ...] = ()
+        if pipeline is not None and pipeline.extractor is not None:
+            source_key = SourceKey(source_instance=self._source, native_key=key)
+            captured = capture_text(
+                text,
+                document=TextDocument(key=source_key, title=key),
+                timing=timing,
+                media_type="text/plain",
+            )
+            visibility = Visibility(
+                source_instance=self._source,
+                collection_ids=self._policy.collection_ids,
+                timing=timing,
+                approval=ApprovalStatus.PROPOSED,
+            )
+            _, pre_chunks, _ = lexical_projection(captured, visibility, limits=WriteLimits())
+            if pre_chunks:
+                out = Enricher.for_document(captured.revision, captured.data)
+                owner = out.entity("Note", key=key, evidence=f"note:{key}", metadata={"key": key})
+                for chunk in pre_chunks:
+                    out.passage(chunk.span, owner=owner, metadata={"key": key, "kind": "note"})
+                extracted = self.ingest(
+                    out.finish(), capture=captured, pipeline=pipeline, metadata=metadata
+                )
+                effective_context = extracted.effective_context
+                exposure_fingerprint = extracted.exposure_fingerprint
+                link_candidates = extracted.link_candidates
+                for code in extracted.diagnostics:
+                    if code not in diagnostics:
+                        diagnostics.append(code)
         doc = self._store.ingest_document(
             key,
             key,
@@ -827,30 +861,8 @@ class KnowledgeBase:
             evidence_metadata=dict(metadata) if metadata is not None else None,
         )
         revision = doc.revision
-        diagnostics: list[str] = ["parse-truncated"] if doc.parsed.truncated else []
-        effective_context = "none"
-        exposure_fingerprint: str | None = None
-        link_candidates: tuple[LinkSuggestion, ...] = ()
-        if pipeline is not None and pipeline.extractor is not None and doc.chunks:
-            captured = capture_text(
-                text,
-                document=revision.document,
-                timing=timing,
-                media_type="text/plain",
-            )
-            out = Enricher.for_document(captured.revision, captured.data)
-            owner = out.entity("Note", key=key, evidence=f"note:{key}", metadata={"key": key})
-            for chunk in doc.chunks:
-                out.passage(chunk.span, owner=owner, metadata={"key": key, "kind": "note"})
-            extracted = self.ingest(
-                out.finish(), capture=captured, pipeline=pipeline, metadata=metadata
-            )
-            effective_context = extracted.effective_context
-            exposure_fingerprint = extracted.exposure_fingerprint
-            link_candidates = extracted.link_candidates
-            for code in extracted.diagnostics:
-                if code not in diagnostics:
-                    diagnostics.append(code)
+        if doc.parsed.truncated and "parse-truncated" not in diagnostics:
+            diagnostics.insert(0, "parse-truncated")
         return IngestReport(
             LocalDocument(
                 doc.document_id,

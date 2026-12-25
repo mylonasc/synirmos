@@ -21,7 +21,7 @@ from synirmos.extraction.fakes import (
     scripted_chat_model,
 )
 from synirmos.extraction.profiles import allowlist_for_schema
-from synirmos.facade import ValidatedProposal
+from synirmos.governance import StagingStore, ValidatedProposal
 from synirmos.processing.agentic import JereExtractor, ProposerVocabulary
 from synirmos.processing.agentic.common import AgentCache
 from synirmos.processing.agentic.limits import JereLimits
@@ -33,7 +33,6 @@ from synirmos.resolution import (
     apply_link_proposals,
     canonical_representatives,
 )
-from synirmos.staging.store import StagingStore
 
 from . import models
 from .demo import CHAPTERS, METHOD, ORG, PERSON, REPORT_SAMPLE, SAMPLES, WORKS
