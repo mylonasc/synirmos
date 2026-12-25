@@ -2,12 +2,12 @@
 
 from __future__ import annotations
 
-from collections.abc import Callable, Iterable, Iterator
+from collections.abc import Callable, Iterable, Iterator, Mapping
 from contextlib import contextmanager
 from dataclasses import dataclass, replace
 from datetime import UTC, datetime
 from pathlib import Path
-from typing import Self, TypeVar
+from typing import Any, Self, TypeVar
 from uuid import UUID, uuid4
 
 from .core.context import ContextRequest, KnowledgeQuery, ResultStatus
@@ -192,6 +192,7 @@ class KnowledgeBase:
         capture: CapturedDocument | None = None,
         observed_at: datetime | None = None,
         pipeline: Pipeline | None = None,
+        metadata: Mapping[str, Any] | None = None,
         limits: WriteLimits | None = None,
     ) -> StructureReport:
         """Persist one observation, parsing once or reusing a pre-parsed contribution.
@@ -275,6 +276,7 @@ class KnowledgeBase:
             limits=effective_limits,
             ontology_fingerprint=ontology_fingerprint,
             definition=definition,
+            observation_metadata=dict(metadata) if metadata is not None else None,
         )
         now = datetime.now(UTC)
         with self._read_at(now, limits=SUPPORT_READ_LIMITS) as reader:
@@ -301,6 +303,7 @@ class KnowledgeBase:
         registry: ParserRegistry | None = None,
         fallback: Callable[[CapturedDocument, Enricher], None] | None = None,
         pipeline: Pipeline | None = None,
+        metadata: Mapping[str, Any] | None = None,
         max_observations: int = 256,
         limits: WriteLimits | None = None,
     ) -> IngestManyReport:
@@ -326,7 +329,9 @@ class KnowledgeBase:
                 continue
             if observations >= max_observations:
                 raise ValueError("Source stream exceeds max_observations")
-            report = self.ingest(batch, capture=source, pipeline=pipeline, limits=limits)
+            report = self.ingest(
+                batch, capture=source, pipeline=pipeline, metadata=metadata, limits=limits
+            )
             observations += 1
             entities += report.entities
             relationships += report.relationships
@@ -483,6 +488,14 @@ class KnowledgeBase:
         relationship_ids: Iterable[str] | None = None,
         labels: Iterable[str] | None = None,
         predicates: Iterable[str] | None = None,
+        relations: Iterable[str] | None = None,
+        filters: Mapping[str, Any] | None = None,
+        seed_filters: Mapping[str, Any] | None = None,
+        entity_types: Iterable[str] | None = None,
+        include_subclasses: bool = True,
+        reasoning: bool = False,
+        max_inferences: int = 100,
+        max_reasoning_steps: int = 3,
         candidate_k: int | None = None,
     ) -> RetrievalContext:
         """Retrieve bounded, cited context across lexical, vector, hybrid, or graph modes."""
@@ -494,6 +507,7 @@ class KnowledgeBase:
             mode=mode,
             embedder=self._embeddings,
             ontology_fingerprint=None if self._ontology is None else self._ontology.fingerprint,
+            ontology_release=None if self._ontology is None else self._ontology._release,
             top_k=top_k,
             hops=hops,
             fanout=fanout,
@@ -506,6 +520,14 @@ class KnowledgeBase:
             relationship_ids=relationship_ids,
             labels=labels,
             predicates=predicates,
+            relations=relations,
+            filters=filters,
+            seed_filters=seed_filters,
+            entity_types=entity_types,
+            include_subclasses=include_subclasses,
+            reasoning=reasoning,
+            max_inferences=max_inferences,
+            max_reasoning_steps=max_reasoning_steps,
             candidate_k=candidate_k,
         )
 
@@ -650,6 +672,7 @@ class KnowledgeBase:
         key: str,
         valid_from: datetime | None = None,
         pipeline: Pipeline | None = None,
+        metadata: Mapping[str, Any] | None = None,
     ) -> IngestReport:
         """Capture once per key. Reuse the original clock on exact redelivery."""
         if pipeline is not None and not isinstance(pipeline, Pipeline):
@@ -676,6 +699,7 @@ class KnowledgeBase:
             source_instance=self._source,
             policy=self._policy,
             timing=timing,
+            evidence_metadata=dict(metadata) if metadata is not None else None,
         )
         revision = doc.revision
         diagnostics: list[str] = ["parse-truncated"] if doc.parsed.truncated else []
@@ -690,7 +714,9 @@ class KnowledgeBase:
             owner = out.entity("Note", key=key, evidence=f"note:{key}", metadata={"key": key})
             for chunk in doc.chunks:
                 out.passage(chunk.span, owner=owner, metadata={"key": key, "kind": "note"})
-            extracted = self.ingest(out.finish(), capture=captured, pipeline=pipeline)
+            extracted = self.ingest(
+                out.finish(), capture=captured, pipeline=pipeline, metadata=metadata
+            )
             for code in extracted.diagnostics:
                 if code not in diagnostics:
                     diagnostics.append(code)

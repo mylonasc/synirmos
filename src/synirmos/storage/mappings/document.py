@@ -35,8 +35,9 @@ def chunk_evidence_ids(chunks: Sequence[ChunkOccurrence]) -> dict[str, tuple[str
     }
 
 
-def project_chunk_evidence(revision, chunks, data, visibility, evidence_ids):
+def project_chunk_evidence(revision, chunks, data, visibility, evidence_ids, *, metadata=None):
     mapper = EvidenceMapper()
+    extra = dict(metadata) if metadata else {}
     for chunk in chunks:
         yield mapper.project(
             EvidenceRecord(
@@ -45,7 +46,7 @@ def project_chunk_evidence(revision, chunks, data, visibility, evidence_ids):
                 visibility=visibility,
                 span=chunk.span,
                 properties=Properties(
-                    {"quote": chunk.span.extract(data).decode(revision.encoding)}
+                    {**extra, "quote": chunk.span.extract(data).decode(revision.encoding)}
                 ),
             )
         )

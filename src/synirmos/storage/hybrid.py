@@ -60,6 +60,7 @@ class ScopedGraphCandidates:
         mode: SearchMode = "hybrid",
         kind: ItemKind | None = None,
         metadata_filter: MetadataFilter | None = None,
+        sql_filter: str | None = None,
         candidate_k: int | None = None,
     ) -> tuple[GraphCandidate, ...]:
         self._ensure()
@@ -69,6 +70,7 @@ class ScopedGraphCandidates:
             mode=mode,
             kind=kind,
             metadata_filter=metadata_filter,
+            sql_filter=sql_filter,
             candidate_k=candidate_k,
         )
         self.metadata_scans += self._index.last_prefilter_scans

@@ -26,6 +26,7 @@ from ..embeddings.hybrid import (
     SearchMode,
     VectorSearch,
 )
+from ..retrieval.filters import LIST_COLUMNS, SCALAR_COLUMNS, extract_typed_columns
 
 if TYPE_CHECKING:
     import lancedb
@@ -54,7 +55,7 @@ _LOGGER = get_logger(__name__)
 class LanceDBGeneration(ContractModel):
     """Serializable Lance manifest: recipe, scope/projection identity, native version."""
 
-    schema_version: Literal[3] = 3
+    schema_version: Literal[4] = 4
     identity: IndexIdentity
     table_version: int = Field(strict=True, gt=0)
 
@@ -77,6 +78,9 @@ def _schema(pa: pa, dimension: int) -> pa.Schema:
         [
             ("ordinal", pa.int64()),
             *((name, pa.string()) for name in _ITEM_FIELDS),
+            *((col, pa.string()) for col in SCALAR_COLUMNS.values()),
+            *((col, pa.list_(pa.string())) for col in LIST_COLUMNS.values()),
+            ("is_positive", pa.bool_()),
             ("vector", pa.list_(pa.float32(), dimension)),
         ]
     )
@@ -116,6 +120,11 @@ def _project(items: Sequence[IndexItem], dimension: int) -> list[dict]:
         )
         if size > _MAX_PAYLOAD_BYTES:
             raise ValueError("index logical payload exceeds the byte limit")
+        is_pos = (
+            item.metadata.get("polarity", "positive") == "positive"
+            and item.metadata.get("epistemic_world", "world") == "world"
+            and item.metadata.get("holder_agent_id") is None
+        )
         rows.append(
             dict(
                 ordinal=ordinal,
@@ -124,6 +133,8 @@ def _project(items: Sequence[IndexItem], dimension: int) -> list[dict]:
                 text=item.text,
                 embedding_text=item.embedding_text,
                 metadata=metadata,
+                is_positive=is_pos,
+                **extract_typed_columns(item.metadata),
             )
         )
     return rows
@@ -427,15 +438,21 @@ class LanceDBHybridIndex(HybridIndex):
         return tuple(json.loads(row["metadata"]) for row in rows)
 
     def _prefilter(
-        self, kind: ItemKind | None, metadata_filter: MetadataFilter | None
+        self,
+        kind: ItemKind | None,
+        metadata_filter: MetadataFilter | None,
+        sql_filter: str | None = None,
     ) -> str | None:
         self.last_prefilter_scans = 0
-        kind_sql = _KIND_FILTERS[kind] if kind is not None else None
+        sql_parts = [
+            part for part in (_KIND_FILTERS[kind] if kind is not None else None, sql_filter) if part
+        ]
+        base_sql = " AND ".join(f"({p})" for p in sql_parts) if sql_parts else None
         if metadata_filter is None:
-            return kind_sql
+            return base_sql
         scan = self._table.search().select(["ordinal", "metadata"]).limit(self._count)
-        if kind_sql:
-            scan = scan.where(kind_sql)
+        if base_sql:
+            scan = scan.where(base_sql)
         rows = scan.to_list()
         self.last_prefilter_scans = len(rows)
         ordinals = [
@@ -463,6 +480,7 @@ class LanceDBHybridIndex(HybridIndex):
         mode: SearchMode = "hybrid",
         kind: ItemKind | None = None,
         metadata_filter: MetadataFilter | None = None,
+        sql_filter: str | None = None,
         candidate_k: int | None = None,
     ) -> tuple[SearchHit, ...]:
         from lancedb.query import MatchQuery
@@ -488,7 +506,7 @@ class LanceDBHybridIndex(HybridIndex):
             raise ValueError("query must be nonblank and within the byte limit")
         if not self._count:
             return ()
-        prefilter = self._prefilter(kind, metadata_filter)
+        prefilter = self._prefilter(kind, metadata_filter, sql_filter)
         if prefilter == "FALSE":
             return ()
 

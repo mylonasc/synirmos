@@ -172,13 +172,35 @@ with KnowledgeBase.open(root, ontology=ontology, embeddings=embedder) as kb:
   `kb.sync_index()` runs. `hops=0` permits seed-only retrieval. `diagnostics`
   reports `metadata_scans`, `hydrated_records`, `embed_calls`, `token_budget`,
   `estimated_tokens`, `truncated`, and `generation_id` separately.
-- Run `uv run --extra rag python -m examples.onto_kg.agent_context` offline.
+- **Metadata filters & SQL pushdown (S5):** pass `filters={...}` (constrains
+  seeds, traversal, and returned citations) and/or `seed_filters={...}` (narrows
+  starting points only so e.g. a Python seed can reach allowed project docs).
+  Supported operators: scalar equality, list membership, `$eq`, `$ne`, `$in`,
+  `$nin`, `$prefix`, `$gte`/`$gt`/`$lte`/`$lt`, `$exists`. Typed columns (`path`,
+  `project`, `repository`, `date`, `source_kind`, `language`, `author`,
+  `ontology_class`, `predicate`, `source_instance`, `labels`) push into safe
+  LanceDB SQL prefilters on both BM25 and vector channels before top-k (`0`
+  Python callback scans); extra metadata is preserved and filtered explicitly
+  before top-k (reported in `metadata_scans`). Invalid fields/operators fail
+  closed (`ValueError`). Shared multi-owner entities filter individual supports
+  so cross-project citations are never leaked.
+- **Bounded ontology reasoning (S5):** pass `entity_types=[...]`,
+  `include_subclasses=True`, `relations=[...]`, and `reasoning=True` (with
+  `max_inferences` / `max_reasoning_steps` bounds). Uses the S1 `Ontology` for
+  subclass expansion, subproperty, inverse, symmetric, cycle-guarded transitive,
+  and property-chain derivations over admitted positive edges only. Asserted
+  facts stay in `relations`; inferred facts appear only in `inferences` with
+  `derivation`, `base_relationship_ids`, and visible `citation_ids` (never
+  persisted or visible to ordinary `kb.cypher(...)`).
+- Run `uv run --extra rag python -m examples.onto_kg.agent_context` and
+  `uv run --extra rag python -m examples.onto_kg.filtered_reasoning` offline.
 
 ## Verification
 
-Tests: `tests/test_unified_retrieval.py`, `tests/test_retrieval.py`,
-`tests/test_retrieval_policy.py`, `tests/test_inferred_retrieval.py` (opt-in
-inverse/subproperty/symmetric steps, negative/unapproved non-grounding,
-observed-duplicate suppression, native point-reasoning conformance and indexed
-`incoming` parity). The approved extraction-to-citation vertical is exercised in
-`tests/test_publication.py` and `tests/test_final_demo.py`.
+Tests: `tests/test_s5_filters_reasoning.py`, `tests/test_unified_retrieval.py`,
+`tests/test_retrieval.py`, `tests/test_retrieval_policy.py`,
+`tests/test_inferred_retrieval.py` (opt-in inverse/subproperty/symmetric steps,
+negative/unapproved non-grounding, observed-duplicate suppression, native
+point-reasoning conformance and indexed `incoming` parity). The approved
+extraction-to-citation vertical is exercised in `tests/test_publication.py` and
+`tests/test_final_demo.py`.
