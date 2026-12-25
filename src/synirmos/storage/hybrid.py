@@ -41,6 +41,7 @@ class ScopedGraphCandidates:
         self._links: dict[str, list[GraphLink]] | None = None
         self._inlinks: dict[str, list[GraphLink]] | None = None
         self._equivalents: dict[str, tuple[tuple[str, ...], tuple[str, ...]]] | None = None
+        self.metadata_scans: int = 0
 
     def close(self) -> None:
         """Invalidate this borrowed candidate session once its scope exits."""
@@ -70,6 +71,7 @@ class ScopedGraphCandidates:
             metadata_filter=metadata_filter,
             candidate_k=candidate_k,
         )
+        self.metadata_scans += self._index.last_prefilter_scans
         self._ensure()
         return tuple(
             GraphCandidate(
@@ -112,14 +114,15 @@ class ScopedGraphCandidates:
             target: sorted(items, key=lambda link: link.relationship_id)
             for target, items in inlinks.items()
         }
+        self.metadata_scans += sum(len(items) for items in links.values())
 
     def outgoing(
-        self, source_ids: tuple[str, ...], predicates: tuple[str, ...], *, fanout: int
+        self, source_ids: tuple[str, ...], predicates: tuple[str, ...] | None, *, fanout: int
     ) -> tuple[GraphLink, ...]:
         self._ensure()
         if type(fanout) is not int or fanout < 1:
             raise ValueError("fanout must be a positive integer")
-        if not source_ids or not predicates:
+        if not source_ids or (predicates is not None and not predicates):
             return ()
         self._ensure_adjacency()
         selected = tuple(
@@ -128,20 +131,20 @@ class ScopedGraphCandidates:
             for link in [
                 link
                 for link in (self._links or {}).get(source, ())
-                if link.predicate_id in predicates
+                if predicates is None or link.predicate_id in predicates
             ][:fanout]
         )
         self._ensure()
         return selected
 
     def incoming(
-        self, target_ids: tuple[str, ...], predicates: tuple[str, ...], *, fanout: int
+        self, target_ids: tuple[str, ...], predicates: tuple[str, ...] | None, *, fanout: int
     ) -> tuple[GraphLink, ...]:
         """Reverse fanout over the same positive world-state adjacency."""
         self._ensure()
         if type(fanout) is not int or fanout < 1:
             raise ValueError("fanout must be a positive integer")
-        if not target_ids or not predicates:
+        if not target_ids or (predicates is not None and not predicates):
             return ()
         self._ensure_adjacency()
         selected = tuple(
@@ -150,7 +153,7 @@ class ScopedGraphCandidates:
             for link in [
                 link
                 for link in (self._inlinks or {}).get(target, ())
-                if link.predicate_id in predicates
+                if predicates is None or link.predicate_id in predicates
             ][:fanout]
         )
         self._ensure()
@@ -237,7 +240,7 @@ class HybridVectorGraphStore:
     @contextmanager
     def open_candidates(self, scope: GraphScope, generation_id: str, *, ledger: BudgetLedger):
         """Rank without rebuilding the graph projection. Trust the private, sealed sidecar."""
-        if scope.approvals != (ApprovalStatus.APPROVED,):
+        if not self.indexer.allow_proposed and scope.approvals != (ApprovalStatus.APPROVED,):
             raise ValueError("graph hybrid retrieval requires an approved-only scope")
         with self._lock, self._readers.open(scope) as session:
             path = self._available(generation_id)

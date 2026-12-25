@@ -31,3 +31,22 @@ def cosine_similarity(a: tuple[float, ...], b: tuple[float, ...]) -> float:
     if norm_a == 0 or norm_b == 0:
         raise ValueError("cosine similarity is undefined for zero vectors")
     return sum(x * y for x, y in zip(a, b, strict=True)) / (norm_a * norm_b)
+
+
+class HashEmbeddings:
+    """Deterministic, offline EmbeddingModel backed by SHA-256 hash vectors."""
+
+    provider = "synirmos.hash"
+    model = "sha256-hash"
+    model_revision = "1"
+
+    def __init__(self, *, dimension: int = 32) -> None:
+        if type(dimension) is not int or dimension < 1:
+            raise ValueError("dimension must be a positive integer")
+        self.dimension = dimension
+
+    def embed_documents(self, texts: list[str], /) -> list[list[float]]:
+        return [list(hash_embedding(text, dimension=self.dimension)) for text in texts]
+
+    def embed_query(self, text: str, /) -> list[float]:
+        return list(hash_embedding(text, dimension=self.dimension))

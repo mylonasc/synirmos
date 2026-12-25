@@ -50,6 +50,7 @@ if TYPE_CHECKING:
     )
     from .ontology import Ontology
     from .pipeline import Pipeline
+    from .retrieval.context import RetrievalContext
     from .workspace import KnowledgeBase
 
 _FACADE_EXPORTS = frozenset(
@@ -91,6 +92,7 @@ __all__ = [
     "PublicationTrace",
     "PublishedRelease",
     "RepositorySpec",
+    "RetrievalContext",
     "RuntimeConfig",
     "Session",
     "Synirmos",
@@ -113,6 +115,8 @@ def __getattr__(name: str):
         return import_module(".workspace", __name__).KnowledgeBase
     if name == "Pipeline":
         return import_module(".pipeline", __name__).Pipeline
+    if name == "RetrievalContext":
+        return import_module(".retrieval.context", __name__).RetrievalContext
     if name in _FACADE_EXPORTS:
         return getattr(import_module(".facade", __name__), name)
     raise AttributeError(f"module {__name__!r} has no attribute {name!r}")

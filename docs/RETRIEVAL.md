@@ -141,11 +141,44 @@ The `CandidateSession` port (`retrieval.indexed`) gains a required
 candidate sessions must supply it**; `storage.hybrid.ScopedGraphCandidates`
 does, mirroring the same positive world-state adjacency.
 
+## Unified local retrieval
+
+Local workspaces (`KnowledgeBase`) expose one request path (`kb.retrieve(...)`)
+returning a bounded, cited `RetrievalContext` (`passages`, `entities`,
+`relations`, `inferences`, `citations`, `diagnostics`, `.to_json()`,
+`.to_markdown()`):
+
+```python
+with KnowledgeBase.open(root, ontology=ontology, embeddings=embedder) as kb:
+    kb.sync_index()
+    ctx = kb.retrieve("How does Gateway authenticate?", mode="hybrid", hops=1, max_tokens=1500)
+    print(ctx.to_markdown())
+```
+
+| Mode | Requires `synirmos[rag]` & `sync_index()` | Requires `embeddings` | Query embed calls | Notes |
+| --- | --- | --- | --- | --- |
+| `graph` | No | No | `0` | Direct `entity_ids`/`relationship_ids`, `labels`, `predicates`, or query + bounded `hops`/`fanout` at any current or historical pin. |
+| `lexical` | Yes | No (if index already built) | `0` | LanceDB BM25 (`MatchQuery`) across `seed_kinds` + ID-hydrated graph expansion. Never falls back to a non-BM25 scorer. |
+| `vector` | Yes | Yes | `1` | LanceDB cosine similarity across `seed_kinds`; single query embedding reused across channels. |
+| `hybrid` | Yes | Yes | `1` | LanceDB BM25 + cosine RRF fusion across `seed_kinds`; single query embedding reused across channels. |
+
+- **Same-pin historical context:** pass `as_of=T` to pin both validity and
+  knowledge horizon to `T`, or pass `valid_time` and `info_horizon` separately.
+  Indexed historical queries require an explicit `kb.sync_index(as_of=T)` (or
+  matching `valid_time`/`info_horizon`); a missing historical generation raises
+  `StaleIndexError` and never falls back to current data.
+- **Fail closed:** any write/replacement/withdrawal, ontology change, or
+  embedder change invalidates the current pin (`StaleIndexError`) until
+  `kb.sync_index()` runs. `hops=0` permits seed-only retrieval. `diagnostics`
+  reports `metadata_scans`, `hydrated_records`, `embed_calls`, `token_budget`,
+  `estimated_tokens`, `truncated`, and `generation_id` separately.
+- Run `uv run --extra rag python -m examples.onto_kg.agent_context` offline.
+
 ## Verification
 
-Tests: `tests/test_retrieval.py`, `tests/test_retrieval_policy.py`,
-`tests/test_inferred_retrieval.py` (opt-in inverse/subproperty/symmetric steps,
-negative/unapproved non-grounding, observed-duplicate suppression, native
-point-reasoning conformance and indexed `incoming` parity).
-The approved extraction-to-citation vertical is exercised in
+Tests: `tests/test_unified_retrieval.py`, `tests/test_retrieval.py`,
+`tests/test_retrieval_policy.py`, `tests/test_inferred_retrieval.py` (opt-in
+inverse/subproperty/symmetric steps, negative/unapproved non-grounding,
+observed-duplicate suppression, native point-reasoning conformance and indexed
+`incoming` parity). The approved extraction-to-citation vertical is exercised in
 `tests/test_publication.py` and `tests/test_final_demo.py`.

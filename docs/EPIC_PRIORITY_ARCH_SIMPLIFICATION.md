@@ -24,9 +24,10 @@ and retire directly superseded code/docs in-slice as new paths reach parity.
 | S3 structural, replacement, binding, supports [#158](https://github.com/mylonasc/synirmos/issues/158) ([#171](https://github.com/mylonasc/synirmos/pull/171)–[#174](https://github.com/mylonasc/synirmos/pull/174)) | Merged `428492c`..`7058084` | — | — | — | 1,453 tests (92%); `ingest`, `cypher`, `replace_text`, `observation`, `withdraw_observation` |
 | S3 versioned multi-lang & ontology [#158](https://github.com/mylonasc/synirmos/issues/158) ([PR #175](https://github.com/mylonasc/synirmos/pull/175)) | Merged `7cfb2ea` | 43,962 (33,992) | 37,650 | 9,854 (`docs/`) | 1,457 tests (92.28%); `Ontology.structural`/`compose`, `FileVersion`, TS/JS, `ParserRegistry`, `ingest_many` |
 | S3 extraction pipeline & anti-bloat [#158](https://github.com/mylonasc/synirmos/issues/158) / [#177](https://github.com/mylonasc/synirmos/issues/177) ([PR #176](https://github.com/mylonasc/synirmos/pull/176)) | Merged `a4be516` | 44,621 (34,713) | 38,013 | 10,248 (incl. root MDs) | 1,463 tests (92.09%), 54 example tests, wheel smoke; `Pipeline` + `extract()` + LOC metrics |
-| Early phase-out Buckets 1A–1C [#177](https://github.com/mylonasc/synirmos/issues/177) (`refactor/anti-bloat-early-phaseout`) | Open | **35,772 (27,387)** | **29,960** | **5,578** | 1,128 tests (91.65%), 51 example tests, wheel smoke; `-8,849` src / `-8,053` test / `-4,670` MD LOC |
+| Early phase-out Buckets 1A–1C [#177](https://github.com/mylonasc/synirmos/issues/177) ([PR #178](https://github.com/mylonasc/synirmos/pull/178)) | Merged `e62209f` | **35,772 (27,387)** | **29,960** | **5,579** | 1,128 tests (91.65%), 51 example tests, wheel smoke; `-8,849` src / `-8,053` test / `-4,670` MD LOC |
+| S4 unified retrieval & agent context [#159](https://github.com/mylonasc/synirmos/issues/159) (`feat/s4-unified-retrieval`) | Open | **37,458 (28,912)** | **30,587** | **5,615** | 1,137 tests (91.55%), 47 example tests, wheel smoke; `kb.sync_index`, `kb.retrieve` (4 modes), `RetrievalContext` |
 
-**Next:** merge early phase-out PR after review, then start S4 ([#159](https://github.com/mylonasc/synirmos/issues/159)) unified `kb.retrieve(...)` with in-slice Bucket 2 retirements.
+**Next:** merge S4 PR after review, then start S5 ([#160](https://github.com/mylonasc/synirmos/issues/160)) metadata filters and bounded ontology reasoning.
 
 ## Decision and motivation
 
@@ -381,34 +382,34 @@ print(ctx.to_markdown())
 
 ### A. One request path and explicit strategies
 
-- [ ] Make the existing same-pin historical context requirement visible in the
+- [x] Make the existing same-pin historical context requirement visible in the
   API: a local `as_of` shortcut may set both validity and knowledge time; advanced
   reads can use separate instants. Graph/evidence, ontology and search generation
   must match the requested view. Missing historical index is explicit, never
   a current-data fallback. This is not the native local Cypher snapshot option.
 
-- [ ] `lexical` (BM25), `vector`, `hybrid` (fusion) and `graph` (IDs/structured
+- [x] `lexical` (BM25), `vector`, `hybrid` (fusion) and `graph` (IDs/structured
   selection) share selection and assembly. `hops=0` permits seed-only retrieval.
   Document which modes require the extra, index and embedder. No silent fallback
   from a missing embedder, stale generation or incompatible ontology.
-- [ ] Reuse one query embedding across channels. Test chunk-only, entity-only,
+- [x] Reuse one query embedding across channels. Test chunk-only, entity-only,
   relation-only and mixed queries. Deterministic order, score provenance,
   fanout/candidate limits, record-version checks and no full graph hydration.
   Measure metadata scans separately from hydrated records.
-- [ ] Keep explicit no-index lexical reference until parity/migration is decided.
+- [x] Keep explicit no-index lexical reference until parity/migration is decided.
   Do not call a different scorer BM25. Graph-only lookup needs no embeddings.
 
 ### B. Assemble useful, bounded context
 
-- [ ] Expose `passages`, `entities`, `relations`, `inferences`, `citations` and
+- [x] Expose `passages`, `entities`, `relations`, `inferences`, `citations` and
   `diagnostics` with JSON and Markdown renderers. Include source locator, status,
   provenance and why each item was selected. Avoid a universal context object
   passed wholesale into every consumer.
-- [ ] Deduplicate overlapping evidence, retain distinct supports and prioritize
+- [x] Deduplicate overlapping evidence, retain distinct supports and prioritize
   complete statements with citations over dangling references. Test tight budgets,
   tokenizer/estimate semantics, empty versus partial results, stale IDs, denied
   endpoints and future evidence. Close borrowed sessions on exceptions.
-- [ ] Compare against S0 lexical and existing indexed outputs. Update
+- [x] Compare against S0 lexical and existing indexed outputs. Update
   `docs/SEARCH_PATHS.md`, `docs/RETRIEVAL.md` and an offline agent example.
 
 ## S5 — Make metadata filters and ontology reasoning practical

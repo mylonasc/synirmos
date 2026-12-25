@@ -179,6 +179,7 @@ class LanceDBHybridIndex(HybridIndex):
         self._embedder = embedder
         self._count = count
         self._last_query_embedding: tuple[str, list[float]] | None = None
+        self.last_prefilter_scans: int = 0
 
     @classmethod
     def create_indexer(
@@ -428,16 +429,17 @@ class LanceDBHybridIndex(HybridIndex):
     def _prefilter(
         self, kind: ItemKind | None, metadata_filter: MetadataFilter | None
     ) -> str | None:
+        self.last_prefilter_scans = 0
         kind_sql = _KIND_FILTERS[kind] if kind is not None else None
         if metadata_filter is None:
             return kind_sql
         scan = self._table.search().select(["ordinal", "metadata"]).limit(self._count)
         if kind_sql:
             scan = scan.where(kind_sql)
+        rows = scan.to_list()
+        self.last_prefilter_scans = len(rows)
         ordinals = [
-            str(int(row["ordinal"]))
-            for row in scan.to_list()
-            if metadata_filter(json.loads(row["metadata"]))
+            str(int(row["ordinal"])) for row in rows if metadata_filter(json.loads(row["metadata"]))
         ]
         # Only backend ordinals are interpolated, never metadata or caller expressions.
         return "ordinal IN (" + ",".join(ordinals) + ")" if ordinals else "FALSE"
