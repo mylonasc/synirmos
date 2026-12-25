@@ -423,10 +423,33 @@ function engineOptions(source) {
   ];
 }
 
+function unavailableChatProviderHints() {
+  const caps = state?.models?.capabilities ?? {};
+  const notes = [];
+  for (const item of configuredProviders()) {
+    if (!item.supports_chat) continue;
+    if (!caps[item.kind]) {
+      notes.push(`${item.name} is hidden because the ${item.kind} adapter is not installed (run: uv sync --extra ${item.kind}).`);
+    } else if (!item.chat_model) {
+      notes.push(`${item.name} is hidden because no chat model ID is set in Model settings.`);
+    }
+  }
+  return notes;
+}
+
+function updateProposerHint() {
+  const hint = $("proposer-hint");
+  if (!hint) return;
+  const notes = unavailableChatProviderHints();
+  hint.hidden = !notes.length;
+  hint.textContent = notes.join(" ");
+}
+
 function updateChunks(reset = false) {
   const source = state.sources.find((s) => s.id === $("extract-source").value);
   options("chunk", Array.from({length: source?.chunks ?? 0}, (_, i) => [String(i), passageLabel(source, i)]), null, reset ? "0" : undefined);
   options("engine", engineOptions(source), null, reset ? "" : undefined);
+  updateProposerHint();
   if (reset) {
     $("share-passage").checked = false;
     $("share-context").checked = true;

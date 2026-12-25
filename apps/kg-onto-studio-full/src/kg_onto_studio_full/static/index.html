@@ -87,6 +87,7 @@
       <h2>Propose, validate, then review</h2>
       <p>Run a local model on your documents or choose a labeled demo fixture. Every candidate is schema-validated, evidence-checked against verbatim source bytes, and passed through pipeline Entity Linking. Keep <strong>Auto-approve &amp; publish</strong> checked for fast demo iteration with progressive cross-chapter context, or uncheck it to inspect and review every staged proposal manually. A <strong>resumable extraction job</strong> processes one passage at a time within its budget and shows live progress below. Two independent jobs can run at once. Stop and Resume work on the job selected below.</p>
       <button type="button" id="open-models" data-tip="Opens Model & provider settings to configure OpenAI-compatible (Strata, OpenAI), Ollama, or local CPU GLiNER extractors and JERE limits.">Configure extractors</button>
+      <p id="proposer-hint" hidden></p>
       <form id="propose">
         <div class="toolbar">
           <label>Source<select id="extract-source" required></select></label><label>Chunk<select id="chunk" required></select></label>

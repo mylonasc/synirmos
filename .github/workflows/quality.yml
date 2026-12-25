@@ -60,4 +60,4 @@ jobs:
           enable-cache: true
           python-version: "3.13"
       - name: Verify the durable graph lifecycle and scoped index
-        run: uv run --locked --extra indexed --extra ollama pytest -q
+        run: uv run --locked --extra indexed pytest -q

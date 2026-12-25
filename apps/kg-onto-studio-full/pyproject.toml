@@ -3,7 +3,13 @@ name = "kg-onto-studio-full"
 version = "0.1.0"
 description = "Interactive Synirmos ontology and evidence-backed graph lifecycle demo"
 requires-python = ">=3.11,<3.14"
-dependencies = ["fastapi>=0.115,<1", "httpx>=0.29,<1", "langsmith>=0.3,<1", "synirmos", "uvicorn>=0.30,<1"]
+dependencies = [
+    "fastapi>=0.115,<1",
+    "httpx>=0.29,<1",
+    "langsmith>=0.3,<1",
+    "synirmos[ollama,openai]",
+    "uvicorn>=0.30,<1",
+]
 
 [project.optional-dependencies]
 indexed = ["synirmos[rag]"]

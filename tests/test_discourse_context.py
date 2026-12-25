@@ -30,6 +30,7 @@ from synirmos.processing.agentic import (
     AgentCache,
     DiscourseLimits,
     DiscourseWindow,
+    JereLimits,
     RollingDiscourse,
 )
 from tests.test_jere_basic import (
@@ -280,6 +281,7 @@ def topic_provider(tmp_path, *, discourse=None):
         cache=AgentCache(tmp_path / "jere-cache.json"),
         vocabulary=vocab,
         discourse=discourse,
+        limits=JereLimits(enable_subject_tools=True),
     )
     return the_provider, operation, data
 

@@ -549,7 +549,7 @@ def test_jere_swaps_ollama_and_openai_providers_interchangeably(tmp_path):
             chat_config,
             cache=shared_cache,
             vocabulary=vocabulary,
-            limits=JereLimits(max_tool_steps=3),
+            limits=JereLimits(max_tool_steps=3, enable_subject_tools=True),
             schema_fingerprint=SCHEMA.fingerprint,
             resolve_revision=resolve_revision,
         )
@@ -658,6 +658,7 @@ def test_jere_from_provider_custom_provider_and_validation(tmp_path):
         settings=LLMSettings(provider="scripted-custom", model="scripted-v1", max_attempts=1),
         cache=cache,
         vocabulary=vocabulary,
+        limits=JereLimits(enable_subject_tools=True),
         schema_fingerprint=SCHEMA.fingerprint,
         model_revision="rev-1",
     )

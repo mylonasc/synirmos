@@ -322,7 +322,7 @@ def make_prepared_jere(
         script = _script(sample, schema, exposed, subject.text)
         chat = scripted_chat_model(script)
         settings = LLMSettings(provider="offline-fixture", model="studio-script", max_attempts=1)
-        limits = JereLimits()
+        limits = JereLimits(enable_subject_tools=True)
         report["scripted_tool"] = script[0].tool_calls[0].name
         extractor = JereExtractor(
             chat,

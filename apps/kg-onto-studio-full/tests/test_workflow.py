@@ -682,7 +682,8 @@ def test_ollama_real_transport_for_custom_source_and_induction(tmp_path, local_c
         assert v2["base_iri"] == v1["base_iri"] == base
         assert base in c.get(f"/api/ontology/{v2['id']}/artifact/ttl").text
         assert len(requests) == 2 and all(r["options"]["num_gpu"] == 0 for r in requests)
-        assert requests[0]["tools"] and not requests[1].get("tools")
+        # Short passage with no graph context omits redundant subject-window tools (#186).
+        assert not requests[0].get("tools") and not requests[1].get("tools")
         assert all(
             r["options"]["temperature"] == 0.2 and r["options"]["num_predict"] == 512
             for r in requests
@@ -861,7 +862,9 @@ def local_openai_server():
                     }
                     message = {"role": "assistant", "content": json.dumps(payload)}
                     finish_reason = "stop"
-                elif not any(m.get("role") == "tool" for m in request.get("messages", [])):
+                elif request.get("tools") and not any(
+                    m.get("role") == "tool" for m in request.get("messages", [])
+                ):
                     message = {
                         "role": "assistant",
                         "content": None,
@@ -1021,7 +1024,7 @@ def test_configured_openai_provider_strata_jere_induction_and_indexing(
         assert proposal["report"]["provider_id"] == "strata"
         assert proposal["report"]["provider_kind"] == "openai"
         assert proposal["report"]["model"] == "strata-chat"
-        assert proposal["report"]["tool_steps"] == 1
+        assert proposal["report"]["tool_steps"] == 0
         assert proposal["entities"][0]["name"] == "Mira Chen"
         assert secret not in json.dumps(proposal)
         approve(c, proposal)

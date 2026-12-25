@@ -196,7 +196,9 @@ def test_provider_dispatches_richer_tools_and_recovers_from_malformed_args(tmp_p
         AIMessage(content=valid_proposal()),
     )
     the_provider = provider(
-        model, tmp_path, limits=JereLimits(max_tool_steps=4, max_observation_chars=64)
+        model,
+        tmp_path,
+        limits=JereLimits(max_tool_steps=4, max_observation_chars=64, enable_subject_tools=True),
     )
 
     got = the_provider.propose(operation, run_id="run:1")
