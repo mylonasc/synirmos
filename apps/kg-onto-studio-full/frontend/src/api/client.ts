@@ -139,6 +139,14 @@ export const simpleApi = {
       headers: { Accept: "application/json" },
       body: form,
     });
+    if (res.status === 415 || res.status === 404) {
+      throw new ApiError(
+        res.status,
+        "Studio backend does not recognize /api/simple/ingest-pdf-async yet (HTTP " +
+          res.status +
+          "). Restart kg-onto-studio-full to load the updated backend routes.",
+      );
+    }
     return parseResponse<PdfIngestRunView>(res);
   },
 

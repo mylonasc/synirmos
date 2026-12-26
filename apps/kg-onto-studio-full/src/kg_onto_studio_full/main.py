@@ -300,7 +300,8 @@ def create_app(
     async def local_json(request: Request, call_next):
         if request.method == "POST":
             content_type = request.headers.get("content-type", "").split(";", 1)[0].strip().lower()
-            if request.url.path in {"/api/simple/ingest-pdf", "/api/simple/ingest-pdf-async"}:
+            path = request.url.path.rstrip("/")
+            if path in {"/api/simple/ingest-pdf", "/api/simple/ingest-pdf-async"}:
                 if content_type != "multipart/form-data":
                     return JSONResponse({"detail": "Use multipart/form-data"}, status_code=415)
             elif content_type != "application/json":

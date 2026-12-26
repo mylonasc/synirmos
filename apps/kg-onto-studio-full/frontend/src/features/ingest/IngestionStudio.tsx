@@ -527,6 +527,21 @@ export function IngestionStudio({ state }: IngestionStudioProps) {
         </div>
       </section>
 
+      {/* Stale backend process warning when /api/simple/ingest-runs returns 404 */}
+      {runsQuery.error instanceof ApiError && runsQuery.error.status === 404 && (
+        <div
+          role="alert"
+          className="flex items-center gap-2 rounded-xl border border-amber-500/40 bg-amber-500/10 px-4 py-2.5 text-xs text-amber-200"
+        >
+          <AlertCircle className="h-4 w-4 shrink-0" />
+          <span>
+            The running <code className="text-amber-100">kg-onto-studio-full</code> backend does not
+            have the UI-2 async PDF routes loaded yet. Restart the backend server, then reload this
+            page.
+          </span>
+        </div>
+      )}
+
       {/* Toast banner */}
       {toast && (
         <div

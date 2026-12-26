@@ -1766,7 +1766,11 @@ class SimplePdfRunManager:
                     valid=ValidInterval(start=at), observed_at=at, info_horizon=at
                 ),
             )
-            config = DoclingServeConfig(base_url=docling_url, max_file_bytes=MAX_PDF_BYTES)
+            config = DoclingServeConfig(
+                base_url=docling_url,
+                max_file_bytes=MAX_PDF_BYTES,
+                timeout_seconds=300.0,
+            )
             try:
                 with (
                     DoclingServeClient(config, transport=transport) as docling,
