@@ -232,6 +232,61 @@ class GestaltGraphStore:
         self.check_ready()
         return {edge_type: self._db.count_edges_by_type(edge_type) for edge_type in edge_types}
 
+    def all_label_counts(self) -> dict[str, int]:
+        self.check_ready()
+        return {str(k): int(v) for k, v in self._db.node_label_counts().items()}
+
+    def all_relation_counts(self) -> dict[str, int]:
+        self.check_ready()
+        return {str(k): int(v) for k, v in self._db.relation_type_counts().items()}
+
+    def nodes_with_label(self, label: str) -> list[tuple[str, tuple[str, ...], dict[str, Any]]]:
+        self.check_ready()
+        return [
+            (str(node.id), tuple(str(lbl) for lbl in node.labels), dict(node.properties))
+            for node in self._db.nodes_by_label(label)
+        ]
+
+    def get_nodes_batch(
+        self, node_ids: Sequence[str]
+    ) -> dict[str, tuple[tuple[str, ...], dict[str, Any]]]:
+        self.check_ready()
+        if not node_ids:
+            return {}
+        unique_ids = list(dict.fromkeys(node_ids))
+        found = self._db.get_nodes(unique_ids)
+        out: dict[str, tuple[tuple[str, ...], dict[str, Any]]] = {}
+        for nid, node in zip(unique_ids, found, strict=True):
+            if node is not None:
+                out[nid] = (tuple(str(lbl) for lbl in node.labels), dict(node.properties))
+        return out
+
+    def get_edge_record(self, edge_id: str) -> tuple[str, str, str, dict[str, Any]] | None:
+        self.check_ready()
+        edge = self._db.get_edge(edge_id)
+        if edge is None:
+            return None
+        return (
+            str(edge.source),
+            str(edge.get_type),
+            str(edge.target),
+            dict(edge.properties),
+        )
+
+    def incident_edge_ids(self, node_id: str, edge_type: str, direction: str = "out") -> list[str]:
+        self.check_ready()
+        return [
+            eid.decode("utf-8") if isinstance(eid, bytes) else str(eid)
+            for eid in self._db.edges_by_edge_type(node_id, edge_type, direction)
+        ]
+
+    def edge_ids_by_type(self, edge_type: str) -> list[str]:
+        self.check_ready()
+        return [
+            eid.decode("utf-8") if isinstance(eid, bytes) else str(eid)
+            for eid in self._db.iter_edge_ids_by_type(edge_type)
+        ]
+
     def close(self) -> None:
         if not self._closed:
             self._closed = True

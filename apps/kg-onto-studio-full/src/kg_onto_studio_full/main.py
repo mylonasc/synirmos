@@ -507,8 +507,35 @@ def register_simple_routes(app: FastAPI, workbench, workspace: Workspace) -> Non
         return simple_workflow.get_state(w)
 
     @app.get("/api/simple/graph")
-    def simple_graph(w: W):
-        return simple_workflow.get_graph_viz(w)
+    def simple_graph(
+        document_id: str | None = Query(default=None),
+        revision_id: str | None = Query(default=None),
+        seed_entity_id: str | None = Query(default=None),
+        query: str | None = Query(default=None),
+        query_mode: Literal["graph", "lexical", "vector", "hybrid"] = Query(default="graph"),
+        project: str | None = Query(default=None),
+        entity_type: str | None = Query(default=None),
+        hops: int = Query(default=1, ge=0, le=4),
+        fanout: int = Query(default=25, ge=1, le=500),
+        limit: int = Query(default=150, ge=1, le=1000),
+        max_edges: int = Query(default=400, ge=1, le=2000),
+        cursor: str | None = Query(default=None),
+    ):
+        return simple_workflow.get_graph_viz(
+            workspace.root,
+            document_id=document_id,
+            revision_id=revision_id,
+            seed_entity_id=seed_entity_id,
+            query=query,
+            query_mode=query_mode,
+            project=project,
+            entity_type=entity_type,
+            hops=hops,
+            fanout=fanout,
+            limit=limit,
+            max_edges=max_edges,
+            cursor=cursor,
+        )
 
     @app.get("/api/simple/sources/{revision_id:path}")
     def simple_source(revision_id: str, w: W):

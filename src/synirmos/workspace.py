@@ -48,6 +48,7 @@ from .retrieval.local import (
     retrieve_local,
     sync_local_index,
 )
+from .retrieval.subgraph import SubgraphPage, read_local_subgraph
 from .sources.text_document import CapturedDocument, capture_text
 from .storage.errors import ReadIntegrityError
 from .storage.index_sync import (
@@ -799,6 +800,7 @@ class KnowledgeBase:
         max_inferences: int = 100,
         max_reasoning_steps: int = 3,
         candidate_k: int | None = None,
+        passage_budget_ratio: float = 0.35,
     ) -> RetrievalContext:
         """Retrieve bounded, cited context across lexical, vector, hybrid, or graph modes."""
         return retrieve_local(
@@ -831,6 +833,63 @@ class KnowledgeBase:
             max_inferences=max_inferences,
             max_reasoning_steps=max_reasoning_steps,
             candidate_k=candidate_k,
+            passage_budget_ratio=passage_budget_ratio,
+        )
+
+    def subgraph(
+        self,
+        *,
+        document_id: str | None = None,
+        revision_id: str | None = None,
+        filters: Mapping[str, Any] | None = None,
+        entity_types: Iterable[str] | None = None,
+        include_subclasses: bool = True,
+        labels: Iterable[str] | None = None,
+        predicates: Iterable[str] | None = None,
+        seed_entity_ids: Iterable[str] | None = None,
+        query: str | None = None,
+        query_mode: RetrievalMode = "graph",
+        top_k: int = 10,
+        hops: int = 1,
+        fanout: int = 25,
+        include_structure: bool = False,
+        include_evidence: bool = True,
+        limit: int = 100,
+        max_edges: int = 250,
+        cursor: str | None = None,
+        as_of: datetime | None = None,
+        valid_time: datetime | None = None,
+        info_horizon: datetime | None = None,
+    ) -> SubgraphPage:
+        """Read a scoped, deterministically paginated subgraph slice with bounded work."""
+        return read_local_subgraph(
+            self._graph,
+            self._policy,
+            self._index_dir,
+            embedder=self._embeddings,
+            ontology_fingerprint=None if self._ontology is None else self._ontology.fingerprint,
+            ontology_release=None if self._ontology is None else self._ontology._release,
+            document_id=document_id,
+            revision_id=revision_id,
+            filters=filters,
+            entity_types=entity_types,
+            include_subclasses=include_subclasses,
+            labels=labels,
+            predicates=predicates,
+            seed_entity_ids=seed_entity_ids,
+            query=query,
+            query_mode=query_mode,
+            top_k=top_k,
+            hops=hops,
+            fanout=fanout,
+            include_structure=include_structure,
+            include_evidence=include_evidence,
+            limit=limit,
+            max_edges=max_edges,
+            cursor=cursor,
+            as_of=as_of,
+            valid_time=valid_time,
+            info_horizon=info_horizon,
         )
 
     def document(self, key: str, *, at: datetime | None = None) -> LocalDocument | None:

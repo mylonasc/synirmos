@@ -386,12 +386,17 @@ class _ContextBudget:
         self.truncated = False
         self.entities: dict[str, RetrievedEntity] = {}
         self.relations: list[RetrievedRelation] = []
+        self._seen_relation_ids: set[str] = set()
         self.inferences: list[RetrievedInference] = []
+        self._seen_inference_keys: set[tuple[str, str, str, str]] = set()
         self.passages: list[RetrievedPassage] = []
         self.citations: dict[str, RetrievedCitation] = {}
 
-    def _fits(self, extra_cost: int) -> bool:
-        return self.max_tokens is None or self.used_tokens + extra_cost <= self.max_tokens
+    def _fits(self, extra_cost: int, *, cap: int | None = None) -> bool:
+        limit = self.max_tokens if cap is None else cap
+        if self.max_tokens is not None and limit is not None:
+            limit = min(self.max_tokens, limit)
+        return limit is None or self.used_tokens + extra_cost <= limit
 
     def _citation_delta(self, cids: tuple[str, ...]) -> int:
         return sum(
@@ -407,13 +412,20 @@ class _ContextBudget:
                 self.used_tokens += _citation_cost(cite)
 
     def add_relations(
-        self, relations: list[RetrievedRelation], entities_by_id: Mapping[str, RetrievedEntity]
+        self,
+        relations: list[RetrievedRelation],
+        entities_by_id: Mapping[str, RetrievedEntity],
+        *,
+        cap: int | None = None,
+        mark_truncated: bool = True,
     ) -> None:
         ordered = sorted(
             relations,
             key=lambda r: (0 if r.citation_ids else 1, r.hop, -(r.score or 0.0), r.id),
         )
         for rel in ordered:
+            if rel.id in self._seen_relation_ids:
+                continue
             src = entities_by_id.get(rel.source_id)
             dst = entities_by_id.get(rel.target_id)
             if src is None or dst is None:
@@ -427,18 +439,25 @@ class _ContextBudget:
                 + sum(_entity_cost(e) for e in needed)
                 + self._citation_delta(cids)
             )
-            if not self._fits(cost):
-                self.truncated = True
+            if not self._fits(cost, cap=cap):
+                if mark_truncated:
+                    self.truncated = True
                 continue
             for ent in needed:
                 self.entities[ent.id] = ent
                 self.used_tokens += _entity_cost(ent)
             self.relations.append(rel)
+            self._seen_relation_ids.add(rel.id)
             self.used_tokens += _relation_cost(rel)
             self._commit_citations(cids)
 
     def add_inferences(
-        self, inferences: list[RetrievedInference], entities_by_id: Mapping[str, RetrievedEntity]
+        self,
+        inferences: list[RetrievedInference],
+        entities_by_id: Mapping[str, RetrievedEntity],
+        *,
+        cap: int | None = None,
+        mark_truncated: bool = True,
     ) -> None:
         ordered = sorted(
             inferences,
@@ -451,6 +470,9 @@ class _ContextBudget:
             ),
         )
         for inf in ordered:
+            inf_key = (inf.derivation, inf.source_id, inf.predicate, inf.target_id)
+            if inf_key in self._seen_inference_keys:
+                continue
             src = entities_by_id.get(inf.source_id)
             dst = entities_by_id.get(inf.target_id)
             if src is None or dst is None:
@@ -464,13 +486,15 @@ class _ContextBudget:
                 + sum(_entity_cost(e) for e in needed)
                 + self._citation_delta(cids)
             )
-            if not self._fits(cost):
-                self.truncated = True
+            if not self._fits(cost, cap=cap):
+                if mark_truncated:
+                    self.truncated = True
                 continue
             for ent in needed:
                 self.entities[ent.id] = ent
                 self.used_tokens += _entity_cost(ent)
             self.inferences.append(inf)
+            self._seen_inference_keys.add(inf_key)
             self.used_tokens += _inference_cost(inf)
             self._commit_citations(cids)
 
@@ -521,17 +545,46 @@ def assemble_context(
     embed_calls: int,
     generation_id: str | None = None,
     extra_gaps: tuple[str, ...] = (),
+    passage_budget_ratio: float = 0.35,
 ) -> RetrievalContext:
-    """Assemble bounded context, prioritizing complete cited statements over dangling references."""
+    """Assemble bounded context, balancing cited graph statements with grounding passages.
+
+    When both graph relations/inferences and grounding passages compete for a tight
+    ``max_tokens`` budget, reserves ``passage_budget_ratio`` (default 35%) of remaining
+    tokens for passages in pass 1, admits passages in pass 2, and backfills any unused
+    spillover budget with remaining relations, inferences, and entities in pass 3.
+    """
     if max_tokens is not None and (type(max_tokens) is not int or max_tokens < 1):
         raise ValueError("max_tokens must be a positive integer when provided")
+    if (
+        isinstance(passage_budget_ratio, bool)
+        or not isinstance(passage_budget_ratio, (int, float))
+        or not 0.0 <= float(passage_budget_ratio) <= 0.8
+    ):
+        raise ValueError("passage_budget_ratio must be a float between 0.0 and 0.8")
 
     budget = _ContextBudget(query=query, max_tokens=max_tokens, citations_by_id=citations_by_id)
     entities_by_id = {e.id: e for e in entities}
-    budget.add_relations(relations, entities_by_id)
-    budget.add_inferences(inferences, entities_by_id)
-    budget.add_passages(passages)
-    budget.add_entities(entities)
+
+    has_graph_statements = bool(relations or inferences)
+    if max_tokens is not None and passages and has_graph_statements and passage_budget_ratio > 0.0:
+        available = max(0, max_tokens - budget.used_tokens)
+        passage_reserve = int(available * float(passage_budget_ratio))
+        graph_cap = max(budget.used_tokens, max_tokens - passage_reserve)
+        # Pass 1: admit primary cited graph statements up to graph_cap (deferring spillover).
+        budget.add_relations(relations, entities_by_id, cap=graph_cap, mark_truncated=False)
+        budget.add_inferences(inferences, entities_by_id, cap=graph_cap, mark_truncated=False)
+        # Pass 2: admit grounding passages using the reserved share + any unused graph tokens.
+        budget.add_passages(passages)
+        # Pass 3: backfill any remaining unused tokens with spillover relations, inferences, entities.
+        budget.add_relations(relations, entities_by_id)
+        budget.add_inferences(inferences, entities_by_id)
+        budget.add_entities(entities)
+    else:
+        budget.add_relations(relations, entities_by_id)
+        budget.add_inferences(inferences, entities_by_id)
+        budget.add_passages(passages)
+        budget.add_entities(entities)
 
     kept_inferences = tuple(budget.inferences)
     ordered_entities = tuple(

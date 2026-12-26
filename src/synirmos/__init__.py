@@ -40,6 +40,7 @@ if TYPE_CHECKING:
     from .pipeline import IngestCancelledError, Pipeline
     from .resumable import IngestHandle, IngestProgress, ResumableIngestReport
     from .retrieval.context import RetrievalContext
+    from .retrieval.subgraph import StaleSubgraphCursorError, SubgraphPage
     from .workspace import KnowledgeBase
 
 __all__ = [
@@ -66,6 +67,8 @@ __all__ = [
     "ResumableIngestReport",
     "RetrievalContext",
     "RuntimeConfig",
+    "StaleSubgraphCursorError",
+    "SubgraphPage",
     "TimeWindow",
     "configure_logging",
     "get_log_level",
@@ -89,6 +92,8 @@ def __getattr__(name: str):
         return getattr(import_module(".resumable", __name__), name)
     if name == "RetrievalContext":
         return import_module(".retrieval.context", __name__).RetrievalContext
+    if name in {"StaleSubgraphCursorError", "SubgraphPage"}:
+        return getattr(import_module(".retrieval.subgraph", __name__), name)
     raise AttributeError(f"module {__name__!r} has no attribute {name!r}")
 
 

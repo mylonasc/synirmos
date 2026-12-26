@@ -631,13 +631,15 @@ def run_narrative_hubs(tier: Tier, root: Path) -> WorkloadOutcome:
                 max_tokens=1500,
             )
             checks["retrieved_hub_context"] = (len(ans.entities) + len(ans.passages)) > 0
-            checks["token_budget_respected"] = ans.diagnostics.estimated_tokens <= 1800
+            checks["passages_preserved_under_hub_budget"] = len(ans.passages) >= 1
+            checks["token_budget_respected"] = ans.diagnostics.estimated_tokens <= 1500
 
             metrics = {
                 "chapters_requested": len(chapters),
                 "total_chunks": total_chunks,
                 "character_nodes": len(hub_rows),
                 "sync": sync_info,
+                "retrieved_passages": len(ans.passages),
                 "retrieved_entities": len(ans.entities),
                 "retrieved_relations": len(ans.relations),
                 "estimated_tokens": ans.diagnostics.estimated_tokens,
@@ -1184,6 +1186,168 @@ def run_ann_crossover(tier: Tier, root: Path) -> WorkloadOutcome:
     )
 
 
+def run_subgraph_read(tier: Tier, root: Path) -> WorkloadOutcome:
+    """Benchmark scoped/paginated subgraph reads and high-hub retrieval budget balancing."""
+    t0 = perf_counter()
+    docs_by_tier: dict[Tier, int] = {"smoke": 24, "medium": 60, "large": 120}
+    n_docs = docs_by_tier[tier]
+    checks: dict[str, bool] = {}
+
+    with log_stage("stress.subgraph_read", tier=tier, docs=n_docs):
+        ontology = _architecture_ontology()
+        embeddings = HashEmbeddings(dimension=32) if find_spec("lancedb") is not None else None
+        pipeline = Pipeline(extractor=_architecture_extractor, context="none")
+
+        with KnowledgeBase.open(root, ontology=ontology, embeddings=embeddings) as kb:
+            first_doc_id = None
+            first_rev_id = None
+            for i in range(n_docs):
+                proj = "Apollo" if i % 2 == 0 else "Hermes"
+                rep = kb.ingest_text(
+                    f"EdgeService{i} depends on SharedAuth for OIDC and "
+                    f"EdgeService{i} depends on Cache{(i % 6) + 1} for sessions.",
+                    key=f"svc-doc-{i}",
+                    metadata={"project": proj},
+                    pipeline=pipeline,
+                )
+                if i == 0:
+                    first_doc_id = rep.document.document_id
+                    first_rev_id = rep.document.revision_id
+            if embeddings is not None:
+                kb.sync_index()
+
+            # Locate high-degree hub entity ID (`SharedAuth`).
+            hub_rows = list(kb.cypher("MATCH (n {name: 'SharedAuth'}) RETURN id(n) AS id LIMIT 1"))
+            hub_id = str(hub_rows[0]["id"]) if hub_rows else ""
+            checks["hub_entity_found"] = bool(hub_id)
+
+            def _bench(fn: Callable[[], Any], repeats: int = 8) -> tuple[Any, float, float]:
+                lats: list[float] = []
+                last = None
+                for _ in range(repeats):
+                    ts = perf_counter()
+                    last = fn()
+                    lats.append((perf_counter() - ts) * 1000.0)
+                lats.sort()
+                return (
+                    last,
+                    round(lats[len(lats) // 2], 2),
+                    round(lats[int(0.95 * (len(lats) - 1))], 2),
+                )
+
+            # 1) Document-scoped subgraph read.
+            doc_page, doc_p50, doc_p95 = _bench(
+                lambda: kb.subgraph(document_id=first_doc_id, include_structure=True)
+            )
+            checks["doc_subgraph_scoped"] = 1 <= doc_page.returned_nodes <= 4 and any(
+                n.name == "EdgeService0" for n in doc_page.nodes
+            )
+
+            # 2) Metadata-scoped paginated subgraph read (walk all pages via cursor).
+            t_page_start = perf_counter()
+            seen_ids: set[str] = set()
+            pages_walked = 0
+            cursor = None
+            has_hermes = False
+            while True:
+                p = kb.subgraph(
+                    filters={"project": "Apollo"},
+                    entity_types=["Component"],
+                    limit=10,
+                    max_edges=40,
+                    cursor=cursor,
+                )
+                pages_walked += 1
+                for node in p.nodes:
+                    if node.name.startswith("Hermes"):
+                        has_hermes = True
+                    seen_ids.add(node.id)
+                cursor = p.next_cursor
+                if cursor is None:
+                    total_apollo = p.total_matched_nodes
+                    break
+            paginate_total_ms = (perf_counter() - t_page_start) * 1000.0
+            checks["metadata_pagination_complete"] = (
+                pages_walked >= 2 and len(seen_ids) == total_apollo and not has_hermes
+            )
+
+            # 3) High-hub ego-neighborhood with fanout cap.
+            ego_page, ego_p50, ego_p95 = _bench(
+                lambda: kb.subgraph(seed_entity_ids=[hub_id], hops=1, fanout=12, limit=30)
+            )
+            checks["ego_hub_bounded_and_honest"] = (
+                ego_page.truncated is True
+                and "hop-fanout-limit" in ego_page.truncation_reasons
+                and ego_page.returned_edges <= 12
+                and any(n.id == hub_id and n.is_seed for n in ego_page.nodes)
+            )
+
+            # 4) Retrieval-seeded subgraph read.
+            q_mode = "hybrid" if embeddings is not None else "graph"
+            seed_page, seed_p50, seed_p95 = _bench(
+                lambda: kb.subgraph(
+                    query="SharedAuth",
+                    query_mode=q_mode,
+                    filters={"project": "Apollo"},
+                    top_k=5,
+                    hops=1,
+                    fanout=12,
+                    limit=25,
+                ),
+                repeats=5,
+            )
+            checks["query_seeded_subgraph_ok"] = seed_page.returned_nodes >= 2
+
+            # 5) High-hub RetrievalContext balanced token budget (passages + relations preserved).
+            ret_ans, ret_p50, ret_p95 = _bench(
+                lambda: kb.retrieve(
+                    "SharedAuth",
+                    mode=q_mode,
+                    filters={"project": "Apollo"},
+                    hops=1,
+                    fanout=20,
+                    top_k=6,
+                    max_tokens=700,
+                ),
+                repeats=5,
+            )
+            checks["hub_retrieve_preserves_passages_and_relations"] = (
+                len(ret_ans.passages) >= 1
+                and len(ret_ans.relations) >= 1
+                and ret_ans.diagnostics.estimated_tokens <= 700
+            )
+
+            metrics = {
+                "docs": n_docs,
+                "first_revision_id": first_rev_id,
+                "pages_walked": pages_walked,
+                "total_apollo_nodes": total_apollo,
+                "doc_subgraph_p50_ms": doc_p50,
+                "doc_subgraph_p95_ms": doc_p95,
+                "ego_hub_p50_ms": ego_p50,
+                "ego_hub_p95_ms": ego_p95,
+                "query_subgraph_p50_ms": seed_p50,
+                "query_subgraph_p95_ms": seed_p95,
+                "paginate_all_ms": round(paginate_total_ms, 2),
+                "hub_retrieve_p50_ms": ret_p50,
+                "hub_retrieve_p95_ms": ret_p95,
+                "hub_retrieve_passages": len(ret_ans.passages),
+                "hub_retrieve_relations": len(ret_ans.relations),
+                "hub_retrieve_tokens": ret_ans.diagnostics.estimated_tokens,
+            }
+
+    return WorkloadOutcome(
+        workload="subgraph-read",
+        tier=tier,
+        ok=all(checks.values()),
+        elapsed_seconds=round(perf_counter() - t0, 3),
+        peak_rss_mib=_peak_rss_mib(),
+        disk_bytes=_dir_bytes(root),
+        metrics=metrics,
+        checks=checks,
+    )
+
+
 WORKLOADS: dict[str, Callable[[Tier, Path], WorkloadOutcome]] = {
     "docling-pdf": run_docling_pdf,
     "repo-corpus": run_repo_corpus,
@@ -1191,6 +1355,7 @@ WORKLOADS: dict[str, Callable[[Tier, Path], WorkloadOutcome]] = {
     "corpus-churn": run_corpus_churn,
     "resumable-async": run_resumable_async,
     "ann-crossover": run_ann_crossover,
+    "subgraph-read": run_subgraph_read,
 }
 
 
