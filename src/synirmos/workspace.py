@@ -144,6 +144,7 @@ class KnowledgeBase:
         self._root = root
         self._embeddings = embeddings
         self._last_sync: SyncReport | None = None
+        self._bound_ontologies: dict[str, datetime] = {}
         self._source = f"local:{identity}"
         self._policy = WritePolicy(
             principal_id="local",
@@ -356,8 +357,30 @@ class KnowledgeBase:
             map_ms = (perf_counter() - t_map) * 1000.0
             t_merge = perf_counter()
             now = datetime.now(UTC)
-            with self._read_at(now, limits=SUPPORT_READ_LIMITS) as reader:
-                writes, supports = merge_supports(reader, writes, at=now)
+            evidenced_nodes = [row.entity_id for row in writes.entities if row.evidence_ids]
+            evidenced_edges = [
+                row.relationship_id for row in writes.relationships if row.evidence_ids
+            ]
+            present_nodes, present_edges = self._graph.existing_current_ids(
+                evidenced_nodes, evidenced_edges
+            )
+            if present_nodes or present_edges:
+                with self._read_at(now, limits=SUPPORT_READ_LIMITS) as reader:
+                    writes, supports = merge_supports(
+                        reader,
+                        writes,
+                        at=now,
+                        candidate_node_ids=present_nodes,
+                        candidate_edge_ids=present_edges,
+                    )
+            else:
+                writes, supports = merge_supports(
+                    None,
+                    writes,
+                    at=now,
+                    candidate_node_ids=(),
+                    candidate_edge_ids=(),
+                )
             merge_ms = (perf_counter() - t_merge) * 1000.0
             t_write = perf_counter()
             written_records = len(writes.entities) + len(writes.relationships)
@@ -366,6 +389,10 @@ class KnowledgeBase:
                     profile=profile, policy=self._policy, limits=effective_limits
                 ).write(writes)
                 self._graph.prepare_reads()
+            if ontology_fingerprint is not None:
+                prev_bound = self._bound_ontologies.get(ontology_fingerprint)
+                if prev_bound is None or timing.observed_at < prev_bound:
+                    self._bound_ontologies[ontology_fingerprint] = timing.observed_at
             write_ms = (perf_counter() - t_write) * 1000.0
             total_ms = (perf_counter() - t_start) * 1000.0
             _LOGGER.info(
@@ -414,7 +441,7 @@ class KnowledgeBase:
         fallback: Callable[[CapturedDocument, Enricher], None] | None = None,
         pipeline: Pipeline | None = None,
         metadata: Mapping[str, Any] | None = None,
-        max_observations: int = 256,
+        max_observations: int = 1024,
         limits: WriteLimits | None = None,
     ) -> IngestManyReport:
         """Ingest a bounded stream of captured documents via a language-agnostic registry.
@@ -498,12 +525,19 @@ class KnowledgeBase:
         if active is None:
             return None, None
         fingerprint = active.fingerprint
-        with self._read_at(
-            visibility.timing.observed_at, limits=self._binding_limits(limits)
-        ) as reader:
-            existing = self._record_at(definition_id(fingerprint), reader)
+        observed_at = visibility.timing.observed_at
+        bound_since = self._bound_ontologies.get(fingerprint)
+        if bound_since is not None and observed_at >= bound_since:
+            return fingerprint, None
+        def_id = definition_id(fingerprint)
+        if self._graph.current_node(def_id) is None:
+            return fingerprint, definition_write(active._release, visibility)
+        with self._read_at(observed_at, limits=self._binding_limits(limits)) as reader:
+            existing = self._record_at(def_id, reader)
         if existing is not None:
             read_definition(existing, fingerprint)
+            if bound_since is None or observed_at < bound_since:
+                self._bound_ontologies[fingerprint] = observed_at
             return fingerprint, None
         return fingerprint, definition_write(active._release, visibility)
 
@@ -790,15 +824,23 @@ class KnowledgeBase:
             props.get("supersedes_revision_id"),
         )
 
-    def replace_text(self, text: str, *, key: str, replacing: str) -> IngestReport:
+    def replace_text(
+        self,
+        text: str,
+        *,
+        key: str,
+        replacing: str,
+        limits: WriteLimits | None = None,
+    ) -> IngestReport:
         """Replace one exact text revision; retire its lexical projection in one commit."""
         now = datetime.now(UTC)
         source_key = SourceKey(source_instance=self._source, native_key=key)
         identifier = source_key.identifier("document")
-        limits = WriteLimits()
+        effective_limits = limits if limits is not None else WriteLimits()
         digest = ContentReference.from_bytes(text.encode()).digest
         read_limits = ReadLimits(
-            max_results=limits.max_records, max_output_bytes=limits.max_payload_bytes
+            max_results=effective_limits.max_records,
+            max_output_bytes=effective_limits.max_payload_bytes,
         )
         with self._read_at(now, limits=read_limits) as reader:
             current = self._document_record(identifier, reader)
@@ -815,7 +857,7 @@ class KnowledgeBase:
                 None
                 if replay
                 else document_records(
-                    self._graph, reader, identifier, replacing, limit=limits.max_records
+                    self._graph, reader, identifier, replacing, limit=effective_limits.max_records
                 )
             )
         timing = (
@@ -834,7 +876,7 @@ class KnowledgeBase:
         captured = replace(captured, revision=revision)
         visibility = current.visibility.model_copy(update={"timing": timing})
         if prior is None:
-            parsed, chunks, _ = lexical_projection(captured, visibility, limits=limits)
+            parsed, chunks, _ = lexical_projection(captured, visibility, limits=effective_limits)
             return IngestReport(
                 self._summary(current),
                 len(chunks),
@@ -845,9 +887,11 @@ class KnowledgeBase:
         t_start = perf_counter()
         with log_stage("kb.replace_text", key=key, replacing=replacing[:24]):
             profile, batch, chunks, sections = replacement_batch(
-                captured, visibility, prior, run_id=self._graph.run_id, limits=limits
+                captured, visibility, prior, run_id=self._graph.run_id, limits=effective_limits
             )
-            self._graph.writer(profile=profile, policy=self._policy, limits=limits).write(batch)
+            self._graph.writer(profile=profile, policy=self._policy, limits=effective_limits).write(
+                batch
+            )
             self._graph.prepare_reads()
             self.withdraw_observation(self._source, replacing, at=now)
             elapsed_ms = (perf_counter() - t_start) * 1000.0
@@ -884,35 +928,42 @@ class KnowledgeBase:
         valid_from: datetime | None = None,
         pipeline: Pipeline | None = None,
         metadata: Mapping[str, Any] | None = None,
+        media_type: str = "text/plain",
+        limits: WriteLimits | None = None,
     ) -> IngestReport:
         """Capture once per key. Reuse the original clock on exact redelivery."""
         if pipeline is not None and not isinstance(pipeline, Pipeline):
             raise TypeError("pipeline must be a Pipeline instance")
-        prior = self.document(key)
+        source_key = SourceKey(source_instance=self._source, native_key=key)
+        doc_identifier = source_key.identifier("document")
+        prior = self.document(key) if self._graph.current_node(doc_identifier) is not None else None
         now = datetime.now(UTC)
         start = ensure_utc(valid_from) if valid_from is not None else now
         if start > now:
             raise ValueError("Local capture does not accept future validity")
+        encoded_bytes = text.encode("utf-8")
         if prior is not None:
-            if prior.content_digest != ContentReference.from_bytes(text.encode()).digest or (
+            if prior.content_digest != ContentReference.from_bytes(encoded_bytes).digest or (
                 valid_from is not None and start != prior.valid_from
             ):
                 raise ValueError("Document key already used; use replace_text or choose a new key")
             if prior.supersedes_revision_id is not None:
-                return self.replace_text(text, key=key, replacing=prior.supersedes_revision_id)
+                return self.replace_text(
+                    text, key=key, replacing=prior.supersedes_revision_id, limits=limits
+                )
             start, now = prior.valid_from, prior.observed_at
         timing = RevisionTiming(valid=ValidInterval(start=start), observed_at=now, info_horizon=now)
         diagnostics: list[str] = []
         effective_context = "none"
         exposure_fingerprint: str | None = None
         link_candidates: tuple[LinkSuggestion, ...] = ()
+        text_limits = limits
         if pipeline is not None and pipeline.extractor is not None:
-            source_key = SourceKey(source_instance=self._source, native_key=key)
             captured = capture_text(
                 text,
                 document=TextDocument(key=source_key, title=key),
                 timing=timing,
-                media_type="text/plain",
+                media_type=media_type,
             )
             visibility = Visibility(
                 source_instance=self._source,
@@ -920,14 +971,39 @@ class KnowledgeBase:
                 timing=timing,
                 approval=ApprovalStatus.PROPOSED,
             )
-            _, pre_chunks, _ = lexical_projection(captured, visibility, limits=WriteLimits())
+            chunk_limits = (
+                text_limits
+                if text_limits is not None
+                else WriteLimits.for_large_document(
+                    max_records=min(2048, max(256, len(encoded_bytes) // 128 + 128)),
+                    max_payload_bytes=min(
+                        16 * 1024 * 1024, max(1024 * 1024, len(encoded_bytes) * 64 + 1024 * 1024)
+                    ),
+                )
+            )
+            _, pre_chunks, _ = lexical_projection(captured, visibility, limits=chunk_limits)
             if pre_chunks:
+                enrich_limits = (
+                    text_limits
+                    if text_limits is not None
+                    else WriteLimits.for_large_document(
+                        max_records=min(2048, max(256, len(pre_chunks) * 16 + 64)),
+                        max_payload_bytes=min(
+                            16 * 1024 * 1024,
+                            max(1024 * 1024, len(encoded_bytes) * 64 + 1024 * 1024),
+                        ),
+                    )
+                )
                 out = Enricher.for_document(captured.revision, captured.data)
                 owner = out.entity("Note", key=key, evidence=f"note:{key}", metadata={"key": key})
                 for chunk in pre_chunks:
                     out.passage(chunk.span, owner=owner, metadata={"key": key, "kind": "note"})
                 extracted = self.ingest(
-                    out.finish(), capture=captured, pipeline=pipeline, metadata=metadata
+                    out.finish(),
+                    capture=captured,
+                    pipeline=pipeline,
+                    metadata=metadata,
+                    limits=enrich_limits,
                 )
                 effective_context = extracted.effective_context
                 exposure_fingerprint = extracted.exposure_fingerprint
@@ -935,14 +1011,17 @@ class KnowledgeBase:
                 for code in extracted.diagnostics:
                     if code not in diagnostics:
                         diagnostics.append(code)
+                if text_limits is None:
+                    text_limits = enrich_limits
         doc = self._store.ingest_document(
             key,
             key,
             text,
-            media_type="text/plain",
+            media_type=media_type,
             source_instance=self._source,
             policy=self._policy,
             timing=timing,
+            limits=text_limits,
             evidence_metadata=dict(metadata) if metadata is not None else None,
         )
         revision = doc.revision
