@@ -56,6 +56,7 @@ export function GraphExplorer({
   const [layout, setLayout] = useState<GraphLayoutMode>("force");
   const [spread, setSpread] = useState<number>(1.0);
   const [showStructure, setShowStructure] = useState<boolean>(false);
+  const [showChunks, setShowChunks] = useState<boolean>(false);
   const [hiddenClasses, setHiddenClasses] = useState<Set<string>>(() => new Set());
 
   // Cursor pagination state
@@ -103,23 +104,35 @@ export function GraphExplorer({
   const merged = useMemo(() => mergeSubgraphPages(allPages), [allPages]);
 
   const canvasData = useMemo(
-    () => projectSubgraphToCanvas(merged, { hiddenClasses, showStructure }),
-    [merged, hiddenClasses, showStructure],
+    () => projectSubgraphToCanvas(merged, { hiddenClasses, showStructure, showChunks }),
+    [merged, hiddenClasses, showStructure, showChunks],
   );
 
-  // Distinct domain classes present in current subgraph for clickable legend
+  // Distinct domain (+ optional structural) classes present in current subgraph for clickable legend
   const classCounts = useMemo(() => {
     const counts = new Map<string, number>();
     for (const ent of merged.entities) {
       const cls = primaryClassOf(ent);
       counts.set(cls, (counts.get(cls) ?? 0) + 1);
     }
+    if (showStructure) {
+      for (const sNode of merged.structureNodes) {
+        const kind = String(sNode.kind ?? sNode.label ?? "Structure");
+        if (kind === "Chunk" && !showChunks) continue;
+        counts.set(kind, (counts.get(kind) ?? 0) + 1);
+      }
+    }
     return [...counts.entries()].sort((a, b) => b[1] - a[1] || a[0].localeCompare(b[0]));
-  }, [merged.entities]);
+  }, [merged.entities, merged.structureNodes, showStructure, showChunks]);
 
   const selectedNode = useMemo(
     () => merged.entities.find((e) => e.entity_id === selectedNodeId) ?? null,
     [merged.entities, selectedNodeId],
+  );
+  const selectedStructureNode = useMemo(
+    () =>
+      merged.structureNodes.find((s) => String(s.id ?? "") === selectedNodeId) ?? null,
+    [merged.structureNodes, selectedNodeId],
   );
   const selectedEdge = useMemo(
     () => merged.supports.find((e) => e.relationship_id === selectedEdgeId) ?? null,
@@ -279,8 +292,20 @@ export function GraphExplorer({
               className="rounded border-slate-700 bg-slate-950 accent-indigo-500"
             />
             <Layers className="h-3 w-3 text-slate-400" />
-            Structure
+            Structure ({merged.structureNodes.length})
           </label>
+
+          {showStructure && (
+            <label className="inline-flex cursor-pointer items-center gap-1.5 rounded-lg border border-slate-800 bg-slate-900 px-2.5 py-1 text-[11px] text-slate-300">
+              <input
+                type="checkbox"
+                checked={showChunks}
+                onChange={(e) => setShowChunks(e.target.checked)}
+                className="rounded border-slate-700 bg-slate-950 accent-indigo-500"
+              />
+              Chunks
+            </label>
+          )}
 
           <button
             type="button"
@@ -542,13 +567,24 @@ export function GraphExplorer({
                 ontology did not match the document). Switch ontology in Step 1, choose an LLM
                 (JERE) or GLiNER extractor in Step 2, and re-ingest — or clear the document filter.
               </p>
-              <button
-                type="button"
-                onClick={() => setDocumentId("")}
-                className="mt-4 rounded-lg border border-slate-700 bg-slate-900 px-3 py-1.5 text-xs font-medium text-slate-200 hover:bg-slate-800"
-              >
-                Show All Documents
-              </button>
+              <div className="mt-4 flex flex-wrap items-center justify-center gap-2">
+                {merged.structureNodes.length > 0 && !showStructure && (
+                  <button
+                    type="button"
+                    onClick={() => setShowStructure(true)}
+                    className="rounded-lg bg-indigo-600 px-3 py-1.5 text-xs font-semibold text-white hover:bg-indigo-500"
+                  >
+                    Show Structural Nodes ({merged.structureNodes.length})
+                  </button>
+                )}
+                <button
+                  type="button"
+                  onClick={() => setDocumentId("")}
+                  className="rounded-lg border border-slate-700 bg-slate-900 px-3 py-1.5 text-xs font-medium text-slate-200 hover:bg-slate-800"
+                >
+                  Show All Documents
+                </button>
+              </div>
             </div>
           ) : (
             <GraphCanvas
@@ -569,6 +605,7 @@ export function GraphExplorer({
           <EvidenceInspector
             merged={merged}
             selectedNode={selectedNode}
+            selectedStructureNode={selectedStructureNode}
             selectedEdge={selectedEdge}
             activeEvidenceId={activeEvidenceId}
             onSelectNode={handleSelectNode}

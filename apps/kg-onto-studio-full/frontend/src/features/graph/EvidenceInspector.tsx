@@ -6,6 +6,7 @@ import { primaryClassOf, type MergedSubgraph } from "./types";
 interface EvidenceInspectorProps {
   merged: MergedSubgraph;
   selectedNode: SubgraphNode | null;
+  selectedStructureNode?: Record<string, unknown> | null;
   selectedEdge: SubgraphEdge | null;
   activeEvidenceId: string | null;
   onSelectNode: (nodeId: string) => void;
@@ -17,6 +18,7 @@ interface EvidenceInspectorProps {
 export function EvidenceInspector({
   merged,
   selectedNode,
+  selectedStructureNode,
   selectedEdge,
   activeEvidenceId,
   onSelectNode,
@@ -189,6 +191,61 @@ export function EvidenceInspector({
             </div>
           )}
         </div>
+      </div>
+    );
+  }
+
+  if (selectedStructureNode) {
+    const sid = String(selectedStructureNode.id ?? "");
+    const kind = String(selectedStructureNode.kind ?? "Structure");
+    const title = String(
+      selectedStructureNode.heading ?? selectedStructureNode.title ?? selectedStructureNode.key ?? sid,
+    );
+    const text = typeof selectedStructureNode.text === "string" ? selectedStructureNode.text : null;
+    const mentioned = merged.structureMentions
+      .filter(([src]) => src === sid)
+      .map(([, target]) => nodeById.get(target))
+      .filter((n): n is SubgraphNode => Boolean(n));
+    return (
+      <div className="flex flex-col gap-3 rounded-xl border border-slate-800 bg-slate-900/70 p-3.5">
+        <div>
+          <div className="flex items-center gap-2">
+            <span className="rounded bg-sky-500/20 px-1.5 py-0.5 text-[10px] font-semibold text-sky-200">
+              {kind}
+            </span>
+            <span className="rounded bg-slate-800 px-1.5 py-0.5 text-[10px] text-slate-400">
+              structural
+            </span>
+          </div>
+          <h3 className="mt-1.5 text-sm font-semibold text-white">{title}</h3>
+          <code className="mt-1 block truncate rounded bg-slate-950 px-2 py-1 text-[10px] text-slate-500">
+            {sid}
+          </code>
+        </div>
+        {text && (
+          <div className="max-h-44 overflow-y-auto rounded-lg border border-slate-800 bg-slate-950/80 p-2.5 text-[11px] leading-relaxed text-slate-300">
+            {text}
+          </div>
+        )}
+        {mentioned.length > 0 && (
+          <div className="space-y-1">
+            <h4 className="text-[11px] font-semibold uppercase tracking-wider text-slate-400">
+              Mentions ({mentioned.length})
+            </h4>
+            <div className="flex flex-wrap gap-1.5">
+              {mentioned.map((ent) => (
+                <button
+                  key={ent.entity_id}
+                  type="button"
+                  onClick={() => onSelectNode(ent.entity_id)}
+                  className="rounded-md border border-indigo-500/40 bg-indigo-500/15 px-2 py-0.5 text-xs text-indigo-200 hover:bg-indigo-500/25"
+                >
+                  {ent.properties.name || ent.entity_id}
+                </button>
+              ))}
+            </div>
+          </div>
+        )}
       </div>
     );
   }

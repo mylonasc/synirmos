@@ -118,11 +118,21 @@ export function primaryClassOf(node: SubgraphNode): string {
   return nonEntity ?? node.labels[0] ?? "Entity";
 }
 
+const STRUCTURAL_COLORS: Record<string, string> = {
+  Document: "#38bdf8",
+  Section: "#818cf8",
+  Table: "#14b8a6",
+  Figure: "#c084fc",
+  Chunk: "#64748b",
+  Note: "#94a3b8",
+};
+
 export function projectSubgraphToCanvas(
   merged: MergedSubgraph,
   options: {
     hiddenClasses: ReadonlySet<string>;
     showStructure: boolean;
+    showChunks?: boolean;
   },
 ): { nodes: GraphCanvasNode[]; edges: GraphCanvasEdge[] } {
   const nodes: GraphCanvasNode[] = [];
@@ -160,19 +170,22 @@ export function projectSubgraphToCanvas(
   }
 
   if (options.showStructure) {
+    const includeChunks = options.showChunks ?? true;
     for (const sNode of merged.structureNodes) {
       const id = String(sNode.id ?? "");
       if (!id || visibleNodeIds.has(id)) continue;
       const kind = String(sNode.kind ?? sNode.label ?? "Structure");
-      const label = String(sNode.title ?? sNode.heading ?? sNode.key ?? kind);
+      if (kind === "Chunk" && !includeChunks) continue;
+      if (options.hiddenClasses.has(kind)) continue;
+      const label = String(sNode.heading ?? sNode.title ?? sNode.key ?? kind);
       visibleNodeIds.add(id);
       nodes.push({
         id,
         label,
         primaryClass: kind,
         labels: [kind],
-        colorHex: "#64748b",
-        degree: 1,
+        colorHex: STRUCTURAL_COLORS[kind] ?? "#64748b",
+        degree: kind === "Document" ? 4 : kind === "Section" ? 2 : 1,
         isSeed: false,
         approval: "structural",
         evidenceCount: 0,

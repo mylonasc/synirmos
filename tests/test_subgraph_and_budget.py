@@ -350,6 +350,21 @@ def test_subgraph_document_scope_walks_docling_sections_and_hides_table_figure_n
         assert "Table" not in labels and "Figure" not in labels
         assert {n.name for n in all_page.nodes} == {"TitansMemory", "AttentionCore"}
 
-        doc_page = kb.subgraph(document_id="document:pdf-123")
+        doc_page = kb.subgraph(document_id="document:pdf-123", include_structure=True)
         assert {n.name for n in doc_page.nodes} == {"TitansMemory", "AttentionCore"}
         assert doc_page.returned_edges == 1
+        struct_kinds = {s["kind"] for s in doc_page.structure_nodes}
+        assert {"Document", "Section", "Table", "Figure", "Chunk"} <= struct_kinds
+        assert any(rel == "HAS_SECTION" for _, rel, _ in doc_page.structure_edges)
+        assert len(doc_page.structure_mentions) >= 2
+
+        # Structure-only document (0 domain entities) still returns structural nodes when requested.
+        out2 = Enricher("simple:pdf", "rev:pdf-struct-only")
+        doc2 = out2.entity("Document", key="document:pdf-struct-only", evidence="docling:root")
+        sec2 = out2.entity("Section", key="document:pdf-struct-only:sec:0", evidence="docling:sec")
+        out2.relate(doc2, "HAS_SECTION", sec2, evidence="docling:sec")
+        out2.native_passage("Unmatched prose with no domain facts.", owner=sec2, locator="p:0")
+        kb.ingest(out2.finish(), observed_at=datetime.now(UTC))
+        struct_only = kb.subgraph(document_id="document:pdf-struct-only", include_structure=True)
+        assert struct_only.returned_nodes == 0
+        assert {s["kind"] for s in struct_only.structure_nodes} >= {"Document", "Section", "Chunk"}
