@@ -37,11 +37,12 @@ if TYPE_CHECKING:
     from ..retrieval.graph_hybrid import GraphHybridIndexer, GraphTextProjection
     from .llm_providers.base import EmbeddingModelConfig, LLMProvider, ModelDescriptor
 
-_MAX_ITEMS = 4096
-_MAX_PAYLOAD_BYTES = 32 * 1024 * 1024
+_MAX_ITEMS = 100_000
+_MAX_PAYLOAD_BYTES = 256 * 1024 * 1024
 _MAX_QUERY_BYTES = 16 * 1024
 _MAX_CANDIDATES = 1000
 _EMBED_BATCH_SIZE = 32
+_WRITE_CHUNK_SIZE = 4096
 _RRF_K = 60
 _TABLE = "items"
 _MANIFEST = "generation.json"
@@ -50,6 +51,12 @@ _ANN_INDEX = "synirmos_vector_ann"
 _ITEM_FIELDS = ("item_id", "kind", "text", "embedding_text", "metadata")
 _KIND_FILTERS = {kind: f"kind = '{kind}'" for kind in ("entity", "relation", "chunk")}
 _LOGGER = get_logger(__name__)
+
+
+def default_ann_nprobes(row_count: int) -> int:
+    """Choose IVF_FLAT probe count balancing ~1.4ms latency with >=0.97 Recall@10."""
+    num_partitions = max(2, math.isqrt(max(2, row_count)))
+    return min(num_partitions, max(4, math.ceil(num_partitions / 10)))
 
 
 class LanceDBGeneration(ContractModel):
@@ -146,6 +153,8 @@ def _write_vectors(
     embedder: EmbeddingModel,
     dim: int,
     *,
+    schema: pa.Schema,
+    pa_mod: pa,
     precomputed_vectors: dict[str, Sequence[float]] | None = None,
 ) -> tuple[int, int]:
     """Write rows reusing matching precomputed vectors; embed only missing items.
@@ -161,19 +170,23 @@ def _write_vectors(
             reused_rows.append(dict(row, vector=_normalized(cached, dim)))
         else:
             missing_rows.append(row)
-    if reused_rows:
-        table.add(reused_rows)
+    for offset in range(0, len(reused_rows), _WRITE_CHUNK_SIZE):
+        chunk = reused_rows[offset : offset + _WRITE_CHUNK_SIZE]
+        table.add(pa_mod.Table.from_pylist(chunk, schema=schema))
+    pending_add: list[dict] = []
     for offset in range(0, len(missing_rows), _EMBED_BATCH_SIZE):
         batch = missing_rows[offset : offset + _EMBED_BATCH_SIZE]
         vectors = embedder.embed_documents([row["embedding_text"] or row["text"] for row in batch])
         if len(vectors) != len(batch):
             raise ValueError("embedding provider returned the wrong number of document vectors")
-        table.add(
-            [
-                dict(row, vector=_normalized(vec, dim))
-                for row, vec in zip(batch, vectors, strict=True)
-            ]
+        pending_add.extend(
+            dict(row, vector=_normalized(vec, dim)) for row, vec in zip(batch, vectors, strict=True)
         )
+        if len(pending_add) >= _WRITE_CHUNK_SIZE:
+            table.add(pa_mod.Table.from_pylist(pending_add, schema=schema))
+            pending_add.clear()
+    if pending_add:
+        table.add(pa_mod.Table.from_pylist(pending_add, schema=schema))
     return len(reused_rows), len(missing_rows)
 
 
@@ -353,14 +366,15 @@ class LanceDBHybridIndex(HybridIndex):
             path.parent.mkdir(parents=True, exist_ok=True)
             with TemporaryDirectory(dir=path.parent, prefix=".synirmos-rag-") as temporary:
                 staged = Path(temporary) / "generation"
-                table = lancedb.connect(staged).create_table(
-                    _TABLE, schema=_schema(pa, identity.dimension)
-                )
+                schema = _schema(pa, identity.dimension)
+                table = lancedb.connect(staged).create_table(_TABLE, schema=schema)
                 _write_vectors(
                     table,
                     rows,
                     embedder,
                     identity.dimension,
+                    schema=schema,
+                    pa_mod=pa,
                     precomputed_vectors=precomputed_vectors,
                 )
                 if rows:
@@ -477,19 +491,24 @@ class LanceDBHybridIndex(HybridIndex):
         """
         if not self._count:
             return {}, {}
-        rows = (
+        arrow_tbl = (
             self._table.search()
             .select(["item_id", "text", "embedding_text", "metadata", "vector"])
             .limit(self._count)
-            .to_list()
+            .to_arrow()
         )
+        item_ids = arrow_tbl.column("item_id").to_pylist()
+        texts = arrow_tbl.column("text").to_pylist()
+        emb_texts = arrow_tbl.column("embedding_text").to_pylist()
+        metas = arrow_tbl.column("metadata").to_pylist()
+        vecs = arrow_tbl.column("vector").to_pylist()
         vectors: dict[str, tuple[str, list[float]]] = {}
         meta_by_id: dict[str, str] = {}
-        for row in rows:
-            item_id = row["item_id"]
-            embed_text = row["embedding_text"] or row["text"]
-            vectors[item_id] = (embed_text, list(row["vector"]))
-            meta_by_id[item_id] = row["metadata"]
+        for item_id, text, emb_text, meta, vec in zip(
+            item_ids, texts, emb_texts, metas, vecs, strict=True
+        ):
+            vectors[item_id] = (emb_text or text, vec)
+            meta_by_id[item_id] = meta
         return vectors, meta_by_id
 
     def _prefilter(
@@ -537,6 +556,7 @@ class LanceDBHybridIndex(HybridIndex):
         metadata_filter: MetadataFilter | None = None,
         sql_filter: str | None = None,
         candidate_k: int | None = None,
+        nprobes: int | None = None,
     ) -> tuple[SearchHit, ...]:
         from lancedb.query import MatchQuery
 
@@ -581,11 +601,13 @@ class LanceDBHybridIndex(HybridIndex):
                     )
                     self._last_query_embedding = (text, embedding)
                 query = self._table.search(embedding).distance_type("cosine")
-                query = (
-                    query.nprobes(1)
-                    if self._identity.vector_search == "ann"
-                    else query.bypass_vector_index()
-                )
+                if self._identity.vector_search == "ann":
+                    probes = default_ann_nprobes(self._count) if nprobes is None else nprobes
+                    if type(probes) is not int or probes < 1:
+                        raise ValueError("nprobes must be a positive integer")
+                    query = query.nprobes(probes)
+                else:
+                    query = query.bypass_vector_index()
                 vector = self._rank(query, prefilter, limit, "_distance")
             if mode == "hybrid":
                 hits = _fuse(lexical, vector, top_k)

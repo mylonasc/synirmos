@@ -25,9 +25,13 @@ from ..processing.ontology.models import OntologyRelease
 from ..storage.backends.gestaltdb import GestaltGraphStore
 from ..storage.hybrid import ScopedGraphCandidates, StaleIndexError
 from ..storage.index_sync import (
+    ANN_AUTO_THRESHOLD,
     IndexStatus,
+    PruneReport,
     SyncReport,
+    VectorSearchPolicy,
     inspect_index_status,
+    prune_retired_generations,
     retire_local_generation,
     run_incremental_sync,
 )
@@ -65,8 +69,8 @@ from .reasoning import (
 )
 
 LOCAL_RETRIEVAL_READ_LIMITS = ReadLimits(
-    max_results=4096,
-    max_output_bytes=32 * 1024 * 1024,
+    max_results=100_000,
+    max_output_bytes=256 * 1024 * 1024,
 )
 _LOGGER = get_logger(__name__)
 _PINS_FILE = "pins.json"
@@ -339,19 +343,12 @@ def _embedder_config(
     )
 
 
-def _local_scope(
-    graph: GestaltGraphStore,
+def _scope_for_pin(
     policy: WritePolicy,
-    point: ReadPoint,
+    pin,
     *,
-    through_commit: int | None = None,
+    limits: ReadLimits = LOCAL_RETRIEVAL_READ_LIMITS,
 ) -> GraphScope:
-    profile = OntologyBundleMapper().profile
-    pin = GestaltReadSessionFactory(graph).pin(
-        point=point,
-        graph_profile_fingerprint=profile.fingerprint,
-        through_commit=through_commit,
-    )
     return GraphScope(
         principal_id=policy.principal_id,
         authorization_fingerprint=policy.authorization_fingerprint,
@@ -359,8 +356,25 @@ def _local_scope(
         collection_ids=policy.collection_ids,
         source_instances=policy.source_instances,
         approvals=policy.approvals,
-        limits=LOCAL_RETRIEVAL_READ_LIMITS,
+        limits=limits,
     )
+
+
+def _local_scope(
+    graph: GestaltGraphStore,
+    policy: WritePolicy,
+    point: ReadPoint,
+    *,
+    through_commit: int | None = None,
+    limits: ReadLimits = LOCAL_RETRIEVAL_READ_LIMITS,
+) -> GraphScope:
+    profile = OntologyBundleMapper().profile
+    pin = GestaltReadSessionFactory(graph).pin(
+        point=point,
+        graph_profile_fingerprint=profile.fingerprint,
+        through_commit=through_commit,
+    )
+    return _scope_for_pin(policy, pin, limits=limits)
 
 
 def _load_pins(index_dir: Path) -> dict[str, Any]:
@@ -469,26 +483,95 @@ def sync_local_index(
     info_horizon: datetime | None = None,
     force_rebuild: bool = False,
     retire_previous: bool = False,
-    vector_search: VectorSearch = "exact",
+    prune_retired: bool = False,
+    vector_search: VectorSearchPolicy = "exact",
+    ann_threshold: int = ANN_AUTO_THRESHOLD,
 ) -> SyncReport:
     """Incrementally synchronize or rebuild a sealed LanceDB generation for the requested pin."""
     if embedder is None:
         raise ValueError(
             "sync_index requires embeddings configured on KnowledgeBase.open(..., embeddings=...)"
         )
+    if vector_search not in ("exact", "ann", "auto"):
+        raise ValueError("vector_search must be 'exact', 'ann', or 'auto'")
+    if type(ann_threshold) is not int or ann_threshold < 2:
+        raise ValueError("ann_threshold must be an integer >= 2")
+    initial_vs: VectorSearch = "exact" if vector_search == "auto" else vector_search
     local_pin = resolve_read_point(as_of=as_of, valid_time=valid_time, info_horizon=info_horizon)
-    config = _embedder_config(embedder, vector_search=vector_search)
+    config = _embedder_config(embedder, vector_search=initial_vs)
     pins = _load_pins(index_dir)
     hkey = _historical_key(local_pin.point) if local_pin.is_historical else None
     prev_entry = (
         (pins.get("historical") or {}).get(hkey) if local_pin.is_historical else pins.get("current")
     )
 
-    # Resume an interrupted current-view sync at its exact pinned point so already-staged
-    # sealed generations recover with zero duplicate writes and zero extra embeddings.
+    # Fast no-op check BEFORE opening a temporal read view (avoids full commit scan when unchanged).
     active_point = local_pin.point
     profile = OntologyBundleMapper().profile
     head = current_commit(graph, active_point, profile.fingerprint)
+    if (
+        not force_rebuild
+        and prev_entry is not None
+        and prev_entry.get("commit_horizon") == head
+        and prev_entry.get("ontology_fingerprint") == ontology_fingerprint
+        and prev_entry.get("embedder_fingerprint") == config.embedding_fingerprint
+        and isinstance(prev_entry.get("generation_id"), str)
+    ):
+        prev_gen_id = prev_entry["generation_id"]
+        prev_key = prev_gen_id.removeprefix("sha256:")
+        prev_path = index_dir / prev_key
+        if prev_path.is_dir() and not (index_dir / f"{prev_key}.retired").exists():
+            from ..integrations.lancedb import LanceDBHybridIndex
+
+            try:
+                manifest = LanceDBHybridIndex.describe(prev_path)
+                expected_cfg = (
+                    config.model_copy(update={"vector_search": manifest.identity.vector_search})
+                    if vector_search == "auto"
+                    else config
+                )
+                if (
+                    manifest.identity.generation_id == prev_gen_id
+                    and manifest.identity.configuration == expected_cfg
+                ):
+                    LanceDBHybridIndex.open(prev_path, manifest.identity, embedder)
+                    if not local_pin.is_historical:
+                        _clear_pending(index_dir)
+                    if prune_retired:
+                        prune_retired_generations(index_dir, pins)
+                    storage_bytes = sum(
+                        item.stat().st_size for item in prev_path.rglob("*") if item.is_file()
+                    )
+                    report = SyncReport(
+                        generation_id=prev_gen_id,
+                        previous_generation_id=prev_gen_id,
+                        mode="noop",
+                        commit_horizon=head,
+                        previous_commit_horizon=head,
+                        added_ids=(),
+                        updated_ids=(),
+                        deleted_ids=(),
+                        reembedded_ids=(),
+                        reused_vectors=0,
+                        embedded_items=0,
+                        embed_calls=0,
+                        scanned_rows=0,
+                        written_rows=0,
+                        storage_bytes=storage_bytes,
+                        reason="already-up-to-date",
+                        vector_search=manifest.identity.vector_search,
+                    )
+                    with log_stage("kb.sync_index", commit=head, force_rebuild=force_rebuild):
+                        _LOGGER.info(
+                            "Index sync noop in 0.0ms (reason=already-up-to-date, bytes=%d)",
+                            storage_bytes,
+                        )
+                    return report
+            except (ValueError, OSError):
+                pass
+
+    # Resume an interrupted current-view sync at its exact pinned point so already-staged
+    # sealed generations recover with zero duplicate writes and zero extra embeddings.
     if not local_pin.is_historical and not force_rebuild:
         pending = _load_pending(index_dir)
         if (
@@ -515,8 +598,6 @@ def sync_local_index(
                 },
             )
 
-    scope = _local_scope(graph, policy, active_point)
-
     def _publish(entry: dict[str, Any]) -> None:
         if local_pin.is_historical:
             assert hkey is not None
@@ -527,19 +608,30 @@ def sync_local_index(
         if not local_pin.is_historical:
             _clear_pending(index_dir)
 
-    _, report = run_incremental_sync(
-        graph,
-        index_dir,
-        scope,
-        config,
-        embedder,
-        _sync_budget(),
-        prev_entry=prev_entry,
-        ontology_fingerprint=ontology_fingerprint,
-        force_rebuild=force_rebuild,
-        retire_previous=retire_previous,
-        publish_hook=_publish,
-    )
+    # Pin and open in a SINGLE native temporal view to eliminate duplicate commit scans.
+    with GestaltReadSessionFactory(graph).open_pinned(
+        point=active_point,
+        graph_profile_fingerprint=profile.fingerprint,
+        scope_builder=lambda pin: _scope_for_pin(policy, pin),
+    ) as session:
+        _, report = run_incremental_sync(
+            graph,
+            index_dir,
+            session.scope,
+            config,
+            embedder,
+            _sync_budget(),
+            prev_entry=prev_entry,
+            ontology_fingerprint=ontology_fingerprint,
+            force_rebuild=force_rebuild,
+            retire_previous=retire_previous,
+            prune_retired=prune_retired,
+            vector_search_policy=vector_search,
+            ann_threshold=ann_threshold,
+            reader=session.reader,
+            pins_for_prune=pins,
+            publish_hook=_publish,
+        )
     if not local_pin.is_historical and report.mode == "noop":
         _clear_pending(index_dir)
     return report
@@ -548,6 +640,11 @@ def sync_local_index(
 def retire_local_index(index_dir: Path, generation_id: str) -> None:
     """Logically retire a local generation (fail closed even after restart)."""
     retire_local_generation(index_dir, generation_id)
+
+
+def prune_local_indexes(index_dir: Path) -> PruneReport:
+    """Reclaim disk space for retired local generations not referenced by active pins."""
+    return prune_retired_generations(index_dir, _load_pins(index_dir))
 
 
 class _Hydrator:
@@ -1423,8 +1520,13 @@ def _retrieve_graph_local(
             "mode='graph' requires entity_ids, relationship_ids, labels, relations, "
             "entity_types, filters, or a query"
         )
-    scope = _local_scope(graph, policy, local_pin.point)
-    with GestaltReadSessionFactory(graph).open(scope) as session:
+    profile = OntologyBundleMapper().profile
+    with GestaltReadSessionFactory(graph).open_pinned(
+        point=local_pin.point,
+        graph_profile_fingerprint=profile.fingerprint,
+        scope_builder=lambda pin: _scope_for_pin(policy, pin),
+    ) as session:
+        scope = session.scope
         reader = session.reader
         sel = _Selection()
         if (

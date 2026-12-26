@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import shutil
 from collections.abc import Callable
 from dataclasses import dataclass
 from pathlib import Path
@@ -12,14 +13,17 @@ from ..core.budgets import BudgetLedger
 from ..core.contracts import canonical_json
 from ..core.graph import GraphScope
 from ..core.logging import get_logger, log_stage
-from ..embeddings.hybrid import EmbeddingModel, IndexerConfig
-from ..retrieval.graph_hybrid import GraphHybridIndexer
+from ..core.ports.knowledge import KnowledgeReader
+from ..embeddings.hybrid import EmbeddingModel, IndexerConfig, VectorSearch
+from ..retrieval.graph_hybrid import GraphHybridIndexer, PreparedGraphIndex
 from .backends.gestaltdb import GestaltGraphStore
 from .hybrid import HybridVectorGraphStore, StaleIndexError
 from .mappings.ontology_bundle import OntologyBundleMapper
 from .readers import GestaltReadSessionFactory, current_commit
 
 SyncMode = Literal["noop", "incremental", "full-rebuild"]
+VectorSearchPolicy = Literal["exact", "ann", "auto"]
+ANN_AUTO_THRESHOLD = 10_000
 _LOGGER = get_logger(__name__)
 
 
@@ -43,6 +47,17 @@ class SyncReport:
     written_rows: int
     storage_bytes: int
     reason: str
+    vector_search: VectorSearch = "exact"
+
+
+@dataclass(frozen=True)
+class PruneReport:
+    """Summary of retired LanceDB generation directories reclaimed from disk."""
+
+    pruned_generations: tuple[str, ...]
+    reclaimed_bytes: int
+    orphaned_temp_dirs: int
+    skipped_active: tuple[str, ...] = ()
 
 
 @dataclass(frozen=True)
@@ -200,6 +215,11 @@ def run_incremental_sync(
     ontology_fingerprint: str | None,
     force_rebuild: bool = False,
     retire_previous: bool = False,
+    prune_retired: bool = False,
+    vector_search_policy: VectorSearchPolicy | None = None,
+    ann_threshold: int = ANN_AUTO_THRESHOLD,
+    reader: KnowledgeReader | None = None,
+    pins_for_prune: dict[str, Any] | None = None,
     publish_hook: Callable[[dict[str, Any]], None] | None = None,
 ) -> tuple[dict[str, Any], SyncReport]:
     """Build or incrementally refresh a sealed LanceDB generation and publish atomically.
@@ -209,6 +229,8 @@ def run_incremental_sync(
     """
     from ..integrations.lancedb import LanceDBHybridIndex
 
+    if type(ann_threshold) is not int or ann_threshold < 2:
+        raise ValueError("ann_threshold must be an integer >= 2")
     commit_horizon = scope.snapshot.commit_horizon
     assert commit_horizon is not None
     prev_gen_id = None if prev_entry is None else prev_entry.get("generation_id")
@@ -230,9 +252,14 @@ def run_incremental_sync(
             if prev_path.is_dir() and not (index_dir / f"{prev_key}.retired").exists():
                 try:
                     manifest = LanceDBHybridIndex.describe(prev_path)
+                    expected_cfg = config
+                    if vector_search_policy == "auto":
+                        expected_cfg = config.model_copy(
+                            update={"vector_search": manifest.identity.vector_search}
+                        )
                     if (
                         manifest.identity.generation_id == prev_gen_id
-                        and manifest.identity.configuration == config
+                        and manifest.identity.configuration == expected_cfg
                     ):
                         LanceDBHybridIndex.open(prev_path, manifest.identity, embedder)
                         report = SyncReport(
@@ -252,6 +279,7 @@ def run_incremental_sync(
                             written_rows=0,
                             storage_bytes=_dir_bytes(prev_path),
                             reason="already-up-to-date",
+                            vector_search=manifest.identity.vector_search,
                         )
                         _LOGGER.info(
                             "Index sync noop in %.1fms (reason=already-up-to-date, bytes=%d)",
@@ -262,7 +290,7 @@ def run_incremental_sync(
                 except (ValueError, OSError):
                     pass
 
-        # 2. Prepare authoritative projection from the pinned graph scope.
+        # 2. Prepare authoritative projection from the pinned graph scope (reusing caller's reader when supplied).
         t_prepare = perf_counter()
         indexer = GraphHybridIndexer(
             config=config,
@@ -271,8 +299,33 @@ def run_incremental_sync(
             allow_proposed=True,
         )
         owner = HybridVectorGraphStore(graph, index_dir, indexer)
-        with GestaltReadSessionFactory(graph).open(scope) as session:
-            prepared = indexer.prepare(session.reader)
+        if reader is not None:
+            prepared = indexer.prepare(reader)
+        else:
+            with GestaltReadSessionFactory(graph).open(scope) as session:
+                prepared = indexer.prepare(session.reader)
+
+        # Apply explicit deterministic ANN admission policy when vector_search_policy='auto'.
+        if vector_search_policy == "auto":
+            item_count = len(prepared.projected)
+            resolved_vs: VectorSearch = (
+                "ann" if item_count >= ann_threshold and item_count >= 2 else "exact"
+            )
+            if resolved_vs != config.vector_search:
+                config = config.model_copy(update={"vector_search": resolved_vs})
+                indexer = GraphHybridIndexer(
+                    config=config,
+                    backend=LanceDBHybridIndex,
+                    embedder=embedder,
+                    allow_proposed=True,
+                )
+                owner = HybridVectorGraphStore(graph, index_dir, indexer)
+                updated_identity = prepared.identity.model_copy(
+                    update={"vector_search": resolved_vs, "configuration": config}
+                )
+                prepared = PreparedGraphIndex(
+                    updated_identity, prepared.projected, prepared.evidence
+                )
         prepare_ms = (perf_counter() - t_prepare) * 1000.0
 
         new_gen_id = prepared.identity.generation_id
@@ -381,6 +434,13 @@ def run_incremental_sync(
                 owner.retire(prev_gen_id)
             except KeyError:
                 pass
+        if prune_retired:
+            active_pins = (
+                pins_for_prune
+                if pins_for_prune is not None
+                else {"current": entry, "historical": {}}
+            )
+            prune_retired_generations(index_dir, active_pins)
 
         storage_bytes = _dir_bytes(new_path)
         report = SyncReport(
@@ -400,10 +460,12 @@ def run_incremental_sync(
             written_rows=written_rows,
             storage_bytes=storage_bytes,
             reason=reason,
+            vector_search=config.vector_search,
         )
         _LOGGER.info(
             "Index sync %s in %.1fms (prepare=%.1fms diff=%.1fms build=%.1fms): "
-            "rows=%d embedded=%d reused=%d added=%d updated=%d deleted=%d bytes=%d reason=%s",
+            "rows=%d embedded=%d reused=%d added=%d updated=%d deleted=%d "
+            "vector_search=%s bytes=%d reason=%s",
             mode,
             (perf_counter() - t_start) * 1000.0,
             prepare_ms,
@@ -415,6 +477,7 @@ def run_incremental_sync(
             len(added_ids),
             len(updated_ids),
             len(deleted_ids),
+            config.vector_search,
             storage_bytes,
             reason,
         )
@@ -429,3 +492,58 @@ def retire_local_generation(index_dir: Path, generation_id: str) -> None:
     if not target.is_dir() and not marker.exists():
         raise KeyError(generation_id)
     marker.touch(exist_ok=True)
+
+
+def prune_retired_generations(index_dir: Path, pins: dict[str, Any]) -> PruneReport:
+    """Reclaim disk space for retired generations not referenced by active pins.
+
+    Preserves ``<key>.retired`` tombstone markers so fail-closed retirement stays
+    enforced across restarts, and removes orphaned ``.synirmos-rag-*`` staging dirs.
+    """
+    if not index_dir.is_dir():
+        return PruneReport((), 0, 0, ())
+    active_ids: set[str] = set()
+    curr = pins.get("current")
+    if isinstance(curr, dict) and isinstance(curr.get("generation_id"), str):
+        active_ids.add(curr["generation_id"])
+    for hist in (pins.get("historical") or {}).values():
+        if isinstance(hist, dict) and isinstance(hist.get("generation_id"), str):
+            active_ids.add(hist["generation_id"])
+
+    pruned: list[str] = []
+    skipped_active: list[str] = []
+    reclaimed = 0
+    orphans = 0
+
+    for item in sorted(index_dir.iterdir()):
+        if item.is_dir() and item.name.startswith(".synirmos-rag-"):
+            reclaimed += _dir_bytes(item)
+            shutil.rmtree(item, ignore_errors=True)
+            orphans += 1
+            continue
+        if item.is_file() and item.name.endswith(".retired"):
+            gen_key = item.name.removesuffix(".retired")
+            gen_id = f"sha256:{gen_key}"
+            gen_dir = index_dir / gen_key
+            if not gen_dir.is_dir():
+                continue
+            if gen_id in active_ids:
+                skipped_active.append(gen_id)
+                continue
+            reclaimed += _dir_bytes(gen_dir)
+            shutil.rmtree(gen_dir)
+            pruned.append(gen_id)
+
+    if pruned or orphans:
+        _LOGGER.info(
+            "Pruned %d retired generation(s) and %d orphan temp dir(s), reclaimed %d bytes",
+            len(pruned),
+            orphans,
+            reclaimed,
+        )
+    return PruneReport(
+        pruned_generations=tuple(pruned),
+        reclaimed_bytes=reclaimed,
+        orphaned_temp_dirs=orphans,
+        skipped_active=tuple(skipped_active),
+    )

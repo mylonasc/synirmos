@@ -112,8 +112,35 @@ def _pin(
 
 def current_commit(store, point: ReadPoint, graph_profile_fingerprint: str) -> int:
     """Newest commit prefix a fresh view sees; lets review detect a stale pin."""
-    with _native_view(store, point, None) as (_, view):
-        return view.provenance.commit_horizon
+    del point, graph_profile_fingerprint
+    store.check_ready()
+    db = store._db
+    try:
+        ctx = db.current_read_view(capture_provenance=False)
+    except NotImplementedError as exc:
+        raise UnsupportedReadError("backend cannot pin native reads") from exc
+    with ctx as snapshot:
+        if not snapshot.store.snapshot_identity.verifiable:
+            raise UnsupportedReadError("backend cannot verify its native snapshot")
+        temporal = snapshot.temporal
+        allocated, _ = temporal.sequence()
+        if allocated <= 0:
+            return 0
+        # Walk metadata markers without deep-copying commit payloads (exact parity with
+        # open_temporal_view: stops before any commit_key missing its visible marker).
+        latest = 0
+        get_meta = snapshot.store.get_metadata
+        for commit_id in range(1, allocated + 1):
+            if get_meta(temporal.visible_key(commit_id)) is not None:
+                latest = commit_id
+            elif get_meta(temporal.commit_key(commit_id)) is not None:
+                break
+        if latest and temporal.get_temporal_commit(latest) is None:
+            with _native_view(
+                store, ReadPoint(valid_time=datetime.now(), info_horizon=datetime.now()), None
+            ) as (_, view):
+                return view.provenance.commit_horizon
+        return latest
 
 
 class GestaltScopedReader:
@@ -484,13 +511,26 @@ class GestaltScopedReader:
 class PinnedReadSession:
     """Own native MVCC + temporal views; borrowed readers cannot outlive them."""
 
-    def __init__(self, store, scope: GraphScope) -> None:
+    def __init__(
+        self,
+        store,
+        scope: GraphScope,
+        *,
+        _stack: ExitStack | None = None,
+        _snapshot: object | None = None,
+        _view: object | None = None,
+    ) -> None:
         # Negotiate before index checks, snapshot opening or native authentication.
         READ_CAPABILITIES.require(scope.limits)
         if scope.snapshot.commit_horizon is None:
             raise ValueError(
                 "an adapter-issued snapshot pin with explicit commit horizon is required"
             )
+        if _stack is not None and _snapshot is not None and _view is not None:
+            self._stack = _stack
+            self._reader = GestaltScopedReader(store, scope, _snapshot, _view)
+            self._scope, self._closed = scope, False
+            return
         self._stack = ExitStack()
         try:
             snapshot, view = self._stack.enter_context(
@@ -564,3 +604,33 @@ class GestaltReadSessionFactory:
 
     def open(self, scope: GraphScope) -> PinnedReadSession:
         return PinnedReadSession(self._store, scope)
+
+    def open_pinned(
+        self,
+        *,
+        point: ReadPoint,
+        graph_profile_fingerprint: str,
+        scope_builder,
+        through_commit: int | None = None,
+        ontology_release: str | None = None,
+        rule_pack_id: str | None = None,
+        event_end: datetime | None = None,
+    ) -> PinnedReadSession:
+        """Pin and open a read session in one native temporal view open (no duplicate scan)."""
+        stack = ExitStack()
+        try:
+            snapshot, view = stack.enter_context(_native_view(self._store, point, through_commit))
+            pin = _pin(
+                view, point, graph_profile_fingerprint, ontology_release, rule_pack_id, event_end
+            )
+            scope = scope_builder(pin)
+            return PinnedReadSession(
+                self._store,
+                scope,
+                _stack=stack,
+                _snapshot=snapshot,
+                _view=view,
+            )
+        except BaseException:
+            stack.close()
+            raise
