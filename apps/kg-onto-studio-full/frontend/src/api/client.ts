@@ -3,8 +3,14 @@ import type {
   IngestRunsResponse,
   LogLevel,
   LogsResponse,
+  ModelCatalogItem,
+  ModelSettingsData,
+  ModelsStateResponse,
   OntologyDict,
   PdfIngestRunView,
+  ProviderCatalogProbePayload,
+  ProviderProfileSavePayload,
+  ProviderProfileView,
   PruneIndexesResponse,
   SaveOntologyResponse,
   SimpleCypherResponse,
@@ -194,4 +200,29 @@ export const logsApi = {
   setLevel: (level: LogLevel) => postJson<{ level: LogLevel }>("/api/logs/level", { level }),
 
   clear: () => postJson<{ cleared: number; level: LogLevel }>("/api/logs/clear", {}),
+};
+
+export const modelsApi = {
+  getState: (signal?: AbortSignal) => getJson<ModelsStateResponse>("/api/models/state", signal),
+
+  saveSettings: (settings: ModelSettingsData) =>
+    postJson<ModelSettingsData>("/api/models", settings),
+
+  saveProvider: (payload: ProviderProfileSavePayload) =>
+    postJson<ProviderProfileView>("/api/models/providers", payload),
+
+  deleteProvider: (providerId: string) =>
+    postJson<{ deleted: string }>(
+      `/api/models/providers/${encodeURIComponent(providerId)}/delete`,
+      {},
+    ),
+
+  probeCatalog: (payload: ProviderCatalogProbePayload) =>
+    postJson<{ models: ModelCatalogItem[] }>("/api/models/providers/catalog", payload),
+
+  discoverCatalog: (providerId: string) =>
+    postJson<{ models: ModelCatalogItem[] }>(
+      `/api/models/providers/${encodeURIComponent(providerId)}/catalog`,
+      {},
+    ),
 };

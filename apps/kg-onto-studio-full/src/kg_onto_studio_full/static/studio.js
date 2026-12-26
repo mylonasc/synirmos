@@ -1,5 +1,4 @@
 import {buildClassPalette, mountGraphSourcesViz} from "./graph-viz.js?v=4";
-import {initSimpleWorkflow} from "./simple-workflow.js?v=2";
 import {turtleEditor} from "./turtle-editor.js";
 import {connectWorkflow} from "./workflow-map.js?v=6";
 
@@ -2173,12 +2172,6 @@ $("logs-clear").addEventListener("click", () => {
     await loadLogs({quiet: true});
     return `Cleared ${res.cleared} buffered log entries.`;
   });
-});
-
-const simpleWorkflow = initSimpleWorkflow({
-  api,
-  run,
-  openModels: () => document.querySelector('[data-pane="models"]').click(),
 });
 
 run(async () => {

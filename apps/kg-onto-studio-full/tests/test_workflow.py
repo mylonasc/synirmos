@@ -443,7 +443,7 @@ def test_induction_is_grounded_reviewed_and_pinned(tmp_path):
 
 def test_local_http_and_source_bytes(tmp_path):
     with client(tmp_path) as c:
-        index = c.get("/")
+        index = c.get("/governed")
         assert "KG Onto Studio Full" in index.text
         assert 'src="/static/studio.js?v=' in index.text
         assert 'id="turtle-draft"' in index.text

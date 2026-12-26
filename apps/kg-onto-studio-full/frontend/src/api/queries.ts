@@ -1,9 +1,12 @@
 import { useEffect, useRef } from "react";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
-import { logsApi, simpleApi, type GraphQueryParams } from "./client";
+import { logsApi, modelsApi, simpleApi, type GraphQueryParams } from "./client";
 import type {
   LogLevel,
+  ModelSettingsData,
   OntologyDict,
+  ProviderCatalogProbePayload,
+  ProviderProfileSavePayload,
   SimpleIngestRequest,
   SimplePdfIngestParams,
   SimpleReplaceRequest,
@@ -12,6 +15,7 @@ import type {
 
 export const queryKeys = {
   simpleState: ["simple", "state"] as const,
+  modelsState: ["models", "state"] as const,
   simpleGraph: (params: GraphQueryParams) => ["simple", "graph", params] as const,
   ingestRuns: ["simple", "ingest-runs"] as const,
   sourceDoc: (revisionId: string) => ["simple", "source", revisionId] as const,
@@ -196,5 +200,58 @@ export function useClearLogs() {
     onSuccess: () => {
       void queryClient.invalidateQueries({ queryKey: ["logs"] });
     },
+  });
+}
+
+export function useModelsState() {
+  return useQuery({
+    queryKey: queryKeys.modelsState,
+    queryFn: ({ signal }) => modelsApi.getState(signal),
+    staleTime: 10_000,
+  });
+}
+
+export function useSaveModelSettings() {
+  const queryClient = useQueryClient();
+  return useMutation({
+    mutationFn: (settings: ModelSettingsData) => modelsApi.saveSettings(settings),
+    onSuccess: () => {
+      void queryClient.invalidateQueries({ queryKey: queryKeys.modelsState });
+      void queryClient.invalidateQueries({ queryKey: queryKeys.simpleState });
+    },
+  });
+}
+
+export function useSaveProvider() {
+  const queryClient = useQueryClient();
+  return useMutation({
+    mutationFn: (payload: ProviderProfileSavePayload) => modelsApi.saveProvider(payload),
+    onSuccess: () => {
+      void queryClient.invalidateQueries({ queryKey: queryKeys.modelsState });
+      void queryClient.invalidateQueries({ queryKey: queryKeys.simpleState });
+    },
+  });
+}
+
+export function useDeleteProvider() {
+  const queryClient = useQueryClient();
+  return useMutation({
+    mutationFn: (providerId: string) => modelsApi.deleteProvider(providerId),
+    onSuccess: () => {
+      void queryClient.invalidateQueries({ queryKey: queryKeys.modelsState });
+      void queryClient.invalidateQueries({ queryKey: queryKeys.simpleState });
+    },
+  });
+}
+
+export function useProbeProviderCatalog() {
+  return useMutation({
+    mutationFn: (payload: ProviderCatalogProbePayload) => modelsApi.probeCatalog(payload),
+  });
+}
+
+export function useDiscoverProviderCatalog() {
+  return useMutation({
+    mutationFn: (providerId: string) => modelsApi.discoverCatalog(providerId),
   });
 }

@@ -45,11 +45,14 @@ export function AppShell({
   children,
 }: AppShellProps) {
   const [logsOpen, setLogsOpen] = useState(false);
+  const [logsPaused, setLogsPaused] = useState(false);
+  const [logStageFilter, setLogStageFilter] = useState("");
+  const [logSearch, setLogSearch] = useState("");
   const [confirmReset, setConfirmReset] = useState(false);
 
   const syncMutation = useSyncIndex();
   const resetMutation = useResetSimpleKb();
-  const logsQuery = useLogs(logsOpen);
+  const logsQuery = useLogs(logsOpen && !logsPaused, undefined, logStageFilter.trim() || undefined);
   const setLevelMutation = useSetLogLevel();
   const clearLogsMutation = useClearLogs();
 
@@ -59,7 +62,6 @@ export function AppShell({
     label: string;
     icon: typeof Layers;
     badge?: string | number;
-    sliceTag?: string;
   }> = [
     {
       id: "ontology",
@@ -87,7 +89,6 @@ export function AppShell({
       step: "4",
       label: "Search & Cypher",
       icon: Search,
-      sliceTag: "UI-4",
     },
     {
       id: "settings",
@@ -95,7 +96,6 @@ export function AppShell({
       label: "Models & Settings",
       icon: Settings,
       badge: state ? state.engines.length : undefined,
-      sliceTag: "UI-5",
     },
   ];
 
@@ -136,7 +136,7 @@ export function AppShell({
                 Synirmos KB Studio
               </span>
               <span className="rounded bg-indigo-500/15 px-1.5 py-0.5 text-[10px] font-semibold uppercase tracking-wide text-indigo-300">
-                React · Alpha
+                KB Studio
               </span>
             </div>
             <p className="text-[11px] text-slate-400">
@@ -239,7 +239,7 @@ export function AppShell({
           )}
 
           <a
-            href="/"
+            href="/governed"
             className="inline-flex items-center gap-1 rounded-lg border border-slate-800 px-2.5 py-1 text-xs text-slate-400 transition hover:border-slate-700 hover:text-slate-200"
           >
             Governed Studio
@@ -282,15 +282,11 @@ export function AppShell({
                     <Icon className="h-4 w-4 shrink-0" />
                     <span className="truncate">{item.label}</span>
                   </span>
-                  {item.badge !== undefined ? (
+                  {item.badge !== undefined && (
                     <span className="rounded-full bg-slate-800 px-2 py-0.5 text-[11px] font-medium text-slate-300">
                       {item.badge}
                     </span>
-                  ) : item.sliceTag ? (
-                    <span className="rounded bg-slate-800/70 px-1.5 py-0.5 text-[10px] text-slate-500">
-                      {item.sliceTag}
-                    </span>
-                  ) : null}
+                  )}
                 </button>
               );
             })}
@@ -329,8 +325,8 @@ export function AppShell({
           aria-label="Backend logs"
           className="flex h-56 shrink-0 flex-col border-t border-slate-800 bg-slate-950"
         >
-          <div className="flex items-center justify-between border-b border-slate-800 px-4 py-2">
-            <div className="flex items-center gap-3">
+          <div className="flex flex-wrap items-center justify-between gap-2 border-b border-slate-800 px-4 py-2">
+            <div className="flex flex-wrap items-center gap-2.5">
               <span className="inline-flex items-center gap-1.5 text-xs font-semibold text-slate-200">
                 <Terminal className="h-3.5 w-3.5 text-indigo-400" />
                 Backend Pipeline Logs
@@ -347,8 +343,36 @@ export function AppShell({
                   </option>
                 ))}
               </select>
+              <input
+                type="text"
+                value={logStageFilter}
+                onChange={(e) => setLogStageFilter(e.target.value)}
+                placeholder="stage (e.g. kb.pipeline)"
+                aria-label="Filter logs by stage"
+                className="w-36 rounded border border-slate-800 bg-slate-900 px-2 py-0.5 text-[11px] text-slate-200 placeholder:text-slate-600 focus:border-indigo-500 focus:outline-none"
+              />
+              <input
+                type="search"
+                value={logSearch}
+                onChange={(e) => setLogSearch(e.target.value)}
+                placeholder="search message..."
+                aria-label="Search backend log messages"
+                className="w-36 rounded border border-slate-800 bg-slate-900 px-2 py-0.5 text-[11px] text-slate-200 placeholder:text-slate-600 focus:border-indigo-500 focus:outline-none"
+              />
             </div>
             <div className="flex items-center gap-2">
+              <button
+                type="button"
+                onClick={() => setLogsPaused((v) => !v)}
+                className={cn(
+                  "rounded border px-2 py-0.5 text-[11px]",
+                  logsPaused
+                    ? "border-amber-500/40 bg-amber-500/10 text-amber-200"
+                    : "border-slate-800 text-slate-400 hover:bg-slate-900 hover:text-slate-200",
+                )}
+              >
+                {logsPaused ? "Resume" : "Pause"}
+              </button>
               <button
                 type="button"
                 onClick={() => clearLogsMutation.mutate()}
@@ -367,8 +391,18 @@ export function AppShell({
             </div>
           </div>
           <div className="flex-1 overflow-y-auto p-3 font-mono text-[11px] leading-relaxed">
-            {logsQuery.data?.entries.length ? (
-              logsQuery.data.entries.map((entry) => (
+            {(() => {
+              const needle = logSearch.trim().toLowerCase();
+              const entries = (logsQuery.data?.entries ?? []).filter((e) =>
+                needle
+                  ? e.message.toLowerCase().includes(needle) ||
+                    e.stage.toLowerCase().includes(needle)
+                  : true,
+              );
+              if (!entries.length) {
+                return <p className="text-slate-500">No backend logs match the current filter.</p>;
+              }
+              return entries.map((entry) => (
                 <div key={entry.seq} className="flex gap-2 py-0.5 text-slate-300">
                   <span className="shrink-0 text-slate-500">
                     {entry.timestamp.slice(11, 19)}
@@ -393,11 +427,14 @@ export function AppShell({
                     </span>
                   )}
                   <span className="break-all text-slate-200">{entry.message}</span>
+                  {entry.fields && Object.keys(entry.fields).length > 0 && (
+                    <span className="shrink-0 text-[10px] text-slate-500">
+                      {JSON.stringify(entry.fields)}
+                    </span>
+                  )}
                 </div>
-              ))
-            ) : (
-              <p className="text-slate-500">No backend logs captured yet.</p>
-            )}
+              ));
+            })()}
           </div>
         </section>
       )}
