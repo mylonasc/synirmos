@@ -36,8 +36,15 @@ from .evaluation import (
     load_jere_gold,
     score_jere,
 )
-from .evidence_spans import evidence_span_for, evidence_spans_for, locate_all_quotes, locate_quote
-from .jere_extractor import JereExtractor, ProposalReport
+from .evidence_spans import (
+    evidence_span_and_quote_for,
+    evidence_span_for,
+    evidence_spans_and_quotes_for,
+    evidence_spans_for,
+    locate_all_quotes,
+    locate_quote,
+)
+from .jere_extractor import JereExtractor, ProposalReport, RejectedCandidate
 from .limits import JereLimits
 from .models import build_chat_model
 from .parsing_context import (
@@ -82,6 +89,7 @@ __all__ = [
     "ParsingContext",
     "ProposalReport",
     "ProposerVocabulary",
+    "RejectedCandidate",
     "RelationLabel",
     "RelationView",
     "RollingDiscourse",
@@ -91,7 +99,9 @@ __all__ = [
     "cache_key",
     "check_model",
     "estimate_tokens",
+    "evidence_span_and_quote_for",
     "evidence_span_for",
+    "evidence_spans_and_quotes_for",
     "evidence_spans_for",
     "feedback_message",
     "load_jere_gold",

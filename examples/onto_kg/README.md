@@ -6,11 +6,17 @@ Run `uv run --with jupyter jupyter lab examples/onto_kg/notebooks/` from the che
 
 ## Build from a source
 
-For the architecture refactor, run `uv run python -m examples.onto_kg.reference_workloads`.
-These [three offline baselines](../../docs/S0_REFERENCE_WORKLOADS.md) exercise Git
-comparisons, scoped citation retrieval and repeated ingestion with the current API.
+Start with the ordinary `KnowledgeBase` workflow (zero write policies, review journals, or release exports):
 
-- How do I turn staff notes into sections? [Bring your own parser](notebooks/custom_parser.ipynb)
+- [Quickstart notebook](notebooks/00_quickstart.ipynb) — sentence to `KnowledgeBase`, Cypher, replacement, and optional hybrid search.
+- [Bring your own parser](notebooks/custom_parser.ipynb) — pure `parse_enriched` joint parser preserving UTF-8/CRLF spans into `KnowledgeBase.ingest`.
+- [Migrated S0 reference workloads](s0_migrated.py) — repository merge + AST + Markdown, Apollo/Hermes filtered reasoning, and growing S6+S7 lifecycle (`uv run --extra rag python -m examples.onto_kg.s0_migrated`).
+- [Multi-language repository](multilang_repository.py) · [Agent context](agent_context.py) · [Filtered reasoning](filtered_reasoning.py) · [Context-assisted ingestion](context_ingestion.py) · [Incremental sync](incremental_sync.py).
+- Frozen S0 baseline comparison: `uv run python -m examples.onto_kg.reference_workloads` ([S0 baselines](../../docs/S0_REFERENCE_WORKLOADS.md)).
+- Governed & queued application examples (`synirmos.governance`): [simplified_lifecycle.py](simplified_lifecycle.py), [local_job_queue.py](local_job_queue.py), [job_worker_lifecycle.py](job_worker_lifecycle.py), [queued_passage.py](queued_passage.py). See [docs/MIGRATION.md](../../docs/MIGRATION.md).
+
+- How do I emit tables, layout and text during parsing? [Joint parser](joint_parser.py) with a synthetic PDF decoder and native item locators.
+- How do I emit deterministic file relationships? [Build a bounded enrichment](custom_enrichment.py) without opening a database.
 - Which types and relationships belong in the graph? [Define a vocabulary](notebooks/00_ontology_registry.ipynb)
 - What could a reader see before the vocabulary changed? [Publish and reopen a vocabulary](notebooks/01_ontology_in_graph.ipynb)
 - Which proposals are safe to present for review? [From text to a candidate link](notebooks/03_guided_extraction.ipynb)

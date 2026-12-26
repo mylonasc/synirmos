@@ -7,6 +7,19 @@ Applications can query published records with citations and replay earlier views
 
 Built-in inputs include plain text, Markdown, local Git history, Python source and selected GitHub issues and pull requests. [Custom parsers](examples/onto_kg/notebooks/custom_parser.ipynb) operate on captured bytes.
 
+## Source-first joint parsing
+
+`synirmos.enrichment.parse_enriched` invokes `parser(source, out)` once on an
+explicitly selected input. A source may be a comparison, bounded record stream,
+directory listing or captured document. The parser contributes deterministic
+entities, relationships, layout metadata and optional passages directly during
+reading. Native records use stable source and observation keys and native evidence
+locators. Captured documents additionally support verified byte spans. A separate
+enrichment pass and a text projection are optional. See the [listing](examples/onto_kg/custom_enrichment.py)
+and [layout parser](examples/onto_kg/joint_parser.py). `KnowledgeBase.ingest`
+persists one bounded observation with evidence and scope in the existing
+GestaltDB transaction. See the [structural graph guide](docs/STRUCTURAL_GRAPH.md).
+
 ## Local workspace
 
 `KnowledgeBase.open(path)` is the S1A entry point for a trusted, single-owner
@@ -20,9 +33,28 @@ explicit grants and policies; no automatic adoption or format conversion.
 Validity defaults to first capture. Backdating `valid_from` never backdates
 knowledge. A `document(key, at=...)` lookup uses that instant for both source
 validity and knowledge. Repeating the same text and validity reuses the original
-observation. Different text or validity at an existing key is refused; writing a
-new key is independent evidence, not replacement. Explicit replacement belongs
-to S3. A missing visible key returns `None`; incomplete reads fail explicitly.
+observation. Different text or validity at an existing key is refused by
+`ingest_text`; writing a new key is independent evidence, not replacement. Use
+`replace_text(text, key=..., replacing=revision_id)` to replace a local plain-text
+revision atomically. It retires only that revision's lexical records and evidence
+from the replacement time onward. Older scoped reads remain reproducible, and a
+retry cannot overwrite a newer revision. A missing visible key returns `None`;
+incomplete reads fail explicitly.
+
+## Ontology without publication
+
+`Ontology.from_dict` and `Ontology.load` create one immutable definition without
+an export/manifest round trip, database, model or release activation. Its
+`vocabulary` supplies labels, definitions and aliases; `schema` supplies extraction
+constraints; `compiled.native` supplies the existing GestaltDB ontology program.
+Normal construction uses the existing registry validation and native compiler
+internally, not another engine. No source availability is inferred from definition
+metadata. Compilation is reused for that object. See [input formats and examples](docs/ONTOLOGY_API.md).
+Local structural writes bind the optional `KnowledgeBase.open(ontology=...)`
+definition and known parser/configuration identity. `observation` resolves the
+exact definition visible at the requested time; loading a new default does not
+reinterpret existing observations. This is not an approved ontology activation
+in a governed store, nor does it constrain source-derived structural labels.
 
 ## Core capabilities
 
@@ -59,7 +91,11 @@ importer. See the [documentation](docs/README.md) for supported workflows.
 
 | Package | Responsibility |
 | --- | --- |
-| `synirmos.facade` | High-level composition entry point (`Synirmos.open`, `KnowledgeStore`, `KnowledgePublisher`, `Session`, `TrustedAccess`) |
+| `synirmos.workspace` | Ordinary single-owner local workspace (`KnowledgeBase.open`, `ingest`, `ingest_text`, `replace_text`, `cypher`, `sync_index`, `retrieve`) |
+| `synirmos.ontology` | Direct definition, structural packs, composition, vocabulary and extraction/native compilation without lifecycle administration |
+| `synirmos.pipeline` | Declarative acquisition & context-assisted extraction pipeline (`Pipeline`, no job queue) |
+| `synirmos.governance` | Explicit application governance, review journals, approved publication, specialist reasoning contracts, and durable SQLite job dispatch (`Synirmos`, `KnowledgePublisher`, `StagingStore`, `SqliteJobQueue`, `JobDispatcher`) |
+| `synirmos.facade` | Governed store/session/publisher implementation re-exported via `synirmos.governance` |
 | `synirmos.core` | Validated contracts, primitives, paging, identity, provenance, configuration, budgets, events, ports |
 | `synirmos.sources` | Explicit document capture/projections, Git history and bounded GitHub evidence discovery |
 | `synirmos.parsing` | Pure shared document parsing, source maps and deterministic chunking |

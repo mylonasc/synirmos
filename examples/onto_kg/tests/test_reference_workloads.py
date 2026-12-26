@@ -30,11 +30,41 @@ def test_merge_has_two_distinct_comparisons_and_a_grounded_symbol(workload, tmp_
     symbol = ast.parse(result["source"]).body[0]
     assert symbol.name == "Gateway"
     assert ast.get_docstring(symbol) == "Gateway depends on Keycloak."
+    enriched = workload.repository_ast(result)
+    file, version, klass = enriched.entities
+    of_file, definition = enriched.relations
+    assert (version.label, of_file.predicate, file.label) == ("FileVersion", "OF_FILE", "File")
+    assert (version.label, definition.predicate, klass.label) == ("FileVersion", "DEFINES", "Class")
+    assert (definition.source, definition.target) == (version.id, klass.id)
+    [docstring] = enriched.passages
+    assert docstring.owner == klass.id
+    assert (
+        docstring.span.extract(result["source"].encode()) == b'"""Gateway depends on Keycloak."""'
+    )
 
 
-@pytest.mark.xfail(strict=True, reason="S2 #157: explicit second parent mislabeled first-parent")
-def test_second_parent_label(workload, tmp_path):
-    assert workload.repository(tmp_path / "repo")["changes"][1]["comparison"] != "first-parent"
+def test_two_parents_and_diffs_emit_composable_graph_facts(workload, tmp_path):
+    result = workload.repository(tmp_path / "repo")
+    assert [c["comparison"] for c in result["changes"]] == ["first-parent", "other-parent"]
+    batch = workload.repository_changes(result)
+    assert batch == workload.repository_changes(result)
+    source = {e.id: e for e in batch.entities}
+    change_ids = {e.id for e in batch.entities if e.label == "Change"}
+    assert len(change_ids) == 2
+    comparisons = [
+        source[e.target].key for e in batch.relations if e.predicate == "COMPARED_AGAINST"
+    ]
+    assert comparisons == result["parents"]
+    [renamed] = [e for e in batch.relations if e.predicate == "MODIFIES"]
+    [new_version] = [e for e in batch.relations if e.predicate == "NEW_VERSION"]
+    [deleted] = [e for e in batch.relations if e.predicate == "DELETES"]
+    assert source[deleted.target].key == "docs/legacy.md"
+    assert not any(
+        e.source == deleted.source and e.predicate == "NEW_VERSION" for e in batch.relations
+    )
+    ast_entities = workload.repository_ast(result).entities
+    assert renamed.target == ast_entities[0].id
+    assert new_version.target == ast_entities[1].id
 
 
 def test_scoping_before_top_one_and_citation(workload, tmp_path):
@@ -63,6 +93,14 @@ def test_timing_owners_and_replay(workload, history):
         assert workload.quotes(history[key]) == [workload.ALIAS]
 
 
-@pytest.mark.xfail(strict=True, reason="S3 #158: same-key ingest alone does not retire old text")
-def test_prior_alias_is_not_a_current_hit(history):
-    assert all(not history[key]["chunk_ids"] for key in ("after", "replayed"))
+def test_governed_append_does_not_imply_replacement(workload, history):
+    for key in ("after", "replayed"):
+        assert workload.quotes(history[key]) == [workload.ALIAS]
+
+
+def test_local_replacement_retires_the_exact_prior_occurrence(monkeypatch, tmp_path):
+    monkeypatch.syspath_prepend(str(Path(__file__).resolve().parents[3]))
+    from examples.onto_kg.replace_note import run
+
+    current = run(tmp_path / "local")
+    assert current == ["John Smith withdrew the previous alias."]

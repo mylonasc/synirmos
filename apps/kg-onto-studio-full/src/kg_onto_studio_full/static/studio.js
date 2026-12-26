@@ -1,6 +1,7 @@
 import {buildClassPalette, mountGraphSourcesViz} from "./graph-viz.js?v=4";
+import {initSimpleWorkflow} from "./simple-workflow.js?v=2";
 import {turtleEditor} from "./turtle-editor.js";
-import {connectWorkflow} from "./workflow-map.js?v=5";
+import {connectWorkflow} from "./workflow-map.js?v=6";
 
 const $ = (id) => document.getElementById(id);
 const draftInput = $("turtle-draft");
@@ -423,10 +424,33 @@ function engineOptions(source) {
   ];
 }
 
+function unavailableChatProviderHints() {
+  const caps = state?.models?.capabilities ?? {};
+  const notes = [];
+  for (const item of configuredProviders()) {
+    if (!item.supports_chat) continue;
+    if (!caps[item.kind]) {
+      notes.push(`${item.name} is hidden because the ${item.kind} adapter is not installed (run: uv sync --extra ${item.kind}).`);
+    } else if (!item.chat_model) {
+      notes.push(`${item.name} is hidden because no chat model ID is set in Model settings.`);
+    }
+  }
+  return notes;
+}
+
+function updateProposerHint() {
+  const hint = $("proposer-hint");
+  if (!hint) return;
+  const notes = unavailableChatProviderHints();
+  hint.hidden = !notes.length;
+  hint.textContent = notes.join(" ");
+}
+
 function updateChunks(reset = false) {
   const source = state.sources.find((s) => s.id === $("extract-source").value);
   options("chunk", Array.from({length: source?.chunks ?? 0}, (_, i) => [String(i), passageLabel(source, i)]), null, reset ? "0" : undefined);
   options("engine", engineOptions(source), null, reset ? "" : undefined);
+  updateProposerHint();
   if (reset) {
     $("share-passage").checked = false;
     $("share-context").checked = true;
@@ -1351,7 +1375,10 @@ async function render() {
 function activatePane(button) {
   active = button.dataset.pane;
   for (const tab of document.querySelectorAll("[data-pane]")) tab === button ? tab.setAttribute("aria-current", button.classList.contains("configuration") ? "true" : "step") : tab.removeAttribute("aria-current");
-  for (const pane of document.querySelectorAll(".pane")) pane.hidden = pane.id !== active;
+  for (const pane of document.querySelectorAll(".pane")) {
+    if (pane.id === "simple-workspace") continue;
+    pane.hidden = pane.id !== active;
+  }
 }
 
 for (const button of document.querySelectorAll("[data-pane]")) {
@@ -2052,7 +2079,9 @@ action("full-reset", "click", async () => {
   for (const id of ["draft-preview", "ontology-view", "source-view", "proposal-view", "graph-view", "search-view", "reason-pin-view", "evolution-view", "maintenance-view", "reason-view", "index-view", "job-view", "preset-view", "pack-view", "rule-report"]) {
     $(id).replaceChildren();
   }
+  simpleWorkflow.clearViews();
   await refresh();
+  await simpleWorkflow.refreshIfActive();
   setTurtle(state.turtle_template.text);
   $("base-iri").value = state.turtle_template.base_iri;
   $("traversal").value = state.turtle_template.traversal.join(", ");
@@ -2144,6 +2173,12 @@ $("logs-clear").addEventListener("click", () => {
     await loadLogs({quiet: true});
     return `Cleared ${res.cleared} buffered log entries.`;
   });
+});
+
+const simpleWorkflow = initSimpleWorkflow({
+  api,
+  run,
+  openModels: () => document.querySelector('[data-pane="models"]').click(),
 });
 
 run(async () => {

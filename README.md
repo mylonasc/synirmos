@@ -1,140 +1,127 @@
 # Synirmos
 
-**Build and maintain knowledge graphs with your own parsers and versioned ontologies.**
+**Build, enrich, index, and query ontology-guided knowledge graphs with verified source evidence.**
 
-Suppose a staff note says *Ada works for Harbor*. A parser locates the passage. An ontology defines `Person → works for → Organization`. Synirmos can store the passage, publish the relationship with its supporting quote, and answer “Who employs Ada?” If the note is corrected, you can withdraw its support and still reproduce an earlier answer.
+Synirmos combines deterministic structural parsers (Python, TypeScript/JavaScript, Markdown, Git history, or your own `Enricher`), direct ontology definitions (`Ontology`), contextual entity/relation extraction (`Pipeline`), native GestaltDB graph queries, and incremental LanceDB hybrid + reasoning retrieval (`RetrievalContext`) behind one local workspace API — with zero write policies, review journals, or job queues required for ordinary use.
 
-## Start with your data
+## Quickstart: acquire → query → contextual re-ingestion
 
-For an isolated local note, use a new or empty workspace directory:
+A complete offline flow — define an ontology, ingest with extraction, sync the LanceDB hybrid index, retrieve cited & reasoned context, re-ingest with `context="hybrid"`, and replace superseded text while preserving history:
 
 ```python
-from synirmos import KnowledgeBase
+from synirmos import KnowledgeBase, Ontology, Pipeline
+from synirmos.embeddings.hash import HashEmbeddings
 
-with KnowledgeBase.open("./notes") as kb:
-    report = kb.ingest_text("Gateway depends on Keycloak.", key="guide")
-    print(kb.document("guide"), report.chunks)
+ontology = Ontology.from_dict({
+    "entities": {"Component": {}, "Service": {"parents": ["Component"]}},
+    "relations": {
+        "REQUIRES": {"domain": "Component", "range": "Component", "inverse_of": "SUPPORTS"},
+        "SUPPORTS": {"domain": "Component", "range": "Component"},
+    },
+})
+
+with KnowledgeBase.open("./knowledge", ontology=ontology, embeddings=HashEmbeddings(32)) as kb:
+    first = kb.ingest_text(
+        "Gateway depends on Keycloak.",
+        key="guide",
+        metadata={"project": "Apollo"},
+        pipeline=Pipeline(extractor=my_extractor),
+    )
+    kb.sync_index()
+
+    # Hybrid search + metadata SQL pushdown + subclass selection + inverse reasoning
+    answer = kb.retrieve(
+        "How does Gateway authenticate?",
+        mode="hybrid",
+        filters={"project": "Apollo"},
+        entity_types=["Component"],
+        reasoning=True,
+        max_tokens=1200,
+    )
+    print(answer.to_markdown())
+
+    # Context-assisted ingestion reuses committed knowledge with one option
+    kb.ingest_text(
+        "The gateway rotates OIDC keys nightly.",
+        key="ops-note",
+        metadata={"project": "Apollo"},
+        pipeline=Pipeline(extractor=my_extractor, context="hybrid"),
+    )
+
+    # Explicit replacement retires superseded text/supports while preserving history
+    kb.replace_text("Gateway depends on Vault.", key="guide", replacing=first.document.revision_id)
+    kb.sync_index()  # incremental: reuses unchanged vectors
 ```
 
-This [offline example](examples/onto_kg/local_workspace.py) stores proposed text
-and evidence, with no model or ontology required. `document` returns metadata;
-use `at=` with an aware datetime for a historical lookup. Repeating identical
-input reuses the observation. A changed body needs a different key. See the
-[local workspace contract](PROJECT_SPEC.md#local-workspace) before migrating.
+Install the optional `rag` extra (`uv sync --extra rag`) for `lexical`, `vector`, and `hybrid` LanceDB retrieval; deterministic ingestion, `kb.cypher(...)`, and `kb.retrieve(..., mode="graph")` work with the core install alone.
 
-| What you have | Where to start |
+## Where to start
+
+| Goal | Runnable offline example |
 | --- | --- |
-| A sentence and a relationship to model | [Build and query your first graph](examples/onto_kg/notebooks/00_quickstart.ipynb) offline. |
-| Your own text format | [Write a parser](examples/onto_kg/notebooks/custom_parser.ipynb) that preserves byte offsets and stores sections in GestaltDB. |
-| Documents to search without extracting relationships | [Ingest and retrieve passages](examples/onto_kg/simplified_lifecycle.py) with `Synirmos.open()`. |
-| Structured records with known fields | [Map records to graph writes](docs/STORAGE_PROFILES.md) directly. No model required. |
-| An existing graph | [Maintain claims, identities and vocabulary](docs/README.md#maintain-a-graph) or [choose a search path](docs/SEARCH_PATHS.md). |
-| A full book with temporal, epistemic, and rule reasoning | [Drammar + *The Hound of the Baskervilles*](examples/drammar_sherlock/README.md) (offline single-store showcase). |
+| First graph in a notebook (ingest, Cypher, replace, optional hybrid) | [00_quickstart.ipynb](examples/onto_kg/notebooks/00_quickstart.ipynb) |
+| Custom parser emitting structured entities & exact byte spans | [custom_parser.ipynb](examples/onto_kg/notebooks/custom_parser.ipynb) · [custom_enrichment.py](examples/onto_kg/custom_enrichment.py) |
+| Multi-language Git repository (Python + TS/JS + Markdown + Cypher) | [multilang_repository.py](examples/onto_kg/multilang_repository.py) |
+| PDF & document ingestion via local `docling-serve-cpu` | [docling_pdf.py](examples/onto_kg/docling_pdf.py) · [Docling README](src/synirmos/integrations/docling/README.md) |
+| Unified hybrid + graph retrieval for agents | [agent_context.py](examples/onto_kg/agent_context.py) |
+| Metadata SQL pushdown & bounded ontology reasoning | [filtered_reasoning.py](examples/onto_kg/filtered_reasoning.py) |
+| Context-assisted extraction & conservative entity linking | [context_ingestion.py](examples/onto_kg/context_ingestion.py) |
+| Incremental GestaltDB ↔ LanceDB sync & crash recovery | [incremental_sync.py](examples/onto_kg/incremental_sync.py) |
+| All three migrated S0 reference workloads end-to-end | [s0_migrated.py](examples/onto_kg/s0_migrated.py) |
 
-From a checkout, run `uv run --with jupyter jupyter lab examples/onto_kg/notebooks/` and open `00_quickstart.ipynb`. See the [notebook paths](examples/onto_kg/README.md) and [technical guides](docs/README.md) for other workflows.
+## Governed & hosted applications (`synirmos.governance`)
 
-## Repository and SDLC specialization
+Local `KnowledgeBase` workspaces store single-owner `proposed` facts and never silently promote candidates to `approved`. Applications that require explicit trust boundaries (`WritePolicy`, `TrustedAccess`), durable review journals (`StagingStore`, `ReviewDecision`), approved ontology release activations, reversible identity merges, specialist rule/epistemic reasoning, or durable SQLite job queues (`SqliteJobQueue`, `JobDispatcher`) import explicitly from **`synirmos.governance`**:
 
-The repository pipeline analyzes Git history, source code, documentation, and
-GitHub issues and pull requests. It reads captured blobs, parses Python and
-Markdown without executing target code, and links commits, files, topics, and
-work items with evidence. Use the [repository setup](docs/REPOSITORY_ANALYSIS.md#analyze-your-own-repository)
-or the [`tf_gnns` example](examples/tf_gnns/README.md) to produce an inspection
-report and SVG. The inspection workflow can run without a graph database and
-does not invoke JERE by default. The shared writer is available for temporal
-persistence.
+- [Migration guide & governance boundaries](docs/MIGRATION.md) (old-to-new call table, extras matrix, data compatibility & rollback)
+- [Governed lifecycle example](examples/onto_kg/simplified_lifecycle.py) · [Guided extraction & review notebook](examples/onto_kg/notebooks/03_guided_extraction.ipynb)
+- [Drammar + *The Hound of the Baskervilles*](examples/drammar_sherlock/README.md) (specialist temporal, epistemic, and rule-pack reasoning)
+- [KG Onto Studio Full](apps/kg-onto-studio-full/README.md) (interactive governed web application with managed job worker)
 
-See the [project specification](PROJECT_SPEC.md) for architecture and guarantees,
-including how source time and access scope affect historical queries.
+See [docs/README.md](docs/README.md), [PROJECT_SPEC.md](PROJECT_SPEC.md), and [S9 release evidence](docs/S9_RELEASE_EVIDENCE.md) for architecture guarantees and before/after measurements.
 
 ## Development
 
 ```bash
 git clone git@github.com:mylonasc/synirmos.git
 cd synirmos
-uv sync --locked --dev
-uv run pytest
+uv sync --locked --dev --extra rag
+uv run python scripts/check.py          # full CI gate: lint, format, tests (>=90% cov), examples, metrics, build, wheel smoke
 ```
 
-Synirmos is a packaged uv project with a committed `uv.lock` and a Python 3.11
-development default in `.python-version`. Python 3.11–3.13 are supported.
-To use it from another uv project:
+Synirmos supports Python 3.11–3.13 (`uv.lock` committed; `.python-version` defaults to 3.11). Optional extras: `rag` (LanceDB hybrid search), `gliner` / `gliner-relex` (local CPU/GPU extractors), `openai`, `ollama`. Importing `synirmos` requires no credentials, database, or network access.
 
 ```bash
-uv add "synirmos @ git+https://github.com/mylonasc/synirmos.git"
+uv run ruff check .                    # lint, imports, modernization, complexity
+uv run ruff format --check .           # formatting
+uv run pytest tests/ -q                # fast library suite
+uv run python scripts/metrics.py       # complexity, maintainability, LOC
+uv build                               # wheel + sdist under dist/
 ```
 
-Importing the package does not require provider credentials. Live GitHub and LLM
-runs are opt-in. The default test suite needs no secrets or network access.
-
-Build the wheel and source distribution using uv's native backend and standard
-`src/synirmos/` layout:
-
-```bash
-uv build
-```
-
-Artifacts are written to `dist/`. No package-name overrides or extra build
-scripts are needed. See [CHANGELOG.md](CHANGELOG.md) for changes and import
-migration notes.
-
-## Local quality checks and CI
-
-```bash
-uv run python scripts/check.py          # all checks used by CI and pre-push
-uv run ruff check .                    # lint, imports, Python modernization, complexity
-uv run ruff format --check .           # formatting (omit --check to format)
-uv run pytest --cov=synirmos --cov-report=html
-uv run python scripts/metrics.py       # complexity, maintainability, source size
-uv run pre-commit install              # install pre-commit and pre-push hooks
-```
-
-Every push and pull request runs the full checks on Python 3.11, 3.12, and 3.13
-via [GitHub Actions](.github/workflows/quality.yml). Lint and formatting must
-pass, combined statement/branch coverage must remain at least **90%**, and
-function cyclomatic complexity is capped at **30** (the initial ceiling for
-existing code, not a target for new functions). CI also builds the distribution,
-smoke-tests an installed wheel outside the source tree, and runs the example's
-separate offline regression test. Live GitHub/LLM runs are never part of CI.
-
-Reports are generated under `reports/`: coverage XML/HTML, per-module
-maintainability and complexity JSON, and a Markdown summary. CI uploads these
-as artifacts and publishes the metrics summary. Hooks run lint/format checks
-before commits and the full quality suite before pushes; install them once per
-clone. All checks are also available manually without hooks.
-
-## PyPI releases
-
-Increasing `project.version` on `main` triggers
-[`publish-pypi.yml`](.github/workflows/publish-pypi.yml). It reruns the Python
-quality matrix, builds and validates the distributions, then publishes using
-PyPI trusted publishing (OIDC, no API-token secret). Unchanged versions are not
-published. See [publishing instructions](docs/PUBLISHING.md) for version bumps,
-lockfile updates, retries, and trusted-publisher configuration.
+Every push and pull request runs `scripts/check.py` across Python 3.11, 3.12, and 3.13 plus the `apps/kg-onto-studio-full` regression suite via [GitHub Actions](.github/workflows/quality.yml). See [docs/PUBLISHING.md](docs/PUBLISHING.md) for PyPI trusted-publishing releases and [CHANGELOG.md](CHANGELOG.md) for migration notes.
 
 ## Package structure
 
 ```text
 src/synirmos/
-  facade.py              # high-level Synirmos.open() entry point, publisher, sessions
-  core/                  # domain contracts, primitives, paging, config, budgets, logging, ports
-  sources/               # explicit document capture/projections, Git and GitHub adapters
-  parsing/               # shared pure document parsing and deterministic chunking
-  context/               # empty/in-memory/graph-backed scoped selection
-  extraction/            # neutral schema/profile/validation seam, GLiNER, explicit fakes
-  staging/               # durable candidates, gaps and guarded reviews
+  workspace.py           # ordinary KnowledgeBase local workspace (ingest, replace, cypher, sync_index, retrieve)
+  ontology.py            # direct Ontology authoring, structural packs, compose, native label maps
+  pipeline.py            # declarative Pipeline connecting parsers, ontologies, prior context & extractors
+  enrichment.py          # pure Enricher, parse_enriched, ParserRegistry entry points
+  governance.py          # explicit governed store, review/publication, specialist reasoning & job-queue exports
+  facade.py              # governed Synirmos.open() / KnowledgeStore / KnowledgePublisher / Session implementation
+  core/                  # neutral validated contracts, primitives, paging, config, budgets, logging, ports
+  sources/               # explicit document capture and Git history capture
+  parsing/               # pure enrichment, structural ontology packs, Python/TS/MD/Git/registry
+  context/               # scoped empty/in-memory/graph-backed context selection
+  extraction/            # neutral schema/profile/validation seam, simple extract(), prior context, GLiNER, fakes
+  staging/               # durable candidate review journals (governed path)
   resolution/            # pluggable entity linkers, qualified identities, reviewed reversible merges
-  embeddings/            # hybrid/vector index contracts, budgets and brute-force oracle
-  retrieval/             # ontology-guided traversal, indexed retrieval, N-Quads snapshots
+  embeddings/            # hybrid/vector index contracts, budgets, HashEmbeddings
+  retrieval/             # unified RetrievalContext, SQL filter pushdown, bounded reasoning, hybrid projection
   integrations/          # LLMProvider/LLMProviderFactory (OpenAI/Ollama) and LanceDB sidecars
-  platform_integrations/ # provider-neutral hosting interfaces and GitLab/Jira placeholders
-  processing/            # ontology lifecycle/induction, JERE agent, repo content/linking
-  storage/               # GestaltDB persistence, mappers, scoped readers, reasoning, hybrid
-  runtime/               # journal/replay orchestration, publication, amendments, workers
-  reporting/             # inspection queries, SVG rendering, evaluation metrics
+  processing/            # ontology lifecycle/induction, JERE agent, general entity linking
+  storage/               # GestaltDB persistence, mappers, scoped readers, incremental sync, local supports
+  runtime/               # governed publication, amendments, SQLite job queue and managed worker
 ```
-
-Implementations and imports use these domain packages directly, such as
-`synirmos.sources.git` and `synirmos.processing.repository.content`. There is no separate
-legacy namespace or flat compatibility layer to package. Boundary tests prevent
-example dependencies or provider imports from entering `core`.

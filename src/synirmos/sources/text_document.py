@@ -72,6 +72,28 @@ def capture_text(text: str, **kwargs) -> CapturedDocument:
     return capture_bytes(text.encode("utf-8"), **kwargs)
 
 
+def capture_binary(
+    data: bytes,
+    *,
+    document: TextDocument,
+    timing: RevisionTiming,
+    media_type: str = "application/pdf",
+    limits: DocumentLimits | None = None,
+    native_revision: str | None = None,
+    evidence_ids: tuple[str, ...] = (),
+) -> CapturedDocument:
+    """Explicit binary artifact capture using :meth:`DocumentLimits.for_binary` by default."""
+    return capture_bytes(
+        data,
+        document=document,
+        timing=timing,
+        limits=limits if limits is not None else DocumentLimits.for_binary(),
+        media_type=media_type,
+        native_revision=native_revision,
+        evidence_ids=evidence_ids,
+    )
+
+
 def capture_file(
     root: Path,
     relative_path: str,

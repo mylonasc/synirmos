@@ -2,42 +2,37 @@
 
 **Parent: [#154](https://github.com/mylonasc/synirmos/issues/154) · `arch-refactor`**
 
-## Execution status
+## Execution status and LOC ledger
 
-Planning baseline: `9051be9` (Synirmos 0.6.1, GestaltDB 0.18.1). Treat target
-examples as proposals except where verified below. Update this section with stage, slice, PR,
-evidence, remaining checks and blockers at each handoff. Distinguish implementation,
-verification and merge. An issue closing is not proof of acceptance.
+**Integration branch:** `priority-api-simplifications` (planning baseline `9051be9`,
+Synirmos 0.6.1, GestaltDB 0.18.1). Treat target examples as proposals except where
+verified below. Keep this table terse (one row per milestone; link PRs/issues for
+details instead of appending prose walls).
 
-Planning checkpoint: created and verified ten native sub-issues and eleven direct
-blocking relationships under #154. All use `arch-refactor`. No external tracker
-is a blanket prerequisite.
+**Code & docs anti-bloat ([#177](https://github.com/mylonasc/synirmos/issues/177)):**
+Track physical LOC (`src/synirmos`, `tests`, `docs` + root markdown) and Radon SLOC
+via `scripts/metrics.py` on every slice. Do not defer all legacy deletions to S8/S9:
+triage early vs. incremental (S4–S7) vs. deferred (S8–S9) retirements under #177,
+and retire directly superseded code/docs in-slice as new paths reach parity.
 
-**S0A #155 (pushed `d4917b7`, [PR #166](https://github.com/mylonasc/synirmos/pull/166), merged):** [three executable fixtures and
-hand-labeled outcomes](S0_REFERENCE_WORKLOADS.md). Focused tests: 3 pass, 2 strict
-expected failures. Second-parent labels (#157) and current visibility after
-same-key append (#158) require follow-up in their owning stages. Full gate passed:
-1,396 library tests, 92.56% coverage, examples, package and wheel smoke.
+| Milestone / PR | Status | `src` LOC (SLOC) | `tests` LOC | Docs MD LOC | Verification |
+| --- | --- | ---: | ---: | ---: | --- |
+| Baseline `9051be9` | Planning | 40,314 | ~35,944 | 8,511 (`docs/`) | 10 sub-issues (#155–#164) |
+| S0 [#155](https://github.com/mylonasc/synirmos/issues/155) ([PR #166](https://github.com/mylonasc/synirmos/pull/166)) | Merged `610aa1e` · closed | — | — | — | 1,396 tests (92.56%), probes + [S0 workloads](S0_REFERENCE_WORKLOADS.md) |
+| S1A/B [#156](https://github.com/mylonasc/synirmos/issues/156) ([PR #167](https://github.com/mylonasc/synirmos/pull/167), [PR #169](https://github.com/mylonasc/synirmos/pull/169)) | Merged `bd69703`, `ae686ea` | — | — | — | 1,419 tests (92.64%); `KnowledgeBase` + `Ontology` |
+| S2A–C [#157](https://github.com/mylonasc/synirmos/issues/157) ([PR #168](https://github.com/mylonasc/synirmos/pull/168), [PR #170](https://github.com/mylonasc/synirmos/pull/170)) | Merged `c0b965a`, `35af71f` | — | — | — | 1,432 tests (92.42%); `Enricher` + Python/Git/MD/path/row adapters |
+| S3 structural, replacement, binding, supports [#158](https://github.com/mylonasc/synirmos/issues/158) ([#171](https://github.com/mylonasc/synirmos/pull/171)–[#174](https://github.com/mylonasc/synirmos/pull/174)) | Merged `428492c`..`7058084` | — | — | — | 1,453 tests (92%); `ingest`, `cypher`, `replace_text`, `observation`, `withdraw_observation` |
+| S3 versioned multi-lang & ontology [#158](https://github.com/mylonasc/synirmos/issues/158) ([PR #175](https://github.com/mylonasc/synirmos/pull/175)) | Merged `7cfb2ea` | 43,962 (33,992) | 37,650 | 9,854 (`docs/`) | 1,457 tests (92.28%); `Ontology.structural`/`compose`, `FileVersion`, TS/JS, `ParserRegistry`, `ingest_many` |
+| S3 extraction pipeline & anti-bloat [#158](https://github.com/mylonasc/synirmos/issues/158) / [#177](https://github.com/mylonasc/synirmos/issues/177) ([PR #176](https://github.com/mylonasc/synirmos/pull/176)) | Merged `a4be516` | 44,621 (34,713) | 38,013 | 10,248 (incl. root MDs) | 1,463 tests (92.09%), 54 example tests, wheel smoke; `Pipeline` + `extract()` + LOC metrics |
+| Early phase-out Buckets 1A–1C [#177](https://github.com/mylonasc/synirmos/issues/177) ([PR #178](https://github.com/mylonasc/synirmos/pull/178)) | Merged `e62209f` | **35,772 (27,387)** | **29,960** | **5,579** | 1,128 tests (91.65%), 51 example tests, wheel smoke; `-8,849` src / `-8,053` test / `-4,670` MD LOC |
+| S4 unified retrieval & agent context [#159](https://github.com/mylonasc/synirmos/issues/159) ([PR #179](https://github.com/mylonasc/synirmos/pull/179)) | Merged `a31e2fb` · closed | **37,458 (28,912)** | **30,587** | **5,615** | 1,137 tests (91.55%), 47 example tests, wheel smoke; `kb.sync_index`, `kb.retrieve` (4 modes), `RetrievalContext` |
+| S5 filters & bounded reasoning [#160](https://github.com/mylonasc/synirmos/issues/160) ([PR #180](https://github.com/mylonasc/synirmos/pull/180)) | Merged `3cf9bcd` · closed | **38,943 (30,248)** | **31,132** | **5,638** | 1,144 tests (91.41%), 48 example tests, wheel smoke; SQL pushdown, `filters`/`seed_filters`, support isolation, `entity_types`, `reasoning=True` |
+| S6 context-assisted ingestion [#161](https://github.com/mylonasc/synirmos/issues/161) ([PR #181](https://github.com/mylonasc/synirmos/pull/181)) | Merged `367f1e0` · closed | **39,995 (31,218)** | **31,697** | **5,653** | 1,149 tests (91.34%), 49 example tests, wheel smoke; `Pipeline` 4 contexts, `ExposureSet`, conservative `#121` linking & feedback safety |
+| S7 incremental index sync & recovery [#162](https://github.com/mylonasc/synirmos/issues/162) ([PR #182](https://github.com/mylonasc/synirmos/pull/182)) | Merged `2669f43` · closed | **40,645 (31,778)** | **32,122** | **5,669** | 1,154 tests (91.30%), 50 example tests, wheel smoke; incremental vector reuse, `index_ready`/`index_status`/`last_sync`/`retire_index`, crash-safe resume & S6+S7 fixture |
+| S8 governance separation & consumer migration [#163](https://github.com/mylonasc/synirmos/issues/163) ([PR #183](https://github.com/mylonasc/synirmos/pull/183)) | Merged `9f7c018` · closed | **40,896 (31,995)** | **32,526** | **5,740** | 1,159 tests (91.30%), 53 example tests, 42 Studio tests, wheel smoke; `synirmos.governance`, migrated Studio/S0/notebooks/wheel smoke, S6+S7+S8 crash/withdrawal fix & [MIGRATION.md](MIGRATION.md) |
+| S9 retire superseded exports & release verification [#164](https://github.com/mylonasc/synirmos/issues/164) (`feat/s9-retire-and-verify`) | Open | **40,857 (31,995)** | **32,723** | **5,744** | 1,163 tests (91.31%), 53 example tests, 42 Studio tests, wheel smoke; top-level governance exports retired, store refusal tests, S0 vs S9 [release evidence](S9_RELEASE_EVIDENCE.md), `README`/`CHANGELOG`/`AGENTS` reconciled |
 
-**S0B #155 (PR #166, merged `610aa1e`):** two native probes
-passed with `--extra rag` at `09f3417`: parameterized Cypher, explicit
-subclass/inverse reasoning separate from stored edges, and typed
-LanceDB prefilters on BM25 and vector search. Added [reproducible costs, consumer
-inventory and budgets](S0_REFERENCE_WORKLOADS.md#s0b-repeatable-work-and-quality-gates).
-Focused checks: 13 passed and the two S0A gaps reproduced. Repeated build embeds
-zero rows but returns all 14 visible records; indexed lookup returns five.
-`1964eb0` passed `uv run python scripts/check.py` on Python 3.11: 1,396 library
-tests passed, 2 skipped, 92.56% coverage; 48 example tests passed, 1 skipped,
-2 expected failures; package build and installed-wheel smoke passed. Four CI
-checks passed. #155 closed; #156 and #157 unblocked.
-
-**S1A #156 ([PR #167](https://github.com/mylonasc/synirmos/pull/167), pushed
-`97cfd3b`, unmerged):** `KnowledgeBase.open`, `ingest_text`
-and `document` support proposed-only local capture and scoped lookup without
-an ontology. Three focused tests and `examples/onto_kg/local_workspace.py`
-passed. Changed keys require explicit future replacement semantics (#158).
-Full Python 3.11 gate passed: 1,399 library tests, 92.59% coverage, example
-regressions, build and installed wheel. Next: S1B vocabulary. S2A is in PR #168.
+**Next:** merge S9 PR after review, close `#164`, and request user approval before closing epic `#154` and merging `priority-api-simplifications` into `main`.
 
 ## Decision and motivation
 
@@ -73,7 +68,7 @@ or silently declare old acceptance satisfied. Avoid a second permanent pipeline.
 
 ```mermaid
 flowchart TD
-    S[Explicit source capture] --> P[Pure parsing and enrichment]
+    S[Explicit source capture] --> P[Parse and emit structure in one pass]
     P --> D[Deterministic facts]
     P --> T[Passages with owners and metadata]
     T --> E[NER and relation extraction]
@@ -99,7 +94,13 @@ flowchart TD
 | Host / Studio | Trust boundaries, review decisions, job dispatch, progress, operational recovery | Mandatory application setup in the library quickstart |
 
 GestaltDB is a deliberate dependency. Pure parsers and proposers still run without
-opening it. LanceDB is the supported hybrid engine; retain the explicit `rag`
+opening it. The long-term enrichment architecture is **language- and source-agnostic**:
+`Enricher`, pure structural `Ontology` fragments (`document`, `code`, `git`) with
+typed `DatatypeProperty` metadata, version-addressed `FileVersion` identities, and
+`ParserRegistry` define one stable contract toward storage, retrieval and reasoning.
+Specialized Git/GitHub or language-specific adapters (such as future optional
+Tree-sitter grammars) build richer observations on top of that same interface rather
+than introducing parallel storage pipelines. LanceDB is the supported hybrid engine; retain the explicit `rag`
 install path so deterministic use needs no embedding service. No automatic remote
 calls, hidden crawling or execution of indexed code. No requirement for another
 backend, full OWL/SHACL, unrestricted agent Cypher or general reasoning engine.
@@ -266,14 +267,26 @@ captures `FileChangeRecord`; the Git projection in `storage/mappings/repository.
 connects snapshots, parents and branches without exposing those changes as facts.
 
 ```python
-# Target: a pure enricher; owner and evidence refer to captured inputs
-def enrich(file, out):
-    folder = out.entity("Folder", key=file.parent_key, evidence=file.path_evidence)
-    out.relate(folder, "CONTAINS", file.id, evidence=file.path_evidence)
-    out.passage(file.span, owner=file.id, metadata={"project": file.project})
+from synirmos.enrichment import parse_enriched
+
+def parse_rows(rows, out):
+    for key, description in rows:
+        owner = out.entity("Product", key=key, evidence=key)
+        out.native_passage(description, owner=owner, locator=f"{key}:description")
+
+batch = parse_enriched(rows, parse_rows, source_instance="inventory", revision_id="snapshot:42")
 ```
 
 ### A. Bounded enrichment contract
+
+- [ ] Accept a joint parser-enricher. Enrichment describes **what a parser emits**,
+  not a mandatory processing stage. One conversion and one visit per layout item
+  can emit entities, edges, metadata and passages. Do not require a flat text
+  representation, a second enrichment walk or a generic splitter. Standalone
+  enrichers remain useful when facts come from independent inputs.
+- [ ] Native Git comparisons, listings and record streams must work without a
+  document, text, byte offsets or even passages. Source plus revision identifies
+  the observation. Captured documents are one specialization with byte evidence.
 
 - [ ] Keep parsing pure. Allow incremental entity, relationship and owned passage
   contributions with stable keys, typed metadata, diagnostics and original spans
@@ -290,6 +303,9 @@ def enrich(file, out):
 - [ ] Map a structured record ID and foreign key without a model. Test missing
   targets and ambiguous references; distinguish syntax from inferred semantics.
   Propagate owner, project, path, language and heading to extraction passages.
+- [ ] Execute the joint Python AST adapter in the repository workload; prove one
+  AST parse of the captured blob, real `DEFINES` edges, scoped import references
+  and original-byte docstring evidence. Never run indexed source code.
 
 ### C. Git comparisons
 
@@ -321,23 +337,30 @@ report = kb.ingest(notes, pipeline=Pipeline(extractor=extractor))
 
 ### A. One bounded construction path
 
-- [ ] Map S2 batches and ordinary document ingestion through shared GestaltDB
+- [x] Accept S2 joint output directly, including batches with no passages or document.
+  Prove one parser invocation during ingestion
+  and no re-conversion for graph projection, indexing or extraction. Retain the
+  revision, parser/config identity, owner, native locator and layout metadata.
+  Rendered text offsets refer to that rendering only. Never manufacture PDF byte
+  spans, or pass native-only evidence into a byte-grounding check as verified text.
+
+- [x] Map S2 batches and ordinary document ingestion through shared GestaltDB
   writers. Persist structural, semantic and evidence links in one graph. No
   whole-corpus Python graph, duplicate source capture or staging round trip.
-- [ ] Demonstrate a simple `extract(passage, schema, context=None)` adapter for
+- [x] Demonstrate a simple `extract(passage, schema, context=None)` adapter for
   existing proposers. Generate profiles and budgets internally. Keep independent
   parser/proposer use. Inspect local candidates without claiming approval.
-- [ ] Structural integrity and grounding are mandatory. Strict versus reporting
+- [x] Structural integrity and grounding are mandatory. Strict versus reporting
   policy controls how schema errors surface; rejected items remain diagnostics,
   never eligible facts. Preserve governed publication rechecks at trust boundaries.
 
 ### B. Native graph shape and access
 
-- [ ] Specify collision-safe mapping of ontology IDs to native labels/types and
+- [x] Specify collision-safe mapping of ontology IDs to native labels/types and
   stable IDs. Run parameterized queries for folders, changed files, classes,
   `Person → WORKS_FOR → Organization` and mixed structural/semantic paths on the
   pinned backend. A user need not traverse administrative records.
-- [ ] Distinct supports survive deduplication. Withdraw one then the last support;
+- [x] Distinct supports survive deduplication. Withdraw one then the last support;
   test current and historical reads, replay, rollback and correct truth/status.
   Document how candidate and eligible views stay distinct in native queries.
 - [ ] Trusted local Cypher is explicit. Do not expose an unrestricted handle or
@@ -364,28 +387,34 @@ print(ctx.to_markdown())
 
 ### A. One request path and explicit strategies
 
-- [ ] `lexical` (BM25), `vector`, `hybrid` (fusion) and `graph` (IDs/structured
+- [x] Make the existing same-pin historical context requirement visible in the
+  API: a local `as_of` shortcut may set both validity and knowledge time; advanced
+  reads can use separate instants. Graph/evidence, ontology and search generation
+  must match the requested view. Missing historical index is explicit, never
+  a current-data fallback. This is not the native local Cypher snapshot option.
+
+- [x] `lexical` (BM25), `vector`, `hybrid` (fusion) and `graph` (IDs/structured
   selection) share selection and assembly. `hops=0` permits seed-only retrieval.
   Document which modes require the extra, index and embedder. No silent fallback
   from a missing embedder, stale generation or incompatible ontology.
-- [ ] Reuse one query embedding across channels. Test chunk-only, entity-only,
+- [x] Reuse one query embedding across channels. Test chunk-only, entity-only,
   relation-only and mixed queries. Deterministic order, score provenance,
   fanout/candidate limits, record-version checks and no full graph hydration.
   Measure metadata scans separately from hydrated records.
-- [ ] Keep explicit no-index lexical reference until parity/migration is decided.
+- [x] Keep explicit no-index lexical reference until parity/migration is decided.
   Do not call a different scorer BM25. Graph-only lookup needs no embeddings.
 
 ### B. Assemble useful, bounded context
 
-- [ ] Expose `passages`, `entities`, `relations`, `inferences`, `citations` and
+- [x] Expose `passages`, `entities`, `relations`, `inferences`, `citations` and
   `diagnostics` with JSON and Markdown renderers. Include source locator, status,
   provenance and why each item was selected. Avoid a universal context object
   passed wholesale into every consumer.
-- [ ] Deduplicate overlapping evidence, retain distinct supports and prioritize
+- [x] Deduplicate overlapping evidence, retain distinct supports and prioritize
   complete statements with citations over dangling references. Test tight budgets,
   tokenizer/estimate semantics, empty versus partial results, stale IDs, denied
   endpoints and future evidence. Close borrowed sessions on exceptions.
-- [ ] Compare against S0 lexical and existing indexed outputs. Update
+- [x] Compare against S0 lexical and existing indexed outputs. Update
   `docs/SEARCH_PATHS.md`, `docs/RETRIEVAL.md` and an offline agent example.
 
 ## S5 — Make metadata filters and ontology reasoning practical
@@ -409,27 +438,27 @@ kb.retrieve(q, filters={"project": "Apollo"}, seed_filters={"language": "python"
 
 ### A. Filter before ranking and respect boundaries during traversal
 
-- [ ] Propagate S2 owner metadata. Define typed columns for common paths, projects,
+- [x] Propagate S2 owner metadata. Define typed columns for common paths, projects,
   repositories, dates, source/document kind, language, author and ontology IDs.
   Specify missing values, multiple owners, ranges, membership and prefix matching.
   Preserve extra metadata. Reject invalid fields/operators; never interpolate
   arbitrary model-provided expressions into backend queries.
-- [ ] `filters` constrain all returned context; `seed_filters` only narrow starting
+- [x] `filters` constrain all returned context; `seed_filters` only narrow starting
   points. Neither broadens host scope. A Python seed may reach allowed project
   documentation; a shared entity must not expose another project's support.
   Verify rank-before-filter counterexample, mixed-owner citations and scoped
   inference. Apply restrictions to both search channels before top-k.
-- [ ] Push supported predicates into LanceDB and graph restrictions into native
+- [x] Push supported predicates into LanceDB and graph restrictions into native
   lookups. Compare selectivity and scan counts with the callback reference. Keep
   unsupported predicates explicit, never ignore them or silently scan unboundedly.
 
 ### B. Bounded, explainable reasoning
 
-- [ ] Use the S1 ontology for subclass/type selection and predicate expansion.
+- [x] Use the S1 ontology for subclass/type selection and predicate expansion.
   Verify inverse, symmetric and subproperty parity with current examples. Add
   selected transitive steps/property chains only where native support, provenance
   and bounds are verified; document unsupported constructs and query visibility.
-- [ ] Separate asserted and inferred results; include derivation and visible
+- [x] Separate asserted and inferred results; include derivation and visible
   supporting evidence. Test cycles, work-limit truncation, inverse direction,
   stale ontology, restricted premises and withdrawal of the last support.
   Do not imply ordinary Cypher sees inferred edges or persist inferred claims as
@@ -453,29 +482,29 @@ report = kb.ingest(next_batch, pipeline=pipeline)
 
 ### A. Task-specific prior context
 
-- [ ] Support `none` (independent), `structural` (owner and parser hints, default),
+- [x] Support `none` (independent), `structural` (owner and parser hints, default),
   `graph` (eligible identities/neighbors) and `hybrid` (also relevant passages).
   Show effective strategy and missing-index behavior. Never trigger a model or
   external call merely by opening a workspace.
-- [ ] Pin the eligible prior view for a batch. Detect mentions, find exact IDs,
+- [x] Pin the eligible prior view for a batch. Detect mentions, find exact IDs,
   aliases and compatible types, then use bounded contextual evidence for ambiguous
   cases and relationship extraction. Use the S4/S5 retriever with task-specific
   budgets; do not send whole graphs or generic agent messages to every model.
-- [ ] GLiNER/Relex use labels and linking hints; JERE receives grounded context
+- [x] GLiNER/Relex use labels and linking hints; JERE receives grounded context
   with separate prior and source fields. Record actual exposure/config identity
   for cache invalidation. Verify with recorded inputs, no provider credentials.
 
 ### B. Conservative linking and feedback safety
 
-- [ ] Coordinate #121. Ingest “John Smith leads Apollo”, then “Smith introduced
+- [x] Coordinate #121. Ingest “John Smith leads Apollo”, then “Smith introduced
   the gateway” in Apollo. Show an eligible candidate, explain match features and
   preserve ambiguity with a second Smith. Exact source IDs, not names alone,
   support deterministic reuse. No implicit physical merge or approved publication.
-- [ ] Exclude the current occurrence as independent evidence, disallowed or
+- [x] Exclude the current occurrence as independent evidence, disallowed or
   withdrawn facts, future records, out-of-scope identities and unapproved context
   in governed reads. Inferences may guide selection but cannot support themselves.
   Re-run after correction; invalidate cached decisions when relevant context changes.
-- [ ] Compare independent, structural, graph and hybrid strategies on S0 ground
+- [x] Compare independent, structural, graph and hybrid strategies on S0 ground
   truth; report linking errors, relation quality, model calls, tokens and latency.
   Demonstrate stable batch replay and document batch-order effects, including the
   empty first batch. Update `docs/epics/EPIC_JERE.md` and extraction examples.
@@ -496,27 +525,27 @@ if not report.index_ready:
 
 ### A. Track affected projections
 
-- [ ] Record bounded changed IDs/tombstones with the graph commit or provide an
+- [x] Record bounded changed IDs/tombstones with the graph commit or provide an
   equivalent replayable native change cursor. Define version, scope, projection,
   model and ontology identity. Include affected ownership, alias, class and
   relation text when an endpoint name, support or visibility changes.
-- [ ] Reuse parsed content and embeddings only under matching content/config;
+- [x] Reuse parsed content and embeddings only under matching content/config;
   retain distinct occurrences and access boundaries. Separate extraction cache
   identity from embedding identity. Test rename, metadata-only edit, deletion,
   retraction, merge reversal and model/dimension changes.
 
 ### B. Safe generation publication and recovery
 
-- [ ] Apply bounded incremental updates/deletes and publish readiness only when
+- [x] Apply bounded incremental updates/deletes and publish readiness only when
   complete. No assumed cross-database atomicity. Inject crashes after graph commit,
   during Lance writes and before publication. Resume without duplicates; leave
   old pinned readers consistent. Never serve stale current answers, widen scope
   or repair from a scoped reader. Surface rebuild requirements explicitly.
-- [ ] Compare eligible rows, IDs, exact-mode results and citations with a clean
+- [x] Compare eligible rows, IDs, exact-mode results and citations with a clean
   rebuild. Characterize ANN recall separately. No embeddings on unchanged replay;
   a one-file edit must not re-embed unrelated records. Measure scan, write and
   storage amplification, including deferred native index maintenance.
-- [ ] Demonstrate incremental reopen and query without a job queue. Document
+- [x] Demonstrate incremental reopen and query without a job queue. Document
   backup, rebuild, retirement and unsupported migration paths. Supply the S8
   integration fixture with consistent graph and index revisions.
 
@@ -537,27 +566,27 @@ report = kb.ingest(source, pipeline=pipeline)
 
 ### A. Separate by responsibility, not by duplicating logic
 
-- [ ] Move queue dispatch, pause/recovery and durable review orchestration behind
+- [x] Move queue dispatch, pause/recovery and durable review orchestration behind
   application/extension imports. Keep the shared extraction/linking functions
   usable synchronously. Verify no queue, review journal or release export created
   by ordinary ingestion. Coordinate Studio #140 and #131; preserve recovery and
   governed revalidation for consumers that need them.
-- [ ] Keep support correction, explicit review decisions, restricted reads and
+- [x] Keep support correction, explicit review decisions, restricted reads and
   replay. Isolate ontology administration, reviewed merges, synthesis, signed and
   possible-world reasoning where still used (#87). Retire unused paths only after
   documenting capability and version decisions. No silent data conversion.
-- [ ] Check minimal import/install boundaries and each relevant extra. Avoid new
+- [x] Check minimal import/install boundaries and each relevant extra. Avoid new
   distributions solely to move files. Keep GestaltDB first-class and the LanceDB
   hybrid workflow documented, tested and accessible through the same workspace.
 
 ### B. Migrate and test end-to-end
 
-- [ ] Port the three S0 examples, quickstart, custom parser, repository example,
+- [x] Port the three S0 examples, quickstart, custom parser, repository example,
   Studio and wheel smoke to their appropriate new entry points. Run S6 against
   S7 updates: A → index → B → correct A → reopen → retrieve → replay. Test failure
   between commits and an active old reader. Confirm withdrawn facts no longer
   influence subsequent ingestion or new agent answers.
-- [ ] Update `PROJECT_SPEC.md`, active epics, API guides and outstanding issues.
+- [x] Update `PROJECT_SPEC.md`, active epics, API guides and outstanding issues.
   Publish an old-to-new call table, data compatibility boundaries and rollback
   guidance. Explicitly name consumers that keep advanced behavior. No unmanaged
   dependency on an API proposed for removal in S9.
@@ -570,29 +599,29 @@ one taught construction path, one retrieval service and explicit advanced tools.
 
 ### A. Remove obsolete requirements and implementations
 
-- [ ] Reconcile S0 inventory with S8 migrations. Remove superseded adapters,
+- [x] Reconcile S0 inventory with S8 migrations. Remove superseded adapters,
   duplicate workflows, obsolete public exports and compatibility-only fixtures.
   Retain capability tests. Explain any remaining reference implementation and
   which measured need distinguishes it. No removal based on line count alone.
-- [ ] Verify a clean install and a documented existing-store scenario. Publish
+- [x] Verify a clean install and a documented existing-store scenario. Publish
   breaking API, ID, schema, dependency and artifact version decisions in
   `CHANGELOG.md`. Refuse incompatible stores safely; no destructive upgrades.
-- [ ] Replace default README paths with tested acquisition → query → contextual
+- [x] Replace default README paths with tested acquisition → query → contextual
   re-ingestion examples; preserve a distinct governed tutorial. Cross-check all
   tracker statuses and remove contradictory forward instructions in `AGENTS.md`.
 
 ### B. Demonstrate usefulness and close only with evidence
 
-- [ ] Re-run S0 on comparable hardware and inputs. Report user steps, required
+- [x] Re-run S0 on comparable hardware and inputs. Report user steps, required
   imports, throughput, latency, memory, rebuild work, citation quality, retrieval
   recall, extraction/linking accuracy and tokens. Resolve regressions against S0
   budgets or record an explicit scope decision. Separate fake, recorded and live
   results. No live calls without consent and cost limits.
-- [ ] Target ≤3 lines to open or load an ontology, ≤10 per basic ingestion or
+- [x] Target ≤3 lines to open or load an ontology, ≤10 per basic ingestion or
   retrieval, ≤15 for configured extraction, ≤30 for a custom enricher, one option
   for context reuse and **zero required governance objects** in local examples.
   Count user code consistently, including required configuration.
-- [ ] Run focused and full quality gates (`uv run python scripts/check.py`),
+- [x] Run focused and full quality gates (`uv run python scripts/check.py`),
   offline notebooks, hybrid-extra and Studio regressions, installed-wheel examples
   and repository CI matrix. Link evidence for each child to #154. Document
   limitations and remaining issues before requesting parent closure.

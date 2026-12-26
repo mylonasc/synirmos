@@ -1,6 +1,7 @@
 """Loopback-only application and its small JSON API."""
 
 import argparse
+import json
 import os
 from collections.abc import Iterator, Mapping
 from contextlib import asynccontextmanager
@@ -11,6 +12,7 @@ from fastapi import Depends, FastAPI, Query, Request
 from fastapi.responses import FileResponse, JSONResponse
 from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel, ConfigDict, Field, StringConstraints
+from starlette.concurrency import run_in_threadpool
 from starlette.middleware.trustedhost import TrustedHostMiddleware
 
 from synirmos.core.limits import ReadLimitError
@@ -22,8 +24,9 @@ from synirmos.processing.ontology.induction_review import TermDecision
 from synirmos.processing.ontology.models import OntologyClass, OntologyProperty
 from synirmos.storage.errors import GraphError
 
-from . import demo, indexed, logs, maintenance, models, rules, turtle, workflow
+from . import demo, indexed, logs, maintenance, models, rules, simple_workflow, turtle, workflow
 from . import jobs as jobs_module
+from .multipart import PayloadTooLargeError, parse_multipart_stream
 from .structure import passage_tags
 from .workspace import Missing, Workbench, Workspace, point
 
@@ -182,6 +185,44 @@ class PublishRules(Command):
     activation: Short | None = None
 
 
+class SimpleOntologyUpdate(Command):
+    ontology: dict
+    preset: Short | None = None
+
+
+class SimpleIngest(Command):
+    key: Short
+    text: str = Field(min_length=1, max_length=simple_workflow.MAX_TEXT_CHARS)
+    media_type: Literal["text/plain", "text/markdown"] = "text/plain"
+    metadata: dict[str, str | int | float | bool] | None = None
+    engine: Short = "demo"
+    provider_id: models.ProviderId | None = None
+    context_mode: Literal["none", "structural", "graph", "hybrid"] = "none"
+    consent: bool = False
+
+
+class SimpleReplace(SimpleIngest):
+    replacing: Short
+
+
+class SimpleDoclingCheck(Command):
+    docling_url: Short = simple_workflow.DEFAULT_DOCLING_URL
+
+
+class SimpleRetrieve(Command):
+    query: Rationale
+    mode: Literal["graph", "lexical", "vector", "hybrid"] = "graph"
+    filters: dict[str, str | int | float | bool] | None = None
+    entity_types: list[Short] | None = Field(default=None, max_length=32)
+    reasoning: bool = False
+    max_tokens: int = Field(1200, ge=64, le=16_000)
+    top_k: int = Field(8, ge=1, le=50)
+
+
+class SimpleCypher(Command):
+    query: str = Field(min_length=1, max_length=4000)
+
+
 def create_app(root: Path, *, env: Mapping[str, str] | None = None) -> FastAPI:
     log_buffer = logs.install_app_logging(env=env)
     workspace = Workspace(root, env=env)
@@ -212,7 +253,10 @@ def create_app(root: Path, *, env: Mapping[str, str] | None = None) -> FastAPI:
     async def local_json(request: Request, call_next):
         if request.method == "POST":
             content_type = request.headers.get("content-type", "").split(";", 1)[0].strip().lower()
-            if content_type != "application/json":
+            if request.url.path == "/api/simple/ingest-pdf":
+                if content_type != "multipart/form-data":
+                    return JSONResponse({"detail": "Use multipart/form-data"}, status_code=415)
+            elif content_type != "application/json":
                 return JSONResponse({"detail": "Use application/json"}, status_code=415)
             origin = request.headers.get("origin")
             if origin is not None and origin != f"{request.url.scheme}://{request.url.netloc}":
@@ -235,10 +279,24 @@ def create_app(root: Path, *, env: Mapping[str, str] | None = None) -> FastAPI:
             yield work
 
     def problem(_request, exc):
-        code = 404 if isinstance(exc, Missing) else 409 if isinstance(exc, GraphError) else 400
+        if isinstance(exc, PayloadTooLargeError):
+            code = 413
+        elif isinstance(exc, Missing):
+            code = 404
+        elif isinstance(exc, GraphError):
+            code = 409
+        else:
+            code = 400
         return JSONResponse({"detail": str(exc)}, status_code=code)
 
-    for error in (ValueError, Missing, GraphError, ReadLimitError, ReasoningLimitExceeded):
+    for error in (
+        PayloadTooLargeError,
+        ValueError,
+        Missing,
+        GraphError,
+        ReadLimitError,
+        ReasoningLimitExceeded,
+    ):
         app.add_exception_handler(error, problem)
 
     def server_problem(_request, exc):
@@ -252,6 +310,7 @@ def create_app(root: Path, *, env: Mapping[str, str] | None = None) -> FastAPI:
 
     register_build_routes(app, workbench, state_workbench, jobs_api)
     register_read_and_maintenance_routes(app, workbench)
+    register_simple_routes(app, workbench, workspace)
     register_model_routes(app, workbench)
     register_log_routes(app, log_buffer)
 
@@ -438,6 +497,154 @@ def register_build_routes(app, workbench, state_workbench, jobs_api):
     @app.post("/api/proposals/{handle}/publish")
     def publish(handle: str, w: W):
         return workflow.publish(w, handle)
+
+
+def register_simple_routes(app: FastAPI, workbench, workspace: Workspace) -> None:
+    W = Annotated[Workbench, Depends(workbench)]
+
+    @app.get("/api/simple/state")
+    def simple_state(w: W):
+        return simple_workflow.get_state(w)
+
+    @app.get("/api/simple/graph")
+    def simple_graph(
+        document_id: str | None = Query(default=None),
+        revision_id: str | None = Query(default=None),
+        seed_entity_id: str | None = Query(default=None),
+        query: str | None = Query(default=None),
+        query_mode: Literal["graph", "lexical", "vector", "hybrid"] = Query(default="graph"),
+        project: str | None = Query(default=None),
+        entity_type: str | None = Query(default=None),
+        hops: int = Query(default=1, ge=0, le=4),
+        fanout: int = Query(default=25, ge=1, le=500),
+        limit: int = Query(default=150, ge=1, le=1000),
+        max_edges: int = Query(default=400, ge=1, le=2000),
+        cursor: str | None = Query(default=None),
+    ):
+        return simple_workflow.get_graph_viz(
+            workspace.root,
+            document_id=document_id,
+            revision_id=revision_id,
+            seed_entity_id=seed_entity_id,
+            query=query,
+            query_mode=query_mode,
+            project=project,
+            entity_type=entity_type,
+            hops=hops,
+            fanout=fanout,
+            limit=limit,
+            max_edges=max_edges,
+            cursor=cursor,
+        )
+
+    @app.get("/api/simple/sources/{revision_id:path}")
+    def simple_source(revision_id: str, w: W):
+        return simple_workflow.get_source(w, revision_id)
+
+    @app.post("/api/simple/ontology")
+    def simple_set_ontology(data: SimpleOntologyUpdate, w: W):
+        return simple_workflow.set_ontology(w, ontology_dict=data.ontology, preset=data.preset)
+
+    @app.post("/api/simple/ingest", status_code=201)
+    def simple_ingest(data: SimpleIngest, w: W):
+        with log_stage("studio.simple.ingest", key=data.key, engine=data.engine):
+            return simple_workflow.ingest_text(w, **data.model_dump())
+
+    @app.post("/api/simple/replace", status_code=201)
+    def simple_replace(data: SimpleReplace, w: W):
+        with log_stage("studio.simple.replace", key=data.key, replacing=data.replacing):
+            return simple_workflow.replace_text(w, **data.model_dump())
+
+    @app.post("/api/simple/ingest-pdf", status_code=201)
+    async def simple_ingest_pdf(request: Request):
+        form = await parse_multipart_stream(request, max_file_bytes=simple_workflow.MAX_PDF_BYTES)
+        uploaded = form.files.get("file")
+        if uploaded is None:
+            raise ValueError("Multipart upload requires a 'file' part")
+        filename = (uploaded.filename or "document.pdf").strip() or "document.pdf"
+        fields = form.fields
+        key = fields.get("key", "").strip() or None
+        docling_url = fields.get("docling_url", "").strip() or simple_workflow.DEFAULT_DOCLING_URL
+        engine = fields.get("engine", "").strip() or "demo"
+        provider_id = fields.get("provider_id", "").strip() or None
+        context_mode = fields.get("context_mode", "").strip() or "none"
+        if context_mode not in {"none", "structural", "graph", "hybrid"}:
+            raise ValueError("context_mode must be one of 'none', 'structural', 'graph', 'hybrid'")
+        consent = fields.get("consent", "").strip().lower() in {"1", "true", "yes", "on"}
+        run_id = fields.get("run_id", "").strip() or None
+        raw_pages = fields.get("max_pages_per_batch", "").strip()
+        if raw_pages:
+            try:
+                max_pages_per_batch = int(raw_pages)
+            except ValueError as exc:
+                raise ValueError("max_pages_per_batch must be a positive integer") from exc
+            if max_pages_per_batch < 1 or max_pages_per_batch > 100:
+                raise ValueError("max_pages_per_batch must be between 1 and 100")
+        else:
+            max_pages_per_batch = 10
+        raw_meta = fields.get("metadata", "").strip()
+        metadata = None
+        if raw_meta:
+            try:
+                parsed_meta = json.loads(raw_meta)
+            except ValueError as exc:
+                raise ValueError("metadata must be a JSON object") from exc
+            if not isinstance(parsed_meta, dict):
+                raise ValueError("metadata must be a JSON object")
+            metadata = parsed_meta
+
+        # Resolve provider/extractor briefly, then release workspace.lock BEFORE Docling / extraction.
+        def _prepare():
+            with workspace.transaction(lock_timeout=4) as w:
+                return simple_workflow.prepare_extractor(
+                    w, engine=engine, provider_id=provider_id, consent=consent
+                )
+
+        ontology, extractor = await run_in_threadpool(_prepare)
+        with log_stage("studio.simple.ingest_pdf", filename=filename, engine=engine):
+            return await run_in_threadpool(
+                simple_workflow.ingest_pdf,
+                workspace.root,
+                filename=filename,
+                content=uploaded.data,
+                key=key,
+                metadata=metadata,
+                docling_url=docling_url,
+                engine=engine,
+                provider_id=provider_id,
+                context_mode=context_mode,
+                consent=consent,
+                run_id=run_id,
+                max_pages_per_batch=max_pages_per_batch,
+                ontology=ontology,
+                extractor=extractor,
+                extractor_prepared=True,
+            )
+
+    @app.post("/api/simple/docling-check")
+    def simple_docling_check(data: SimpleDoclingCheck):
+        return simple_workflow.check_docling(docling_url=data.docling_url)
+
+    @app.post("/api/simple/sync-index")
+    def simple_sync_index(w: W):
+        with log_stage("studio.simple.sync_index"):
+            return simple_workflow.sync_index(w)
+
+    @app.post("/api/simple/retrieve")
+    def simple_retrieve(data: SimpleRetrieve):
+        with log_stage("studio.simple.retrieve", mode=data.mode):
+            return simple_workflow.retrieve(workspace.root, **data.model_dump())
+
+    @app.post("/api/simple/cypher")
+    def simple_cypher(data: SimpleCypher):
+        with log_stage("studio.simple.cypher"):
+            return simple_workflow.run_cypher(workspace.root, query=data.query)
+
+    @app.post("/api/simple/reset")
+    def simple_reset(w: W):
+        del w
+        with log_stage("studio.simple.reset"):
+            return simple_workflow.reset_simple_kb(workspace.root)
 
 
 def register_model_routes(app, workbench):

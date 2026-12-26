@@ -5,6 +5,12 @@ execution status, shared architecture, acceptance and dependency gates.
 
 ## Goal
 
+**Priority refactor (#154):** ordinary ontology use now has the direct
+[`Ontology` API](../ONTOLOGY_API.md). The release, approval and staging diagram
+below describes the governed workflow, not a prerequisite for schema-driven
+extraction or deterministic graph construction. New slices target the
+`priority-api-simplifications` integration branch.
+
 Build evidence-backed knowledge graphs from explicitly captured documents.
 One approved, immutable ontology release constrains extraction and supplies
 retrieval annotations. Keep lexical content, domain assertions and ontology

@@ -7,14 +7,19 @@ from tempfile import TemporaryDirectory
 
 import pygit2
 
-from synirmos import KnowledgeStore, Synirmos, TrustedAccess
-from synirmos.core.contracts import json_fingerprint
+from synirmos.core.contracts import SourceKey, json_fingerprint
+from synirmos.core.documents import TextDocument
 from synirmos.core.graph import ApprovalStatus
 from synirmos.core.temporal import ReadPoint, RevisionTiming, ValidInterval
+from synirmos.enrichment import parse_enriched
+from synirmos.governance import KnowledgeStore, Synirmos, TrustedAccess
+from synirmos.parsing.git import enrich_git_changes
+from synirmos.parsing.python import enrich_python
 from synirmos.processing.ontology.document import OntologyDocument
 from synirmos.processing.ontology.models import OntologyClass, OntologyProperty, PropertyEntailment
 from synirmos.processing.ontology.registry import OntologyRegistry
-from synirmos.sources.git import GitHistory
+from synirmos.sources.git import FileChangeRecord, GitHistory
+from synirmos.sources.text_document import capture_bytes
 from synirmos.storage.write_policy import WritePolicy
 
 AT = datetime(2026, 1, 1, tzinfo=UTC)
@@ -60,6 +65,31 @@ def repository(path: Path) -> dict:
             "changes": [c.model_dump(mode="json") for c in changes],
             "source": git.read_blob(renamed.new_oid).decode(),
         }
+
+
+def repository_ast(result: dict, *, with_capture=False):
+    """Actual joint parser run against the rename fixture, not an AST oracle."""
+    renamed = next(change for change in result["changes"] if change["status"] == "renamed")
+    captured = capture_bytes(
+        result["source"].encode(),
+        document=TextDocument(
+            key=SourceKey(source_instance="repository:apollo", native_key=renamed["path"])
+        ),
+        native_revision=result["merge"],
+        timing=RevisionTiming(valid=ValidInterval(start=AT), observed_at=AT, info_horizon=AT),
+    )
+    batch = parse_enriched(captured, enrich_python)
+    return (batch, captured) if with_capture else batch
+
+
+def repository_changes(result: dict):
+    changes = (FileChangeRecord.model_validate(change) for change in result["changes"])
+    return parse_enriched(
+        changes,
+        enrich_git_changes,
+        source_instance="repository:apollo",
+        revision_id=result["merge"],
+    )
 
 
 def ontology():

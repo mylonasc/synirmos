@@ -21,7 +21,7 @@ from synirmos.extraction.fakes import (
     scripted_chat_model,
 )
 from synirmos.extraction.profiles import allowlist_for_schema
-from synirmos.facade import ValidatedProposal
+from synirmos.governance import StagingStore, ValidatedProposal
 from synirmos.processing.agentic import JereExtractor, ProposerVocabulary
 from synirmos.processing.agentic.common import AgentCache
 from synirmos.processing.agentic.limits import JereLimits
@@ -33,7 +33,6 @@ from synirmos.resolution import (
     apply_link_proposals,
     canonical_representatives,
 )
-from synirmos.staging.store import StagingStore
 
 from . import models
 from .demo import CHAPTERS, METHOD, ORG, PERSON, REPORT_SAMPLE, SAMPLES, WORKS
@@ -323,7 +322,7 @@ def make_prepared_jere(
         script = _script(sample, schema, exposed, subject.text)
         chat = scripted_chat_model(script)
         settings = LLMSettings(provider="offline-fixture", model="studio-script", max_attempts=1)
-        limits = JereLimits()
+        limits = JereLimits(enable_subject_tools=True)
         report["scripted_tool"] = script[0].tool_calls[0].name
         extractor = JereExtractor(
             chat,

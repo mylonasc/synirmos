@@ -185,7 +185,7 @@ class JereOptions(Options):
         title="Allow repeated entity mentions",
         description="Ground verbatim entity mentions that recur multiple times in one passage.",
     )
-    max_attempts: int = Field(1, ge=1, le=3, title="Proposal attempts")
+    max_attempts: int = Field(2, ge=1, le=3, title="Proposal attempts")
 
 
 class CandidateOptions(Options):

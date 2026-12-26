@@ -15,7 +15,7 @@ from synirmos.extraction.profiles import (
     profile_for_schema,
     propose_and_validate,
 )
-from synirmos.processing.agentic import ProposerVocabulary
+from synirmos.processing.agentic import JereLimits, ProposerVocabulary
 from synirmos.resolution import ResolutionMap
 from synirmos.runtime.publication import PublicationError, publish_approved
 from synirmos.staging.store import StagingStore
@@ -99,6 +99,7 @@ def test_jere_to_reviewed_publication(tmp_path, outcome):
             model,
             tmp_path,
             vocab=ProposerVocabulary(allowed_classes=classes, allowed_predicates=predicates),
+            limits=JereLimits(enable_subject_tools=True),
         )
         subject.verify(captured.data)
         run = partial(propose_and_validate, operation, agent, schema, captured.data)

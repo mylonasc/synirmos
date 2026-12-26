@@ -1,0 +1,448 @@
+"""Tests for the Simplified Workflow tab backed directly by synirmos.KnowledgeBase."""
+
+from __future__ import annotations
+
+import asyncio
+import json
+
+import httpx
+import pytest
+from fastapi.testclient import TestClient
+from kg_onto_studio_full import simple_workflow
+from kg_onto_studio_full.main import create_app
+from kg_onto_studio_full.multipart import PayloadTooLargeError, parse_multipart_chunks
+
+
+def _client(root):
+    return TestClient(create_app(root, env={}), base_url="http://localhost")
+
+
+def test_simplified_tab_ui_and_assets_are_served(tmp_path):
+    with _client(tmp_path) as c:
+        html = c.get("/").text
+        assert 'id="tab-governed"' in html
+        assert 'id="tab-simple"' in html
+        assert 'id="simple-workflow-nav"' in html
+        assert 'id="simple-workspace"' in html
+        assert 'id="simple-graph-viz"' in html
+        js = c.get("/static/simple-workflow.js")
+        assert js.status_code == 200
+        assert "initSimpleWorkflow" in js.text
+        assert "mountGraphSourcesViz" in js.text
+
+
+def test_simplified_ingest_replace_sync_retrieve_and_cypher(tmp_path):
+    with _client(tmp_path) as c:
+        state = c.get("/api/simple/state").json()
+        assert state["preset"] == "architecture"
+        assert state["graph"]["entity_count"] == 0
+        assert any(e["id"] == "demo" for e in state["engines"])
+
+        # Direct ingest without any ontology release, staging journal, or approval step.
+        ingested = c.post(
+            "/api/simple/ingest",
+            json={
+                "key": "guide",
+                "text": "Gateway depends on Keycloak for OIDC authentication.",
+                "metadata": {"project": "Apollo"},
+                "engine": "demo",
+            },
+        )
+        assert ingested.status_code == 201, ingested.text
+        first_rev = ingested.json()["document"]["revision_id"]
+        assert ingested.json()["graph"]["relation_count"] >= 1
+
+        # Governed workspace stays completely untouched and isolated.
+        governed = c.get("/api/state").json()
+        assert governed["releases"] == []
+        assert governed["sources"] == []
+        assert governed["proposals"] == []
+
+        # Graph retrieval with subclass selection (Service ⊑ Component) and inverse reasoning.
+        retrieved = c.post(
+            "/api/simple/retrieve",
+            json={
+                "query": "Gateway",
+                "mode": "graph",
+                "filters": {"project": "Apollo"},
+                "entity_types": ["Component"],
+                "reasoning": True,
+            },
+        )
+        assert retrieved.status_code == 200, retrieved.text
+        body = retrieved.json()
+        assert "Gateway" in body["markdown"]
+        inferred_preds = {item["predicate"] for item in body["context"]["inferences"]}
+        assert "SUPPORTS" in inferred_preds
+
+        # Direct Cypher query against GestaltDB.
+        cypher = c.post(
+            "/api/simple/cypher",
+            json={"query": "MATCH (a)-[:REQUIRES]->(b) RETURN a.name AS src, b.name AS dst"},
+        )
+        assert cypher.status_code == 200, cypher.text
+        assert cypher.json()["rows"] == [{"src": "Gateway", "dst": "Keycloak"}]
+
+        # Incremental LanceDB hybrid index sync & hybrid retrieval when lancedb is installed.
+        if state["index"]["rag_available"]:
+            synced = c.post("/api/simple/sync-index", json={})
+            assert synced.status_code == 200, synced.text
+            assert synced.json()["index"]["ready"] is True
+
+            hybrid = c.post(
+                "/api/simple/retrieve",
+                json={
+                    "query": "Gateway OIDC",
+                    "mode": "hybrid",
+                    "filters": {"project": "Apollo"},
+                    "reasoning": True,
+                },
+            )
+            assert hybrid.status_code == 200, hybrid.text
+            assert "Keycloak" in hybrid.json()["markdown"]
+
+        # Replace text in one step (no review ceremony); history preserved, current graph updated.
+        replaced = c.post(
+            "/api/simple/replace",
+            json={
+                "key": "guide",
+                "replacing": first_rev,
+                "text": "Gateway depends on Vault for token signing.",
+                "metadata": {"project": "Apollo"},
+                "engine": "demo",
+            },
+        )
+        assert replaced.status_code == 201, replaced.text
+        cypher_after = c.post(
+            "/api/simple/cypher",
+            json={"query": "MATCH (a)-[:REQUIRES]->(b) RETURN a.name AS src, b.name AS dst"},
+        )
+        assert cypher_after.json()["rows"] == [{"src": "Gateway", "dst": "Vault"}]
+
+
+def test_simplified_ontology_update_validation_and_reset_isolation(tmp_path):
+    with _client(tmp_path) as c:
+        # Invalid ontology fails with HTTP 400.
+        bad = c.post(
+            "/api/simple/ontology",
+            json={"ontology": {"entities": {}, "relations": {"BAD": {"domain": "Missing"}}}},
+        )
+        assert bad.status_code == 400
+
+        # Apply research ontology preset directly.
+        research = simple_workflow.ONTOLOGY_PRESETS["research"]["ontology"]
+        ok = c.post("/api/simple/ontology", json={"ontology": research, "preset": "research"})
+        assert ok.status_code == 200
+        assert "Person" in ok.json()["entity_types"]
+
+        # Ingest Markdown with research extractor.
+        res = c.post(
+            "/api/simple/ingest",
+            json={
+                "key": "observatory",
+                "media_type": "text/markdown",
+                "text": "Ada Vale works for North Observatory.\nAurora is evaluated on BioBench.",
+                "engine": "demo",
+            },
+        )
+        assert res.status_code == 201, res.text
+        cypher = c.post(
+            "/api/simple/cypher",
+            json={
+                "query": "MATCH (a)-[r:WORKS_FOR|EVALUATED_ON]->(b) RETURN type(r) AS rel ORDER BY rel"
+            },
+        )
+        assert [row["rel"] for row in cypher.json()["rows"]] == ["EVALUATED_ON", "WORKS_FOR"]
+
+        # Live LLM engine without consent is rejected.
+        no_consent = c.post(
+            "/api/simple/ingest",
+            json={
+                "key": "note",
+                "text": "Ada Vale works for North Observatory.",
+                "engine": "llm:openai",
+                "consent": False,
+            },
+        )
+        assert no_consent.status_code == 400
+        assert "consent" in no_consent.json()["detail"].lower()
+
+        # Reset simplified KB clears only simple_kb without failing when governed is empty.
+        reset = c.post("/api/simple/reset", json={})
+        assert reset.status_code == 200
+        after = c.get("/api/simple/state").json()
+        assert after["documents"] == []
+        assert after["graph"]["entity_count"] == 0
+
+
+def test_simplified_docling_pdf_ingestion_offline(tmp_path, monkeypatch):
+    def _mock_handler(request: httpx.Request) -> httpx.Response:
+        if request.url.path == "/health":
+            return httpx.Response(200, json={"status": "healthy"})
+        if request.url.path == "/v1/convert/file":
+            return httpx.Response(
+                200,
+                json={
+                    "status": "success",
+                    "processing_time": 0.1,
+                    "errors": [],
+                    "document": {
+                        "filename": "architecture.pdf",
+                        "md_content": "# Gateway\n\nGateway depends on Keycloak.",
+                        "json_content": {
+                            "pages": {"1": {"page_no": 1}},
+                            "texts": [
+                                {
+                                    "self_ref": "#/texts/0",
+                                    "label": "title",
+                                    "text": "Gateway",
+                                    "prov": [
+                                        {
+                                            "page_no": 1,
+                                            "bbox": {"l": 10, "t": 100, "r": 200, "b": 80},
+                                        }
+                                    ],
+                                },
+                                {
+                                    "self_ref": "#/texts/1",
+                                    "label": "text",
+                                    "text": "Gateway depends on Keycloak.",
+                                    "prov": [
+                                        {
+                                            "page_no": 1,
+                                            "bbox": {"l": 10, "t": 70, "r": 200, "b": 50},
+                                        }
+                                    ],
+                                },
+                            ],
+                            "tables": [],
+                            "pictures": [],
+                        },
+                    },
+                },
+            )
+        return httpx.Response(404)
+
+    mock_transport = httpx.MockTransport(_mock_handler)
+    orig_client = simple_workflow.DoclingServeClient
+
+    def _patched_client(config=None, *, client=None, transport=None):
+        return orig_client(config, client=client, transport=transport or mock_transport)
+
+    monkeypatch.setattr(simple_workflow, "DoclingServeClient", _patched_client)
+
+    with _client(tmp_path) as c:
+        health = c.post(
+            "/api/simple/docling-check",
+            json={"docling_url": "http://127.0.0.1:5001"},
+        )
+        assert health.status_code == 200
+        assert health.json()["available"] is True
+
+        pdf_bytes = b"%PDF-1.7\n% synthetic\n%%EOF\n"
+        resp = c.post(
+            "/api/simple/ingest-pdf",
+            files={"file": ("architecture.pdf", pdf_bytes, "application/pdf")},
+            data={
+                "metadata": json.dumps({"project": "Apollo"}),
+                "engine": "demo",
+                "run_id": "studio-pdf-resume-check",
+            },
+        )
+        assert resp.status_code == 201, resp.text
+        data = resp.json()
+        assert data["document"]["source_kind"] == "pdf"
+        assert data["passages"] >= 1
+        assert data["batches"] == 1
+        assert data["conversion_reused"] is False
+        assert data["run_id"] == "studio-pdf-resume-check"
+
+        # Re-submitting with the same run_id reuses the durable Docling conversion checkpoint.
+        retry = c.post(
+            "/api/simple/ingest-pdf",
+            files={"file": ("architecture.pdf", pdf_bytes, "application/pdf")},
+            data={
+                "metadata": json.dumps({"project": "Apollo"}),
+                "engine": "demo",
+                "run_id": "studio-pdf-resume-check",
+            },
+        )
+        assert retry.status_code == 201, retry.text
+        assert retry.json()["conversion_reused"] is True
+        assert retry.json()["batches_reused"] == 1
+
+        cypher = c.post(
+            "/api/simple/cypher",
+            json={"query": "MATCH (a)-[:REQUIRES]->(b) RETURN a.name AS src, b.name AS dst"},
+        )
+        assert cypher.json()["rows"] == [{"src": "Gateway", "dst": "Keycloak"}]
+
+
+def test_streaming_multipart_parser_bounds_and_chunk_splits(tmp_path, monkeypatch):
+    boundary = "----SynirmosBoundary123"
+    body = (
+        f"--{boundary}\r\n"
+        'Content-Disposition: form-data; name="engine"\r\n\r\n'
+        "demo\r\n"
+        f"--{boundary}\r\n"
+        "Content-Disposition: form-data; name=\"file\"; filename*=UTF-8''rep%C3%B3rt.pdf\r\n"
+        "Content-Type: application/pdf\r\n\r\n"
+        "%PDF-1.7\r\n--not-a-boundary\r\n%%EOF\r\n"
+        f"\r\n--{boundary}--\r\n"
+    ).encode()
+
+    async def _tiny_chunks():
+        for i in range(0, len(body), 5):
+            yield body[i : i + 5]
+
+    parsed = asyncio.run(
+        parse_multipart_chunks(
+            _tiny_chunks(),
+            content_type=f'multipart/form-data; boundary="{boundary}"',
+            max_file_bytes=4096,
+        )
+    )
+    assert parsed.fields == {"engine": "demo"}
+    assert parsed.files["file"].filename == "repórt.pdf"
+    assert parsed.files["file"].data == b"%PDF-1.7\r\n--not-a-boundary\r\n%%EOF\r\n"
+
+    # Rejects oversized files mid-stream with PayloadTooLargeError -> HTTP 413.
+    with pytest.raises(PayloadTooLargeError):
+        asyncio.run(
+            parse_multipart_chunks(
+                _tiny_chunks(),
+                content_type=f"multipart/form-data; boundary={boundary}",
+                max_file_bytes=10,
+            )
+        )
+
+    monkeypatch.setattr(simple_workflow, "MAX_PDF_BYTES", 32)
+    with _client(tmp_path) as c:
+        too_big = c.post(
+            "/api/simple/ingest-pdf",
+            files={"file": ("huge.pdf", b"%PDF-" + b"x" * 128, "application/pdf")},
+            data={"engine": "demo"},
+        )
+        assert too_big.status_code == 413
+
+        wrong_ctype = c.post("/api/simple/ingest-pdf", json={"filename": "legacy.pdf"})
+        assert wrong_ctype.status_code == 415
+
+        missing_file = c.post(
+            "/api/simple/ingest-pdf",
+            data={"engine": "demo"},
+            files={"other": ("note.txt", b"hello", "text/plain")},
+        )
+        assert missing_file.status_code == 400
+
+
+def test_simplified_graph_viz_sources_incremental_sync_and_aurora(tmp_path):
+    with _client(tmp_path) as c:
+        # Multi-note Apollo + Hermes scenario with connected Service -> Component graph.
+        for sample_id in ("gateway-auth", "billing-service", "hermes-telemetry"):
+            sample = next(s for s in simple_workflow.SAMPLE_NOTES if s["id"] == sample_id)
+            resp = c.post(
+                "/api/simple/ingest",
+                json={
+                    "key": sample["key"],
+                    "text": sample["text"],
+                    "media_type": sample["media_type"],
+                    "metadata": sample["metadata"],
+                    "engine": "demo",
+                },
+            )
+            assert resp.status_code == 201, resp.text
+
+        # Domain counts exclude internal Evidence/Document/Chunk bookkeeping nodes.
+        state = c.get("/api/simple/state").json()
+        assert state["graph"]["entity_count"] == 7
+        assert state["graph"]["relation_count"] == 5
+
+        # Graph + Sources payload carries classes, entities, supports, byte-span evidence & mentions.
+        graph = c.get("/api/simple/graph").json()
+        assert len(graph["entities"]) == 7
+        assert len(graph["supports"]) == 5
+        assert len(graph["evidence"]) >= 5
+        assert len(graph["structure"]["mentions"]) >= 7
+        first_rev = graph["sources"][0]["id"]
+        src = c.get(f"/api/simple/sources/{first_rev}")
+        assert src.status_code == 200
+        assert "Gateway depends on Keycloak" in src.json()["text"]
+        assert c.get("/api/simple/sources/revision:missing").status_code == 404
+
+        # Built-in Cypher presets return non-null labels/titles.
+        for preset in state["cypher_presets"]:
+            cypher = c.post("/api/simple/cypher", json={"query": preset["query"]})
+            assert cypher.status_code == 200, cypher.text
+            assert cypher.json()["count"] >= 1
+            if preset["label"] == "Documents":
+                assert all(row["document"] is not None for row in cypher.json()["rows"])
+
+        # Incremental sync reuses unchanged vectors after replacing one document.
+        if state["index"]["rag_available"]:
+            sync1 = c.post("/api/simple/sync-index", json={}).json()
+            assert sync1["embedded"] > 0
+            replaced = c.post(
+                "/api/simple/replace",
+                json={
+                    "key": "guide",
+                    "replacing": first_rev,
+                    "text": "Gateway depends on Vault for token signing and secrets.",
+                    "metadata": {"project": "Apollo"},
+                    "engine": "demo",
+                },
+            )
+            assert replaced.status_code == 201, replaced.text
+            new_rev = replaced.json()["document"]["revision_id"]
+            sync2 = c.post("/api/simple/sync-index", json={}).json()
+            assert sync2["mode"] == "incremental"
+            assert sync2["reused"] > 0
+            graph_after = c.get("/api/simple/graph").json()
+            assert any(ev["span"]["revision_id"] == new_rev for ev in graph_after["evidence"])
+
+        # Aurora 4-chapter report works offline on the research preset too.
+        assert c.post("/api/simple/reset", json={}).status_code == 200
+        research = simple_workflow.ONTOLOGY_PRESETS["research"]["ontology"]
+        assert (
+            c.post(
+                "/api/simple/ontology", json={"ontology": research, "preset": "research"}
+            ).status_code
+            == 200
+        )
+        aurora = next(s for s in simple_workflow.SAMPLE_NOTES if s["id"] == "aurora-report")
+        resp = c.post(
+            "/api/simple/ingest",
+            json={
+                "key": aurora["key"],
+                "text": aurora["text"],
+                "media_type": aurora["media_type"],
+                "metadata": aurora["metadata"],
+                "engine": "demo",
+            },
+        )
+        assert resp.status_code == 201, resp.text
+        aurora_graph = c.get("/api/simple/graph").json()
+        assert len(aurora_graph["entities"]) == 7
+        assert len(aurora_graph["supports"]) == 12
+        assert aurora_graph["page"]["total_matched_nodes"] == 7
+        assert aurora_graph["page"]["truncated"] is False
+
+        # Paginated subgraph view via cursor returns disjoint complete entity slices.
+        page1 = c.get("/api/simple/graph", params={"limit": 3}).json()
+        assert len(page1["entities"]) == 3
+        assert page1["page"]["truncated"] is True
+        assert page1["page"]["next_cursor"] is not None
+        page2 = c.get(
+            "/api/simple/graph",
+            params={"limit": 3, "cursor": page1["page"]["next_cursor"]},
+        ).json()
+        assert len(page2["entities"]) == 3
+        assert not (
+            {e["entity_id"] for e in page1["entities"]}
+            & {e["entity_id"] for e in page2["entities"]}
+        )
+
+        # Seeded neighborhood view returns only the bounded ego-graph.
+        seed_id = aurora_graph["entities"][0]["entity_id"]
+        ego = c.get("/api/simple/graph", params={"seed_entity_id": seed_id, "hops": 1}).json()
+        assert any(e["entity_id"] == seed_id and e["is_seed"] for e in ego["entities"])

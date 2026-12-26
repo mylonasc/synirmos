@@ -171,6 +171,11 @@ class GestaltGraphStore:
         found = self._db.temporal.get_node_as_of(logical_id, valid_time=ensure_utc(valid_time))
         return dict(found.node.properties) if found is not None else None
 
+    def query_local(self, query: str, parameters: dict[str, object] | None = None):
+        """Native read-snapshot query; never use as an application scope boundary."""
+        self.check_ready()
+        return self._db.query(query, parameters, read_snapshot=True)
+
     def edge_as_of(self, edge_id: str, valid_time: datetime) -> dict[str, Any] | None:
         self.check_ready()
         found = self._db.temporal.get_edge_as_of(edge_id, valid_time=ensure_utc(valid_time))
@@ -188,6 +193,20 @@ class GestaltGraphStore:
         self.check_ready()
         found = self._db.get_node(logical_id)
         return dict(found.properties) if found is not None else None
+
+    def current_edge(self, logical_id: str) -> dict[str, Any] | None:
+        self.check_ready()
+        found = self._db.get_edge(logical_id)
+        return dict(found.properties) if found is not None else None
+
+    def existing_current_ids(
+        self, node_ids: Sequence[str], edge_ids: Sequence[str]
+    ) -> tuple[tuple[str, ...], tuple[str, ...]]:
+        """Return the subset of logical IDs that currently exist in LMDB (O(1) per ID)."""
+        self.check_ready()
+        present_nodes = tuple(nid for nid in node_ids if self._db.get_node(nid) is not None)
+        present_edges = tuple(eid for eid in edge_ids if self._db.get_edge(eid) is not None)
+        return present_nodes, present_edges
 
     def find_nodes(self, label: str, property_name: str, value: Any) -> list[dict[str, Any]]:
         self.check_ready()
@@ -212,6 +231,61 @@ class GestaltGraphStore:
     def edge_counts(self, edge_types: Sequence[str]) -> dict[str, int]:
         self.check_ready()
         return {edge_type: self._db.count_edges_by_type(edge_type) for edge_type in edge_types}
+
+    def all_label_counts(self) -> dict[str, int]:
+        self.check_ready()
+        return {str(k): int(v) for k, v in self._db.node_label_counts().items()}
+
+    def all_relation_counts(self) -> dict[str, int]:
+        self.check_ready()
+        return {str(k): int(v) for k, v in self._db.relation_type_counts().items()}
+
+    def nodes_with_label(self, label: str) -> list[tuple[str, tuple[str, ...], dict[str, Any]]]:
+        self.check_ready()
+        return [
+            (str(node.id), tuple(str(lbl) for lbl in node.labels), dict(node.properties))
+            for node in self._db.nodes_by_label(label)
+        ]
+
+    def get_nodes_batch(
+        self, node_ids: Sequence[str]
+    ) -> dict[str, tuple[tuple[str, ...], dict[str, Any]]]:
+        self.check_ready()
+        if not node_ids:
+            return {}
+        unique_ids = list(dict.fromkeys(node_ids))
+        found = self._db.get_nodes(unique_ids)
+        out: dict[str, tuple[tuple[str, ...], dict[str, Any]]] = {}
+        for nid, node in zip(unique_ids, found, strict=True):
+            if node is not None:
+                out[nid] = (tuple(str(lbl) for lbl in node.labels), dict(node.properties))
+        return out
+
+    def get_edge_record(self, edge_id: str) -> tuple[str, str, str, dict[str, Any]] | None:
+        self.check_ready()
+        edge = self._db.get_edge(edge_id)
+        if edge is None:
+            return None
+        return (
+            str(edge.source),
+            str(edge.get_type),
+            str(edge.target),
+            dict(edge.properties),
+        )
+
+    def incident_edge_ids(self, node_id: str, edge_type: str, direction: str = "out") -> list[str]:
+        self.check_ready()
+        return [
+            eid.decode("utf-8") if isinstance(eid, bytes) else str(eid)
+            for eid in self._db.edges_by_edge_type(node_id, edge_type, direction)
+        ]
+
+    def edge_ids_by_type(self, edge_type: str) -> list[str]:
+        self.check_ready()
+        return [
+            eid.decode("utf-8") if isinstance(eid, bytes) else str(eid)
+            for eid in self._db.iter_edge_ids_by_type(edge_type)
+        ]
 
     def close(self) -> None:
         if not self._closed:

@@ -1,0 +1,1332 @@
+"""Simplified local workflow powered directly by ordinary ``synirmos`` APIs.
+
+Unlike the governed Studio tab, this workflow uses :class:`synirmos.KnowledgeBase`,
+:class:`synirmos.Ontology`, :class:`synirmos.Pipeline`, and
+:class:`synirmos.RetrievalContext` directly — with zero ontology release
+ceremony, staging journals, write policies, review approvals, or job queues.
+All locally ingested facts stay ``proposed`` in an isolated ``simple_kb/`` store.
+"""
+
+from __future__ import annotations
+
+import hashlib
+import json
+import re
+import shutil
+from collections.abc import Mapping
+from dataclasses import asdict, replace
+from datetime import UTC, datetime
+from importlib.util import find_spec
+from pathlib import Path
+from typing import Any
+
+from synirmos import KnowledgeBase, Ontology, Pipeline
+from synirmos.core.contracts import SourceKey
+from synirmos.core.documents import TextDocument
+from synirmos.core.graph import ApprovalStatus, Visibility, WriteLimits
+from synirmos.core.models import LLMSettings
+from synirmos.core.temporal import RevisionTiming, ValidInterval
+from synirmos.embeddings.hash import HashEmbeddings
+from synirmos.enrichment import Enricher
+from synirmos.extraction.profiles import allowlist_for_schema
+from synirmos.integrations.docling import (
+    DEFAULT_DOCLING_URL,
+    DoclingConvertOptions,
+    DoclingServeClient,
+    DoclingServeConfig,
+)
+from synirmos.processing.agentic import JereExtractor, ProposerVocabulary
+from synirmos.processing.agentic.common import AgentCache
+from synirmos.processing.agentic.limits import JereLimits
+from synirmos.sources.text_document import capture_binary, capture_text
+from synirmos.storage.local_replacement import lexical_projection
+
+from . import demo, models
+from .workspace import Missing, Workbench
+
+SIMPLE_DIR = "simple_kb"
+SIMPLE_SOURCES_DIR = "sources"
+SIMPLE_META = "simple_kb_meta.json"
+MAX_TEXT_CHARS = 48_000
+MAX_PDF_BYTES = 50 * 1024 * 1024
+
+_INTERNAL_LABELS = frozenset({"Evidence", "EnrichmentObservation", "LocalOntologyDefinition"})
+_STRUCTURAL_LABELS = frozenset({"Document", "Section", "Chunk", "Note"})
+_STRUCTURAL_REL_TYPES = frozenset({"PART_OF", "NEXT_CHUNK", "MENTIONS"})
+
+ONTOLOGY_PRESETS: dict[str, dict[str, Any]] = {
+    "architecture": {
+        "label": "Service architecture (subclass + inverse)",
+        "description": "Component / Service hierarchy with REQUIRES ↔ SUPPORTS inverse reasoning.",
+        "ontology": {
+            "entities": {
+                "Component": {},
+                "Service": {"parents": ["Component"]},
+            },
+            "relations": {
+                "REQUIRES": {
+                    "domain": "Component",
+                    "range": "Component",
+                    "inverse_of": "SUPPORTS",
+                },
+                "SUPPORTS": {"domain": "Component", "range": "Component"},
+            },
+        },
+        "suggested_queries": [
+            {
+                "label": "Gateway · Apollo · Component + inverse",
+                "query": "Gateway",
+                "filters": "project=Apollo",
+                "entity_types": "Component",
+                "reasoning": True,
+            },
+            {
+                "label": "BillingService · Apollo dependencies",
+                "query": "BillingService",
+                "filters": "project=Apollo",
+                "entity_types": "Component",
+                "reasoning": True,
+            },
+            {
+                "label": "TelemetryCollector · Hermes isolated",
+                "query": "TelemetryCollector",
+                "filters": "project=Hermes",
+                "entity_types": "Component",
+                "reasoning": True,
+            },
+        ],
+    },
+    "research": {
+        "label": "Observatory & research",
+        "description": (
+            "People, organizations, methods, and datasets with WORKS_FOR ↔ EMPLOYS, "
+            "development, validation, dataset use, and collaboration."
+        ),
+        "ontology": {
+            "entities": {
+                "Person": {},
+                "Organization": {},
+                "Method": {},
+                "Dataset": {},
+            },
+            "relations": {
+                "WORKS_FOR": {
+                    "domain": "Person",
+                    "range": "Organization",
+                    "inverse_of": "EMPLOYS",
+                },
+                "EMPLOYS": {"domain": "Organization", "range": "Person"},
+                "DEVELOPED": {"domain": "Person", "range": "Method"},
+                "VALIDATED": {"domain": "Person", "range": "Method"},
+                "PUBLISHED": {"domain": "Organization", "range": "Dataset"},
+                "EVALUATED_ON": {"domain": "Method", "range": "Dataset"},
+                "COLLABORATES_WITH": {"domain": "Person", "range": "Person"},
+            },
+        },
+        "suggested_queries": [
+            {
+                "label": "Ada Vale · WORKS_FOR ↔ EMPLOYS",
+                "query": "Ada Vale",
+                "filters": "",
+                "entity_types": "",
+                "reasoning": True,
+            },
+            {
+                "label": "Aurora method · cross-chapter links",
+                "query": "Aurora method",
+                "filters": "topic=aurora",
+                "entity_types": "",
+                "reasoning": True,
+            },
+            {
+                "label": "Harbor Signal Archive · datasets",
+                "query": "Harbor Signal Archive",
+                "filters": "",
+                "entity_types": "Dataset",
+                "reasoning": False,
+            },
+        ],
+    },
+    "empty": {
+        "label": "Schema-less (structure only)",
+        "description": "Ingest documents, sections, and passages without constraining domain types.",
+        "ontology": {"entities": {}, "relations": {}},
+        "suggested_queries": [
+            {
+                "label": "Search passages",
+                "query": "Gateway",
+                "filters": "",
+                "entity_types": "",
+                "reasoning": False,
+            },
+        ],
+    },
+}
+
+SAMPLE_NOTES: tuple[dict[str, Any], ...] = (
+    {
+        "id": "gateway-auth",
+        "title": "Gateway auth note",
+        "preset": "architecture",
+        "key": "guide",
+        "media_type": "text/plain",
+        "metadata": {"project": "Apollo"},
+        "text": "Gateway depends on Keycloak for OIDC authentication.",
+    },
+    {
+        "id": "billing-service",
+        "title": "Billing service note",
+        "preset": "architecture",
+        "key": "billing",
+        "media_type": "text/plain",
+        "metadata": {"project": "Apollo"},
+        "text": (
+            "BillingService depends on Gateway for authenticated requests.\n"
+            "BillingService depends on PostgresLedger for invoice storage."
+        ),
+    },
+    {
+        "id": "hermes-telemetry",
+        "title": "Hermes telemetry note",
+        "preset": "architecture",
+        "key": "telemetry",
+        "media_type": "text/plain",
+        "metadata": {"project": "Hermes"},
+        "text": (
+            "TelemetryCollector depends on ClickHouse for event aggregation.\n"
+            "AlertRouter depends on TelemetryCollector for metric streams."
+        ),
+    },
+    {
+        "id": "gateway-vault",
+        "title": "Gateway replacement note",
+        "preset": "architecture",
+        "key": "guide",
+        "replaces_key": "guide",
+        "media_type": "text/plain",
+        "metadata": {"project": "Apollo"},
+        "text": "Gateway depends on Vault for token signing and secrets.",
+    },
+    {
+        "id": "observatory-note",
+        "title": "Observatory team note",
+        "preset": "research",
+        "key": "observatory",
+        "media_type": "text/markdown",
+        "metadata": {"topic": "observatory"},
+        "text": (
+            "# North Observatory\n\n"
+            "Ada Vale works for North Observatory.\n"
+            "Ada Vale developed Aurora.\n"
+            "Aurora is evaluated on BioBench."
+        ),
+    },
+    {
+        "id": "aurora-report",
+        "title": "Aurora field report (4 chapters)",
+        "preset": "research",
+        "key": "aurora-report",
+        "media_type": "text/markdown",
+        "metadata": {"topic": "aurora"},
+        "text": demo.REPORT_TEXT,
+    },
+)
+
+CYPHER_PRESETS: tuple[dict[str, str], ...] = (
+    {
+        "label": "Domain entities",
+        "query": "MATCH (n) WHERE n.name IS NOT NULL RETURN labels(n) AS labels, n.name AS name LIMIT 50",
+    },
+    {
+        "label": "Domain relations",
+        "query": (
+            "MATCH (a)-[r]->(b) WHERE a.name IS NOT NULL AND b.name IS NOT NULL "
+            "RETURN a.name AS source, type(r) AS rel, b.name AS target LIMIT 50"
+        ),
+    },
+    {
+        "label": "Documents",
+        "query": (
+            "MATCH (d:Document) "
+            "RETURN d.title AS document, d.byte_length AS bytes, d.revision_id AS revision LIMIT 25"
+        ),
+    },
+    {
+        "label": "All graph nodes",
+        "query": (
+            "MATCH (n) "
+            "RETURN labels(n) AS labels, coalesce(n.name, n.title, n.heading, n.key, id(n)) AS label LIMIT 50"
+        ),
+    },
+)
+
+_PERSON_PAT = r"[A-Z][a-z]+(?:\s+[A-Z][a-z]+)?"
+_MULTIWORD_CAP = r"[A-Z][A-Za-z0-9_-]+(?:\s+[A-Z][A-Za-z0-9_-]+){0,3}"
+_METHOD_PAT = r"[A-Z][A-Za-z0-9_-]+(?:\s+(?:method|[A-Z][A-Za-z0-9_-]+))?"
+
+_RE_DEPENDS = re.compile(
+    r"\b([A-Z][A-Za-z0-9_-]+)\s+(?:depends on|requires)\s+([A-Z][A-Za-z0-9_-]+)\b"
+)
+_RE_WORKS = re.compile(rf"\b({_PERSON_PAT})\s+works for\s+({_MULTIWORD_CAP})\b")
+_RE_DEVELOPED = re.compile(rf"\b({_PERSON_PAT})\s+develop(?:ed|s)(?:\s+the)?\s+({_METHOD_PAT})\b")
+_RE_VALIDATED = re.compile(rf"\b({_PERSON_PAT})\s+validate(?:d|s)(?:\s+the)?\s+({_METHOD_PAT})\b")
+_RE_PUBLISHED = re.compile(
+    rf"\b({_MULTIWORD_CAP})\s+publish(?:ed|es)(?:\s+the)?\s+({_MULTIWORD_CAP})\b"
+)
+_RE_EVALUATED = re.compile(
+    rf"\b({_METHOD_PAT})\s+(?:(?:is\s+)?evaluated on|uses(?:\s+the)?)\s+({_MULTIWORD_CAP})\b"
+)
+_RE_COLLABORATES = re.compile(rf"\b({_PERSON_PAT})\s+collaborates with\s+({_PERSON_PAT})\b")
+
+
+def _kb_dir(root: Path) -> Path:
+    return root / SIMPLE_DIR
+
+
+def _sources_dir(root: Path) -> Path:
+    return _kb_dir(root) / SIMPLE_SOURCES_DIR
+
+
+def _source_file(root: Path, revision_id: str) -> Path:
+    digest = hashlib.sha256(revision_id.encode("utf-8")).hexdigest()
+    return _sources_dir(root) / f"{digest}.txt"
+
+
+def _save_source_text(root: Path, revision_id: str, text: str) -> None:
+    target = _source_file(root, revision_id)
+    target.parent.mkdir(parents=True, exist_ok=True)
+    target.write_text(text, encoding="utf-8")
+
+
+def _load_source_text(root: Path, revision_id: str) -> str | None:
+    target = _source_file(root, revision_id)
+    if target.is_file():
+        return target.read_text(encoding="utf-8")
+    return None
+
+
+def _meta_path(root: Path) -> Path:
+    return root / SIMPLE_META
+
+
+def _rag_available() -> bool:
+    return find_spec("lancedb") is not None
+
+
+def _default_meta() -> dict[str, Any]:
+    return {
+        "preset": "architecture",
+        "ontology": ONTOLOGY_PRESETS["architecture"]["ontology"],
+        "documents": [],
+    }
+
+
+def _load_meta(root: Path) -> dict[str, Any]:
+    path = _meta_path(root)
+    if not path.is_file():
+        return _default_meta()
+    data = json.loads(path.read_text(encoding="utf-8"))
+    if not isinstance(data, dict):
+        return _default_meta()
+    data.setdefault("preset", "custom")
+    data.setdefault("ontology", _default_meta()["ontology"])
+    data.setdefault("documents", [])
+    return data
+
+
+def _save_meta(root: Path, meta: Mapping[str, Any]) -> None:
+    root.mkdir(parents=True, exist_ok=True)
+    _meta_path(root).write_text(json.dumps(meta, indent=2, sort_keys=True), encoding="utf-8")
+
+
+def _build_ontology(raw: Mapping[str, Any] | None) -> Ontology | None:
+    if not raw:
+        return None
+    entities = raw.get("entities") or {}
+    relations = raw.get("relations") or {}
+    if not entities and not relations:
+        return None
+    return Ontology.from_dict({"entities": entities, "relations": relations})
+
+
+def _open_kb(root: Path, ontology: Ontology | None):
+    embeddings = HashEmbeddings(dimension=32) if _rag_available() else None
+    return KnowledgeBase.open(_kb_dir(root), ontology=ontology, embeddings=embeddings)
+
+
+def _pattern_extractor(ontology: Ontology | None):
+    """Deterministic zero-dependency offline extractor for the simplified demo."""
+    allowed_entities = set(ontology.native_labels().values()) if ontology is not None else set()
+    allowed_relations = (
+        set(ontology.native_predicates().values()) if ontology is not None else set()
+    )
+
+    def _extract(passage, _schema, _context):
+        text = passage.text
+        entities: dict[str, dict[str, str]] = {}
+        relations: list[dict[str, str]] = []
+
+        def _add_entity(name: str, label: str) -> None:
+            if label not in allowed_entities:
+                return
+            existing = entities.get(name)
+            if existing is None or (existing["label"] == "Component" and label == "Service"):
+                entities[name] = {"name": name, "label": label, "quote": name}
+
+        def _pick_label(*candidates: str) -> str | None:
+            for candidate in candidates:
+                if candidate in allowed_entities:
+                    return candidate
+            return None
+
+        if "REQUIRES" in allowed_relations:
+            subj_label = _pick_label("Service", "Component")
+            obj_label = _pick_label("Component", "Service")
+            if subj_label and obj_label:
+                for match in _RE_DEPENDS.finditer(text):
+                    left, right = match.group(1), match.group(2)
+                    right_label = (
+                        "Service"
+                        if "Service" in allowed_entities
+                        and right.endswith(("Service", "Gateway", "Router", "Collector"))
+                        else obj_label
+                    )
+                    _add_entity(left, subj_label)
+                    _add_entity(right, right_label)
+                    relations.append(
+                        {
+                            "subject": left,
+                            "predicate": "REQUIRES",
+                            "object": right,
+                            "quote": match.group(0),
+                        }
+                    )
+
+        if "WORKS_FOR" in allowed_relations and {"Person", "Organization"} <= allowed_entities:
+            for match in _RE_WORKS.finditer(text):
+                left, right = match.group(1), match.group(2)
+                _add_entity(left, "Person")
+                _add_entity(right, "Organization")
+                relations.append(
+                    {
+                        "subject": left,
+                        "predicate": "WORKS_FOR",
+                        "object": right,
+                        "quote": match.group(0),
+                    }
+                )
+
+        if "DEVELOPED" in allowed_relations and {"Person", "Method"} <= allowed_entities:
+            for match in _RE_DEVELOPED.finditer(text):
+                left, right = match.group(1), match.group(2)
+                _add_entity(left, "Person")
+                _add_entity(right, "Method")
+                relations.append(
+                    {
+                        "subject": left,
+                        "predicate": "DEVELOPED",
+                        "object": right,
+                        "quote": match.group(0),
+                    }
+                )
+
+        if "VALIDATED" in allowed_relations and {"Person", "Method"} <= allowed_entities:
+            for match in _RE_VALIDATED.finditer(text):
+                left, right = match.group(1), match.group(2)
+                _add_entity(left, "Person")
+                _add_entity(right, "Method")
+                relations.append(
+                    {
+                        "subject": left,
+                        "predicate": "VALIDATED",
+                        "object": right,
+                        "quote": match.group(0),
+                    }
+                )
+
+        if "PUBLISHED" in allowed_relations and {"Organization", "Dataset"} <= allowed_entities:
+            for match in _RE_PUBLISHED.finditer(text):
+                left, right = match.group(1), match.group(2)
+                _add_entity(left, "Organization")
+                _add_entity(right, "Dataset")
+                relations.append(
+                    {
+                        "subject": left,
+                        "predicate": "PUBLISHED",
+                        "object": right,
+                        "quote": match.group(0),
+                    }
+                )
+
+        if "EVALUATED_ON" in allowed_relations and {"Method", "Dataset"} <= allowed_entities:
+            for match in _RE_EVALUATED.finditer(text):
+                left, right = match.group(1), match.group(2)
+                _add_entity(left, "Method")
+                _add_entity(right, "Dataset")
+                relations.append(
+                    {
+                        "subject": left,
+                        "predicate": "EVALUATED_ON",
+                        "object": right,
+                        "quote": match.group(0),
+                    }
+                )
+
+        if "COLLABORATES_WITH" in allowed_relations and "Person" in allowed_entities:
+            for match in _RE_COLLABORATES.finditer(text):
+                left, right = match.group(1), match.group(2)
+                _add_entity(left, "Person")
+                _add_entity(right, "Person")
+                relations.append(
+                    {
+                        "subject": left,
+                        "predicate": "COLLABORATES_WITH",
+                        "object": right,
+                        "quote": match.group(0),
+                    }
+                )
+
+        return {"entities": list(entities.values()), "relations": relations}
+
+    return _extract
+
+
+def _build_extractor(
+    w: Workbench,
+    *,
+    engine: str,
+    ontology: Ontology | None,
+    provider_id: str | None,
+    consent: bool,
+):
+    if engine == "none":
+        return None
+    if ontology is None:
+        raise ValueError(
+            "Define at least one entity class in the ontology before running an extractor"
+        )
+    if engine == "demo":
+        return _pattern_extractor(ontology)
+    if engine == "gliner":
+        from synirmos.extraction.gliner import GlinerExtractor
+
+        settings = models.get(w)
+        return GlinerExtractor(
+            model_id=settings.gliner_checkpoint,
+            threshold=settings.gliner_threshold,
+            relation_threshold=settings.gliner.relation_threshold,
+            max_sentence_distance=settings.gliner.max_sentence_distance,
+        )
+    if engine == "gliner-relex":
+        from synirmos.extraction.gliner_relex import GlinerRelexExtractor
+
+        settings = models.get(w)
+        return GlinerRelexExtractor(
+            model_id=settings.relex.model_id,
+            threshold=settings.relex.threshold,
+            relation_threshold=settings.relex.relation_threshold,
+            max_sentence_distance=settings.relex.max_sentence_distance,
+        )
+    if engine == "llm":
+        if not consent:
+            raise ValueError("Confirm consent before sending passages to an external LLM provider")
+        if not provider_id:
+            raise ValueError("Choose a configured LLM provider from Model settings")
+        settings = models.get(w)
+        prepared = models.prepare_chat_provider(w, settings, provider_id=provider_id)
+        _profile, provider, chat_config, descriptor = models.resolve_prepared_chat(prepared)
+        schema = ontology.schema
+        classes, predicates = allowlist_for_schema(schema)
+        vocabulary = ProposerVocabulary(allowed_classes=classes, allowed_predicates=predicates)
+        llm_settings = LLMSettings(
+            provider=provider.name,
+            model=descriptor.name,
+            temperature=chat_config.temperature or 0.0,
+            max_attempts=settings.jere.max_attempts,
+        )
+        limits = JereLimits(**settings.jere.model_dump(exclude={"max_attempts"}))
+        cache = AgentCache(w.root / "simple-agent-cache.json")
+        return JereExtractor.from_provider(
+            provider,
+            chat_config,
+            settings=llm_settings,
+            cache=cache,
+            vocabulary=vocabulary,
+            limits=limits,
+            schema_fingerprint=schema.fingerprint,
+            model_revision=descriptor.revision,
+        )
+    raise ValueError(f"Unsupported simplified extractor engine: {engine!r}")
+
+
+def _is_domain_node(labels: list[str] | tuple[str, ...]) -> bool:
+    return bool(labels) and not any(
+        label in _INTERNAL_LABELS or label in _STRUCTURAL_LABELS for label in labels
+    )
+
+
+def _graph_summary(kb: KnowledgeBase) -> dict[str, Any]:
+    raw_nodes = list(
+        kb.cypher("MATCH (n) RETURN id(n) AS id, labels(n) AS labels, n.name AS name LIMIT 500")
+    )
+    raw_rels = list(
+        kb.cypher(
+            "MATCH (a)-[r]->(b) "
+            "RETURN labels(a) AS src_labels, a.name AS source, type(r) AS predicate, "
+            "labels(b) AS tgt_labels, b.name AS target LIMIT 500"
+        )
+    )
+    domain_entities = [
+        {"id": row["id"], "labels": row["labels"], "name": row["name"]}
+        for row in raw_nodes
+        if _is_domain_node(row.get("labels") or [])
+    ]
+    structural_count = sum(
+        1
+        for row in raw_nodes
+        if any(label in _STRUCTURAL_LABELS for label in (row.get("labels") or []))
+    )
+    domain_relations = [
+        {"source": row["source"], "predicate": row["predicate"], "target": row["target"]}
+        for row in raw_rels
+        if row.get("predicate") not in _STRUCTURAL_REL_TYPES
+        and _is_domain_node(row.get("src_labels") or [])
+        and _is_domain_node(row.get("tgt_labels") or [])
+    ]
+    return {
+        "entity_count": len(domain_entities),
+        "relation_count": len(domain_relations),
+        "structural_count": structural_count,
+        "entities": domain_entities[:50],
+        "relations": domain_relations[:50],
+    }
+
+
+def _describe_relation(spec: Mapping[str, Any]) -> str:
+    parts: list[str] = []
+    domain = spec.get("domain")
+    range_ = spec.get("range")
+    if domain or range_:
+        parts.append(f"{domain or '*'} → {range_ or '*'}")
+    if spec.get("inverse_of"):
+        parts.append(f"inverse of {spec['inverse_of']}")
+    if spec.get("symmetric"):
+        parts.append("symmetric")
+    if spec.get("transitive"):
+        parts.append("transitive")
+    return " · ".join(parts)
+
+
+def _graph_viz_payload(
+    kb: KnowledgeBase,
+    meta: Mapping[str, Any],
+    *,
+    document_id: str | None = None,
+    revision_id: str | None = None,
+    seed_entity_id: str | None = None,
+    query: str | None = None,
+    query_mode: str = "graph",
+    project: str | None = None,
+    entity_type: str | None = None,
+    hops: int = 1,
+    fanout: int = 25,
+    limit: int = 150,
+    max_edges: int = 400,
+    cursor: str | None = None,
+) -> dict[str, Any]:
+    """Project a scoped, paginated ``kb.subgraph()`` page for ``mountGraphSourcesViz``."""
+    ontology_dict = meta.get("ontology") or {}
+    classes = [
+        {
+            "id": name,
+            "name": name,
+            "definition": (
+                f"Subtype of {', '.join(spec['parents'])}"
+                if isinstance(spec, Mapping) and spec.get("parents")
+                else ""
+            ),
+        }
+        for name, spec in (ontology_dict.get("entities") or {}).items()
+    ]
+    predicates = [
+        {
+            "id": name,
+            "name": name,
+            "definition": _describe_relation(spec) if isinstance(spec, Mapping) else "",
+        }
+        for name, spec in (ontology_dict.get("relations") or {}).items()
+    ]
+
+    page = kb.subgraph(
+        document_id=document_id,
+        revision_id=revision_id,
+        filters={"project": project} if project else None,
+        entity_types=[entity_type] if entity_type else None,
+        seed_entity_ids=[seed_entity_id] if seed_entity_id else None,
+        query=query,
+        query_mode=query_mode,  # type: ignore[arg-type]
+        hops=hops,
+        fanout=fanout,
+        include_structure=True,
+        include_evidence=True,
+        limit=limit,
+        max_edges=max_edges,
+        cursor=cursor,
+    )
+    entities = [
+        {
+            "entity_id": node.id,
+            "labels": list(node.labels),
+            "properties": {
+                "name": node.name,
+                "class_id": node.class_id,
+                "approval": node.status,
+            },
+            "evidence_ids": list(node.evidence_ids),
+            "degree": node.degree,
+            "is_seed": node.is_seed,
+        }
+        for node in page.nodes
+    ]
+    supports = [
+        {
+            "relationship_id": edge.id,
+            "source_id": edge.source_id,
+            "target_id": edge.target_id,
+            "predicate_id": edge.predicate,
+            "properties": {
+                "predicate": edge.predicate,
+                "polarity": "positive",
+                "approval": edge.status,
+            },
+            "evidence_ids": list(edge.evidence_ids),
+        }
+        for edge in page.edges
+    ]
+    referenced_evidence = [
+        {
+            "evidence_id": ev.evidence_id,
+            "span": ev.span,
+            "properties": ev.properties,
+        }
+        for ev in page.evidence
+        if ev.span
+    ]
+    sources = [
+        {
+            "id": doc["revision_id"],
+            "title": doc["key"],
+            "key": doc["key"],
+            "source_kind": doc.get("source_kind", "text"),
+            "replaced_by": doc.get("replaced_by"),
+        }
+        for doc in meta.get("documents") or []
+    ]
+
+    return {
+        "status": "proposed",
+        "classes": classes,
+        "predicates": predicates,
+        "entities": entities,
+        "supports": supports,
+        "evidence": referenced_evidence,
+        "structure": {
+            "nodes": list(page.structure_nodes),
+            "edges": [list(edge) for edge in page.structure_edges],
+            "mentions": [list(pair) for pair in page.structure_mentions],
+            "mention_evidence": {k: list(v) for k, v in page.structure_mention_evidence.items()},
+        },
+        "identity_decisions": [],
+        "sources": sources,
+        "page": page.to_dict()["page"],
+    }
+
+
+def _index_summary(kb: KnowledgeBase) -> dict[str, Any]:
+    rag = _rag_available()
+    status = kb.index_status()
+    return {
+        "rag_available": rag,
+        "ready": status.ready,
+        "stale": not status.ready and status.generation_id is not None,
+        "needs_rebuild": status.needs_rebuild,
+        "reason": status.reason,
+        "generation_id": status.generation_id,
+        "indexed_commit": status.indexed_commit,
+        "graph_commit": status.graph_commit,
+    }
+
+
+def _engine_choices(w: Workbench) -> list[dict[str, Any]]:
+    caps = models.capabilities()
+    choices: list[dict[str, Any]] = [
+        {"id": "demo", "label": "Built-in pattern extractor (offline)", "needs_consent": False},
+        {"id": "none", "label": "None (structure & passages only)", "needs_consent": False},
+    ]
+    if caps.get("gliner"):
+        choices.append({"id": "gliner", "label": "GLiNER2.5 (local CPU)", "needs_consent": False})
+    if caps.get("gliner-relex"):
+        choices.append(
+            {"id": "gliner-relex", "label": "GLiNER-Relex (local CPU)", "needs_consent": False}
+        )
+    for item in models.list_providers(w):
+        if item.get("supports_chat") and item.get("chat_model") and caps.get(item.get("kind", "")):
+            choices.append(
+                {
+                    "id": f"llm:{item['id']}",
+                    "label": f"JERE · {item['name']} ({item['kind']} · {item['chat_model']})",
+                    "needs_consent": True,
+                    "provider_id": item["id"],
+                }
+            )
+    return choices
+
+
+def get_state(w: Workbench) -> dict[str, Any]:
+    meta = _load_meta(w.root)
+    ontology = _build_ontology(meta.get("ontology"))
+    if _kb_dir(w.root).exists():
+        with _open_kb(w.root, ontology) as kb:
+            summary = _graph_summary(kb)
+            idx = _index_summary(kb)
+    else:
+        summary = {
+            "entity_count": 0,
+            "relation_count": 0,
+            "structural_count": 0,
+            "entities": [],
+            "relations": [],
+        }
+        idx = {
+            "rag_available": _rag_available(),
+            "ready": False,
+            "stale": False,
+            "needs_rebuild": False,
+            "reason": "no-workspace",
+            "generation_id": None,
+            "indexed_commit": None,
+            "graph_commit": None,
+        }
+    return {
+        "preset": meta["preset"],
+        "ontology": meta["ontology"],
+        "presets": ONTOLOGY_PRESETS,
+        "samples": list(SAMPLE_NOTES),
+        "cypher_presets": list(CYPHER_PRESETS),
+        "documents": meta["documents"],
+        "graph": summary,
+        "index": idx,
+        "engines": _engine_choices(w),
+        "default_docling_url": DEFAULT_DOCLING_URL,
+    }
+
+
+def get_graph_viz(
+    w: Workbench | Path,
+    *,
+    document_id: str | None = None,
+    revision_id: str | None = None,
+    seed_entity_id: str | None = None,
+    query: str | None = None,
+    query_mode: str = "graph",
+    project: str | None = None,
+    entity_type: str | None = None,
+    hops: int = 1,
+    fanout: int = 25,
+    limit: int = 150,
+    max_edges: int = 400,
+    cursor: str | None = None,
+) -> dict[str, Any]:
+    root = w.root if isinstance(w, Workbench) else Path(w)
+    meta = _load_meta(root)
+    ontology = _build_ontology(meta.get("ontology"))
+    if not _kb_dir(root).exists():
+        return {
+            "status": "proposed",
+            "classes": [
+                {"id": name, "name": name, "definition": ""}
+                for name in (meta.get("ontology") or {}).get("entities") or {}
+            ],
+            "predicates": [
+                {"id": name, "name": name, "definition": ""}
+                for name in (meta.get("ontology") or {}).get("relations") or {}
+            ],
+            "entities": [],
+            "supports": [],
+            "evidence": [],
+            "structure": {"nodes": [], "edges": [], "mentions": [], "mention_evidence": {}},
+            "identity_decisions": [],
+            "sources": [],
+            "page": {
+                "total_matched_nodes": 0,
+                "total_matched_edges": 0,
+                "returned_nodes": 0,
+                "returned_edges": 0,
+                "truncated": False,
+                "truncation_reasons": [],
+                "next_cursor": None,
+                "commit_horizon": 0,
+                "elapsed_ms": 0.0,
+                "scope": {},
+            },
+        }
+    with _open_kb(root, ontology) as kb:
+        return _graph_viz_payload(
+            kb,
+            meta,
+            document_id=document_id,
+            revision_id=revision_id,
+            seed_entity_id=seed_entity_id,
+            query=query,
+            query_mode=query_mode,
+            project=project,
+            entity_type=entity_type,
+            hops=hops,
+            fanout=fanout,
+            limit=limit,
+            max_edges=max_edges,
+            cursor=cursor,
+        )
+
+
+def get_source(w: Workbench, revision_id: str) -> dict[str, Any]:
+    meta = _load_meta(w.root)
+    doc = next(
+        (row for row in meta.get("documents") or [] if row.get("revision_id") == revision_id),
+        None,
+    )
+    if doc is None:
+        raise Missing(f"Unknown simplified source revision: {revision_id}")
+    text = _load_source_text(w.root, revision_id)
+    if text is None:
+        text = doc.get("preview") or ""
+    return {
+        "id": revision_id,
+        "title": doc["key"],
+        "key": doc["key"],
+        "text": text,
+        "source_kind": doc.get("source_kind", "text"),
+        "metadata": doc.get("metadata") or {},
+    }
+
+
+def set_ontology(
+    w: Workbench,
+    *,
+    ontology_dict: Mapping[str, Any],
+    preset: str | None = None,
+) -> dict[str, Any]:
+    normalized = {
+        "entities": dict(ontology_dict.get("entities") or {}),
+        "relations": dict(ontology_dict.get("relations") or {}),
+    }
+    # Validate immediately via Synirmos's direct Ontology API.
+    built = _build_ontology(normalized)
+    meta = _load_meta(w.root)
+    meta["ontology"] = normalized
+    meta["preset"] = preset or "custom"
+    _save_meta(w.root, meta)
+    return {
+        "preset": meta["preset"],
+        "ontology": normalized,
+        "entity_types": sorted(built.native_labels().values()) if built is not None else [],
+        "relation_types": sorted(built.native_predicates().values()) if built is not None else [],
+    }
+
+
+def _parse_engine_spec(engine: str, provider_id: str | None) -> tuple[str, str | None]:
+    if engine.startswith("llm:"):
+        return "llm", engine.split(":", 1)[1]
+    return engine, provider_id
+
+
+def ingest_text(
+    w: Workbench,
+    *,
+    key: str,
+    text: str,
+    media_type: str = "text/plain",
+    metadata: Mapping[str, Any] | None = None,
+    engine: str = "demo",
+    provider_id: str | None = None,
+    context_mode: str = "none",
+    consent: bool = False,
+) -> dict[str, Any]:
+    meta = _load_meta(w.root)
+    ontology = _build_ontology(meta.get("ontology"))
+    engine_kind, resolved_provider = _parse_engine_spec(engine, provider_id)
+    extractor = _build_extractor(
+        w,
+        engine=engine_kind,
+        ontology=ontology,
+        provider_id=resolved_provider,
+        consent=consent,
+    )
+    pipeline = (
+        Pipeline(
+            extractor=extractor,
+            context=context_mode,  # type: ignore[arg-type]
+            on_missing_index="degrade",
+        )
+        if extractor is not None
+        else None
+    )
+    clean_meta = dict(metadata) if metadata else None
+    with _open_kb(w.root, ontology) as kb:
+        report = kb.ingest_text(
+            text,
+            key=key,
+            metadata=clean_meta,
+            pipeline=pipeline,
+        )
+        summary = _graph_summary(kb)
+        idx = _index_summary(kb)
+
+    _save_source_text(w.root, report.document.revision_id, text)
+    record = {
+        "key": key,
+        "revision_id": report.document.revision_id,
+        "document_id": report.document.document_id,
+        "source_kind": "markdown" if media_type == "text/markdown" else "text",
+        "chunks": report.chunks,
+        "sections": report.sections,
+        "metadata": clean_meta or {},
+        "engine": engine,
+        "context": report.effective_context,
+        "preview": text[:160],
+        "ingested_at": report.document.observed_at.isoformat(),
+        "replaced_by": None,
+    }
+    meta["documents"].append(record)
+    _save_meta(w.root, meta)
+    return {
+        "document": record,
+        "diagnostics": list(report.diagnostics),
+        "link_candidates": [asdict(c) for c in report.link_candidates],
+        "graph": summary,
+        "index": idx,
+    }
+
+
+def replace_text(
+    w: Workbench,
+    *,
+    key: str,
+    replacing: str,
+    text: str,
+    media_type: str = "text/plain",
+    metadata: Mapping[str, Any] | None = None,
+    engine: str = "demo",
+    provider_id: str | None = None,
+    context_mode: str = "none",
+    consent: bool = False,
+) -> dict[str, Any]:
+    meta = _load_meta(w.root)
+    ontology = _build_ontology(meta.get("ontology"))
+    engine_kind, resolved_provider = _parse_engine_spec(engine, provider_id)
+    extractor = _build_extractor(
+        w,
+        engine=engine_kind,
+        ontology=ontology,
+        provider_id=resolved_provider,
+        consent=consent,
+    )
+    pipeline = (
+        Pipeline(
+            extractor=extractor,
+            context=context_mode,  # type: ignore[arg-type]
+            on_missing_index="degrade",
+        )
+        if extractor is not None
+        else None
+    )
+    clean_meta = dict(metadata) if metadata else None
+    with _open_kb(w.root, ontology) as kb:
+        report = kb.replace_text(text, key=key, replacing=replacing)
+        if pipeline is not None:
+            at = report.document.observed_at
+            timing = RevisionTiming(valid=ValidInterval(start=at), observed_at=at, info_horizon=at)
+            source_key = SourceKey(source_instance=kb._source, native_key=key)
+            captured = capture_text(
+                text,
+                document=TextDocument(key=source_key, title=key),
+                timing=timing,
+                media_type="text/plain",
+            )
+            revision = captured.revision.model_copy(update={"supersedes_revision_id": replacing})
+            captured = replace(captured, revision=revision)
+            visibility = Visibility(
+                source_instance=kb._source,
+                collection_ids=kb._policy.collection_ids,
+                timing=timing,
+                approval=ApprovalStatus.PROPOSED,
+            )
+            _, pre_chunks, _ = lexical_projection(captured, visibility, limits=WriteLimits())
+            if pre_chunks:
+                out = Enricher.for_document(captured.revision, captured.data)
+                owner = out.entity("Note", key=key, evidence=f"note:{key}", metadata={"key": key})
+                for chunk in pre_chunks:
+                    out.passage(chunk.span, owner=owner, metadata={"key": key, "kind": "note"})
+                kb.ingest(out.finish(), capture=captured, pipeline=pipeline, metadata=clean_meta)
+        summary = _graph_summary(kb)
+        idx = _index_summary(kb)
+
+    _save_source_text(w.root, report.document.revision_id, text)
+    for existing in meta["documents"]:
+        if existing["revision_id"] == replacing:
+            existing["replaced_by"] = report.document.revision_id
+    record = {
+        "key": key,
+        "revision_id": report.document.revision_id,
+        "document_id": report.document.document_id,
+        "source_kind": "markdown" if media_type == "text/markdown" else "text",
+        "chunks": report.chunks,
+        "sections": report.sections,
+        "metadata": clean_meta or {},
+        "engine": engine,
+        "context": report.effective_context,
+        "preview": text[:160],
+        "ingested_at": report.document.observed_at.isoformat(),
+        "supersedes": replacing,
+        "replaced_by": None,
+    }
+    meta["documents"].append(record)
+    _save_meta(w.root, meta)
+    return {
+        "document": record,
+        "diagnostics": list(report.diagnostics),
+        "graph": summary,
+        "index": idx,
+    }
+
+
+def prepare_extractor(
+    w: Workbench,
+    *,
+    engine: str = "demo",
+    provider_id: str | None = None,
+    consent: bool = False,
+) -> tuple[Ontology, Any]:
+    """Resolve the active simple-KB ontology and extractor before releasing workspace locks."""
+    meta = _load_meta(w.root)
+    ontology = _build_ontology(meta.get("ontology"))
+    engine_kind, resolved_provider = _parse_engine_spec(engine, provider_id)
+    extractor = _build_extractor(
+        w,
+        engine=engine_kind,
+        ontology=ontology,
+        provider_id=resolved_provider,
+        consent=consent,
+    )
+    return ontology, extractor
+
+
+def ingest_pdf(
+    root: Path | Workbench,
+    *,
+    filename: str,
+    content: bytes,
+    key: str | None = None,
+    metadata: Mapping[str, Any] | None = None,
+    docling_url: str = DEFAULT_DOCLING_URL,
+    engine: str = "demo",
+    provider_id: str | None = None,
+    context_mode: str = "none",
+    consent: bool = False,
+    run_id: str | None = None,
+    max_pages_per_batch: int = 10,
+    ontology: Ontology | None = None,
+    extractor: Any = None,
+    extractor_prepared: bool = False,
+    transport: Any = None,
+) -> dict[str, Any]:
+    """Ingest raw streamed PDF bytes via Docling with page batching and durable resume."""
+    if not content:
+        raise ValueError("Uploaded PDF is empty")
+    if len(content) > MAX_PDF_BYTES:
+        raise ValueError(f"Uploaded PDF exceeds {MAX_PDF_BYTES} bytes")
+
+    ws_root = root.root if isinstance(root, Workbench) else Path(root)
+    meta = _load_meta(ws_root)
+    active_ontology = ontology if ontology is not None else _build_ontology(meta.get("ontology"))
+    if not extractor_prepared:
+        if not isinstance(root, Workbench):
+            engine_kind, _ = _parse_engine_spec(engine, provider_id)
+            if engine_kind == "none":
+                extractor = None
+            elif engine_kind == "demo":
+                extractor = _pattern_extractor(active_ontology)
+            else:
+                raise ValueError("Prepared extractor or Workbench is required for non-demo engines")
+        else:
+            engine_kind, resolved_provider = _parse_engine_spec(engine, provider_id)
+            extractor = _build_extractor(
+                root,
+                engine=engine_kind,
+                ontology=active_ontology,
+                provider_id=resolved_provider,
+                consent=consent,
+            )
+
+    pipeline = (
+        Pipeline(
+            extractor=extractor,
+            context=context_mode,  # type: ignore[arg-type]
+            on_missing_index="degrade",
+        )
+        if extractor is not None
+        else None
+    )
+    clean_meta = dict(metadata) if metadata else None
+    native_key = (key or filename).strip() or filename
+    at = datetime.now(UTC)
+    captured = capture_binary(
+        content,
+        document=TextDocument(key=SourceKey(source_instance="simple:pdf", native_key=native_key)),
+        media_type="application/pdf",
+        timing=RevisionTiming(valid=ValidInterval(start=at), observed_at=at, info_horizon=at),
+    )
+
+    config = DoclingServeConfig(base_url=docling_url, max_file_bytes=MAX_PDF_BYTES)
+    with (
+        DoclingServeClient(config, transport=transport) as docling,
+        _open_kb(ws_root, active_ontology) as kb,
+    ):
+        report = kb.ingest_docling_resumable(
+            captured,
+            docling,
+            options=DoclingConvertOptions(to_formats=("md", "json")),
+            max_pages_per_batch=max_pages_per_batch,
+            run_id=run_id,
+            pipeline=pipeline,
+            metadata=clean_meta,
+        )
+        summary = _graph_summary(kb)
+        idx = _index_summary(kb)
+
+    revision_id = report.base_revision_id or captured.revision.revision_id
+    preview = (
+        f"PDF converted via Docling ({filename}, {len(content)} bytes, "
+        f"{report.batches} page batch(es))"
+    )
+    _save_source_text(ws_root, revision_id, preview)
+    record = {
+        "key": native_key,
+        "revision_id": revision_id,
+        "document_id": captured.revision.document.document_id,
+        "source_kind": "pdf",
+        "chunks": report.passages,
+        "sections": report.entities,
+        "metadata": clean_meta or {},
+        "engine": engine,
+        "context": context_mode if pipeline is not None else "none",
+        "preview": preview,
+        "ingested_at": at.isoformat(),
+        "replaced_by": None,
+        "run_id": report.run_id,
+        "batches": report.batches,
+    }
+    meta = _load_meta(ws_root)
+    meta["documents"].append(record)
+    _save_meta(ws_root, meta)
+    return {
+        "document": record,
+        "run_id": report.run_id,
+        "batches": report.batches,
+        "batches_reused": report.batches_reused,
+        "conversion_reused": report.conversion_reused,
+        "passages_cached": report.passages_cached,
+        "passages_extracted": report.passages_extracted,
+        "entities": report.entities,
+        "relationships": report.relationships,
+        "passages": report.passages,
+        "diagnostics": list(report.diagnostics),
+        "rejected": list(report.rejected),
+        "graph": summary,
+        "index": idx,
+    }
+
+
+def check_docling(
+    *, docling_url: str = DEFAULT_DOCLING_URL, transport: Any = None
+) -> dict[str, Any]:
+    config = DoclingServeConfig(base_url=docling_url, timeout_seconds=5.0)
+    with DoclingServeClient(config, transport=transport) as docling:
+        available = docling.is_available()
+    return {"url": config.base_url, "available": available}
+
+
+def sync_index(w: Workbench) -> dict[str, Any]:
+    if not _rag_available():
+        raise ValueError(
+            "LanceDB hybrid indexing requires the optional extra: uv sync --extra indexed"
+        )
+    meta = _load_meta(w.root)
+    ontology = _build_ontology(meta.get("ontology"))
+    with _open_kb(w.root, ontology) as kb:
+        generation_id = kb.sync_index()
+        sync_report = kb.last_sync
+        idx = _index_summary(kb)
+    return {
+        "generation_id": generation_id,
+        "mode": sync_report.mode if sync_report is not None else "unknown",
+        "embedded": sync_report.embedded_items if sync_report is not None else 0,
+        "reused": sync_report.reused_vectors if sync_report is not None else 0,
+        "removed": len(sync_report.deleted_ids) if sync_report is not None else 0,
+        "total": sync_report.written_rows if sync_report is not None else 0,
+        "reason": sync_report.reason if sync_report is not None else "",
+        "index": idx,
+    }
+
+
+def retrieve(
+    w: Workbench | Path,
+    *,
+    query: str,
+    mode: str = "graph",
+    filters: Mapping[str, Any] | None = None,
+    entity_types: list[str] | None = None,
+    reasoning: bool = False,
+    max_tokens: int = 1200,
+    top_k: int = 8,
+) -> dict[str, Any]:
+    root = w.root if isinstance(w, Workbench) else Path(w)
+    meta = _load_meta(root)
+    ontology = _build_ontology(meta.get("ontology"))
+    with _open_kb(root, ontology) as kb:
+        answer = kb.retrieve(
+            query,
+            mode=mode,  # type: ignore[arg-type]
+            filters=dict(filters) if filters else None,
+            entity_types=entity_types or None,
+            reasoning=reasoning,
+            max_tokens=max_tokens,
+            top_k=top_k,
+        )
+    return {
+        "markdown": answer.to_markdown(),
+        "context": answer.to_dict(),
+    }
+
+
+def run_cypher(w: Workbench | Path, *, query: str) -> dict[str, Any]:
+    root = w.root if isinstance(w, Workbench) else Path(w)
+    meta = _load_meta(root)
+    ontology = _build_ontology(meta.get("ontology"))
+    with _open_kb(root, ontology) as kb:
+        result = kb.cypher(query)
+        rows = list(result)
+    return {
+        "columns": list(result.columns),
+        "rows": rows,
+        "count": len(rows),
+    }
+
+
+def reset_simple_kb(root: Path) -> dict[str, Any]:
+    target = _kb_dir(root)
+    if target.exists():
+        shutil.rmtree(target)
+    _meta_path(root).unlink(missing_ok=True)
+    (root / "simple-agent-cache.json").unlink(missing_ok=True)
+    return {"reset": True}

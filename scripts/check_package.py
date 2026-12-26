@@ -28,7 +28,11 @@ from datetime import UTC, datetime
 from importlib.metadata import version
 from importlib.util import find_spec
 import synirmos
-from synirmos import load_config
+from synirmos import KnowledgeBase, Ontology, Pipeline, RetrievalContext, load_config
+from synirmos.enrichment import parse_enriched
+from synirmos.extraction.fakes import CapitalizedMentionFake
+from synirmos.extraction.simple import extract
+from synirmos.governance import JobDispatcher, SqliteJobQueue, Synirmos
 from synirmos.core.models import RuntimeConfig
 from synirmos.core.contracts import ArtifactSpec, SourceKey, json_fingerprint
 from synirmos.core.documents import ContentReference, DocumentRevision, TextDocument
@@ -50,6 +54,13 @@ from synirmos.parsing.chunking import LangChainChunker
 assert version("synirmos") == EXPECTED_VERSION
 assert "site-packages" in synirmos.__file__
 assert find_spec("repo_history") is None
+ontology = Ontology.from_dict({
+    "entities": ["Person", "Organization"],
+    "relations": {"worksFor": {"domain": "Person", "range": "Organization"}},
+})
+ontology.schema.check_predicate("onto:works_for", "onto:person", "onto:organization")
+assert ontology.compiled is ontology.compiled
+assert ontology.vocabulary.relation_labels() == {"onto:works_for": "works for"}
 document = TextDocument(key=SourceKey(source_instance="wheel:smoke", native_key="text"))
 assert document.document_id.startswith("document:")
 content = ContentReference.from_bytes(b"installed wheel")
@@ -115,6 +126,54 @@ end = "2026-01-02T00:00:00Z"
 """)
 assert isinstance(load_config(config), RuntimeConfig)
 assert load_config(config).repository.full_name == "acme/project"
+
+# S8 ordinary KnowledgeBase + Pipeline + Enricher + Cypher + mode="graph" wheel smoke
+kb_dir = Path("local-kb")
+people_ontology = Ontology.from_dict({
+    "entities": ["Organization", "Person"],
+    "relations": {"EMPLOYS": {"domain": "Organization", "range": "Person"}},
+})
+kb_ontology = Ontology.compose(Ontology.structural(), people_ontology)
+def _parse_rows(rows, out):
+    for key, text in rows:
+        owner = out.entity("Document", key=key, metadata={"name": key}, evidence=key)
+        out.native_passage(text, owner=owner, locator=f"{key}:body")
+
+row_batch = parse_enriched(
+    [("note-1", "Harbor employs Ada.")],
+    _parse_rows,
+    source_instance="wheel:rows",
+    revision_id="rev-1",
+)
+extracted = extract(
+    "Harbor employs Ada.",
+    people_ontology.schema,
+    extractor=CapitalizedMentionFake(people_ontology.schema),
+)
+assert extracted.relations
+with KnowledgeBase.open(kb_dir, ontology=kb_ontology) as kb:
+    kb.ingest(row_batch, observed_at=now)
+    text_report = kb.ingest_text(
+        "Harbor employs Ada.",
+        key="staff-note",
+        pipeline=Pipeline(
+            extractor=CapitalizedMentionFake(people_ontology.schema),
+            ontology=people_ontology,
+        ),
+    )
+    assert text_report.chunks == 1
+    assert not text_report.diagnostics
+    cypher_rows = kb.cypher(
+        "MATCH (o:Organization)-[:EMPLOYS]->(p:Person) RETURN o.name AS org, p.name AS person"
+    ).records
+    assert cypher_rows == [{"org": "Harbor", "person": "Ada"}]
+    ctx = kb.retrieve(mode="graph", labels=("Organization",), hops=1)
+    assert isinstance(ctx, RetrievalContext)
+    assert any(r.predicate == "EMPLOYS" for r in ctx.relations)
+    assert ctx.citations
+assert not list(kb_dir.rglob("*.sqlite3"))
+assert not list(kb_dir.rglob("*.jsonl"))
+assert all(obj is not None for obj in (JobDispatcher, SqliteJobQueue, Synirmos))
 print("Installed-wheel smoke test passed without source checkout or examples.")
 '''
     code = code.replace("EXPECTED_VERSION", repr(version))

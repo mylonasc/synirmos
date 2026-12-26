@@ -12,7 +12,7 @@ for ONTO-KG. Completing document seams does not complete this wider roadmap.
 | Platform ports | Deployment-qualified identities, repository bindings, bounded raw evidence pages and platform envelopes in `platform_integrations/{models,interfaces}.py` | Typed cross-provider work-item events and downstream consumer migration (#20) |
 | Hosting adapters | Operational GitHub capture in `sources/github.py` | GitHub migration behind the new ports; GitLab/Jira are explicit failing placeholders, not supported providers |
 | Git | Explicit history selection and immutable-object analysis in `sources/git.py` | Separate remote capture authority from object reading; owned cache/drift policy and `repository_history/` extraction (#19) |
-| Documents | Neutral capture, shared Markdown/plain-text parser, deterministic byte-mapped chunking | Full code-parser plugin system and second-language implementation |
+| Documents | Neutral capture, shared Markdown/plain-text parser, deterministic byte-mapped chunking, language-agnostic `ParserRegistry`/`LanguageEnricher`, version-addressed `FileVersion` graph, Python + TypeScript/JavaScript + Markdown enrichers, and unified structural `Ontology` packs | Optional Tree-sitter grammar plugins on top of `LanguageEnricher` |
 | Graph | One neutral profile/mapper/writer path; repository mappings outside the backend | Provider-neutral identity/projection migration for remaining repository consumers (#20) |
 | Linking/reporting | Neutral link values/scoring; explicit repository specializations and configurable predicates | Remove remaining GitHub DTO assumptions from consumers |
 | Model/search adapters | [OpenAI and Ollama constructors, local hybrid index and bounded scoped graph bridge](../LLM_HYBRID_RAG.md) | Host revocation/retention; workload evaluation (#71). Selective reads shipped under #7. |
@@ -118,6 +118,59 @@ assumptions: carry object-format metadata. Test roots, merges, renames,
 submodules, LFS/binary inputs, forks and missing objects explicitly.
 
 ## Parser extension target
+
+**S2B/C adapter path (#157):** `synirmos.parsing.python.enrich_python` emits
+`File → DEFINES → Class/Function/Method` structure, scoped syntactic import
+references and UTF-8 docstring literal spans on a single captured AST. The old
+repository report shares the AST decoder/byte-coordinate helpers. Imports are
+not resolved by loading modules. `parsing.structural` accepts explicit relative
+path listings, captured Markdown and selected rows (unresolved foreign keys are
+reported). `parsing.git.enrich_git_changes` accepts captured comparison records;
+it never fetches or diffs again. `first-parent`, `other-parent`, `explicit-base`
+and `root-empty-tree` describe comparison kind; the actual parent SHA is kept.
+The S0 merge fixture exercises the renamed Python file and the independent
+deletion. Package branches, tags and GitHub capture contracts are unchanged.
+
+### S2A: contribute known structure without storage mappings
+
+For structure-aware formats prefer a **joint parser-enricher**. Call
+`parse_enriched(source, parser, source_instance=..., revision_id=...)` from
+`synirmos.enrichment`. The callable `parser(source, out)` gets the original object
+and emits entities, relations and optional passages as it reads. A Git comparison,
+cursor or listing needs no text or document. The caller selects, bounds and owns
+the source, supplies stable observation keys (including parent for a comparison)
+and closes any resources. The runner does not materialize or retry the input.
+The callable returns `None`; the runner returns the batch.
+
+For a `CapturedDocument` use `parse_enriched(captured, parser)`; its identity
+comes from the verified revision and `source.data` supplies the original bytes.
+A plain text parser can still use `ParsedDocument`.
+`uv run python -m examples.onto_kg.joint_parser` demonstrates one traversal of a
+synthetic PDF layout. `out.native_passage` keeps rendered table text with its
+item locator and metadata, including page, bounds and coordinate origin. It does
+not claim the rendered string occurs in the PDF bytes. A Docling adapter can
+perform its conversion once inside this callable. Native evidence remains distinct
+from exact original byte spans. Joint parsing is independent of the legacy
+`ingest_document(parser=...)` interface; direct persistence is S3.
+
+An independent collector remains available for non-parser inputs. Try
+`uv run python -m examples.onto_kg.custom_enrichment` for a native listing.
+For a captured document, call `Enricher.for_document(revision, data)` and use
+original `SourceSpan` values as evidence and for `passage(span, owner=...)`.
+For native records pass the stable source and observation IDs to the constructor
+and native evidence keys to `entity` and `relate`. Evidence keys identify records
+within that observation; the caller owns their authenticity and retention.
+
+Declare owners and endpoints first. Entity keys are qualified by source and
+label; use document-qualified keys for local symbols. Edge IDs identify supports
+within an observation. Identical contributions are idempotent; conflicting values
+fail. `finish()` snapshots detached metadata and contributions in admission order.
+`parse_enriched` returns the admitted prefix with diagnostics on output exhaustion.
+Standalone collectors raise `EnrichmentLimit`; call `finish()` for the prefix. Never
+infer deletion from a partial batch. Limits bound admitted rows and their summed
+JSON byte lengths, not input bytes, peak memory or CPU. No persistence, approval
+or change to existing mapper IDs is implied. S2B/C produce adapter outputs and
+S3 maps contributions to the graph.
 
 Shared document parsing is implemented; Python AST extraction remains repository
 specialized. The wider target separates detection, pure parsing, parse caching
