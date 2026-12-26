@@ -4,8 +4,8 @@
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
   <title>KG Onto Studio Full</title>
-  <link rel="stylesheet" href="/static/studio.css?v=15">
-  <script type="module" src="/static/studio.js?v=19"></script>
+  <link rel="stylesheet" href="/static/studio.css?v=16">
+  <script type="module" src="/static/studio.js?v=20"></script>
 </head>
 <body>
   <header>
@@ -14,6 +14,16 @@
     <p>From ontology and source evidence to a reviewed, queryable graph.</p>
     <div class="toolbar"><span class="tag">Local workspace</span><label>Working release <select id="release"></select></label><button type="button" id="full-reset" class="danger" data-tip="Wipes all extracted entities, relation supports, staged proposals, captured sources, saved pins, LanceDB indexes, and ontology releases from this demo workspace while keeping configured LLM providers and model settings.">Full reset</button></div>
   </header>
+  <div class="mode-tabs" role="tablist" aria-label="Workspace mode">
+    <button type="button" id="tab-governed" class="mode-tab" role="tab" aria-selected="true" data-mode="governed">
+      <span>Full governed workflow</span>
+      <small>Ontology releases · staging &amp; review · snapshot pins · rule packs</small>
+    </button>
+    <button type="button" id="tab-simple" class="mode-tab" role="tab" aria-selected="false" aria-controls="simple-workspace" data-mode="simple">
+      <span>Simplified workflow</span>
+      <small>Direct KnowledgeBase · Ontology · Pipeline · RetrievalContext (no publication ceremony)</small>
+    </button>
+  </div>
   <nav class="workflow" aria-labelledby="workflow-title" aria-describedby="workflow-description">
     <div class="workflow-header">
       <h2 id="workflow-title">Workflow map</h2>
@@ -290,6 +300,107 @@
         <button type="button" id="open-index-search" data-tip="Returns to Graph & search so you can run BM25, vector, or hybrid queries against your built LanceDB generation.">Back to Graph &amp; search</button>
       </form>
       <div id="index-view"></div>
+    </section>
+    <section id="simple-workspace" class="pane" hidden>
+      <div class="simple-banner">
+        <div>
+          <h2>Simplified workflow · Local <code>KnowledgeBase</code></h2>
+          <p>Uses Synirmos’s ordinary API directly (<code>Ontology.from_dict</code> → <code>kb.ingest_text</code> / <code>docling_parser</code> → <code>kb.sync_index</code> → <code>kb.retrieve</code> / <code>kb.cypher</code>). No ontology releases, staging journals, write policies, review approvals, or job queues — local facts stay <code>proposed</code> in an isolated store.</p>
+        </div>
+        <div class="toolbar">
+          <button type="button" id="simple-open-models">Model settings</button>
+          <button type="button" id="simple-reset" class="danger">Reset simplified KB</button>
+        </div>
+      </div>
+
+      <article class="card">
+        <h3>1 · Direct ontology (no release publication)</h3>
+        <p id="simple-ontology-status">Loading ontology…</p>
+        <div class="toolbar" id="simple-ontology-presets"></div>
+        <form id="simple-ontology-form">
+          <label>Inline ontology JSON (<code>entities</code> &amp; <code>relations</code>)
+            <textarea id="simple-ontology-json" rows="7" spellcheck="false"></textarea>
+          </label>
+          <button class="primary">Apply ontology</button>
+        </form>
+      </article>
+
+      <article class="card">
+        <h3>2 · Ingest text, Markdown, or PDF</h3>
+        <div class="toolbar" id="simple-samples"></div>
+        <form id="simple-ingest-form">
+          <div class="toolbar">
+            <label>Document key<input id="simple-key" value="guide" required maxlength="240"></label>
+            <label>Format<select id="simple-media-type"><option value="text/plain">Plain text</option><option value="text/markdown">Markdown</option></select></label>
+            <label>Metadata (<code>key=value</code> or JSON)<input id="simple-metadata" placeholder="project=Apollo"></label>
+          </div>
+          <div class="toolbar">
+            <label>Extractor<select id="simple-engine"></select></label>
+            <label>Prior context<select id="simple-context-mode"><option value="none">none</option><option value="structural">structural</option><option value="graph">graph</option><option value="hybrid">hybrid (auto-degrades if unsynced)</option></select></label>
+            <label>Replace existing revision (optional)<select id="simple-replacing"><option value="">New document (do not replace)</option></select></label>
+          </div>
+          <div id="simple-llm-consent-row" hidden>
+            <label class="check"><input type="checkbox" id="simple-llm-consent"> Send this text to the selected LLM provider configured in Model settings</label>
+          </div>
+          <label>Load local UTF-8 file (optional)<input type="file" id="simple-text-file" accept=".txt,.md,.markdown,text/plain,text/markdown"></label>
+          <label>Document text<textarea id="simple-text" rows="4" required maxlength="48000" placeholder="Gateway depends on Keycloak for OIDC authentication."></textarea></label>
+          <button class="primary">Ingest now</button>
+        </form>
+
+        <details class="simple-docling-box">
+          <summary>Ingest a PDF via local Docling (<code>docling-serve-cpu</code>)</summary>
+          <p>Requires <code>docker run -p 5001:5001 ghcr.io/docling-project/docling-serve-cpu</code> running locally.</p>
+          <div class="toolbar">
+            <label>Docling server URL<input id="simple-docling-url" value="http://127.0.0.1:5001" maxlength="240"></label>
+            <button type="button" id="simple-docling-check">Check Docling</button>
+            <small id="simple-docling-status"></small>
+          </div>
+          <form id="simple-pdf-form" class="toolbar">
+            <label>PDF file<input type="file" id="simple-pdf-file" accept=".pdf,application/pdf"></label>
+            <label>Document key (optional)<input id="simple-pdf-key" placeholder="Defaults to filename" maxlength="240"></label>
+            <button class="primary">Convert &amp; ingest PDF</button>
+          </form>
+        </details>
+
+        <h4>Ingested documents</h4>
+        <div id="simple-docs-list" class="grid"></div>
+      </article>
+
+      <article class="card">
+        <h3>3 · Incremental index, unified retrieve &amp; Cypher</h3>
+        <div class="toolbar simple-status-strip">
+          <span class="tag" id="simple-doc-count">0 ingested</span>
+          <span class="tag" id="simple-entity-count">0 entities</span>
+          <span class="tag" id="simple-relation-count">0 relations</span>
+          <span class="tag" id="simple-index-badge">Index: not synced yet</span>
+          <button type="button" id="simple-sync-index">Sync hybrid index</button>
+        </div>
+        <div id="simple-graph-preview"></div>
+
+        <h4>Unified retrieval (<code>kb.retrieve</code>)</h4>
+        <form id="simple-retrieve-form">
+          <div class="toolbar">
+            <label>Query<input id="simple-query" value="Gateway" required maxlength="1000"></label>
+            <label>Mode<select id="simple-retrieve-mode"><option value="graph">graph (always available)</option><option value="lexical">lexical (LanceDB BM25)</option><option value="vector">vector (LanceDB)</option><option value="hybrid">hybrid (BM25 + vector)</option></select></label>
+            <label>Metadata filters<input id="simple-filters" placeholder="project=Apollo"></label>
+            <label>Entity types<input id="simple-entity-types" placeholder="Component"></label>
+            <label>Max tokens<input id="simple-max-tokens" type="number" value="1200" min="64" max="16000"></label>
+          </div>
+          <div class="toolbar">
+            <label class="check"><input type="checkbox" id="simple-reasoning" checked> Enable bounded reasoning (subclass + inverse)</label>
+            <button class="primary">Retrieve</button>
+          </div>
+        </form>
+        <div id="simple-retrieve-view"></div>
+
+        <h4>Direct Cypher explorer (<code>kb.cypher</code>)</h4>
+        <div class="toolbar" id="simple-cypher-presets"></div>
+        <form id="simple-cypher-form">
+          <label>Cypher query<textarea id="simple-cypher-query" rows="2" spellcheck="false" required></textarea></label>
+          <button>Run Cypher</button>
+        </form>
+        <div id="simple-cypher-view"></div>
+      </article>
     </section>
     <details id="logs-drawer" class="card logs-drawer">
       <summary class="logs-summary">

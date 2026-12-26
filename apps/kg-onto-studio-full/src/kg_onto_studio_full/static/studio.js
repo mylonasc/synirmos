@@ -1,4 +1,5 @@
 import {buildClassPalette, mountGraphSourcesViz} from "./graph-viz.js?v=4";
+import {initSimpleWorkflow} from "./simple-workflow.js?v=1";
 import {turtleEditor} from "./turtle-editor.js";
 import {connectWorkflow} from "./workflow-map.js?v=5";
 
@@ -1374,7 +1375,10 @@ async function render() {
 function activatePane(button) {
   active = button.dataset.pane;
   for (const tab of document.querySelectorAll("[data-pane]")) tab === button ? tab.setAttribute("aria-current", button.classList.contains("configuration") ? "true" : "step") : tab.removeAttribute("aria-current");
-  for (const pane of document.querySelectorAll(".pane")) pane.hidden = pane.id !== active;
+  for (const pane of document.querySelectorAll(".pane")) {
+    if (pane.id === "simple-workspace") continue;
+    pane.hidden = pane.id !== active;
+  }
 }
 
 for (const button of document.querySelectorAll("[data-pane]")) {
@@ -2075,7 +2079,9 @@ action("full-reset", "click", async () => {
   for (const id of ["draft-preview", "ontology-view", "source-view", "proposal-view", "graph-view", "search-view", "reason-pin-view", "evolution-view", "maintenance-view", "reason-view", "index-view", "job-view", "preset-view", "pack-view", "rule-report"]) {
     $(id).replaceChildren();
   }
+  simpleWorkflow.clearViews();
   await refresh();
+  await simpleWorkflow.refreshIfActive();
   setTurtle(state.turtle_template.text);
   $("base-iri").value = state.turtle_template.base_iri;
   $("traversal").value = state.turtle_template.traversal.join(", ");
@@ -2167,6 +2173,12 @@ $("logs-clear").addEventListener("click", () => {
     await loadLogs({quiet: true});
     return `Cleared ${res.cleared} buffered log entries.`;
   });
+});
+
+const simpleWorkflow = initSimpleWorkflow({
+  api,
+  run,
+  openModels: () => document.querySelector('[data-pane="models"]').click(),
 });
 
 run(async () => {

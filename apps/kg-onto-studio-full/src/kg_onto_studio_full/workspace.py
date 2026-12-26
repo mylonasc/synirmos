@@ -108,11 +108,16 @@ class Workspace:
                 raise GraphError(
                     "Workspace is busy; retry after the other request finishes"
                 ) from exc
-            for folder in ("graph", "index", "artifacts"):
+            for folder in ("graph", "index", "artifacts", "simple_kb"):
                 target = self.root / folder
                 if target.exists():
                     shutil.rmtree(target)
-            for filename in ("staging.jsonl", "agent-cache.json"):
+            for filename in (
+                "staging.jsonl",
+                "agent-cache.json",
+                "simple_kb_meta.json",
+                "simple-agent-cache.json",
+            ):
                 (self.root / filename).unlink(missing_ok=True)
             with closing(
                 sqlite3.connect(self.root / "catalog.sqlite3", check_same_thread=False)

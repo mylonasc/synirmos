@@ -31,7 +31,7 @@ Run `uv run --locked pytest -qs tests/test_temporal_story.py` to follow one beli
 | Proposals to facts | [Extraction boundary & logging](EXTRACTION_BOUNDARY.md), [GLiNER backend](EXTRACTION_GLINER.md), [validation/staging](GUIDED_EXTRACTION.md), [entity linking, resolution & publication](RESOLUTION.md) |
 | Runtime and answers | [Run composition/recovery](RUNTIME_COMPOSITION.md), [retrieval/citations](RETRIEVAL.md), [cross-chunk synthesis](CROSS_CHUNK_SYNTHESIS.md), [synthetic integration](INTEGRATION_GATE.md), [final demo](FINAL_DEMO.md) |
 | Local workspace, structural graph & migration | [Migration & governance boundaries](MIGRATION.md), [Structural graph, multi-language parsing & `Pipeline`](STRUCTURAL_GRAPH.md), [Direct `Ontology` API](ONTOLOGY_API.md) |
-| Model providers and search | [LLMProviderFactory (OpenAI/Ollama) and LanceDB hybrid retrieval](LLM_HYBRID_RAG.md) |
+| Model providers and search | [LLMProviderFactory (OpenAI/Ollama) and LanceDB hybrid retrieval](LLM_HYBRID_RAG.md) · [Docling PDF/document integration](../src/synirmos/integrations/docling/README.md) |
 | Interactive ontology and graph lifecycle | [KG Onto Studio Full](../apps/kg-onto-studio-full/README.md), [KG Studio](../apps/kg-studio/README.md) |
 | Backend and release | [S9 release evidence](S9_RELEASE_EVIDENCE.md), [GestaltDB capabilities/measurements](GESTALTDB_SCALE_REVIEW.md), [read costs and profiling](READ_PATH_PERFORMANCE.md), [PyPI publishing](PUBLISHING.md) |
 
