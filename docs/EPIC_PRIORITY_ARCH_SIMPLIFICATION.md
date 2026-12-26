@@ -249,7 +249,10 @@ withdrawals stamp at the writer's wall-clock pin, so earlier as-of views keep
 the supports known then. `StructureReport.supports` reports new/supported/
 recorded counts. Full local gate with CI extras passed at `1b15533`: 1,453
 library tests (92% coverage), 39 example regressions, build and
-installed-wheel smoke. Remaining S3 work: ontology-guided extraction/validation
+installed-wheel smoke. `examples/onto_kg/share_supports.py` and
+`examples/onto_kg/notebooks/14_local_support_lifecycle.ipynb` exercise the
+shared-support and withdrawal lifecycle end-to-end. Remaining S3 work:
+ontology-guided extraction/validation
 surface and larger bounded batches.
 
 Dependencies are **direct completion gates**, not a ban on early design or fixture

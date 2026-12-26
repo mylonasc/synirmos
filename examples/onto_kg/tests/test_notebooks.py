@@ -34,6 +34,7 @@ def test_expected_notebooks_exist():
         "11_inferred_retrieval.ipynb",
         "12_reviewed_synthesis.ipynb",
         "13_discourse_context.ipynb",
+        "14_local_support_lifecycle.ipynb",
         "D0_contracts.ipynb",
         "D1_graph_profiles.ipynb",
         "D2_text_sources.ipynb",
