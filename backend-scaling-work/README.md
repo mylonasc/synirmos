@@ -2,7 +2,10 @@
 
 Interactive review notebooks for testing each backend-scaling implementation slice
 ([Epic #191](https://github.com/mylonasc/synirmos/issues/191)) on a single machine
-before merging into `priority-api-simplifications`.
+before merging into `priority-api-simplifications`. This directory is temporary
+working material for Epic #191; once all slices (`S1`–`S5`) are closed and merged
+into the integration branch, check with the user whether any reusable pieces
+should be factored out or whether `backend-scaling-work/` can be deleted.
 
 ## Convention
 
