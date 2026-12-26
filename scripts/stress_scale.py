@@ -25,12 +25,22 @@ from dataclasses import asdict, dataclass, field
 from datetime import UTC, datetime
 from importlib.util import find_spec
 from pathlib import Path
-from time import perf_counter
+from threading import Event, Thread
+from time import perf_counter, sleep
 from typing import Any, Literal
 
 import httpx
 
-from synirmos import KnowledgeBase, Ontology, Pipeline, configure_logging, get_logger, log_stage
+from synirmos import (
+    IngestCancelledError,
+    IngestProgress,
+    KnowledgeBase,
+    Ontology,
+    Pipeline,
+    configure_logging,
+    get_logger,
+    log_stage,
+)
 from synirmos.core.contracts import SourceKey
 from synirmos.core.documents import DocumentLimits, TextDocument
 from synirmos.core.graph import WriteLimits
@@ -778,11 +788,237 @@ def run_corpus_churn(tier: Tier, root: Path) -> WorkloadOutcome:
     )
 
 
+def run_resumable_async(tier: Tier, root: Path) -> WorkloadOutcome:
+    """Stress resumable async Docling ingestion with fault injection, cancel, and concurrent reads."""
+    cfg = TIER_CONFIG[tier]
+    pages = max(15, cfg["pdf_pages"])
+    pdf_mib = min(cfg["pdf_mib"], 10)
+    max_pages_per_batch = 5 if tier == "smoke" else 10
+    filename = f"resumable_spec_{pages}p.pdf"
+    t0 = perf_counter()
+    observed_limits: list[str] = []
+    checks: dict[str, bool] = {}
+
+    with log_stage("stress.resumable_async", tier=tier, pages=pages):
+        raw = _synthetic_pdf_bytes(pdf_mib)
+        payload = _synthetic_docling_payload(filename, pages)
+        docling_calls = 0
+
+        def _handler(request: httpx.Request) -> httpx.Response:
+            nonlocal docling_calls
+            if request.url.path == "/health":
+                return httpx.Response(200, json={"status": "ok"})
+            if request.url.path == "/v1/convert/file":
+                docling_calls += 1
+                sleep(0.02)
+                return httpx.Response(200, json=payload)
+            return httpx.Response(404)
+
+        at = datetime.now(UTC)
+        captured = capture_binary(
+            raw,
+            document=TextDocument(
+                key=SourceKey(source_instance="stress:async-pdf", native_key=filename)
+            ),
+            media_type="application/pdf",
+            timing=RevisionTiming(valid=ValidInterval(start=at), observed_at=at, info_horizon=at),
+        )
+
+        ontology = _architecture_ontology()
+        embeddings = HashEmbeddings(dimension=32) if find_spec("lancedb") is not None else None
+        run_id = f"stress-async-{tier}-{pages}p"
+
+        # Injector: fails once on passage #4 (into batch 1 after batch 0 committed + passages cached).
+        extractor_calls = 0
+        fault_injected = False
+        fail_on_call = 4
+
+        def _faulty_extractor(passage: str, schema: Any, context: Any = None) -> dict[str, Any]:
+            nonlocal extractor_calls, fault_injected
+            extractor_calls += 1
+            sleep(0.008)
+            if not fault_injected and extractor_calls == fail_on_call:
+                fault_injected = True
+                raise RuntimeError(
+                    f"Injected transient extractor failure at call {extractor_calls}"
+                )
+            return _architecture_extractor(passage, schema, context)
+
+        pipeline = Pipeline(extractor=_faulty_extractor, context="structural")
+        config = DoclingServeConfig(
+            base_url="http://127.0.0.1:5001", max_file_bytes=max(50 * 1024 * 1024, len(raw) + 1024)
+        )
+
+        with (
+            DoclingServeClient(config, transport=httpx.MockTransport(_handler)) as client,
+            KnowledgeBase.open(root, ontology=ontology, embeddings=embeddings) as kb,
+        ):
+            # Seed baseline data so concurrent retrieve() probes read real indexed content.
+            kb.ingest_text(
+                "SeedGateway depends on SeedAuth for session tokens.",
+                key="seed-baseline",
+                metadata={"project": "Seed"},
+                pipeline=Pipeline(extractor=_architecture_extractor, context="none"),
+            )
+            if embeddings is not None:
+                kb.sync_index()
+
+            # Concurrent reader thread hammering kb.retrieve(mode="graph") while async ingest
+            # runs conversion, per-passage extraction, and serialized batch commits.
+            # (Hybrid mode intentionally fails closed with StaleIndexError once batch 0 commits
+            # until kb.sync_index() runs; graph mode stays continuously readable via LMDB MVCC.)
+            stop_reads = Event()
+            read_latencies_ms: list[float] = []
+            read_errors: list[str] = []
+
+            def _reader_loop() -> None:
+                while not stop_reads.is_set():
+                    t_r = perf_counter()
+                    try:
+                        ans = kb.retrieve("SeedGateway", mode="graph", reasoning=True, top_k=4)
+                        if not ans.entities:
+                            read_errors.append("empty retrieve result during concurrent ingest")
+                    except Exception as exc:  # pragma: no cover - defensive probe capture
+                        read_errors.append(f"{type(exc).__name__}: {exc}")
+                    read_latencies_ms.append((perf_counter() - t_r) * 1000.0)
+                    sleep(0.005)
+
+            reader_thread = Thread(target=_reader_loop, daemon=True)
+            reader_thread.start()
+            try:
+                # Attempt 1: hits injected transient fault partway through extraction.
+                attempt1_events: list[IngestProgress] = []
+                h1 = kb.ingest_docling_async(
+                    captured,
+                    client,
+                    options=DoclingConvertOptions(to_formats=("md", "json")),
+                    max_pages_per_batch=max_pages_per_batch,
+                    run_id=run_id,
+                    pipeline=pipeline,
+                    metadata={"tier": tier, "workload": "resumable-async"},
+                    on_progress=attempt1_events.append,
+                )
+                failed_as_expected = False
+                try:
+                    h1.wait(timeout=30.0)
+                except RuntimeError as exc:
+                    failed_as_expected = "Injected transient extractor failure" in str(exc)
+                checks["attempt1_failed_on_injected_fault"] = failed_as_expected
+                checks["attempt1_status_failed"] = h1.progress.status == "failed"
+
+                # Attempt 2: resume, observe 1 more passage progress, then cleanly cancel.
+                cancelled_trigger = Event()
+                attempt2_events: list[IngestProgress] = []
+
+                def _cancel_after_progress(ev: IngestProgress) -> None:
+                    attempt2_events.append(ev)
+                    if ev.stage == "passage" and not cancelled_trigger.is_set():
+                        cancelled_trigger.set()
+                        h2.cancel()
+
+                h2 = kb.ingest_docling_async(
+                    captured,
+                    client,
+                    options=DoclingConvertOptions(to_formats=("md", "json")),
+                    max_pages_per_batch=max_pages_per_batch,
+                    run_id=run_id,
+                    pipeline=pipeline,
+                    metadata={"tier": tier, "workload": "resumable-async"},
+                    on_progress=_cancel_after_progress,
+                )
+                cancelled_as_expected = False
+                try:
+                    h2.wait(timeout=30.0)
+                except IngestCancelledError:
+                    cancelled_as_expected = True
+                checks["attempt2_cancelled_cleanly"] = cancelled_as_expected
+                checks["attempt2_status_cancelled"] = h2.progress.status == "cancelled"
+
+                # Attempt 3: final resume completes without re-converting or re-extracting cached work.
+                attempt3_events: list[IngestProgress] = []
+                h3 = kb.ingest_docling_async(
+                    captured,
+                    client,
+                    options=DoclingConvertOptions(to_formats=("md", "json")),
+                    max_pages_per_batch=max_pages_per_batch,
+                    run_id=run_id,
+                    pipeline=pipeline,
+                    metadata={"tier": tier, "workload": "resumable-async"},
+                    on_progress=attempt3_events.append,
+                )
+                report = h3.wait(timeout=60.0)
+            finally:
+                stop_reads.set()
+                reader_thread.join(timeout=5.0)
+
+            doc_rows = list(
+                kb.cypher(
+                    "MATCH (d:Document) WHERE d.source_kind = 'docling' RETURN count(d) AS docs"
+                )
+            )
+            doc_count = int(doc_rows[0]["docs"]) if doc_rows else 0
+            if embeddings is not None:
+                kb.sync_index()
+            last_svc = f"EdgeService{pages}"
+            ans = kb.retrieve(
+                last_svc,
+                mode="hybrid" if embeddings is not None else "graph",
+                reasoning=True,
+                top_k=5,
+            )
+
+            checks["docling_converted_only_once"] = docling_calls == 1
+            checks["conversion_reused_on_resume"] = report.conversion_reused is True
+            checks["passages_reused_from_checkpoint"] = report.passages_cached > 0
+            checks["no_duplicate_extractor_work"] = extractor_calls == report.passages + 1
+            checks["concurrent_reads_ran"] = len(read_latencies_ms) >= 3
+            checks["concurrent_reads_zero_errors"] = len(read_errors) == 0
+            checks["single_canonical_document"] = doc_count == 1
+            checks["retrieved_last_page_entity"] = any(e.name == last_svc for e in ans.entities)
+            checks["inverse_reasoning_supports"] = any(
+                inf.predicate == "SUPPORTS" for inf in ans.inferences
+            )
+
+            sorted_lat = sorted(read_latencies_ms)
+            p95_ms = sorted_lat[int(0.95 * (len(sorted_lat) - 1))] if sorted_lat else 0.0
+            metrics = {
+                "pages": pages,
+                "batches": report.batches,
+                "batches_reused": report.batches_reused,
+                "docling_convert_calls": docling_calls,
+                "extractor_calls": extractor_calls,
+                "total_passages": report.passages,
+                "passages_cached_final_resume": report.passages_cached,
+                "passages_extracted_final_resume": report.passages_extracted,
+                "concurrent_read_probes": len(read_latencies_ms),
+                "concurrent_read_errors": len(read_errors),
+                "concurrent_read_p95_ms": round(p95_ms, 2),
+                "progress_events": len(attempt1_events)
+                + len(attempt2_events)
+                + len(attempt3_events),
+                "entities": report.entities,
+                "relationships": report.relationships,
+            }
+
+    return WorkloadOutcome(
+        workload="resumable-async",
+        tier=tier,
+        ok=all(checks.values()),
+        elapsed_seconds=round(perf_counter() - t0, 3),
+        peak_rss_mib=_peak_rss_mib(),
+        disk_bytes=_dir_bytes(root),
+        metrics=metrics,
+        checks=checks,
+        observed_limits=observed_limits,
+    )
+
+
 WORKLOADS: dict[str, Callable[[Tier, Path], WorkloadOutcome]] = {
     "docling-pdf": run_docling_pdf,
     "repo-corpus": run_repo_corpus,
     "narrative-hubs": run_narrative_hubs,
     "corpus-churn": run_corpus_churn,
+    "resumable-async": run_resumable_async,
 }
 
 

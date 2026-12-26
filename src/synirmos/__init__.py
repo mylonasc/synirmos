@@ -37,7 +37,8 @@ from .core.models import (
 
 if TYPE_CHECKING:
     from .ontology import Ontology
-    from .pipeline import Pipeline
+    from .pipeline import IngestCancelledError, Pipeline
+    from .resumable import IngestHandle, IngestProgress, ResumableIngestReport
     from .retrieval.context import RetrievalContext
     from .workspace import KnowledgeBase
 
@@ -50,7 +51,10 @@ __all__ = [
     "GitHubSettings",
     "GitSettings",
     "GraphSettings",
+    "IngestCancelledError",
     "IngestEvent",
+    "IngestHandle",
+    "IngestProgress",
     "KnowledgeBase",
     "LOG_LEVEL_ENV",
     "LabelingSettings",
@@ -59,6 +63,7 @@ __all__ = [
     "OrchestrationSettings",
     "Pipeline",
     "RepositorySpec",
+    "ResumableIngestReport",
     "RetrievalContext",
     "RuntimeConfig",
     "TimeWindow",
@@ -78,6 +83,10 @@ def __getattr__(name: str):
         return import_module(".workspace", __name__).KnowledgeBase
     if name == "Pipeline":
         return import_module(".pipeline", __name__).Pipeline
+    if name == "IngestCancelledError":
+        return import_module(".pipeline", __name__).IngestCancelledError
+    if name in {"IngestHandle", "IngestProgress", "ResumableIngestReport"}:
+        return getattr(import_module(".resumable", __name__), name)
     if name == "RetrievalContext":
         return import_module(".retrieval.context", __name__).RetrievalContext
     raise AttributeError(f"module {__name__!r} has no attribute {name!r}")

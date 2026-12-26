@@ -48,16 +48,6 @@ function parseMetadataInput(raw) {
   return Object.keys(out).length ? out : null;
 }
 
-function arrayBufferToBase64(buffer) {
-  const bytes = new Uint8Array(buffer);
-  let binary = "";
-  const chunk = 0x8000;
-  for (let i = 0; i < bytes.length; i += chunk) {
-    binary += String.fromCharCode(...bytes.subarray(i, i + chunk));
-  }
-  return btoa(binary);
-}
-
 function formatCellValue(value) {
   if (value == null) return el("span", "—", "simple-cell-null");
   if (Array.isArray(value)) {
@@ -764,19 +754,26 @@ export function initSimpleWorkflow({api, run, openModels}) {
     run(async () => {
       const file = $("simple-pdf-file").files?.[0];
       if (!file) throw new Error("Choose a local PDF file first.");
-      const buffer = await file.arrayBuffer();
-      const res = await api("/simple/ingest-pdf", {
-        filename: file.name,
-        content_base64: arrayBufferToBase64(buffer),
-        key: $("simple-pdf-key").value.trim() || file.name,
-        metadata: parseMetadataInput($("simple-metadata").value),
-        docling_url: $("simple-docling-url").value.trim(),
-        engine: $("simple-engine").value,
-        context_mode: $("simple-context-mode").value,
-        consent: Boolean($("simple-llm-consent")?.checked),
+      const form = new FormData();
+      form.append("file", file, file.name);
+      form.append("key", $("simple-pdf-key").value.trim() || file.name);
+      const parsedMeta = parseMetadataInput($("simple-metadata").value);
+      if (parsedMeta) form.append("metadata", JSON.stringify(parsedMeta));
+      form.append("docling_url", $("simple-docling-url").value.trim());
+      form.append("engine", $("simple-engine").value);
+      form.append("context_mode", $("simple-context-mode").value);
+      form.append("consent", String(Boolean($("simple-llm-consent")?.checked)));
+      const resp = await fetch("/api/simple/ingest-pdf", {
+        method: "POST",
+        body: form,
       });
+      const res = await resp.json().catch(() => ({detail: resp.statusText}));
+      if (!resp.ok) {
+        throw new Error(res.detail || `PDF upload failed (${resp.status})`);
+      }
       await loadSimpleState({renderViz: false});
-      const msg = `Converted & ingested PDF "${file.name}" (${res.entities} entities, ${res.passages} passages).`;
+      const reuseNote = res.conversion_reused ? ", conversion reused" : "";
+      const msg = `Converted & ingested PDF "${file.name}" (${res.batches} batch(es), ${res.entities} entities, ${res.passages} passages${reuseNote}).`;
       showIngestFeedback(msg);
       return msg;
     });

@@ -1,6 +1,7 @@
 """Loopback-only application and its small JSON API."""
 
 import argparse
+import json
 import os
 from collections.abc import Iterator, Mapping
 from contextlib import asynccontextmanager
@@ -11,6 +12,7 @@ from fastapi import Depends, FastAPI, Query, Request
 from fastapi.responses import FileResponse, JSONResponse
 from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel, ConfigDict, Field, StringConstraints
+from starlette.concurrency import run_in_threadpool
 from starlette.middleware.trustedhost import TrustedHostMiddleware
 
 from synirmos.core.limits import ReadLimitError
@@ -24,6 +26,7 @@ from synirmos.storage.errors import GraphError
 
 from . import demo, indexed, logs, maintenance, models, rules, simple_workflow, turtle, workflow
 from . import jobs as jobs_module
+from .multipart import PayloadTooLargeError, parse_multipart_stream
 from .structure import passage_tags
 from .workspace import Missing, Workbench, Workspace, point
 
@@ -202,18 +205,6 @@ class SimpleReplace(SimpleIngest):
     replacing: Short
 
 
-class SimpleIngestPdf(Command):
-    filename: Short
-    content_base64: str = Field(min_length=1, max_length=30_000_000)
-    key: Short | None = None
-    metadata: dict[str, str | int | float | bool] | None = None
-    docling_url: Short = simple_workflow.DEFAULT_DOCLING_URL
-    engine: Short = "demo"
-    provider_id: models.ProviderId | None = None
-    context_mode: Literal["none", "structural", "graph", "hybrid"] = "none"
-    consent: bool = False
-
-
 class SimpleDoclingCheck(Command):
     docling_url: Short = simple_workflow.DEFAULT_DOCLING_URL
 
@@ -262,7 +253,10 @@ def create_app(root: Path, *, env: Mapping[str, str] | None = None) -> FastAPI:
     async def local_json(request: Request, call_next):
         if request.method == "POST":
             content_type = request.headers.get("content-type", "").split(";", 1)[0].strip().lower()
-            if content_type != "application/json":
+            if request.url.path == "/api/simple/ingest-pdf":
+                if content_type != "multipart/form-data":
+                    return JSONResponse({"detail": "Use multipart/form-data"}, status_code=415)
+            elif content_type != "application/json":
                 return JSONResponse({"detail": "Use application/json"}, status_code=415)
             origin = request.headers.get("origin")
             if origin is not None and origin != f"{request.url.scheme}://{request.url.netloc}":
@@ -285,10 +279,24 @@ def create_app(root: Path, *, env: Mapping[str, str] | None = None) -> FastAPI:
             yield work
 
     def problem(_request, exc):
-        code = 404 if isinstance(exc, Missing) else 409 if isinstance(exc, GraphError) else 400
+        if isinstance(exc, PayloadTooLargeError):
+            code = 413
+        elif isinstance(exc, Missing):
+            code = 404
+        elif isinstance(exc, GraphError):
+            code = 409
+        else:
+            code = 400
         return JSONResponse({"detail": str(exc)}, status_code=code)
 
-    for error in (ValueError, Missing, GraphError, ReadLimitError, ReasoningLimitExceeded):
+    for error in (
+        PayloadTooLargeError,
+        ValueError,
+        Missing,
+        GraphError,
+        ReadLimitError,
+        ReasoningLimitExceeded,
+    ):
         app.add_exception_handler(error, problem)
 
     def server_problem(_request, exc):
@@ -521,9 +529,70 @@ def register_simple_routes(app: FastAPI, workbench, workspace: Workspace) -> Non
             return simple_workflow.replace_text(w, **data.model_dump())
 
     @app.post("/api/simple/ingest-pdf", status_code=201)
-    def simple_ingest_pdf(data: SimpleIngestPdf, w: W):
-        with log_stage("studio.simple.ingest_pdf", filename=data.filename, engine=data.engine):
-            return simple_workflow.ingest_pdf(w, **data.model_dump())
+    async def simple_ingest_pdf(request: Request):
+        form = await parse_multipart_stream(request, max_file_bytes=simple_workflow.MAX_PDF_BYTES)
+        uploaded = form.files.get("file")
+        if uploaded is None:
+            raise ValueError("Multipart upload requires a 'file' part")
+        filename = (uploaded.filename or "document.pdf").strip() or "document.pdf"
+        fields = form.fields
+        key = fields.get("key", "").strip() or None
+        docling_url = fields.get("docling_url", "").strip() or simple_workflow.DEFAULT_DOCLING_URL
+        engine = fields.get("engine", "").strip() or "demo"
+        provider_id = fields.get("provider_id", "").strip() or None
+        context_mode = fields.get("context_mode", "").strip() or "none"
+        if context_mode not in {"none", "structural", "graph", "hybrid"}:
+            raise ValueError("context_mode must be one of 'none', 'structural', 'graph', 'hybrid'")
+        consent = fields.get("consent", "").strip().lower() in {"1", "true", "yes", "on"}
+        run_id = fields.get("run_id", "").strip() or None
+        raw_pages = fields.get("max_pages_per_batch", "").strip()
+        if raw_pages:
+            try:
+                max_pages_per_batch = int(raw_pages)
+            except ValueError as exc:
+                raise ValueError("max_pages_per_batch must be a positive integer") from exc
+            if max_pages_per_batch < 1 or max_pages_per_batch > 100:
+                raise ValueError("max_pages_per_batch must be between 1 and 100")
+        else:
+            max_pages_per_batch = 10
+        raw_meta = fields.get("metadata", "").strip()
+        metadata = None
+        if raw_meta:
+            try:
+                parsed_meta = json.loads(raw_meta)
+            except ValueError as exc:
+                raise ValueError("metadata must be a JSON object") from exc
+            if not isinstance(parsed_meta, dict):
+                raise ValueError("metadata must be a JSON object")
+            metadata = parsed_meta
+
+        # Resolve provider/extractor briefly, then release workspace.lock BEFORE Docling / extraction.
+        def _prepare():
+            with workspace.transaction(lock_timeout=4) as w:
+                return simple_workflow.prepare_extractor(
+                    w, engine=engine, provider_id=provider_id, consent=consent
+                )
+
+        ontology, extractor = await run_in_threadpool(_prepare)
+        with log_stage("studio.simple.ingest_pdf", filename=filename, engine=engine):
+            return await run_in_threadpool(
+                simple_workflow.ingest_pdf,
+                workspace.root,
+                filename=filename,
+                content=uploaded.data,
+                key=key,
+                metadata=metadata,
+                docling_url=docling_url,
+                engine=engine,
+                provider_id=provider_id,
+                context_mode=context_mode,
+                consent=consent,
+                run_id=run_id,
+                max_pages_per_batch=max_pages_per_batch,
+                ontology=ontology,
+                extractor=extractor,
+                extractor_prepared=True,
+            )
 
     @app.post("/api/simple/docling-check")
     def simple_docling_check(data: SimpleDoclingCheck):
@@ -535,14 +604,14 @@ def register_simple_routes(app: FastAPI, workbench, workspace: Workspace) -> Non
             return simple_workflow.sync_index(w)
 
     @app.post("/api/simple/retrieve")
-    def simple_retrieve(data: SimpleRetrieve, w: W):
+    def simple_retrieve(data: SimpleRetrieve):
         with log_stage("studio.simple.retrieve", mode=data.mode):
-            return simple_workflow.retrieve(w, **data.model_dump())
+            return simple_workflow.retrieve(workspace.root, **data.model_dump())
 
     @app.post("/api/simple/cypher")
-    def simple_cypher(data: SimpleCypher, w: W):
+    def simple_cypher(data: SimpleCypher):
         with log_stage("studio.simple.cypher"):
-            return simple_workflow.run_cypher(w, query=data.query)
+            return simple_workflow.run_cypher(workspace.root, query=data.query)
 
     @app.post("/api/simple/reset")
     def simple_reset(w: W):

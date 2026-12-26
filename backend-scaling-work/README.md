@@ -17,7 +17,7 @@ Slice `N`):
 | --- | --- | --- | --- |
 | S1 | #193 | [BEW-S1_pipeline_logging_and_stress_harness.ipynb](notebooks/BEW-S1_pipeline_logging_and_stress_harness.ipynb) | Structured `KnowledgeBase` stage logging + 4 single-machine stress workloads |
 | S2 | #194 | [BEW-S2_large_capture_batching_and_throughput.ipynb](notebooks/BEW-S2_large_capture_batching_and_throughput.ipynb) | Large binary capture, page-batched Docling PDFs, multi-chunk `ingest_text`, ingest throughput |
-| S3 | #195 | `BEW-S3_*.ipynb` (planned) | Resumable async ingestion + multipart uploads |
+| S3 | #195 | [BEW-S3_resumable_async_and_multipart.ipynb](notebooks/BEW-S3_resumable_async_and_multipart.ipynb) | Resumable async ingestion, durable checkpoints, concurrent reads, and streaming multipart uploads |
 | S4 | #192 | `BEW-S4_*.ipynb` (planned) | Incremental index sync projection + ANN crossover |
 | S5 | #196 | `BEW-S5_*.ipynb` (planned) | Scoped/paginated subgraph reads + high-hub retrieval budget balancing |
 
