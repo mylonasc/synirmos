@@ -75,6 +75,22 @@ Core correctness invariants (binding across all changes):
   notebook or executable example explaining the seam. Reviewable checkpoints
   do not replace full acceptance or a slice PR. Do not merge PRs automatically.
 
+<!-- TEMPORARY: Epic #191 backend scaling work — delete this block once all
+     slices (S1–S5) are closed and merged into the integration branch. -->
+### Temporary: Backend scaling slices ([Epic #191](https://github.com/mylonasc/synirmos/issues/191))
+
+- Every implementation slice (`S1`–`S5`) must add a runnable review notebook in
+  `backend-scaling-work/notebooks/` prefixed with `BEW-S<N>` (e.g.
+  `BEW-S1_*.ipynb`) so the user can interactively run and verify the slice
+  before merging.
+- **Cleanup trigger:** Once all Epic #191 slices (`S1`–`S5`) are closed and
+  merged into the integration branch (`priority-api-simplifications`), delete
+  this temporary block from `AGENTS.md` and ask the user whether any useful
+  work from `backend-scaling-work/` should be factored out for reuse (for
+  example into `examples/` or permanent tests/docs) or whether
+  `backend-scaling-work/` and its notebooks can simply be deleted.
+<!-- END TEMPORARY: Epic #191 -->
+
 ## Parsing and chunking reuse
 
 - Reuse suitable deterministic, non-LLM LangChain parsing/chunking capabilities

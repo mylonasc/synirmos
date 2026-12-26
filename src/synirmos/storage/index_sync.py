@@ -5,11 +5,13 @@ from __future__ import annotations
 from collections.abc import Callable
 from dataclasses import dataclass
 from pathlib import Path
+from time import perf_counter
 from typing import Any, Literal
 
 from ..core.budgets import BudgetLedger
 from ..core.contracts import canonical_json
 from ..core.graph import GraphScope
+from ..core.logging import get_logger, log_stage
 from ..embeddings.hybrid import EmbeddingModel, IndexerConfig
 from ..retrieval.graph_hybrid import GraphHybridIndexer
 from .backends.gestaltdb import GestaltGraphStore
@@ -18,6 +20,7 @@ from .mappings.ontology_bundle import OntologyBundleMapper
 from .readers import GestaltReadSessionFactory, current_commit
 
 SyncMode = Literal["noop", "incremental", "full-rebuild"]
+_LOGGER = get_logger(__name__)
 
 
 @dataclass(frozen=True)
@@ -211,180 +214,211 @@ def run_incremental_sync(
     prev_gen_id = None if prev_entry is None else prev_entry.get("generation_id")
     prev_commit = None if prev_entry is None else prev_entry.get("commit_horizon")
 
-    # 1. Fast no-op path: unchanged commit horizon + matching config + intact generation on disk.
-    if (
-        not force_rebuild
-        and prev_entry is not None
-        and prev_commit == commit_horizon
-        and prev_entry.get("ontology_fingerprint") == ontology_fingerprint
-        and prev_entry.get("embedder_fingerprint") == config.embedding_fingerprint
-        and isinstance(prev_gen_id, str)
-    ):
-        prev_key = prev_gen_id.removeprefix("sha256:")
-        prev_path = index_dir / prev_key
-        if prev_path.is_dir() and not (index_dir / f"{prev_key}.retired").exists():
-            try:
-                manifest = LanceDBHybridIndex.describe(prev_path)
-                if (
-                    manifest.identity.generation_id == prev_gen_id
-                    and manifest.identity.configuration == config
-                ):
-                    LanceDBHybridIndex.open(prev_path, manifest.identity, embedder)
-                    report = SyncReport(
-                        generation_id=prev_gen_id,
-                        previous_generation_id=prev_gen_id,
-                        mode="noop",
-                        commit_horizon=commit_horizon,
-                        previous_commit_horizon=prev_commit,
-                        added_ids=(),
-                        updated_ids=(),
-                        deleted_ids=(),
-                        reembedded_ids=(),
-                        reused_vectors=0,
-                        embedded_items=0,
-                        embed_calls=0,
-                        scanned_rows=0,
-                        written_rows=0,
-                        storage_bytes=_dir_bytes(prev_path),
-                        reason="already-up-to-date",
-                    )
-                    return prev_entry, report
-            except (ValueError, OSError):
-                pass
+    t_start = perf_counter()
+    with log_stage("kb.sync_index", commit=commit_horizon, force_rebuild=force_rebuild):
+        # 1. Fast no-op path: unchanged commit horizon + matching config + intact generation on disk.
+        if (
+            not force_rebuild
+            and prev_entry is not None
+            and prev_commit == commit_horizon
+            and prev_entry.get("ontology_fingerprint") == ontology_fingerprint
+            and prev_entry.get("embedder_fingerprint") == config.embedding_fingerprint
+            and isinstance(prev_gen_id, str)
+        ):
+            prev_key = prev_gen_id.removeprefix("sha256:")
+            prev_path = index_dir / prev_key
+            if prev_path.is_dir() and not (index_dir / f"{prev_key}.retired").exists():
+                try:
+                    manifest = LanceDBHybridIndex.describe(prev_path)
+                    if (
+                        manifest.identity.generation_id == prev_gen_id
+                        and manifest.identity.configuration == config
+                    ):
+                        LanceDBHybridIndex.open(prev_path, manifest.identity, embedder)
+                        report = SyncReport(
+                            generation_id=prev_gen_id,
+                            previous_generation_id=prev_gen_id,
+                            mode="noop",
+                            commit_horizon=commit_horizon,
+                            previous_commit_horizon=prev_commit,
+                            added_ids=(),
+                            updated_ids=(),
+                            deleted_ids=(),
+                            reembedded_ids=(),
+                            reused_vectors=0,
+                            embedded_items=0,
+                            embed_calls=0,
+                            scanned_rows=0,
+                            written_rows=0,
+                            storage_bytes=_dir_bytes(prev_path),
+                            reason="already-up-to-date",
+                        )
+                        _LOGGER.info(
+                            "Index sync noop in %.1fms (reason=already-up-to-date, bytes=%d)",
+                            (perf_counter() - t_start) * 1000.0,
+                            report.storage_bytes,
+                        )
+                        return prev_entry, report
+                except (ValueError, OSError):
+                    pass
 
-    # 2. Prepare authoritative projection from the pinned graph scope.
-    indexer = GraphHybridIndexer(
-        config=config,
-        backend=LanceDBHybridIndex,
-        embedder=embedder,
-        allow_proposed=True,
-    )
-    owner = HybridVectorGraphStore(graph, index_dir, indexer)
-    with GestaltReadSessionFactory(graph).open(scope) as session:
-        prepared = indexer.prepare(session.reader)
-
-    new_gen_id = prepared.identity.generation_id
-    new_path = index_dir / new_gen_id.removeprefix("sha256:")
-    if (index_dir / f"{new_gen_id.removeprefix('sha256:')}.retired").exists():
-        raise StaleIndexError("target index generation is retired")
-
-    # 3. Classify item-level diff and select reusable vectors (only under matching embedding config).
-    if force_rebuild:
-        prev_vectors, prev_meta, reason = {}, {}, "forced-full-rebuild"
-    else:
-        prev_vectors, prev_meta, reason = _load_previous_vectors(
-            index_dir, prev_entry, config, embedder
+        # 2. Prepare authoritative projection from the pinned graph scope.
+        t_prepare = perf_counter()
+        indexer = GraphHybridIndexer(
+            config=config,
+            backend=LanceDBHybridIndex,
+            embedder=embedder,
+            allow_proposed=True,
         )
-    scanned_rows = len(prev_vectors)
+        owner = HybridVectorGraphStore(graph, index_dir, indexer)
+        with GestaltReadSessionFactory(graph).open(scope) as session:
+            prepared = indexer.prepare(session.reader)
+        prepare_ms = (perf_counter() - t_prepare) * 1000.0
 
-    # Also index cached vectors by exact embedded text within this same workspace scope so
-    # moved/renamed records with identical text never waste embeddings while retaining distinct IDs.
-    text_vector_cache: dict[str, list[float]] = {}
-    for _, (embed_text, vec) in prev_vectors.items():
-        text_vector_cache.setdefault(embed_text, vec)
+        new_gen_id = prepared.identity.generation_id
+        new_path = index_dir / new_gen_id.removeprefix("sha256:")
+        if (index_dir / f"{new_gen_id.removeprefix('sha256:')}.retired").exists():
+            raise StaleIndexError("target index generation is retired")
 
-    precomputed: dict[str, list[float]] = {}
-    added_ids: list[str] = []
-    updated_ids: list[str] = []
-    reembedded_ids: list[str] = []
-    new_items = [item for item, _ in prepared.projected.values()]
-    current_ids: set[str] = set()
-
-    for item in new_items:
-        current_ids.add(item.item_id)
-        embed_text = item.embedding_text or item.text
-        meta_json = canonical_json(item.metadata)
-        prev_pair = prev_vectors.get(item.item_id)
-        if prev_pair is None:
-            added_ids.append(item.item_id)
-            if embed_text in text_vector_cache:
-                precomputed[item.item_id] = text_vector_cache[embed_text]
-            else:
-                reembedded_ids.append(item.item_id)
+        # 3. Classify item-level diff and select reusable vectors (only under matching embedding config).
+        t_diff = perf_counter()
+        if force_rebuild:
+            prev_vectors, prev_meta, reason = {}, {}, "forced-full-rebuild"
         else:
-            prev_text, prev_vec = prev_pair
-            if prev_text == embed_text:
-                precomputed[item.item_id] = prev_vec
-                if prev_meta.get(item.item_id) != meta_json:
-                    updated_ids.append(item.item_id)
-            else:
-                updated_ids.append(item.item_id)
+            prev_vectors, prev_meta, reason = _load_previous_vectors(
+                index_dir, prev_entry, config, embedder
+            )
+        scanned_rows = len(prev_vectors)
+
+        # Also index cached vectors by exact embedded text within this same workspace scope so
+        # moved/renamed records with identical text never waste embeddings while retaining distinct IDs.
+        text_vector_cache: dict[str, list[float]] = {}
+        for _, (embed_text, vec) in prev_vectors.items():
+            text_vector_cache.setdefault(embed_text, vec)
+
+        precomputed: dict[str, list[float]] = {}
+        added_ids: list[str] = []
+        updated_ids: list[str] = []
+        reembedded_ids: list[str] = []
+        new_items = [item for item, _ in prepared.projected.values()]
+        current_ids: set[str] = set()
+
+        for item in new_items:
+            current_ids.add(item.item_id)
+            embed_text = item.embedding_text or item.text
+            meta_json = canonical_json(item.metadata)
+            prev_pair = prev_vectors.get(item.item_id)
+            if prev_pair is None:
+                added_ids.append(item.item_id)
                 if embed_text in text_vector_cache:
                     precomputed[item.item_id] = text_vector_cache[embed_text]
                 else:
                     reembedded_ids.append(item.item_id)
+            else:
+                prev_text, prev_vec = prev_pair
+                if prev_text == embed_text:
+                    precomputed[item.item_id] = prev_vec
+                    if prev_meta.get(item.item_id) != meta_json:
+                        updated_ids.append(item.item_id)
+                else:
+                    updated_ids.append(item.item_id)
+                    if embed_text in text_vector_cache:
+                        precomputed[item.item_id] = text_vector_cache[embed_text]
+                    else:
+                        reembedded_ids.append(item.item_id)
 
-    deleted_ids = sorted(set(prev_vectors) - current_ids)
-    mode: SyncMode = (
-        "incremental"
-        if (not force_rebuild and prev_vectors and reason == "incremental-diff")
-        else "full-rebuild"
-    )
+        deleted_ids = sorted(set(prev_vectors) - current_ids)
+        mode: SyncMode = (
+            "incremental"
+            if (not force_rebuild and prev_vectors and reason == "incremental-diff")
+            else "full-rebuild"
+        )
+        diff_ms = (perf_counter() - t_diff) * 1000.0
 
-    # 4. Stage & publish sealed generation (resume cleanly if already staged on disk before crash!).
-    embed_calls_before = ledger.llm_requests
-    if new_path.exists():
-        # Recovery after crash between staged.rename(path) and pins.json write: verify, zero re-writes!
-        indexer.open(new_path, prepared, ledger)
-        reused_count = len(new_items)
-        embedded_count = 0
-        written_rows = 0
-        reason = "resumed-existing-generation"
-    else:
-        indexer.build(new_path, prepared, ledger, precomputed_vectors=precomputed)
-        reused_count = len(precomputed)
-        embedded_count = len(new_items) - reused_count
-        written_rows = len(new_items)
-    embed_calls = ledger.llm_requests - embed_calls_before
+        # 4. Stage & publish sealed generation (resume cleanly if already staged on disk before crash!).
+        t_build = perf_counter()
+        embed_calls_before = ledger.llm_requests
+        if new_path.exists():
+            # Recovery after crash between staged.rename(path) and pins.json write: verify, zero re-writes!
+            indexer.open(new_path, prepared, ledger)
+            reused_count = len(new_items)
+            embedded_count = 0
+            written_rows = 0
+            reason = "resumed-existing-generation"
+        else:
+            indexer.build(new_path, prepared, ledger, precomputed_vectors=precomputed)
+            reused_count = len(precomputed)
+            embedded_count = len(new_items) - reused_count
+            written_rows = len(new_items)
+        build_ms = (perf_counter() - t_build) * 1000.0
+        embed_calls = ledger.llm_requests - embed_calls_before
 
-    entry: dict[str, Any] = {
-        "generation_id": new_gen_id,
-        "valid_time": scope.snapshot.point.valid_time.isoformat(),
-        "info_horizon": scope.snapshot.point.info_horizon.isoformat(),
-        "commit_horizon": commit_horizon,
-        "ontology_fingerprint": ontology_fingerprint,
-        "embedder_fingerprint": config.embedding_fingerprint,
-        "indexer_config": config.model_dump(mode="json"),
-        "scope_fingerprint": scope.fingerprint,
-        "last_sync": {
-            "mode": mode,
-            "previous_commit_horizon": prev_commit,
-            "added": len(added_ids),
-            "updated": len(updated_ids),
-            "deleted": len(deleted_ids),
-            "reused_vectors": reused_count,
-            "embedded_items": embedded_count,
-            "reason": reason,
-        },
-    }
-    if publish_hook is not None:
-        publish_hook(entry)
+        entry: dict[str, Any] = {
+            "generation_id": new_gen_id,
+            "valid_time": scope.snapshot.point.valid_time.isoformat(),
+            "info_horizon": scope.snapshot.point.info_horizon.isoformat(),
+            "commit_horizon": commit_horizon,
+            "ontology_fingerprint": ontology_fingerprint,
+            "embedder_fingerprint": config.embedding_fingerprint,
+            "indexer_config": config.model_dump(mode="json"),
+            "scope_fingerprint": scope.fingerprint,
+            "last_sync": {
+                "mode": mode,
+                "previous_commit_horizon": prev_commit,
+                "added": len(added_ids),
+                "updated": len(updated_ids),
+                "deleted": len(deleted_ids),
+                "reused_vectors": reused_count,
+                "embedded_items": embedded_count,
+                "reason": reason,
+            },
+        }
+        if publish_hook is not None:
+            publish_hook(entry)
 
-    if retire_previous and isinstance(prev_gen_id, str) and prev_gen_id != new_gen_id:
-        try:
-            owner.retire(prev_gen_id)
-        except KeyError:
-            pass
+        if retire_previous and isinstance(prev_gen_id, str) and prev_gen_id != new_gen_id:
+            try:
+                owner.retire(prev_gen_id)
+            except KeyError:
+                pass
 
-    report = SyncReport(
-        generation_id=new_gen_id,
-        previous_generation_id=prev_gen_id if isinstance(prev_gen_id, str) else None,
-        mode=mode,
-        commit_horizon=commit_horizon,
-        previous_commit_horizon=prev_commit if isinstance(prev_commit, int) else None,
-        added_ids=tuple(sorted(added_ids)),
-        updated_ids=tuple(sorted(updated_ids)),
-        deleted_ids=tuple(deleted_ids),
-        reembedded_ids=tuple(sorted(reembedded_ids)),
-        reused_vectors=reused_count,
-        embedded_items=embedded_count,
-        embed_calls=embed_calls,
-        scanned_rows=scanned_rows,
-        written_rows=written_rows,
-        storage_bytes=_dir_bytes(new_path),
-        reason=reason,
-    )
-    return entry, report
+        storage_bytes = _dir_bytes(new_path)
+        report = SyncReport(
+            generation_id=new_gen_id,
+            previous_generation_id=prev_gen_id if isinstance(prev_gen_id, str) else None,
+            mode=mode,
+            commit_horizon=commit_horizon,
+            previous_commit_horizon=prev_commit if isinstance(prev_commit, int) else None,
+            added_ids=tuple(sorted(added_ids)),
+            updated_ids=tuple(sorted(updated_ids)),
+            deleted_ids=tuple(deleted_ids),
+            reembedded_ids=tuple(sorted(reembedded_ids)),
+            reused_vectors=reused_count,
+            embedded_items=embedded_count,
+            embed_calls=embed_calls,
+            scanned_rows=scanned_rows,
+            written_rows=written_rows,
+            storage_bytes=storage_bytes,
+            reason=reason,
+        )
+        _LOGGER.info(
+            "Index sync %s in %.1fms (prepare=%.1fms diff=%.1fms build=%.1fms): "
+            "rows=%d embedded=%d reused=%d added=%d updated=%d deleted=%d bytes=%d reason=%s",
+            mode,
+            (perf_counter() - t_start) * 1000.0,
+            prepare_ms,
+            diff_ms,
+            build_ms,
+            written_rows,
+            embedded_count,
+            reused_count,
+            len(added_ids),
+            len(updated_ids),
+            len(deleted_ids),
+            storage_bytes,
+            reason,
+        )
+        return entry, report
 
 
 def retire_local_generation(index_dir: Path, generation_id: str) -> None:

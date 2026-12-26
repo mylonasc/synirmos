@@ -1,0 +1,874 @@
+"""Single-machine scale & reliability stress harness for Synirmos (Epic #191, S1).
+
+Runs realistic, fast, deterministic local workloads without waiting on slow CPU
+OCR or live LLM calls, streaming Synirmos's own stage-contextualized pipeline
+logs (``kb.ingest``, ``kb.pipeline``, ``kb.sync_index``, ``kb.retrieve``,
+``integrations.docling``, ``indexing.lancedb``) so inner-pipeline timings,
+record counts, and limit hits are immediately visible.
+
+Usage:
+    python scripts/stress_scale.py --tier smoke
+    python scripts/stress_scale.py --tier medium --workload docling-pdf --log-level DEBUG
+    python scripts/stress_scale.py --tier medium --json-out /tmp/scale-baseline.json
+"""
+
+from __future__ import annotations
+
+import argparse
+import json
+import re
+import resource
+import sys
+import tempfile
+from collections.abc import Callable
+from dataclasses import asdict, dataclass, field
+from datetime import UTC, datetime
+from importlib.util import find_spec
+from pathlib import Path
+from time import perf_counter
+from typing import Any, Literal
+
+import httpx
+
+from synirmos import KnowledgeBase, Ontology, Pipeline, configure_logging, get_logger, log_stage
+from synirmos.core.contracts import SourceKey
+from synirmos.core.documents import DocumentLimits, TextDocument
+from synirmos.core.graph import WriteLimits
+from synirmos.core.temporal import RevisionTiming, ValidInterval
+from synirmos.embeddings.hash import HashEmbeddings
+from synirmos.enrichment import ParserRegistry
+from synirmos.integrations.docling import (
+    DoclingConvertOptions,
+    DoclingServeClient,
+    DoclingServeConfig,
+    docling_parser,
+)
+from synirmos.sources.text_document import capture_bytes, capture_file
+
+Tier = Literal["smoke", "medium", "large"]
+_LOGGER = get_logger("stress_scale")
+_REPO_ROOT = Path(__file__).resolve().parents[1]
+_HOUND_ASSET = (
+    _REPO_ROOT
+    / "apps"
+    / "kg-onto-studio-full"
+    / "src"
+    / "kg_onto_studio_full"
+    / "assets"
+    / "hound_of_the_baskervilles.txt"
+)
+
+TIER_CONFIG: dict[Tier, dict[str, int]] = {
+    "smoke": {
+        "pdf_mib": 3,
+        "pdf_pages": 20,
+        "repo_files": 10,
+        "novel_chapters": 4,
+        "churn_docs": 20,
+    },
+    "medium": {
+        "pdf_mib": 10,
+        "pdf_pages": 60,
+        "repo_files": 40,
+        "novel_chapters": 15,
+        "churn_docs": 80,
+    },
+    "large": {
+        "pdf_mib": 25,
+        "pdf_pages": 150,
+        "repo_files": 120,
+        "novel_chapters": 45,
+        "churn_docs": 240,
+    },
+}
+
+
+@dataclass
+class WorkloadOutcome:
+    workload: str
+    tier: str
+    ok: bool
+    elapsed_seconds: float
+    peak_rss_mib: float
+    disk_bytes: int
+    metrics: dict[str, Any] = field(default_factory=dict)
+    checks: dict[str, bool] = field(default_factory=dict)
+    observed_limits: list[str] = field(default_factory=list)
+    error: str | None = None
+
+
+def _rag_available() -> bool:
+    return find_spec("lancedb") is not None
+
+
+def _dir_bytes(path: Path) -> int:
+    if not path.exists():
+        return 0
+    return sum(p.stat().st_size for p in path.rglob("*") if p.is_file())
+
+
+def _peak_rss_mib() -> float:
+    # Linux ru_maxrss is in KiB.
+    return round(resource.getrusage(resource.RUSAGE_SELF).ru_maxrss / 1024.0, 2)
+
+
+def _architecture_ontology() -> Ontology:
+    return Ontology.from_dict(
+        {
+            "entities": {
+                "Component": {},
+                "Service": {"parents": ["Component"]},
+            },
+            "relations": {
+                "REQUIRES": {
+                    "domain": "Component",
+                    "range": "Component",
+                    "inverse_of": "SUPPORTS",
+                },
+                "SUPPORTS": {"domain": "Component", "range": "Component"},
+            },
+        }
+    )
+
+
+_RE_DEPENDS = re.compile(
+    r"\b([A-Z][A-Za-z0-9_-]+)\s+(?:depends on|requires)\s+([A-Z][A-Za-z0-9_-]+)\b"
+)
+
+
+def _architecture_extractor(passage, _schema, _context):
+    entities: dict[str, dict[str, str]] = {}
+    relations: list[dict[str, str]] = []
+    for match in _RE_DEPENDS.finditer(passage.text):
+        left, right = match.group(1), match.group(2)
+        right_label = (
+            "Service"
+            if right.endswith(("Service", "Gateway", "Router", "Collector"))
+            else "Component"
+        )
+        entities[left] = {"name": left, "label": "Service", "quote": left}
+        if right not in entities or entities[right]["label"] == "Component":
+            entities[right] = {"name": right, "label": right_label, "quote": right}
+        relations.append(
+            {
+                "subject": left,
+                "predicate": "REQUIRES",
+                "object": right,
+                "quote": match.group(0),
+            }
+        )
+    return {"entities": list(entities.values()), "relations": relations}
+
+
+def _synthetic_pdf_bytes(target_mib: int) -> bytes:
+    header = b"%PDF-1.7\n% synthetic scale test payload\n"
+    trailer = b"\n%%EOF\n"
+    pad_len = max(0, target_mib * 1024 * 1024 - len(header) - len(trailer))
+    return header + (b"%" + b"A" * 78 + b"\n") * (pad_len // 80) + b"A" * (pad_len % 80) + trailer
+
+
+def _synthetic_docling_payload(filename: str, pages: int) -> dict[str, Any]:
+    """Deterministic multi-page Docling JSON payload with sections, paragraphs, tables, figures."""
+    pages_map = {str(p): {"page_no": p} for p in range(1, pages + 1)}
+    texts: list[dict[str, Any]] = [
+        {
+            "self_ref": "#/texts/0",
+            "label": "title",
+            "text": f"System Architecture Specification ({pages} pages)",
+            "prov": [{"page_no": 1, "bbox": {"l": 40, "t": 750, "r": 540, "b": 720}}],
+        }
+    ]
+    tables: list[dict[str, Any]] = []
+    pictures: list[dict[str, Any]] = []
+    md_lines = [f"# System Architecture Specification ({pages} pages)", ""]
+
+    text_idx = 1
+    for p in range(1, pages + 1):
+        svc = f"EdgeService{p}"
+        dep = f"CoreStore{(p % 8) + 1}"
+        if p % 5 == 1:
+            heading = f"Section {p}: Regional Cluster {(p // 5) + 1}"
+            texts.append(
+                {
+                    "self_ref": f"#/texts/{text_idx}",
+                    "label": "section_header",
+                    "text": heading,
+                    "prov": [{"page_no": p, "bbox": {"l": 40, "t": 700, "r": 500, "b": 680}}],
+                }
+            )
+            text_idx += 1
+            md_lines.extend([f"## {heading}", ""])
+
+        para = (
+            f"On page {p}, {svc} depends on {dep} for durable state and "
+            f"{svc} depends on AuthGateway for token verification."
+        )
+        texts.append(
+            {
+                "self_ref": f"#/texts/{text_idx}",
+                "label": "text",
+                "text": para,
+                "prov": [{"page_no": p, "bbox": {"l": 40, "t": 640, "r": 540, "b": 580}}],
+            }
+        )
+        text_idx += 1
+        md_lines.extend([para, ""])
+
+        if p % 10 == 0:
+            t_idx = len(tables)
+            tables.append(
+                {
+                    "self_ref": f"#/tables/{t_idx}",
+                    "prov": [{"page_no": p, "bbox": {"l": 40, "t": 500, "r": 540, "b": 380}}],
+                    "data": {
+                        "grid": [
+                            [{"text": "Service"}, {"text": "Dependency"}, {"text": "Page"}],
+                            [{"text": svc}, {"text": dep}, {"text": str(p)}],
+                        ]
+                    },
+                }
+            )
+        if p % 15 == 0:
+            pic_idx = len(pictures)
+            pictures.append(
+                {
+                    "self_ref": f"#/pictures/{pic_idx}",
+                    "prov": [{"page_no": p, "bbox": {"l": 60, "t": 340, "r": 480, "b": 180}}],
+                    "captions": [{"text": f"Figure {pic_idx + 1}: Topology on page {p}"}],
+                }
+            )
+
+    return {
+        "status": "success",
+        "processing_time": 0.05,
+        "errors": [],
+        "document": {
+            "filename": filename,
+            "md_content": "\n".join(md_lines),
+            "json_content": {
+                "pages": pages_map,
+                "texts": texts,
+                "tables": tables,
+                "pictures": pictures,
+            },
+        },
+    }
+
+
+def run_docling_pdf(tier: Tier, root: Path) -> WorkloadOutcome:
+    """Stress Docling PDF capture, enrichment, batched/large write, sync, and retrieval."""
+    cfg = TIER_CONFIG[tier]
+    pdf_mib = cfg["pdf_mib"]
+    pages = cfg["pdf_pages"]
+    t0 = perf_counter()
+    observed_limits: list[str] = []
+    checks: dict[str, bool] = {}
+
+    filename = f"spec-{pages}p-{pdf_mib}mib.pdf"
+    raw_pdf = _synthetic_pdf_bytes(pdf_mib)
+    payload = _synthetic_docling_payload(filename, pages)
+    at = datetime.now(UTC)
+    timing = RevisionTiming(valid=ValidInterval(start=at), observed_at=at, info_horizon=at)
+    doc_ref = TextDocument(key=SourceKey(source_instance="stress:pdf", native_key=filename))
+
+    def _mock_handler(request: httpx.Request) -> httpx.Response:
+        if request.url.path == "/health":
+            return httpx.Response(200, json={"status": "healthy"})
+        if request.url.path == "/v1/convert/file":
+            return httpx.Response(200, json=payload)
+        return httpx.Response(404)
+
+    with log_stage("stress.docling_pdf", tier=tier, pdf_mib=pdf_mib, pages=pages):
+        # Probe A: Observe default DocumentLimits ceiling honestly.
+        try:
+            capture_bytes(raw_pdf, document=doc_ref, media_type="application/pdf", timing=timing)
+            checks["default_capture_accepted"] = True
+        except Exception as exc:
+            msg = f"default capture_bytes ({pdf_mib} MiB): {type(exc).__name__}: {exc}"
+            observed_limits.append(msg)
+            _LOGGER.warning("Observed default limit: %s", msg)
+            checks["default_capture_hit_2mib_limit"] = "max_content_bytes" in str(exc)
+
+        # Probe B: Explicit capture ceiling, then test default WriteLimits vs raised WriteLimits.
+        captured = capture_bytes(
+            raw_pdf,
+            document=doc_ref,
+            media_type="application/pdf",
+            timing=timing,
+            limits=DocumentLimits(max_content_bytes=(pdf_mib + 1) * 1024 * 1024),
+        )
+        ontology = _architecture_ontology()
+        embeddings = HashEmbeddings(dimension=64) if _rag_available() else None
+        transport = httpx.MockTransport(_mock_handler)
+        client_cfg = DoclingServeConfig(max_file_bytes=(pdf_mib + 1) * 1024 * 1024)
+        pipeline = Pipeline(extractor=_architecture_extractor, context="none")
+
+        with (
+            DoclingServeClient(client_cfg, transport=transport) as docling,
+            KnowledgeBase.open(root, ontology=ontology, embeddings=embeddings) as kb,
+        ):
+            parser = docling_parser(
+                docling, options=DoclingConvertOptions(to_formats=("md", "json"))
+            )
+            # Test default WriteLimits first to observe if single-commit 256-record ceiling trips.
+            try:
+                report = kb.ingest(
+                    captured, parser=parser, pipeline=pipeline, metadata={"project": "Spec"}
+                )
+                used_raised_write_limits = False
+            except Exception as exc:
+                msg = f"default WriteLimits ({pages}p PDF): {type(exc).__name__}: {exc}"
+                observed_limits.append(msg)
+                _LOGGER.warning("Observed default limit: %s", msg)
+                used_raised_write_limits = True
+                raised = WriteLimits(
+                    max_records=max(2048, pages * 40), max_payload_bytes=32 * 1024 * 1024
+                )
+                report = kb.ingest(
+                    captured,
+                    parser=parser,
+                    pipeline=pipeline,
+                    metadata={"project": "Spec"},
+                    limits=raised,
+                )
+
+            checks["ingested_sections_and_tables"] = report.passages >= max(1, pages // 5)
+            checks["no_rejected_candidates"] = len(report.rejected) == 0
+
+            sync_info: dict[str, Any] = {}
+            if embeddings is not None:
+                kb.sync_index()
+                if kb.last_sync is not None:
+                    sync_info = {
+                        "mode": kb.last_sync.mode,
+                        "written_rows": kb.last_sync.written_rows,
+                        "embedded": kb.last_sync.embedded_items,
+                    }
+
+            target_svc = f"EdgeService{pages}"
+            ans = kb.retrieve(
+                target_svc,
+                mode="hybrid" if embeddings is not None else "graph",
+                filters={"project": "Spec"},
+                entity_types=["Component"],
+                reasoning=True,
+            )
+            inferred_preds = {inf.predicate for inf in ans.inferences}
+            checks["retrieved_last_page_entity"] = any(e.name == target_svc for e in ans.entities)
+            checks["inverse_reasoning_supports"] = "SUPPORTS" in inferred_preds
+
+            metrics = {
+                "pdf_bytes": len(raw_pdf),
+                "pages": pages,
+                "entities": report.entities,
+                "relationships": report.relationships,
+                "passages": report.passages,
+                "used_raised_write_limits": used_raised_write_limits,
+                "diagnostics": list(report.diagnostics),
+                "sync": sync_info,
+                "retrieved_entities": len(ans.entities),
+                "retrieved_inferences": len(ans.inferences),
+            }
+
+    return WorkloadOutcome(
+        workload="docling-pdf",
+        tier=tier,
+        ok=all(checks.values()),
+        elapsed_seconds=round(perf_counter() - t0, 3),
+        peak_rss_mib=_peak_rss_mib(),
+        disk_bytes=_dir_bytes(root),
+        metrics=metrics,
+        checks=checks,
+        observed_limits=observed_limits,
+    )
+
+
+def run_repo_corpus(tier: Tier, root: Path) -> WorkloadOutcome:
+    """Stress kb.ingest_many() + ParserRegistry on real Python & Markdown files in this repo."""
+    cfg = TIER_CONFIG[tier]
+    target_files = cfg["repo_files"]
+    t0 = perf_counter()
+    checks: dict[str, bool] = {}
+    observed_limits: list[str] = []
+
+    candidates: list[Path] = []
+    for sub, pattern in (("src/synirmos", "*.py"), ("docs", "*.md")):
+        base = _REPO_ROOT / sub
+        if base.is_dir():
+            candidates.extend(sorted(base.rglob(pattern)))
+    selected = candidates[:target_files]
+
+    at = datetime.now(UTC)
+    timing = RevisionTiming(valid=ValidInterval(start=at), observed_at=at, info_horizon=at)
+    captures = []
+    for file_path in selected:
+        rel = file_path.relative_to(_REPO_ROOT).as_posix()
+        media = "text/markdown" if rel.endswith(".md") else "text/x-python"
+        doc = TextDocument(key=SourceKey(source_instance="stress:repo", native_key=rel), title=rel)
+        captures.append(
+            capture_file(_REPO_ROOT, rel, document=doc, timing=timing, media_type=media)
+        )
+
+    with log_stage("stress.repo_corpus", tier=tier, files=len(captures)):
+        embeddings = HashEmbeddings(dimension=64) if _rag_available() else None
+        registry = ParserRegistry.default()
+        write_limits = WriteLimits(max_records=2048, max_payload_bytes=8 * 1024 * 1024)
+        with KnowledgeBase.open(root, embeddings=embeddings) as kb:
+            report = kb.ingest_many(
+                captures,
+                registry=registry,
+                metadata={"repository": "synirmos"},
+                max_observations=max(256, len(captures) + 1),
+                limits=write_limits,
+            )
+            checks["ingested_files"] = report.observations > 0 and report.skipped == 0
+
+            sync_info: dict[str, Any] = {}
+            if embeddings is not None:
+                kb.sync_index()
+                if kb.last_sync is not None:
+                    sync_info = {
+                        "mode": kb.last_sync.mode,
+                        "written_rows": kb.last_sync.written_rows,
+                        "storage_bytes": kb.last_sync.storage_bytes,
+                    }
+
+            ans = kb.retrieve(
+                "KnowledgeBase",
+                mode="lexical" if embeddings is not None else "graph",
+                filters={"repository": "synirmos"},
+                top_k=5,
+            )
+            checks["retrieved_results"] = (len(ans.passages) + len(ans.entities)) > 0
+
+            metrics = {
+                "selected_files": len(captures),
+                "observations": report.observations,
+                "entities": report.entities,
+                "relationships": report.relationships,
+                "passages": report.passages,
+                "diagnostics": list(report.diagnostics),
+                "sync": sync_info,
+                "retrieved_passages": len(ans.passages),
+                "retrieved_entities": len(ans.entities),
+            }
+
+    return WorkloadOutcome(
+        workload="repo-corpus",
+        tier=tier,
+        ok=all(checks.values()),
+        elapsed_seconds=round(perf_counter() - t0, 3),
+        peak_rss_mib=_peak_rss_mib(),
+        disk_bytes=_dir_bytes(root),
+        metrics=metrics,
+        checks=checks,
+        observed_limits=observed_limits,
+    )
+
+
+_NARRATIVE_CHARACTERS = (
+    "Sherlock Holmes",
+    "Holmes",
+    "Watson",
+    "Sir Henry",
+    "Baskerville",
+    "Stapleton",
+    "Barrymore",
+    "Mortimer",
+)
+_NARRATIVE_LOCATIONS = ("Baskerville Hall", "Dartmoor", "London", "Grimpen Mire", "Devonshire")
+
+
+def _narrative_ontology() -> Ontology:
+    return Ontology.from_dict(
+        {
+            "entities": {"Character": {}, "Location": {}},
+            "relations": {
+                "ASSOCIATED_WITH": {"domain": "Character", "range": "Character"},
+                "LOCATED_IN": {"domain": "Character", "range": "Location"},
+            },
+        }
+    )
+
+
+def _narrative_extractor(passage, _schema, _context):
+    text = passage.text
+    chars = [name for name in _NARRATIVE_CHARACTERS if name in text]
+    locs = [loc for loc in _NARRATIVE_LOCATIONS if loc in text]
+    # Canonicalize "Holmes" into "Sherlock Holmes" only when both appear so quotes stay verbatim.
+    if "Sherlock Holmes" in chars and "Holmes" in chars:
+        chars.remove("Holmes")
+    entities = [{"name": c, "label": "Character", "quote": c} for c in chars] + [
+        {"name": loc, "label": "Location", "quote": loc} for loc in locs
+    ]
+    relations: list[dict[str, str]] = []
+    if len(chars) >= 2:
+        relations.append(
+            {
+                "subject": chars[0],
+                "predicate": "ASSOCIATED_WITH",
+                "object": chars[1],
+                "quote": chars[0],
+            }
+        )
+    if chars and locs:
+        relations.append(
+            {
+                "subject": chars[0],
+                "predicate": "LOCATED_IN",
+                "object": locs[0],
+                "quote": locs[0],
+            }
+        )
+    return {"entities": entities, "relations": relations}
+
+
+def _load_narrative_chapters(count: int) -> list[tuple[str, str]]:
+    if _HOUND_ASSET.is_file():
+        raw = _HOUND_ASSET.read_text(encoding="utf-8")
+        pattern = re.compile(r"^Chapter (\d+)\.\n(.+)$", re.MULTILINE)
+        matches = list(pattern.finditer(raw))
+        base: list[tuple[str, str]] = []
+        for idx, m in enumerate(matches):
+            start = m.start()
+            end = matches[idx + 1].start() if idx + 1 < len(matches) else len(raw)
+            base.append((f"hound-ch{m.group(1)}", raw[start:end].strip()))
+        out: list[tuple[str, str]] = []
+        for i in range(count):
+            key, body = base[i % len(base)]
+            suffix = "" if i < len(base) else f"-vol{(i // len(base)) + 1}"
+            out.append((f"{key}{suffix}", body))
+        return out
+    return [
+        (
+            f"chapter-{i + 1}",
+            f"Chapter {i + 1}: Sherlock Holmes met Watson and Mortimer at Baskerville Hall on Dartmoor.",
+        )
+        for i in range(count)
+    ]
+
+
+def run_narrative_hubs(tier: Tier, root: Path) -> WorkloadOutcome:
+    """Stress high-degree hub entities across multi-chapter literary prose."""
+    cfg = TIER_CONFIG[tier]
+    chapters = _load_narrative_chapters(cfg["novel_chapters"])
+    t0 = perf_counter()
+    checks: dict[str, bool] = {}
+    observed_limits: list[str] = []
+
+    with log_stage("stress.narrative_hubs", tier=tier, chapters=len(chapters)):
+        ontology = _narrative_ontology()
+        embeddings = HashEmbeddings(dimension=64) if _rag_available() else None
+        pipeline = Pipeline(extractor=_narrative_extractor, context="none")
+        total_chunks = 0
+        with KnowledgeBase.open(root, ontology=ontology, embeddings=embeddings) as kb:
+            raised_limits = WriteLimits(max_records=2048, max_payload_bytes=8 * 1024 * 1024)
+            for idx, (key, text) in enumerate(chapters, start=1):
+                try:
+                    rep = kb.ingest_text(
+                        text,
+                        key=key,
+                        metadata={"book": "hound", "chapter": idx},
+                        pipeline=pipeline,
+                    )
+                    total_chunks += rep.chunks
+                except Exception as exc:
+                    msg = f"default ingest_text chapter {idx} ({key}, {len(text.encode())}B): {type(exc).__name__}: {exc}"
+                    observed_limits.append(msg)
+                    _LOGGER.warning(
+                        "Observed narrative limit (retrying with raised WriteLimits): %s", msg
+                    )
+                    at = datetime.now(UTC)
+                    timing = RevisionTiming(
+                        valid=ValidInterval(start=at), observed_at=at, info_horizon=at
+                    )
+                    doc = TextDocument(
+                        key=SourceKey(source_instance=kb._source, native_key=key), title=key
+                    )
+                    captured = capture_bytes(
+                        text.encode("utf-8"),
+                        document=doc,
+                        timing=timing,
+                        media_type="text/markdown",
+                    )
+                    batch = ParserRegistry.default().parse(captured)
+                    assert batch is not None
+                    rep_struct = kb.ingest(
+                        batch,
+                        capture=captured,
+                        pipeline=pipeline,
+                        metadata={"book": "hound", "chapter": idx},
+                        limits=raised_limits,
+                    )
+                    total_chunks += rep_struct.passages
+
+            hub_rows = list(kb.cypher("MATCH (n:Character) RETURN n.name AS name LIMIT 25"))
+            checks["extracted_characters"] = len(hub_rows) >= 2
+
+            sync_info: dict[str, Any] = {}
+            if embeddings is not None:
+                kb.sync_index()
+                if kb.last_sync is not None:
+                    sync_info = {
+                        "mode": kb.last_sync.mode,
+                        "written_rows": kb.last_sync.written_rows,
+                        "storage_bytes": kb.last_sync.storage_bytes,
+                    }
+
+            ans = kb.retrieve(
+                "Baskerville Hall",
+                mode="hybrid" if embeddings is not None else "graph",
+                filters={"book": "hound"},
+                hops=2,
+                top_k=5,
+                max_tokens=1500,
+            )
+            checks["retrieved_hub_context"] = (len(ans.entities) + len(ans.passages)) > 0
+            checks["token_budget_respected"] = ans.diagnostics.estimated_tokens <= 1800
+
+            metrics = {
+                "chapters_requested": len(chapters),
+                "total_chunks": total_chunks,
+                "character_nodes": len(hub_rows),
+                "sync": sync_info,
+                "retrieved_entities": len(ans.entities),
+                "retrieved_relations": len(ans.relations),
+                "estimated_tokens": ans.diagnostics.estimated_tokens,
+            }
+
+    return WorkloadOutcome(
+        workload="narrative-hubs",
+        tier=tier,
+        ok=all(checks.values()),
+        elapsed_seconds=round(perf_counter() - t0, 3),
+        peak_rss_mib=_peak_rss_mib(),
+        disk_bytes=_dir_bytes(root),
+        metrics=metrics,
+        checks=checks,
+        observed_limits=observed_limits,
+    )
+
+
+def run_corpus_churn(tier: Tier, root: Path) -> WorkloadOutcome:
+    """Stress multi-project ingest -> sync -> replace/withdraw/append -> incremental sync -> retrieve."""
+    cfg = TIER_CONFIG[tier]
+    doc_count = cfg["churn_docs"]
+    projects = ("Apollo", "Hermes", "Orion", "Vega")
+    t0 = perf_counter()
+    checks: dict[str, bool] = {}
+    observed_limits: list[str] = []
+
+    with log_stage("stress.corpus_churn", tier=tier, docs=doc_count):
+        ontology = _architecture_ontology()
+        embeddings = HashEmbeddings(dimension=64) if _rag_available() else None
+        pipeline = Pipeline(extractor=_architecture_extractor, context="none")
+
+        with KnowledgeBase.open(root, ontology=ontology, embeddings=embeddings) as kb:
+            revisions: list[tuple[str, str, str]] = []
+            for i in range(doc_count):
+                proj = projects[i % len(projects)]
+                key = f"{proj.lower()}-svc-{i:03d}"
+                text = (
+                    f"{proj}Service{i:03d} depends on {proj}LegacyStore{i:03d} for primary state.\n"
+                    f"{proj}Service{i:03d} depends on SharedAuth for token verification."
+                )
+                rep = kb.ingest_text(text, key=key, metadata={"project": proj}, pipeline=pipeline)
+                revisions.append((key, proj, rep.document.revision_id))
+
+            sync1_rows = 0
+            if embeddings is not None:
+                kb.sync_index()
+                assert kb.last_sync is not None
+                sync1_rows = kb.last_sync.written_rows
+
+            # Replace 10% of documents atomically.
+            replace_n = max(1, doc_count // 10)
+            replaced_keys: list[str] = []
+            for key, proj, rev_id in revisions[:replace_n]:
+                idx = key.rsplit("-", 1)[-1]
+                new_text = (
+                    f"{proj}Service{idx} depends on {proj}VaultStore{idx} for encrypted state.\n"
+                    f"{proj}Service{idx} depends on SharedAuth for token verification."
+                )
+                kb.replace_text(new_text, key=key, replacing=rev_id)
+                replaced_keys.append(key)
+
+            # Withdraw 5% of documents' observations cleanly.
+            withdraw_n = max(1, doc_count // 20)
+            withdrawn_slice = revisions[replace_n : replace_n + withdraw_n]
+            for _key, _proj, rev_id in withdrawn_slice:
+                kb.withdraw_observation(kb._source, rev_id)
+
+            # Append 10% brand-new documents.
+            append_n = max(1, doc_count // 10)
+            for j in range(append_n):
+                proj = projects[j % len(projects)]
+                key = f"{proj.lower()}-new-{j:03d}"
+                text = f"{proj}NewWorker{j:03d} depends on SharedAuth for event signing."
+                kb.ingest_text(text, key=key, metadata={"project": proj}, pipeline=pipeline)
+
+            # Verify incremental sync reuses unchanged vectors.
+            sync2_info: dict[str, Any] = {}
+            if embeddings is not None:
+                kb.sync_index()
+                assert kb.last_sync is not None
+                sync2_info = {
+                    "mode": kb.last_sync.mode,
+                    "embedded": kb.last_sync.embedded_items,
+                    "reused": kb.last_sync.reused_vectors,
+                    "deleted": len(kb.last_sync.deleted_ids),
+                    "written_rows": kb.last_sync.written_rows,
+                }
+                checks["incremental_sync_reused_vectors"] = (
+                    kb.last_sync.mode == "incremental" and kb.last_sync.reused_vectors > 0
+                )
+
+            # Correctness checks:
+            # 1) Replaced doc's old exclusive dependency is gone from active graph.
+            first_key, first_proj, _ = revisions[0]
+            first_idx = first_key.rsplit("-", 1)[-1]
+            old_target = f"{first_proj}LegacyStore{first_idx}"
+            stale_rows = list(
+                kb.cypher(
+                    "MATCH (n {name: $name}) RETURN n.name AS name", params={"name": old_target}
+                )
+            )
+            checks["replaced_old_target_retired"] = len(stale_rows) == 0
+
+            # 2) Project filter isolates Apollo from Hermes + inverse reasoning works.
+            apollo_ans = kb.retrieve(
+                "SharedAuth",
+                mode="hybrid" if embeddings is not None else "graph",
+                filters={"project": "Apollo"},
+                entity_types=["Component"],
+                reasoning=True,
+                top_k=6,
+            )
+            apollo_names = {e.name for e in apollo_ans.entities if e.name}
+            checks["project_filter_excludes_hermes"] = not any(
+                name.startswith("Hermes") for name in apollo_names
+            )
+            checks["inverse_reasoning_present"] = any(
+                inf.predicate == "SUPPORTS" for inf in apollo_ans.inferences
+            )
+
+            # 3) Lexical + vector modes return results when LanceDB is installed.
+            if embeddings is not None:
+                lex_ans = kb.retrieve("SharedAuth", mode="lexical", filters={"project": "Hermes"})
+                vec_ans = kb.retrieve("SharedAuth", mode="vector", filters={"project": "Hermes"})
+                checks["lexical_mode_ok"] = (len(lex_ans.entities) + len(lex_ans.passages)) > 0
+                checks["vector_mode_ok"] = (len(vec_ans.entities) + len(vec_ans.passages)) > 0
+
+            metrics = {
+                "initial_docs": doc_count,
+                "replaced_docs": replace_n,
+                "withdrawn_docs": withdraw_n,
+                "appended_docs": append_n,
+                "sync1_rows": sync1_rows,
+                "sync2": sync2_info,
+                "apollo_retrieved_entities": len(apollo_ans.entities),
+                "apollo_inferences": len(apollo_ans.inferences),
+            }
+
+    return WorkloadOutcome(
+        workload="corpus-churn",
+        tier=tier,
+        ok=all(checks.values()),
+        elapsed_seconds=round(perf_counter() - t0, 3),
+        peak_rss_mib=_peak_rss_mib(),
+        disk_bytes=_dir_bytes(root),
+        metrics=metrics,
+        checks=checks,
+        observed_limits=observed_limits,
+    )
+
+
+WORKLOADS: dict[str, Callable[[Tier, Path], WorkloadOutcome]] = {
+    "docling-pdf": run_docling_pdf,
+    "repo-corpus": run_repo_corpus,
+    "narrative-hubs": run_narrative_hubs,
+    "corpus-churn": run_corpus_churn,
+}
+
+
+def run_suite(
+    *,
+    tier: Tier = "smoke",
+    workloads: list[str] | None = None,
+    keep_dir: Path | None = None,
+) -> list[WorkloadOutcome]:
+    names = workloads or list(WORKLOADS)
+    outcomes: list[WorkloadOutcome] = []
+    for name in names:
+        fn = WORKLOADS[name]
+        if keep_dir is not None:
+            ws = keep_dir / name
+            ws.mkdir(parents=True, exist_ok=True)
+            outcomes.append(fn(tier, ws))
+        else:
+            with tempfile.TemporaryDirectory(prefix=f"synirmos-stress-{name}-") as tmp:
+                outcomes.append(fn(tier, Path(tmp) / "kb"))
+    return outcomes
+
+
+def _print_summary(outcomes: list[WorkloadOutcome]) -> None:
+    print("\n=== Synirmos Scale & Reliability Summary ===")
+    header = f"{'Workload':<16} {'Tier':<7} {'Status':<7} {'Time(s)':>8} {'RSS(MiB)':>9} {'Disk(KiB)':>10}  Notes"
+    print(header)
+    print("-" * len(header))
+    for o in outcomes:
+        status = "PASS" if o.ok else "FAIL"
+        notes = []
+        if o.observed_limits:
+            notes.append(f"limits_hit={len(o.observed_limits)}")
+        failed_checks = [k for k, v in o.checks.items() if not v]
+        if failed_checks:
+            notes.append(f"failed={','.join(failed_checks)}")
+        if o.error:
+            notes.append(o.error)
+        print(
+            f"{o.workload:<16} {o.tier:<7} {status:<7} {o.elapsed_seconds:>8.2f} "
+            f"{o.peak_rss_mib:>9.1f} {o.disk_bytes / 1024.0:>10.1f}  {'; '.join(notes)}"
+        )
+        for lim in o.observed_limits:
+            print(f"    [observed limit] {lim}")
+
+
+def main(argv: list[str] | None = None) -> int:
+    parser = argparse.ArgumentParser(
+        description="Run Synirmos single-machine backend scale stress tests."
+    )
+    parser.add_argument("--tier", choices=tuple(TIER_CONFIG), default="smoke")
+    parser.add_argument(
+        "--workload",
+        action="append",
+        choices=tuple(WORKLOADS),
+        help="Run only selected workload(s); repeatable (default: all).",
+    )
+    parser.add_argument(
+        "--log-level", default="INFO", help="Synirmos log level (DEBUG, INFO, WARNING)."
+    )
+    parser.add_argument(
+        "--json-out", type=Path, help="Optional path to write JSON telemetry report."
+    )
+    parser.add_argument(
+        "--keep-dir", type=Path, help="Optional directory to inspect stores after run."
+    )
+    args = parser.parse_args(argv)
+
+    configure_logging(level=args.log_level, force=True)
+    outcomes = run_suite(tier=args.tier, workloads=args.workload, keep_dir=args.keep_dir)
+    _print_summary(outcomes)
+
+    if args.json_out is not None:
+        args.json_out.parent.mkdir(parents=True, exist_ok=True)
+        args.json_out.write_text(
+            json.dumps([asdict(o) for o in outcomes], indent=2), encoding="utf-8"
+        )
+        print(f"\nWrote JSON report to {args.json_out}")
+
+    return 0 if all(o.ok for o in outcomes) else 1
+
+
+if __name__ == "__main__":
+    raise SystemExit(main(sys.argv[1:]))

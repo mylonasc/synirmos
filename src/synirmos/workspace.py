@@ -7,6 +7,7 @@ from contextlib import contextmanager
 from dataclasses import dataclass, replace
 from datetime import UTC, datetime
 from pathlib import Path
+from time import perf_counter
 from typing import Any, Self, TypeVar
 from uuid import UUID, uuid4
 
@@ -15,6 +16,7 @@ from .core.contracts import ArtifactSpec, SourceKey, json_fingerprint
 from .core.documents import ContentReference, TextDocument
 from .core.graph import ApprovalStatus, Visibility, WriteLimits
 from .core.limits import ReadLimits
+from .core.logging import get_logger, log_stage
 from .core.primitives import ensure_utc
 from .core.temporal import ReadPoint, RevisionTiming, ValidInterval
 from .embeddings.hybrid import EmbeddingModel, ItemKind, VectorSearch
@@ -47,6 +49,7 @@ from .storage.mappings.local_ontology import definition_id, definition_write, re
 from .storage.write_policy import WritePolicy
 
 _Source = TypeVar("_Source")
+_LOGGER = get_logger(__name__)
 
 
 @dataclass(frozen=True)
@@ -224,6 +227,8 @@ class KnowledgeBase:
         supports accumulate; its merge becomes visible from now, never before.
         The isolated local view stores proposed records only.
         """
+        t_start = perf_counter()
+        parse_ms = 0.0
         if isinstance(source, Enrichment):
             if any(
                 value is not None
@@ -236,6 +241,7 @@ class KnowledgeBase:
                 raise ValueError("Supply a parser for an input, or capture= for a pre-parsed batch")
             if isinstance(source, CapturedDocument):
                 capture = source
+            t_parse = perf_counter()
             batch = parse_enriched(
                 source,
                 parser,
@@ -243,6 +249,7 @@ class KnowledgeBase:
                 revision_id=revision_id,
                 parser_artifact=parser_artifact,
             )
+            parse_ms = (perf_counter() - t_parse) * 1000.0
         if capture is not None:
             revision = capture.revision
             if (batch.source_instance, batch.revision_id) != (
@@ -277,76 +284,114 @@ class KnowledgeBase:
             if pipeline is not None and pipeline.ontology is not None
             else self._ontology
         )
-        rejected: tuple[str, ...] = ()
-        effective_context = "none"
-        exposure_fingerprint: str | None = None
-        link_candidates: tuple[LinkSuggestion, ...] = ()
-        if pipeline is not None:
-            prior_provider = None
-            if pipeline.context in {"graph", "hybrid"}:
-                strategy = pipeline.context
+        with log_stage("kb.ingest", revision_id=batch.revision_id[:24]):
+            rejected: tuple[str, ...] = ()
+            effective_context = "none"
+            exposure_fingerprint: str | None = None
+            link_candidates: tuple[LinkSuggestion, ...] = ()
+            pipeline_ms = 0.0
+            if pipeline is not None:
+                prior_provider = None
+                if pipeline.context in {"graph", "hybrid"}:
+                    strategy = pipeline.context
 
-                def _prior(passage_text: str):
-                    return select_prior_context(
-                        self._graph,
-                        self._policy,
-                        self._index_dir,
-                        strategy=strategy,
-                        passage_text=passage_text,
-                        observed_at=timing.observed_at,
-                        embedder=self._embeddings,
-                        ontology_fingerprint=(
-                            None if effective_ontology is None else effective_ontology.fingerprint
-                        ),
-                        ontology_release=(
-                            None if effective_ontology is None else effective_ontology._release
-                        ),
-                        filters=pipeline.context_filters,
-                        top_k=pipeline.context_top_k,
-                        hops=pipeline.context_hops,
-                        max_tokens=pipeline.context_max_tokens,
-                        reasoning=pipeline.context_reasoning,
-                        on_missing_index=pipeline.on_missing_index,
-                        subject_source_instance=batch.source_instance,
-                    )
+                    def _prior(passage_text: str):
+                        return select_prior_context(
+                            self._graph,
+                            self._policy,
+                            self._index_dir,
+                            strategy=strategy,
+                            passage_text=passage_text,
+                            observed_at=timing.observed_at,
+                            embedder=self._embeddings,
+                            ontology_fingerprint=(
+                                None
+                                if effective_ontology is None
+                                else effective_ontology.fingerprint
+                            ),
+                            ontology_release=(
+                                None if effective_ontology is None else effective_ontology._release
+                            ),
+                            filters=pipeline.context_filters,
+                            top_k=pipeline.context_top_k,
+                            hops=pipeline.context_hops,
+                            max_tokens=pipeline.context_max_tokens,
+                            reasoning=pipeline.context_reasoning,
+                            on_missing_index=pipeline.on_missing_index,
+                            subject_source_instance=batch.source_instance,
+                        )
 
-                prior_provider = _prior
+                    prior_provider = _prior
 
-            run = enrich_with_pipeline(
+                t_pipe = perf_counter()
+                run = enrich_with_pipeline(
+                    batch,
+                    capture=capture,
+                    ontology=self._ontology,
+                    pipeline=pipeline,
+                    prior_provider=prior_provider,
+                    observation_metadata=metadata,
+                )
+                pipeline_ms = (perf_counter() - t_pipe) * 1000.0
+                batch = run.enrichment
+                rejected = run.rejected
+                effective_context = run.effective_context
+                exposure_fingerprint = run.exposure_fingerprint
+                link_candidates = run.link_candidates
+            effective_limits = limits if limits is not None else WriteLimits()
+            t_map = perf_counter()
+            ontology_fingerprint, definition = self._ontology_binding(
+                visibility, effective_limits, ontology=effective_ontology
+            )
+            profile, writes = map_enrichment(
                 batch,
                 capture=capture,
-                ontology=self._ontology,
-                pipeline=pipeline,
-                prior_provider=prior_provider,
-                observation_metadata=metadata,
+                visibility=visibility,
+                run_id=self._graph.run_id,
+                limits=effective_limits,
+                ontology_fingerprint=ontology_fingerprint,
+                definition=definition,
+                observation_metadata=dict(metadata) if metadata is not None else None,
             )
-            batch = run.enrichment
-            rejected = run.rejected
-            effective_context = run.effective_context
-            exposure_fingerprint = run.exposure_fingerprint
-            link_candidates = run.link_candidates
-        effective_limits = limits if limits is not None else WriteLimits()
-        ontology_fingerprint, definition = self._ontology_binding(
-            visibility, effective_limits, ontology=effective_ontology
-        )
-        profile, writes = map_enrichment(
-            batch,
-            capture=capture,
-            visibility=visibility,
-            run_id=self._graph.run_id,
-            limits=effective_limits,
-            ontology_fingerprint=ontology_fingerprint,
-            definition=definition,
-            observation_metadata=dict(metadata) if metadata is not None else None,
-        )
-        now = datetime.now(UTC)
-        with self._read_at(now, limits=SUPPORT_READ_LIMITS) as reader:
-            writes, supports = merge_supports(reader, writes, at=now)
-        if writes.entities or writes.relationships:
-            self._graph.writer(profile=profile, policy=self._policy, limits=effective_limits).write(
-                writes
+            map_ms = (perf_counter() - t_map) * 1000.0
+            t_merge = perf_counter()
+            now = datetime.now(UTC)
+            with self._read_at(now, limits=SUPPORT_READ_LIMITS) as reader:
+                writes, supports = merge_supports(reader, writes, at=now)
+            merge_ms = (perf_counter() - t_merge) * 1000.0
+            t_write = perf_counter()
+            written_records = len(writes.entities) + len(writes.relationships)
+            if writes.entities or writes.relationships:
+                self._graph.writer(
+                    profile=profile, policy=self._policy, limits=effective_limits
+                ).write(writes)
+                self._graph.prepare_reads()
+            write_ms = (perf_counter() - t_write) * 1000.0
+            total_ms = (perf_counter() - t_start) * 1000.0
+            _LOGGER.info(
+                "Ingested observation in %.1fms (parse=%.1fms pipeline=%.1fms map=%.1fms "
+                "merge=%.1fms write=%.1fms): entities=%d relations=%d passages=%d "
+                "write_records=%d supports(new=%d,supported=%d,recorded=%d)",
+                total_ms,
+                parse_ms,
+                pipeline_ms,
+                map_ms,
+                merge_ms,
+                write_ms,
+                len(batch.entities),
+                len(batch.relations),
+                len(batch.passages),
+                written_records,
+                supports.new,
+                supports.supported,
+                supports.recorded,
             )
-            self._graph.prepare_reads()
+            if batch.diagnostics or rejected:
+                _LOGGER.warning(
+                    "Observation completed with diagnostics=%s rejected=%d",
+                    list(batch.diagnostics),
+                    len(rejected),
+                )
         return StructureReport(
             batch.revision_id,
             len(batch.entities),
@@ -388,33 +433,51 @@ class KnowledgeBase:
         links: list[LinkSuggestion] = []
         exposure_fps: list[str] = []
         effective_context = "none"
-        for source in sources:
-            if not isinstance(source, CapturedDocument):
-                raise TypeError("ingest_many expects CapturedDocument items")
-            batch = active.parse(source, fallback=fallback)
-            if batch is None:
-                skipped += 1
-                continue
-            if observations >= max_observations:
-                raise ValueError("Source stream exceeds max_observations")
-            report = self.ingest(
-                batch, capture=source, pipeline=pipeline, metadata=metadata, limits=limits
+        t_start = perf_counter()
+        with log_stage("kb.ingest_many", max_observations=max_observations):
+            for source in sources:
+                if not isinstance(source, CapturedDocument):
+                    raise TypeError("ingest_many expects CapturedDocument items")
+                batch = active.parse(source, fallback=fallback)
+                if batch is None:
+                    skipped += 1
+                    continue
+                if observations >= max_observations:
+                    raise ValueError("Source stream exceeds max_observations")
+                report = self.ingest(
+                    batch, capture=source, pipeline=pipeline, metadata=metadata, limits=limits
+                )
+                observations += 1
+                entities += report.entities
+                relationships += report.relationships
+                passages += report.passages
+                new_s += report.supports.new
+                supported_s += report.supports.supported
+                recorded_s += report.supports.recorded
+                effective_context = report.effective_context
+                if report.exposure_fingerprint is not None:
+                    exposure_fps.append(report.exposure_fingerprint)
+                links.extend(report.link_candidates)
+                for code in report.diagnostics:
+                    if code not in diagnostics:
+                        diagnostics.append(code)
+                rejected.extend(report.rejected)
+            elapsed_ms = (perf_counter() - t_start) * 1000.0
+            _LOGGER.info(
+                "Ingested %d observations (skipped=%d) in %.1fms: entities=%d relations=%d "
+                "passages=%d supports(new=%d,supported=%d,recorded=%d) diagnostics=%d rejected=%d",
+                observations,
+                skipped,
+                elapsed_ms,
+                entities,
+                relationships,
+                passages,
+                new_s,
+                supported_s,
+                recorded_s,
+                len(diagnostics),
+                len(rejected),
             )
-            observations += 1
-            entities += report.entities
-            relationships += report.relationships
-            passages += report.passages
-            new_s += report.supports.new
-            supported_s += report.supports.supported
-            recorded_s += report.supports.recorded
-            effective_context = report.effective_context
-            if report.exposure_fingerprint is not None:
-                exposure_fps.append(report.exposure_fingerprint)
-            links.extend(report.link_candidates)
-            for code in report.diagnostics:
-                if code not in diagnostics:
-                    diagnostics.append(code)
-            rejected.extend(report.rejected)
         return IngestManyReport(
             observations=observations,
             entities=entities,
@@ -489,23 +552,34 @@ class KnowledgeBase:
         if instant > now:
             raise ValueError("A withdrawal cannot come from the future")
         limits = WriteLimits()
-        # Always authenticate active supports at write time (`now`) so a backdated
-        # timestamp can never hide a newer observation's independent support.
-        with self._read_at(now, limits=SUPPORT_READ_LIMITS) as reader:
-            planned = withdrawal(
-                self._graph,
-                reader,
-                source_instance=source_instance,
-                revision_id=revision_id,
-                visibility=self._availability(instant),
-                run_id=self._graph.run_id,
-                limits=limits,
+        t_start = perf_counter()
+        with log_stage("kb.withdraw", revision_id=revision_id[:24]):
+            # Always authenticate active supports at write time (`now`) so a backdated
+            # timestamp can never hide a newer observation's independent support.
+            with self._read_at(now, limits=SUPPORT_READ_LIMITS) as reader:
+                planned = withdrawal(
+                    self._graph,
+                    reader,
+                    source_instance=source_instance,
+                    revision_id=revision_id,
+                    visibility=self._availability(instant),
+                    run_id=self._graph.run_id,
+                    limits=limits,
+                )
+            if planned is None:
+                _LOGGER.debug("No active observation found for withdrawal")
+                return None
+            profile, batch, stats = planned
+            self._graph.writer(profile=profile, policy=self._policy, limits=limits).write(batch)
+            self._graph.prepare_reads()
+            elapsed_ms = (perf_counter() - t_start) * 1000.0
+            _LOGGER.info(
+                "Withdrew observation in %.1fms: supports=%d rows_retired=%d rows_reinforced=%d",
+                elapsed_ms,
+                stats.supports,
+                stats.rows_retired,
+                stats.rows_reinforced,
             )
-        if planned is None:
-            return None
-        profile, batch, stats = planned
-        self._graph.writer(profile=profile, policy=self._policy, limits=limits).write(batch)
-        self._graph.prepare_reads()
         return WithdrawalReport(revision_id, stats, self.index_ready)
 
     def _availability(self, instant: datetime) -> Visibility:
@@ -768,12 +842,23 @@ class KnowledgeBase:
                 (),
                 index_ready=self.index_ready,
             )
-        profile, batch, chunks, sections = replacement_batch(
-            captured, visibility, prior, run_id=self._graph.run_id, limits=limits
-        )
-        self._graph.writer(profile=profile, policy=self._policy, limits=limits).write(batch)
-        self._graph.prepare_reads()
-        self.withdraw_observation(self._source, replacing, at=now)
+        t_start = perf_counter()
+        with log_stage("kb.replace_text", key=key, replacing=replacing[:24]):
+            profile, batch, chunks, sections = replacement_batch(
+                captured, visibility, prior, run_id=self._graph.run_id, limits=limits
+            )
+            self._graph.writer(profile=profile, policy=self._policy, limits=limits).write(batch)
+            self._graph.prepare_reads()
+            self.withdraw_observation(self._source, replacing, at=now)
+            elapsed_ms = (perf_counter() - t_start) * 1000.0
+            _LOGGER.info(
+                "Replaced text key=%r in %.1fms: new_revision=%s chunks=%d sections=%d",
+                key,
+                elapsed_ms,
+                revision.revision_id[:24],
+                chunks,
+                sections,
+            )
         return IngestReport(
             LocalDocument(
                 identifier,
