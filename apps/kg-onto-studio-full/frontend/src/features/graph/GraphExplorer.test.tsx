@@ -342,4 +342,66 @@ describe("GraphExplorer", () => {
     fireEvent(svg, wheelEvt);
     expect(wheelEvt.defaultPrevented).toBe(true);
   });
+
+  it("loads citations and grounding passages directly from GestaltDB when clicking a node missing local structure", async () => {
+    const user = userEvent.setup();
+    const ungroundedPage: SimpleGraphPayload = {
+      ...PAGE_1,
+      entities: [
+        {
+          entity_id: "ent:remote",
+          labels: ["Method"],
+          properties: { name: "Neural Memory", class_id: "onto:method", approval: "proposed" },
+          evidence_ids: [],
+          degree: 1,
+          is_seed: false,
+        },
+      ],
+      supports: [],
+      evidence: [],
+      structure: { nodes: [], edges: [], mentions: [], mention_evidence: {} },
+      page: { ...PAGE_1.page, truncated: false, next_cursor: null },
+    };
+    vi.spyOn(simpleApi, "getGraph").mockResolvedValue(ungroundedPage);
+    const citeSpy = vi.spyOn(simpleApi, "getEntityCitations").mockResolvedValue({
+      entity_id: "ent:remote",
+      name: "Neural Memory",
+      labels: ["Method"],
+      citations: [
+        {
+          evidence_id: "ev:db-1",
+          span: null,
+          locator: "#/texts/99@page:9:bbox:1,2,3,4",
+          source_instance: "simple:pdf",
+          properties: { locator: "#/texts/99@page:9:bbox:1,2,3,4" },
+        },
+      ],
+      passages: [
+        {
+          id: "sec:99",
+          kind: "Section",
+          title: "3.1 Neural Long-Term Memory",
+          document_title: "titans.pdf",
+          pages: [9],
+          source_key: "document:abc:#/texts/99",
+          revision_id: null,
+          span_start: null,
+          span_end: null,
+          text: "Our Neural Memory module learns to memorize surprising tokens at test time.",
+          entities: ungroundedPage.entities,
+        },
+      ],
+    });
+
+    renderExplorer();
+
+    // Click node in Top Nodes (or SVG) -> triggers direct GestaltDB citation fetch
+    const btn = await screen.findByRole("button", { name: /Neural Memory/i });
+    await user.click(btn);
+
+    await waitFor(() => expect(citeSpy).toHaveBeenCalledWith("ent:remote", expect.anything()));
+    expect(await screen.findByText(/1 citing Neural Memory/i)).toBeInTheDocument();
+    expect(await screen.findByText(/page 9 · #\/texts\/99/i)).toBeInTheDocument();
+    expect(screen.getByText(/learns to memorize surprising tokens/i)).toBeInTheDocument();
+  });
 });

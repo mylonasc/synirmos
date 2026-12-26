@@ -27,7 +27,15 @@ export function DefaultSvgGraphCanvas({
   const [view, setView] = useState({ x: 0, y: 0, scale: 1 });
   const dragRef = useRef<
     | { kind: "pan"; startX: number; startY: number; origX: number; origY: number }
-    | { kind: "node"; nodeId: string; startX: number; startY: number; origX: number; origY: number }
+    | {
+        kind: "node";
+        nodeId: string;
+        startX: number;
+        startY: number;
+        origX: number;
+        origY: number;
+        moved: boolean;
+      }
     | null
   >(null);
 
@@ -147,8 +155,8 @@ export function DefaultSvgGraphCanvas({
       startY: pt.y,
       origX: pos.x,
       origY: pos.y,
+      moved: false,
     };
-    svgRef.current?.setPointerCapture(e.pointerId);
   }
 
   function handlePointerMove(e: React.PointerEvent<SVGSVGElement>) {
@@ -160,6 +168,13 @@ export function DefaultSvgGraphCanvas({
     if (drag.kind === "pan") {
       setView((prev) => ({ ...prev, x: drag.origX + dx, y: drag.origY + dy }));
     } else {
+      if (!drag.moved && Math.hypot(dx, dy) < 4) return;
+      if (!drag.moved) {
+        drag.moved = true;
+        if (!e.currentTarget.hasPointerCapture(e.pointerId)) {
+          e.currentTarget.setPointerCapture(e.pointerId);
+        }
+      }
       setPinnedPositions((prev) => {
         const next = new Map(prev);
         next.set(drag.nodeId, {
@@ -172,10 +187,14 @@ export function DefaultSvgGraphCanvas({
   }
 
   function handlePointerUp(e: React.PointerEvent<SVGSVGElement>) {
-    if (dragRef.current) {
+    const drag = dragRef.current;
+    if (drag) {
       dragRef.current = null;
       if (e.currentTarget.hasPointerCapture(e.pointerId)) {
         e.currentTarget.releasePointerCapture(e.pointerId);
+      }
+      if (drag.kind === "node" && !drag.moved) {
+        onSelectNode(drag.nodeId);
       }
     }
   }

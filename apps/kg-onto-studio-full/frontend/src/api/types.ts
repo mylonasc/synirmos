@@ -226,6 +226,28 @@ export interface SimpleSourceDocument {
   metadata: Record<string, unknown>;
 }
 
+export interface EntityCitationPassage {
+  id: string;
+  kind: string;
+  title: string;
+  document_title: string | null;
+  pages: number[];
+  source_key: string | null;
+  revision_id: string | null;
+  span_start: number | null;
+  span_end: number | null;
+  text: string;
+  entities: SubgraphNode[];
+}
+
+export interface EntityCitationsResponse {
+  entity_id: string;
+  name: string;
+  labels: string[];
+  citations: SubgraphEvidence[];
+  passages: EntityCitationPassage[];
+}
+
 export type ContextMode = "none" | "structural" | "graph" | "hybrid";
 
 export interface SimpleIngestRequest {

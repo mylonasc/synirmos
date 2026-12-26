@@ -672,6 +672,10 @@ def register_simple_routes(
     def simple_source(revision_id: str, w: W):
         return simple_workflow.get_source(w, revision_id)
 
+    @app.get("/api/simple/entities/{entity_id:path}/citations")
+    def simple_entity_citations(entity_id: str):
+        return simple_workflow.get_entity_citations(workspace.root, entity_id)
+
     @app.post("/api/simple/ontology")
     def simple_set_ontology(data: SimpleOntologyUpdate, w: W):
         return simple_workflow.set_ontology(w, ontology_dict=data.ontology, preset=data.preset)

@@ -1,5 +1,6 @@
 import type {
   DoclingCheckResponse,
+  EntityCitationsResponse,
   IngestRunsResponse,
   LogLevel,
   LogsResponse,
@@ -116,6 +117,12 @@ export const simpleApi = {
   getSource: (revisionId: string, signal?: AbortSignal) =>
     getJson<SimpleSourceDocument>(
       `/api/simple/sources/${encodeURIComponent(revisionId)}`,
+      signal,
+    ),
+
+  getEntityCitations: (entityId: string, signal?: AbortSignal) =>
+    getJson<EntityCitationsResponse>(
+      `/api/simple/entities/${encodeURIComponent(entityId)}/citations`,
       signal,
     ),
 

@@ -7,9 +7,15 @@ import {
   FileText,
   GitBranch,
   Layers,
+  Loader2,
   Tag,
 } from "lucide-react";
-import type { SubgraphEdge, SubgraphEvidence, SubgraphNode } from "../../api/types";
+import type {
+  EntityCitationsResponse,
+  SubgraphEdge,
+  SubgraphEvidence,
+  SubgraphNode,
+} from "../../api/types";
 import { classColor, cn } from "../../lib/utils";
 import { SourceSpanReader } from "./SourceSpanReader";
 import { primaryClassOf, type MergedSubgraph } from "./types";
@@ -135,7 +141,7 @@ export function buildAnnotatedPassages(merged: MergedSubgraph): AnnotatedPassage
     const kind = String(sn.kind ?? "");
     const text = typeof sn.text === "string" ? sn.text.trim() : "";
     if (!text) continue;
-    if (kind === "Section" || kind === "Table" || kind === "Figure") {
+    if (kind === "Section" || kind === "Table" || kind === "Figure" || kind === "Note") {
       const id = String(sn.id ?? "");
       ownerWithText.add(id);
       const sourceKey = typeof sn.source_key === "string" ? sn.source_key : null;
@@ -335,7 +341,9 @@ export function buildAnnotatedPassageSegments(
   for (const cand of candidates) {
     const startsWord = /^[A-Za-z0-9]/.test(cand.term);
     const endsWord = /[A-Za-z0-9]$/.test(cand.term);
-    const pattern = `${startsWord ? "\\b" : ""}${escapeRegExp(cand.term)}${endsWord ? "\\b" : ""}`;
+    // Allow flexible whitespace/hyphen matching so normalized names like "ℓ 2-norm" match "ℓ2-norm"
+    const flexible = escapeRegExp(cand.term).replace(/\\?\s+/g, "\\s*");
+    const pattern = `${startsWord ? "\\b" : ""}${flexible}${endsWord ? "\\b" : ""}`;
     let regex: RegExp;
     try {
       regex = new RegExp(pattern, "gi");
@@ -406,6 +414,8 @@ interface SourcePassageViewProps {
   selectedEdge: SubgraphEdge | null;
   activeRevisionId: string | null;
   activeEvidenceId: string | null;
+  entityCitations?: EntityCitationsResponse | null;
+  loadingCitations?: boolean;
   expanded?: boolean;
   onSelectNode: (nodeId: string) => void;
   onSelectEdge: (edgeId: string) => void;
@@ -419,33 +429,92 @@ export function SourcePassageView({
   selectedEdge,
   activeRevisionId,
   activeEvidenceId,
+  entityCitations = null,
+  loadingCitations = false,
   expanded = false,
   onSelectNode,
   onSelectEdge,
   onSelectEvidence,
 }: SourcePassageViewProps) {
-  const passages = useMemo(() => buildAnnotatedPassages(merged), [merged]);
-  const evidenceById = useMemo(
-    () => new Map(merged.evidence.map((e) => [e.evidence_id, e])),
-    [merged.evidence],
-  );
-  const nodeById = useMemo(
-    () => new Map(merged.entities.map((e) => [e.entity_id, e])),
-    [merged.entities],
-  );
+  const basePassages = useMemo(() => buildAnnotatedPassages(merged), [merged]);
+  const evidenceById = useMemo(() => {
+    const map = new Map(merged.evidence.map((e) => [e.evidence_id, e]));
+    for (const ev of entityCitations?.citations ?? []) {
+      if (!map.has(ev.evidence_id)) map.set(ev.evidence_id, ev);
+    }
+    return map;
+  }, [merged.evidence, entityCitations]);
+  const nodeById = useMemo(() => {
+    const map = new Map(merged.entities.map((e) => [e.entity_id, e]));
+    for (const p of entityCitations?.passages ?? []) {
+      for (const e of p.entities) {
+        if (!map.has(e.entity_id)) map.set(e.entity_id, e);
+      }
+    }
+    return map;
+  }, [merged.entities, entityCitations]);
+
+  // Merge on-demand GestaltDB citations for the clicked node so every node has guaranteed passages
+  const passages = useMemo(() => {
+    const remote = entityCitations?.passages ?? [];
+    if (remote.length === 0) return basePassages;
+    const byId = new Map(basePassages.map((p) => [p.id, p]));
+    const extras: AnnotatedPassage[] = [];
+    for (const rp of remote) {
+      if (byId.has(rp.id)) continue;
+      const entIds = new Set(rp.entities.map((e) => e.entity_id));
+      const relations = merged.supports.filter(
+        (edge) => entIds.has(edge.source_id) && entIds.has(edge.target_id),
+      );
+      extras.push({
+        id: rp.id,
+        kind: rp.kind,
+        title: rp.title,
+        documentTitle: rp.document_title,
+        pages: rp.pages,
+        sourceKey: rp.source_key,
+        locatorRef: extractLocatorRef(rp.source_key),
+        revisionId: rp.revision_id,
+        spanStart: rp.span_start,
+        spanEnd: rp.span_end,
+        text: rp.text,
+        entities: rp.entities,
+        relations,
+      });
+    }
+    return extras.length > 0 ? [...extras, ...basePassages] : basePassages;
+  }, [basePassages, entityCitations, merged.supports]);
 
   const [mode, setMode] = useState<"passages" | "raw">("passages");
   const [activePassageId, setActivePassageId] = useState<string | null>(null);
   const [onlyExtracted, setOnlyExtracted] = useState<boolean>(true);
+  const [onlySelectedNodeCitations, setOnlySelectedNodeCitations] = useState<boolean>(false);
   const activeMarkRef = useRef<HTMLElement | null>(null);
 
+  const selectedNodePassages = useMemo(() => {
+    if (!selectedNodeId) return [];
+    const remoteIds = new Set((entityCitations?.passages ?? []).map((p) => p.id));
+    return passages.filter(
+      (p) =>
+        remoteIds.has(p.id) || p.entities.some((e) => e.entity_id === selectedNodeId),
+    );
+  }, [passages, selectedNodeId, entityCitations]);
+
   const visiblePassages = useMemo(() => {
+    if (selectedNodeId && onlySelectedNodeCitations && selectedNodePassages.length > 0) {
+      return selectedNodePassages;
+    }
     if (!onlyExtracted) return passages;
     const withExtractions = passages.filter(
       (p) => p.entities.length > 0 || p.relations.length > 0,
     );
     return withExtractions.length > 0 ? withExtractions : passages;
-  }, [passages, onlyExtracted]);
+  }, [passages, onlyExtracted, selectedNodeId, onlySelectedNodeCitations, selectedNodePassages]);
+
+  // Reset node-only filter when deselecting a node
+  useEffect(() => {
+    if (!selectedNodeId) setOnlySelectedNodeCitations(false);
+  }, [selectedNodeId]);
 
   // Auto-sync passage selection when user clicks a node, edge, structural node, or evidence
   useEffect(() => {
@@ -458,6 +527,30 @@ export function SourcePassageView({
         setMode("passages");
         return;
       }
+    }
+
+    if (selectedNodeId && selectedNodePassages.length > 0) {
+      // If an evidence item was explicitly clicked, prefer its passage; otherwise keep current if valid or jump to first citing passage
+      if (activeEvidenceId) {
+        const ev = evidenceById.get(activeEvidenceId);
+        const locRef = extractLocatorRef(
+          ev?.locator ??
+            (typeof ev?.properties?.locator === "string" ? ev.properties.locator : null),
+        );
+        if (locRef) {
+          const evMatch = selectedNodePassages.find((p) => p.locatorRef === locRef);
+          if (evMatch) {
+            setActivePassageId(evMatch.id);
+            setMode("passages");
+            return;
+          }
+        }
+      }
+      if (!selectedNodePassages.some((p) => p.id === activePassageId)) {
+        setActivePassageId(selectedNodePassages[0].id);
+        setMode("passages");
+      }
+      return;
     }
 
     if (activeEvidenceId) {
@@ -481,16 +574,7 @@ export function SourcePassageView({
       );
       if (match) {
         setActivePassageId(match.id);
-        return;
-      }
-    }
-
-    if (selectedNodeId) {
-      const match = passages.find((p) =>
-        p.entities.some((e) => e.entity_id === selectedNodeId),
-      );
-      if (match) {
-        setActivePassageId(match.id);
+        setMode("passages");
         return;
       }
     }
@@ -503,6 +587,7 @@ export function SourcePassageView({
   }, [
     passages,
     visiblePassages,
+    selectedNodePassages,
     selectedNodeId,
     selectedStructureNodeId,
     selectedEdge,
@@ -601,7 +686,7 @@ export function SourcePassageView({
     >
       {/* Top header: title + mode switcher + passage navigation */}
       <div className="flex flex-wrap items-center justify-between gap-2 border-b border-slate-800 px-3 py-2">
-        <div className="flex items-center gap-2">
+        <div className="flex flex-wrap items-center gap-2">
           <BookOpen className="h-4 w-4 shrink-0 text-cyan-400" />
           <h3 className="text-xs font-semibold uppercase tracking-wider text-slate-200">
             Source View
@@ -609,6 +694,27 @@ export function SourcePassageView({
           <span className="rounded bg-slate-800 px-1.5 py-0.5 text-[10px] text-slate-300">
             {visiblePassages.length} passage{visiblePassages.length === 1 ? "" : "s"}
           </span>
+          {loadingCitations && (
+            <span className="inline-flex items-center gap-1 text-[10px] text-indigo-300">
+              <Loader2 className="h-3 w-3 animate-spin" />
+              loading citations…
+            </span>
+          )}
+          {selectedNodeId && selectedNodePassages.length > 0 && (
+            <button
+              type="button"
+              onClick={() => setOnlySelectedNodeCitations((v) => !v)}
+              className={cn(
+                "rounded-full border px-2 py-0.5 text-[10px] font-medium transition",
+                onlySelectedNodeCitations
+                  ? "border-amber-400/60 bg-amber-500/20 text-amber-100"
+                  : "border-cyan-500/40 bg-cyan-500/10 text-cyan-200 hover:bg-cyan-500/20",
+              )}
+            >
+              {selectedNodePassages.length} citing{" "}
+              {nodeById.get(selectedNodeId)?.properties.name || "selected"}
+            </button>
+          )}
         </div>
 
         <div className="flex flex-wrap items-center gap-1.5 text-[11px]">

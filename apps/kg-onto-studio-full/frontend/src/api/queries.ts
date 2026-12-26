@@ -19,6 +19,7 @@ export const queryKeys = {
   simpleGraph: (params: GraphQueryParams) => ["simple", "graph", params] as const,
   ingestRuns: ["simple", "ingest-runs"] as const,
   sourceDoc: (revisionId: string) => ["simple", "source", revisionId] as const,
+  entityCitations: (entityId: string) => ["simple", "entity-citations", entityId] as const,
   logs: (level?: LogLevel, stage?: string) => ["logs", level ?? "ALL", stage ?? ""] as const,
 };
 
@@ -127,6 +128,16 @@ export function useSourceDocument(revisionId: string | null) {
     queryFn: ({ signal }) => simpleApi.getSource(revisionId!, signal),
     enabled: Boolean(revisionId),
     staleTime: 60_000,
+  });
+}
+
+export function useEntityCitations(entityId: string | null) {
+  return useQuery({
+    queryKey: queryKeys.entityCitations(entityId ?? ""),
+    queryFn: ({ signal }) => simpleApi.getEntityCitations(entityId!, signal),
+    enabled: Boolean(entityId),
+    staleTime: 30_000,
+    retry: false,
   });
 }
 

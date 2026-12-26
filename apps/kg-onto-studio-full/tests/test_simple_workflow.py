@@ -376,6 +376,17 @@ def test_simplified_graph_viz_sources_incremental_sync_and_aurora(tmp_path):
         assert "Gateway depends on Keycloak" in src.json()["text"]
         assert c.get("/api/simple/sources/revision:missing").status_code == 404
 
+        # Direct GestaltDB citation lookup returns citations + passages for any entity
+        gw_entity = next(e for e in graph["entities"] if e["properties"]["name"] == "Gateway")
+        cite_resp = c.get(f"/api/simple/entities/{gw_entity['entity_id']}/citations")
+        assert cite_resp.status_code == 200, cite_resp.text
+        cite_body = cite_resp.json()
+        assert cite_body["name"] == "Gateway"
+        assert len(cite_body["citations"]) >= 1
+        assert len(cite_body["passages"]) >= 1
+        assert any("Gateway" in p["text"] for p in cite_body["passages"])
+        assert c.get("/api/simple/entities/entity:does-not-exist/citations").status_code == 404
+
         # Built-in Cypher presets return non-null labels/titles.
         for preset in state["cypher_presets"]:
             cypher = c.post("/api/simple/cypher", json={"query": preset["query"]})
