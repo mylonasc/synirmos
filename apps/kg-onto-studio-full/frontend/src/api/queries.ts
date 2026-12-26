@@ -1,9 +1,18 @@
+import { useEffect, useRef } from "react";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { logsApi, simpleApi } from "./client";
-import type { LogLevel, OntologyDict } from "./types";
+import type {
+  LogLevel,
+  OntologyDict,
+  SimpleIngestRequest,
+  SimplePdfIngestParams,
+  SimpleReplaceRequest,
+} from "./types";
 
 export const queryKeys = {
   simpleState: ["simple", "state"] as const,
+  ingestRuns: ["simple", "ingest-runs"] as const,
+  sourceDoc: (revisionId: string) => ["simple", "source", revisionId] as const,
   logs: (level?: LogLevel, stage?: string) => ["logs", level ?? "ALL", stage ?? ""] as const,
 };
 
@@ -26,6 +35,86 @@ export function useSaveOntology() {
   });
 }
 
+export function useIngestText() {
+  const queryClient = useQueryClient();
+  return useMutation({
+    mutationFn: (payload: SimpleIngestRequest) => simpleApi.ingestText(payload),
+    onSuccess: () => {
+      void queryClient.invalidateQueries({ queryKey: queryKeys.simpleState });
+    },
+  });
+}
+
+export function useReplaceText() {
+  const queryClient = useQueryClient();
+  return useMutation({
+    mutationFn: (payload: SimpleReplaceRequest) => simpleApi.replaceText(payload),
+    onSuccess: () => {
+      void queryClient.invalidateQueries({ queryKey: queryKeys.simpleState });
+    },
+  });
+}
+
+export function useCheckDocling() {
+  return useMutation({
+    mutationFn: (doclingUrl: string) => simpleApi.checkDocling(doclingUrl),
+  });
+}
+
+export function useStartPdfIngest() {
+  const queryClient = useQueryClient();
+  return useMutation({
+    mutationFn: (params: SimplePdfIngestParams) => simpleApi.startPdfIngestAsync(params),
+    onSuccess: () => {
+      void queryClient.invalidateQueries({ queryKey: queryKeys.ingestRuns });
+    },
+  });
+}
+
+export function useCancelIngestRun() {
+  const queryClient = useQueryClient();
+  return useMutation({
+    mutationFn: (runId: string) => simpleApi.cancelIngestRun(runId),
+    onSuccess: () => {
+      void queryClient.invalidateQueries({ queryKey: queryKeys.ingestRuns });
+    },
+  });
+}
+
+export function useIngestRuns(enabled = true) {
+  const queryClient = useQueryClient();
+  const prevActiveCount = useRef(0);
+
+  const query = useQuery({
+    queryKey: queryKeys.ingestRuns,
+    queryFn: ({ signal }) => simpleApi.listIngestRuns(signal),
+    enabled,
+    refetchInterval: (q) => {
+      const runs = q.state.data?.runs ?? [];
+      return runs.some((r) => r.active) ? 900 : false;
+    },
+  });
+
+  const activeCount = (query.data?.runs ?? []).filter((r) => r.active).length;
+  useEffect(() => {
+    if (prevActiveCount.current > 0 && activeCount < prevActiveCount.current) {
+      void queryClient.invalidateQueries({ queryKey: queryKeys.simpleState });
+    }
+    prevActiveCount.current = activeCount;
+  }, [activeCount, queryClient]);
+
+  return query;
+}
+
+export function useSourceDocument(revisionId: string | null) {
+  return useQuery({
+    queryKey: queryKeys.sourceDoc(revisionId ?? ""),
+    queryFn: ({ signal }) => simpleApi.getSource(revisionId!, signal),
+    enabled: Boolean(revisionId),
+    staleTime: 60_000,
+  });
+}
+
 export function useSyncIndex() {
   const queryClient = useQueryClient();
   return useMutation({
@@ -42,6 +131,7 @@ export function useResetSimpleKb() {
     mutationFn: () => simpleApi.reset(),
     onSuccess: () => {
       void queryClient.invalidateQueries({ queryKey: queryKeys.simpleState });
+      void queryClient.invalidateQueries({ queryKey: queryKeys.ingestRuns });
     },
   });
 }

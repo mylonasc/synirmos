@@ -272,6 +272,7 @@ def create_app(
     log_buffer = logs.install_app_logging(env=env)
     workspace = Workspace(root, env=env)
     jobs_api = jobs_module.Jobs(workspace)
+    pdf_runs = simple_workflow.SimplePdfRunManager()
 
     @asynccontextmanager
     async def lifespan(_app):
@@ -279,6 +280,7 @@ def create_app(
         try:
             yield
         finally:
+            pdf_runs.shutdown()
             jobs_api.shutdown()
 
     app = FastAPI(title="KG Onto Studio Full", lifespan=lifespan)
@@ -298,7 +300,7 @@ def create_app(
     async def local_json(request: Request, call_next):
         if request.method == "POST":
             content_type = request.headers.get("content-type", "").split(";", 1)[0].strip().lower()
-            if request.url.path == "/api/simple/ingest-pdf":
+            if request.url.path in {"/api/simple/ingest-pdf", "/api/simple/ingest-pdf-async"}:
                 if content_type != "multipart/form-data":
                     return JSONResponse({"detail": "Use multipart/form-data"}, status_code=415)
             elif content_type != "application/json":
@@ -365,7 +367,7 @@ def create_app(
 
     register_build_routes(app, workbench, state_workbench, jobs_api)
     register_read_and_maintenance_routes(app, workbench)
-    register_simple_routes(app, workbench, workspace)
+    register_simple_routes(app, workbench, workspace, pdf_runs)
     register_model_routes(app, workbench)
     register_log_routes(app, log_buffer)
 
@@ -555,7 +557,57 @@ def register_build_routes(app, workbench, state_workbench, jobs_api):
         return workflow.publish(w, handle)
 
 
-def register_simple_routes(app: FastAPI, workbench, workspace: Workspace) -> None:
+async def _parse_pdf_multipart_request(request: Request) -> dict:
+    form = await parse_multipart_stream(request, max_file_bytes=simple_workflow.MAX_PDF_BYTES)
+    uploaded = form.files.get("file")
+    if uploaded is None:
+        raise ValueError("Multipart upload requires a 'file' part")
+    filename = (uploaded.filename or "document.pdf").strip() or "document.pdf"
+    fields = form.fields
+    context_mode = fields.get("context_mode", "").strip() or "none"
+    if context_mode not in {"none", "structural", "graph", "hybrid"}:
+        raise ValueError("context_mode must be one of 'none', 'structural', 'graph', 'hybrid'")
+    raw_pages = fields.get("max_pages_per_batch", "").strip()
+    if raw_pages:
+        try:
+            max_pages_per_batch = int(raw_pages)
+        except ValueError as exc:
+            raise ValueError("max_pages_per_batch must be a positive integer") from exc
+        if max_pages_per_batch < 1 or max_pages_per_batch > 100:
+            raise ValueError("max_pages_per_batch must be between 1 and 100")
+    else:
+        max_pages_per_batch = 10
+    raw_meta = fields.get("metadata", "").strip()
+    metadata = None
+    if raw_meta:
+        try:
+            parsed_meta = json.loads(raw_meta)
+        except ValueError as exc:
+            raise ValueError("metadata must be a JSON object") from exc
+        if not isinstance(parsed_meta, dict):
+            raise ValueError("metadata must be a JSON object")
+        metadata = parsed_meta
+    return {
+        "filename": filename,
+        "content": uploaded.data,
+        "key": fields.get("key", "").strip() or None,
+        "metadata": metadata,
+        "docling_url": fields.get("docling_url", "").strip() or simple_workflow.DEFAULT_DOCLING_URL,
+        "engine": fields.get("engine", "").strip() or "demo",
+        "provider_id": fields.get("provider_id", "").strip() or None,
+        "context_mode": context_mode,
+        "consent": fields.get("consent", "").strip().lower() in {"1", "true", "yes", "on"},
+        "run_id": fields.get("run_id", "").strip() or None,
+        "max_pages_per_batch": max_pages_per_batch,
+    }
+
+
+def register_simple_routes(
+    app: FastAPI,
+    workbench,
+    workspace: Workspace,
+    pdf_runs: simple_workflow.SimplePdfRunManager,
+) -> None:
     W = Annotated[Workbench, Depends(workbench)]
 
     @app.get("/api/simple/state")
@@ -613,69 +665,68 @@ def register_simple_routes(app: FastAPI, workbench, workspace: Workspace) -> Non
 
     @app.post("/api/simple/ingest-pdf", status_code=201)
     async def simple_ingest_pdf(request: Request):
-        form = await parse_multipart_stream(request, max_file_bytes=simple_workflow.MAX_PDF_BYTES)
-        uploaded = form.files.get("file")
-        if uploaded is None:
-            raise ValueError("Multipart upload requires a 'file' part")
-        filename = (uploaded.filename or "document.pdf").strip() or "document.pdf"
-        fields = form.fields
-        key = fields.get("key", "").strip() or None
-        docling_url = fields.get("docling_url", "").strip() or simple_workflow.DEFAULT_DOCLING_URL
-        engine = fields.get("engine", "").strip() or "demo"
-        provider_id = fields.get("provider_id", "").strip() or None
-        context_mode = fields.get("context_mode", "").strip() or "none"
-        if context_mode not in {"none", "structural", "graph", "hybrid"}:
-            raise ValueError("context_mode must be one of 'none', 'structural', 'graph', 'hybrid'")
-        consent = fields.get("consent", "").strip().lower() in {"1", "true", "yes", "on"}
-        run_id = fields.get("run_id", "").strip() or None
-        raw_pages = fields.get("max_pages_per_batch", "").strip()
-        if raw_pages:
-            try:
-                max_pages_per_batch = int(raw_pages)
-            except ValueError as exc:
-                raise ValueError("max_pages_per_batch must be a positive integer") from exc
-            if max_pages_per_batch < 1 or max_pages_per_batch > 100:
-                raise ValueError("max_pages_per_batch must be between 1 and 100")
-        else:
-            max_pages_per_batch = 10
-        raw_meta = fields.get("metadata", "").strip()
-        metadata = None
-        if raw_meta:
-            try:
-                parsed_meta = json.loads(raw_meta)
-            except ValueError as exc:
-                raise ValueError("metadata must be a JSON object") from exc
-            if not isinstance(parsed_meta, dict):
-                raise ValueError("metadata must be a JSON object")
-            metadata = parsed_meta
+        parsed = await _parse_pdf_multipart_request(request)
 
-        # Resolve provider/extractor briefly, then release workspace.lock BEFORE Docling / extraction.
         def _prepare():
             with workspace.transaction(lock_timeout=4) as w:
                 return simple_workflow.prepare_extractor(
-                    w, engine=engine, provider_id=provider_id, consent=consent
+                    w,
+                    engine=parsed["engine"],
+                    provider_id=parsed["provider_id"],
+                    consent=parsed["consent"],
                 )
 
         ontology, extractor = await run_in_threadpool(_prepare)
-        with log_stage("studio.simple.ingest_pdf", filename=filename, engine=engine):
+        with log_stage(
+            "studio.simple.ingest_pdf", filename=parsed["filename"], engine=parsed["engine"]
+        ):
             return await run_in_threadpool(
                 simple_workflow.ingest_pdf,
                 workspace.root,
-                filename=filename,
-                content=uploaded.data,
-                key=key,
-                metadata=metadata,
-                docling_url=docling_url,
-                engine=engine,
-                provider_id=provider_id,
-                context_mode=context_mode,
-                consent=consent,
-                run_id=run_id,
-                max_pages_per_batch=max_pages_per_batch,
+                **parsed,
                 ontology=ontology,
                 extractor=extractor,
                 extractor_prepared=True,
             )
+
+    @app.post("/api/simple/ingest-pdf-async", status_code=202)
+    async def simple_ingest_pdf_async(request: Request):
+        parsed = await _parse_pdf_multipart_request(request)
+
+        def _prepare():
+            with workspace.transaction(lock_timeout=4) as w:
+                return simple_workflow.prepare_extractor(
+                    w,
+                    engine=parsed["engine"],
+                    provider_id=parsed["provider_id"],
+                    consent=parsed["consent"],
+                )
+
+        ontology, extractor = await run_in_threadpool(_prepare)
+        with log_stage(
+            "studio.simple.ingest_pdf_async",
+            filename=parsed["filename"],
+            engine=parsed["engine"],
+        ):
+            return pdf_runs.start(
+                workspace.root,
+                **parsed,
+                ontology=ontology,
+                extractor=extractor,
+                extractor_prepared=True,
+            )
+
+    @app.get("/api/simple/ingest-runs")
+    def simple_list_ingest_runs():
+        return {"runs": pdf_runs.list_runs(workspace.root)}
+
+    @app.get("/api/simple/ingest-runs/{run_id}")
+    def simple_get_ingest_run(run_id: str):
+        return pdf_runs.get_run(workspace.root, run_id)
+
+    @app.post("/api/simple/ingest-runs/{run_id}/cancel")
+    def simple_cancel_ingest_run(run_id: str):
+        return pdf_runs.cancel(run_id)
 
     @app.post("/api/simple/docling-check")
     def simple_docling_check(data: SimpleDoclingCheck):
@@ -700,6 +751,7 @@ def register_simple_routes(app: FastAPI, workbench, workspace: Workspace) -> Non
     def simple_reset(w: W):
         del w
         with log_stage("studio.simple.reset"):
+            pdf_runs.clear()
             return simple_workflow.reset_simple_kb(workspace.root)
 
 

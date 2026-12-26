@@ -74,7 +74,6 @@ export function AppShell({
       label: "Ingest & Sources",
       icon: FileText,
       badge: state ? state.documents.length : undefined,
-      sliceTag: "UI-2",
     },
     {
       id: "graph",

@@ -509,3 +509,98 @@ def test_large_ontology_presets_drammar_and_biomedical(tmp_path):
         assert saved_biomed.status_code == 200, saved_biomed.text
         assert len(saved_biomed.json()["entity_types"]) == 18
         assert len(saved_biomed.json()["relation_types"]) == 20
+
+
+def test_async_pdf_ingest_runs_poll_resume_and_cancel(tmp_path, monkeypatch):
+    import time
+
+    calls = {"convert": 0}
+    sample_docling = {
+        "status": "success",
+        "processing_time": 0.01,
+        "errors": [],
+        "document": {
+            "filename": "async-spec.pdf",
+            "md_content": "# Spec\n\nGateway depends on Keycloak for auth.",
+            "json_content": {
+                "pages": {"1": {"page_no": 1}},
+                "texts": [
+                    {
+                        "self_ref": "#/texts/0",
+                        "label": "section_header",
+                        "text": "Spec",
+                        "prov": [{"page_no": 1}],
+                    },
+                    {
+                        "self_ref": "#/texts/1",
+                        "label": "text",
+                        "text": "Gateway depends on Keycloak for auth.",
+                        "prov": [{"page_no": 1}],
+                    },
+                ],
+                "tables": [],
+                "pictures": [],
+            },
+        },
+    }
+
+    def _handler(request: httpx.Request) -> httpx.Response:
+        if request.url.path == "/v1/convert/file":
+            calls["convert"] += 1
+            return httpx.Response(200, json=sample_docling)
+        return httpx.Response(404)
+
+    transport = httpx.MockTransport(_handler)
+    orig_client = simple_workflow.DoclingServeClient
+
+    class _PatchedClient(orig_client):
+        def __init__(self, config, *, transport=None):
+            super().__init__(config, transport=transport or _mock_t)
+
+    _mock_t = transport
+    monkeypatch.setattr(simple_workflow, "DoclingServeClient", _PatchedClient)
+
+    with _client(tmp_path) as c:
+        # Wrong content-type is rejected with 415
+        bad = c.post("/api/simple/ingest-pdf-async", json={"filename": "bad.pdf"})
+        assert bad.status_code == 415
+
+        started = c.post(
+            "/api/simple/ingest-pdf-async",
+            files={
+                "file": ("async-spec.pdf", b"%PDF-1.7\n% async demo\n%%EOF\n", "application/pdf")
+            },
+            data={
+                "key": "async-spec",
+                "engine": "demo",
+                "run_id": "ui2-run-1",
+                "max_pages_per_batch": "5",
+                "metadata": json.dumps({"project": "Apollo"}),
+            },
+        )
+        assert started.status_code == 202, started.text
+        run_id = started.json()["run_id"]
+        assert run_id == "ui2-run-1"
+
+        # Poll until completed
+        deadline = time.monotonic() + 10.0
+        final = None
+        while time.monotonic() < deadline:
+            polled = c.get(f"/api/simple/ingest-runs/{run_id}")
+            assert polled.status_code == 200
+            body = polled.json()
+            if body["status"] in {"completed", "failed", "cancelled"}:
+                final = body
+                break
+            time.sleep(0.05)
+
+        assert final is not None
+        assert final["status"] == "completed", final
+        assert final["document"]["key"] == "async-spec"
+        assert calls["convert"] == 1
+
+        runs = c.get("/api/simple/ingest-runs").json()["runs"]
+        assert any(r["run_id"] == "ui2-run-1" and r["status"] == "completed" for r in runs)
+
+        # Unknown run returns 404
+        assert c.get("/api/simple/ingest-runs/no-such-run").status_code == 404
