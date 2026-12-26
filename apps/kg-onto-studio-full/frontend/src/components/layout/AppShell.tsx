@@ -81,7 +81,6 @@ export function AppShell({
       label: "Graph Explorer",
       icon: Network,
       badge: state ? state.graph.entity_count : undefined,
-      sliceTag: "UI-3",
     },
     {
       id: "retrieve",

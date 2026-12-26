@@ -1,6 +1,6 @@
 import { useEffect, useRef } from "react";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
-import { logsApi, simpleApi } from "./client";
+import { logsApi, simpleApi, type GraphQueryParams } from "./client";
 import type {
   LogLevel,
   OntologyDict,
@@ -11,10 +11,20 @@ import type {
 
 export const queryKeys = {
   simpleState: ["simple", "state"] as const,
+  simpleGraph: (params: GraphQueryParams) => ["simple", "graph", params] as const,
   ingestRuns: ["simple", "ingest-runs"] as const,
   sourceDoc: (revisionId: string) => ["simple", "source", revisionId] as const,
   logs: (level?: LogLevel, stage?: string) => ["logs", level ?? "ALL", stage ?? ""] as const,
 };
+
+export function useSimpleGraph(params: GraphQueryParams, enabled = true) {
+  return useQuery({
+    queryKey: queryKeys.simpleGraph(params),
+    queryFn: ({ signal }) => simpleApi.getGraph(params, signal),
+    enabled,
+    placeholderData: (prev) => prev,
+  });
+}
 
 export function useSimpleState() {
   return useQuery({
