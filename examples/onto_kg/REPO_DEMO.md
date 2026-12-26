@@ -73,6 +73,10 @@ read pinned blobs; changing its checked-out files does not affect the results.
   chunks using `LangChainChunker`. The small RST parser recognizes underlined
   headings and literal, unambiguous root-relative `automodule` declarations;
   it does not run Sphinx or resolve general imports.
+- New builds link explicit Markdown/RST symbol tags to unique definitions via
+  `MENTIONS_SYMBOL`. Ambiguous names remain unlinked; qualified tags can resolve
+  them. Code symbols carry their path, language, start line and qualified name;
+  link edges retain the tag, document path, target path and byte evidence.
 - `KnowledgeBase` persists explicit file versions, definitions, sections, and
   `DOCUMENTS` edges. Synirmos ranks and traverses bounded results; the demo maps
   existing byte spans to GitHub line links and marks budget cuts in diagnostics.
@@ -80,3 +84,21 @@ read pinned blobs; changing its checked-out files does not affect the results.
   generic [multi-language example](multilang_repository.py). Build a new
   directory for each commit. Shared-workspace ref scoping is [#214](https://github.com/mylonasc/synirmos/issues/214);
   PRs/issues, notebook indexing, and general module resolution are not included.
+
+## Agentic QA from the terminal
+
+Build a new snapshot for symbol linking and the guarded Cypher tool; existing
+snapshots remain browsable. With an OpenAI-compatible chat provider configured
+as in the [app README](../../apps/repo_intelligence/README.md), run:
+
+```bash
+uv run --locked --extra rag --extra openai python -m examples.onto_kg.repo_demo_qa \
+  "$snapshot" 'Where is GraphNetMLP implemented and documented?' \
+  | jq '{answer, tools: [.tool_calls[] | {name, arguments, status}]}'
+```
+
+The agent can use filtered LanceDB hybrid search, exact symbol or docs-link
+queries compiled to parameterized read-only Cypher, a cited graph neighborhood,
+and a pinned source reader. Text-to-Cypher supports three query shapes, not
+arbitrary Cypher. To use semantic dense vectors, pass `--embedding-model` at
+build time; the default local hash vectors require no embedding credentials.

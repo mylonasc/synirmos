@@ -35,6 +35,38 @@ with another snapshot directory. Stop it with Ctrl+C.
    result to open the original numbered source lines. The commit badge stays the
    same throughout.
 
+## Enable Agentic QA
+
+Build a new snapshot to get docs-to-symbol links, then start the app with a
+tool-capable chat model. Set `OPENAI_API_KEY` in the server's environment first:
+
+```bash
+repo=/path/to/tf_gnns/clone
+snapshot=/path/to/new-snapshot
+uv run --locked --extra rag --extra openai python -m examples.onto_kg.repo_demo \
+  build "$repo" "$snapshot" --embedding-model text-embedding-3-small
+uv run --locked --extra rag --extra openai python -m apps.repo_intelligence.server \
+  "$snapshot" --chat-model gpt-4o-mini
+```
+
+Open **Agentic QA** and try “Where is `GraphNetMLP` defined, and which docs
+describe how to use it?” The side panel shows tool arguments, structured
+results, Cypher and bound parameters, source citations, and any subgraphs.
+The trace appears with the answer; it does not expose model reasoning.
+
+- `OPENAI_BASE_URL` changes the API endpoint. `REPO_CHAT_BASE_URL` and
+  `REPO_EMBEDDING_BASE_URL` can override it independently, with optional
+  `REPO_CHAT_API_KEY` and `REPO_EMBEDDING_API_KEY`. Leave credentials on the
+  server; they are not written to the snapshot or sent to the browser.
+- Without `--embedding-model`, the snapshot uses local hash vectors alongside
+  BM25 (good for offline testing, not a semantic embedding model). The same
+  embedding model, endpoint and optional `--embedding-dimensions` used at build
+  time must be available for hybrid search. Browse-only mode remains offline.
+- Building with hosted embeddings sends indexed text to that provider. QA
+  sends the question and the tool excerpts it uses to the chat provider. Use a
+  provider appropriate for your repository. Starting without `--chat-model`
+  (and without `REPO_CHAT_MODEL`) leaves QA off.
+
 ### Develop and test
 
 Keep the backend running on port 8780. `npm --prefix apps/repo_intelligence/frontend run dev`

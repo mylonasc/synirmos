@@ -47,3 +47,29 @@ test("shows a useful error when the pinned snapshot cannot be opened", async () 
   mount();
   expect((await screen.findByRole("alert")).textContent).toBe("Not a ready snapshot");
 });
+
+test("QA shows the answer and inspectable Cypher rows and subgraph", async () => {
+  const edge = { id: "edge", source_id: section.id, target_id: file.id, predicate: "MENTIONS_SYMBOL", citation_ids: ["proof"], properties: {} };
+  vi.stubGlobal("fetch", async (url: string, options: RequestInit) => {
+    if (url.startsWith("/api/snapshot")) return Response.json({ repository, commit, counts: {}, gaps: {}, qa_enabled: true });
+    if (url === "/api/qa") {
+      expect(options.method).toBe("POST");
+      expect(JSON.parse(String(options.body)).question).toBe("Where is the code?");
+      return Response.json({ commit, answer: "It is defined in gcn.py.", tool_calls: [{ id: "query", name: "text_to_cypher",
+        arguments: { shape: "docs_to_symbols" }, status: "success", result: { cypher: "MATCH …", rows: [{ file: "gcn.py" }],
+        subgraph: { ...base, entities: [section, file], relations: [edge], citations: [{ evidence_id: "proof", source }] } },
+      }] });
+    }
+    return Response.json(base);
+  });
+  mount();
+  fireEvent.click(await screen.findByRole("button", { name: "Agentic QA" }));
+  fireEvent.change(screen.getByRole("textbox", { name: "Repository question" }), { target: { value: "Where is the code?" } });
+  fireEvent.click(screen.getByRole("button", { name: "Ask" }));
+  expect(await screen.findByText("It is defined in gcn.py.")).toBeTruthy();
+  const trace = screen.getByRole("region", { name: "Tool trace" });
+  expect(within(trace).getByRole("cell", { name: "gcn.py" })).toBeTruthy();
+  expect(within(trace).getByRole("link", { name: "docs/api/models.rst:9" }).getAttribute("href")).toBe(source.url);
+  fireEvent.click(within(trace).getByRole("button", { name: /Subgraph/ }));
+  expect(within(trace).getByRole("img", { name: "Interactive knowledge graph canvas" })).toBeTruthy();
+});

@@ -17,7 +17,13 @@ export default defineConfig({
     port: 5180,
     strictPort: true,
     fs: { allow: [fileURLToPath(new URL(".", import.meta.url)), `${studio}/src`] },
-    proxy: { "/api": { target: "http://127.0.0.1:8780", changeOrigin: true } },
+    proxy: { "/api": { target: "http://127.0.0.1:8780", changeOrigin: true, configure: (proxy) => {
+      proxy.on("proxyReq", (request) => {
+        if (["http://127.0.0.1:5180", "http://localhost:5180"].includes(String(request.getHeader("origin")))) {
+          request.setHeader("origin", "http://127.0.0.1:8780");
+        }
+      });
+    } } },
   },
   test: { environment: "jsdom" },
 });

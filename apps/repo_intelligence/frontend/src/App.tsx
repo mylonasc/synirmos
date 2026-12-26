@@ -4,6 +4,7 @@ import { ArrowDownRight, BookOpen, CodeXml, ExternalLink, FileCode2, GitCommitHo
 import { DefaultSvgGraphCanvas } from "@studio-graph/DefaultSvgGraphCanvas";
 import type { GraphCanvasEdge, GraphCanvasNode } from "@studio-graph/types";
 import { api, predicates, type Citation, type Context, type Entity, type Kind, type Location, type Predicate, type SearchRequest, type Snapshot } from "./api";
+import { QaPanel } from "./QaPanel";
 
 const MODEL_DOCS: SearchRequest = { q: "High-level models", kind: "docs", path: "docs/api/models.rst" };
 const NORMALIZATION: SearchRequest = { q: "inverse_sqrt", kind: "code", path: "tf_gnns/models/gcn.py" };
@@ -70,13 +71,14 @@ function Workspace({ snapshot }: { snapshot: Snapshot }) {
   const [hops, setHops] = useState<1 | 2>(1);
   const [selection, setSelection] = useState<{ kind: "node" | "edge" | "passage"; id: string }>();
   const [location, setLocation] = useState<Location>();
+  const [tab, setTab] = useState<"explore" | "qa">("explore");
 
-  const search = useQuery({ queryKey: ["search", snapshot.commit, request], enabled: !!request.q,
+  const search = useQuery({ queryKey: ["search", snapshot.commit, request], enabled: tab === "explore" && !!request.q,
     queryFn: ({ signal }) => api.search(request, signal) });
   const first = defaultSeed(search.data, request);
   const seed = focus ?? first;
   const filter = predicate ?? (isTfGnns && seed?.name === MODEL_DOCS.q ? "DOCUMENTS" : "");
-  const graph = useQuery({ queryKey: ["graph", snapshot.commit, seed?.id, filter, hops], enabled: !!seed,
+  const graph = useQuery({ queryKey: ["graph", snapshot.commit, seed?.id, filter, hops], enabled: tab === "explore" && !!seed,
     queryFn: ({ signal }) => api.related(seed!.id, filter, hops, signal) });
   const { nodes, edges } = canvasData(graph.data, seed?.id);
   const findNode = (id: string) => graph.data?.entities.find((item) => item.id === id)
@@ -125,6 +127,17 @@ function Workspace({ snapshot }: { snapshot: Snapshot }) {
       </div>
     </header>
     <main>
+      <nav className="view-tabs" aria-label="Workspace views">
+        <button type="button" aria-pressed={tab === "explore"} onClick={() => setTab("explore")}>Explore</button>
+        <button type="button" aria-pressed={tab === "qa"} onClick={() => setTab("qa")}>Agentic QA</button>
+      </nav>
+      {tab === "qa" && <QaPanel snapshot={snapshot} samples={isTfGnns} renderGraph={(context) => {
+        const { nodes, edges } = canvasData(context, undefined);
+        return <div className="canvas"><DefaultSvgGraphCanvas nodes={nodes} edges={edges}
+          selectedNodeId={null} selectedEdgeId={null} layout="radial" spread={0.85}
+          onSelectNode={() => {}} onSelectEdge={() => {}} /></div>;
+      }} />}
+      {tab === "explore" && <div>
       <section className="intro">
         <p className="kicker">Pinned repository explorer</p>
         <h1>From docs to source.</h1>
@@ -220,6 +233,7 @@ function Workspace({ snapshot }: { snapshot: Snapshot }) {
         </section>
       </div>
       <footer><span>Read-only demo · lexical retrieval · {snapshot.counts.passages ?? 0} passages</span><span>{Object.keys(snapshot.gaps).length} paths with capture gaps</span></footer>
+      </div>}
     </main>
   </>;
 }

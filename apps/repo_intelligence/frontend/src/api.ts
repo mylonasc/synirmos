@@ -6,6 +6,9 @@ export type Snapshot = {
   indexed_at: string;
   counts: Record<string, number>;
   gaps: Record<string, string[]>;
+  qa_enabled?: boolean;
+  embeddings?: string;
+  linked?: boolean;
 };
 
 export type Location = { commit: string; path: string; start_line: number; end_line: number; url: string };
@@ -26,17 +29,27 @@ export type Context = {
   diagnostics: { gaps: string[] };
 };
 
-export const predicates = ["DOCUMENTS", "DEFINES", "CONTAINS", "OF_FILE"] as const;
+export const predicates = ["DOCUMENTS", "DEFINES", "CONTAINS", "OF_FILE", "MENTIONS_SYMBOL"] as const;
 export type Predicate = "" | typeof predicates[number];
 
-async function get<T>(route: string, params: Record<string, string>, signal: AbortSignal): Promise<T> {
-  const query = new URLSearchParams(Object.entries(params).filter(([, value]) => value !== ""));
-  const response = await fetch(`/api/${route}?${query}`, { signal });
+export type ToolResult = Partial<Context> & {
+  subgraph?: Context; error?: string; cypher?: string; parameters?: Record<string, unknown>;
+  rows?: Record<string, unknown>[]; text?: string; path?: string; url?: string;
+};
+export type ToolCall = { id: string; name: string; arguments: Record<string, unknown>; result: ToolResult; status: string };
+export type QaResponse = { answer: string; commit: string; tool_calls: ToolCall[] };
+
+async function responseJson<T>(response: Response): Promise<T> {
   if (!response.ok) {
     const detail = await response.json().catch(() => ({})) as { error?: string };
     throw new Error(detail.error ?? `Request failed (${response.status})`);
   }
   return response.json() as Promise<T>;
+}
+
+async function get<T>(route: string, params: Record<string, string>, signal: AbortSignal): Promise<T> {
+  const query = new URLSearchParams(Object.entries(params).filter(([, value]) => value !== ""));
+  return responseJson<T>(await fetch(`/api/${route}?${query}`, { signal }));
 }
 
 export const api = {
@@ -47,4 +60,7 @@ export const api = {
   source: (source: Location, signal: AbortSignal) => get<Source>("source", {
     path: source.path, start: String(source.start_line), end: String(Math.min(source.end_line, source.start_line + 79)),
   }, signal),
+  qa: async (question: string) => responseJson<QaResponse>(await fetch("/api/qa", {
+    method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ question }),
+  })),
 };

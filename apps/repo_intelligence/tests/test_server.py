@@ -3,7 +3,7 @@
 import json
 from threading import Thread
 from urllib.parse import urlencode
-from urllib.request import urlopen
+from urllib.request import Request, urlopen
 
 import pygit2
 import pytest
@@ -66,6 +66,20 @@ def test_http_reads_pinned_docs_graph_and_source(tmp_path):
             assert opened["commit"] == commit
             assert opened["start_line"] == opened["end_line"] == 4
             assert opened["text"] == ".. automodule:: models\n"
+            assert info["qa_enabled"] is False
+            server.qa = lambda question: {"answer": question, "tool_calls": []}
+            base = f"http://127.0.0.1:{server.server_port}"
+            request = Request(
+                f"{base}/api/qa",
+                data=json.dumps({"question": "Where is Widget?"}).encode(),
+                headers={"Content-Type": "application/json", "Origin": base},
+            )
+            with urlopen(request, timeout=10) as response:
+                assert json.load(response) == {
+                    "answer": "Where is Widget?",
+                    "tool_calls": [],
+                    "commit": commit,
+                }
         finally:
             server.shutdown()
             thread.join(timeout=5)

@@ -3,6 +3,7 @@
 import argparse
 import json
 import logging
+import os
 import re
 from contextlib import suppress
 from functools import partial
@@ -27,6 +28,8 @@ class SnapshotServer(ThreadingHTTPServer):
         # Browsers open idle connections and concurrent requests. Serialize access to the
         # local workspace, not the network connections or delivery of static files.
         self.snapshot_lock = Lock()
+        self.qa_lock = Lock()
+        self.qa = None
         super().__init__(*args, **kwargs)
 
 
@@ -72,7 +75,7 @@ class Handler(BaseHTTPRequestHandler):
             return value
 
         if route == "/api/snapshot":
-            return self.snapshot
+            return {**self.snapshot, "qa_enabled": self.server.qa is not None}
         if route == "/api/search":
             kind = one("kind")
             if kind not in (None, "code", "docs"):
@@ -88,9 +91,50 @@ class Handler(BaseHTTPRequestHandler):
             return read_lines(self.workspace, need("path"), int(need("start")), int(need("end")))
         raise KeyError(route)
 
-    def do_GET(self):  # noqa: N802 -- BaseHTTPRequestHandler API
+    def _allowed_hosts(self):
         port = self.server.server_port
-        if self.headers.get("Host") not in (f"localhost:{port}", f"127.0.0.1:{port}"):
+        return (f"localhost:{port}", f"127.0.0.1:{port}")
+
+    def do_POST(self):  # noqa: N802 -- BaseHTTPRequestHandler API
+        hosts = self._allowed_hosts()
+        origin = self.headers.get("Origin")
+        if self.headers.get("Host") not in hosts or (
+            origin and origin not in {f"http://{host}" for host in hosts}
+        ):
+            self._json(403, {"error": "QA requests must originate from this local app"})
+            return
+        if self.path != "/api/qa":
+            self._json(404, {"error": "Not found"})
+            return
+        if self.server.qa is None:
+            self._json(503, {"error": "Start the server with --chat-model to enable agentic QA"})
+            return
+        try:
+            length = int(self.headers.get("Content-Length", "0"))
+            if not 1 <= length <= 8192 or self.headers.get_content_type() != "application/json":
+                raise ValueError("Expected a bounded JSON question")
+            body = json.loads(self.rfile.read(length))
+            question = body.get("question") if isinstance(body, dict) else None
+            if not isinstance(question, str) or not 1 <= len(question.strip()) <= 2000:
+                raise ValueError("Question must contain 1 to 2000 characters")
+        except (ValueError, OSError) as exc:
+            self._json(400, {"error": str(exc)})
+            return
+        if not self.server.qa_lock.acquire(blocking=False):
+            self._json(409, {"error": "A QA request is already running"})
+            return
+        try:
+            result = self.server.qa(question)
+        except Exception as exc:
+            _LOG.error("QA failed (%s)", type(exc).__name__)
+            self._json(502, {"error": "QA failed; check the chat/embedding provider configuration"})
+        else:
+            self._json(200, {**result, "commit": self.snapshot["commit"]})
+        finally:
+            self.server.qa_lock.release()
+
+    def do_GET(self):  # noqa: N802 -- BaseHTTPRequestHandler API
+        if self.headers.get("Host") not in self._allowed_hosts():
             self._json(403, {"error": "Open this app using localhost or 127.0.0.1"})
             return
         try:
@@ -140,12 +184,31 @@ def main() -> None:
     cli = argparse.ArgumentParser(description=__doc__)
     cli.add_argument("snapshot", type=Path, help="Directory created by repo_demo build")
     cli.add_argument("--port", type=int, default=8780)
+    cli.add_argument(
+        "--chat-model",
+        default=os.getenv("REPO_CHAT_MODEL"),
+        help="Enable agentic QA with this OpenAI-compatible model",
+    )
     args = cli.parse_args()
     try:
         server = make_server(args.snapshot, port=args.port)
     except (ValueError, OSError) as exc:
         cli.exit(2, f"repo-intelligence: {exc}\n")
     with server:
+        if args.chat_model:
+            from examples.onto_kg.repo_demo_models import openai_chat
+            from examples.onto_kg.repo_demo_qa import make_repo_agent
+            from synirmos.integrations.qa_agent import ask
+
+            if not snapshot_info(args.snapshot)["linked"]:
+                cli.exit(2, "repo-intelligence: rebuild the snapshot to enable QA symbol links\n")
+            try:
+                agent = make_repo_agent(
+                    args.snapshot.resolve(), openai_chat(args.chat_model), lock=server.snapshot_lock
+                )
+            except ValueError as exc:
+                cli.exit(2, f"repo-intelligence: {exc}\n")
+            server.qa = partial(ask, agent)
         print(f"Repository Intelligence: http://127.0.0.1:{server.server_port}", flush=True)
         try:
             server.serve_forever()

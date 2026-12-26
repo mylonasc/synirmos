@@ -8,6 +8,7 @@ from collections import Counter
 from dataclasses import replace
 from datetime import UTC, datetime
 from pathlib import Path, PurePosixPath
+from typing import Literal
 from urllib.parse import quote
 
 import pygit2
@@ -22,31 +23,69 @@ from synirmos.enrichment import parse_enriched
 from synirmos.sources.git import GitHistory
 from synirmos.sources.text_document import capture_bytes
 
+from .repo_demo_links import SYMBOL_LABELS, index_symbols, link_docs
+from .repo_demo_models import openai_embeddings
 from .repo_demo_parsers import MAX_FILE_BYTES, registry
 
 TF_GNNS = "https://github.com/mylonasc/tf_gnns"
 _MANIFEST = "snapshot.json"
 _MAX_TOTAL_BYTES = 16 * 1024 * 1024
 _MEDIA_TYPES = {".md": "text/markdown", ".markdown": "text/markdown", ".rst": "text/x-rst"}
-_LINKS = ("DOCUMENTS", "DEFINES", "CONTAINS", "OF_FILE")
+REPO_PREDICATES = ("DOCUMENTS", "DEFINES", "CONTAINS", "OF_FILE", "MENTIONS_SYMBOL")
 
 
-def _open(workspace: Path) -> KnowledgeBase:
+def _open(workspace: Path, *, linked: bool = False, embeddings=None) -> KnowledgeBase:
+    relations = {"DOCUMENTS": {"definition": "An explicit Sphinx automodule directive."}}
+    if linked:
+        relations["MENTIONS_SYMBOL"] = {
+            "definition": "An explicit documentation tag resolved to a unique code symbol."
+        }
     ontology = Ontology.compose(
         Ontology.structural("code"),
-        # The parser supplies Section -> FileVersion endpoints from the selected tree.
-        Ontology.from_dict(
-            {"relations": {"DOCUMENTS": {"definition": "An explicit Sphinx automodule directive."}}}
-        ),
+        Ontology.from_dict({"relations": relations}),
     )
-    # Only lexical search is exposed; this keeps index construction entirely offline.
-    return KnowledgeBase.open(
-        workspace / "kb", ontology=ontology, embeddings=HashEmbeddings(dimension=32)
+    return KnowledgeBase.open(workspace / "kb", ontology=ontology, embeddings=embeddings)
+
+
+def _embedder(config):
+    return openai_embeddings(**config) if config else HashEmbeddings(dimension=32)
+
+
+def _with_facets(batch, facets):
+    def annotate(item, metadata):
+        return item.model_copy(update={"metadata": Properties(metadata)})
+
+    def symbol(entity):
+        props = entity.metadata.to_dict()
+        module = PurePosixPath(facets["path"]).with_suffix("").parts
+        if module[-1] == "__init__":
+            module = module[:-1]
+        return annotate(
+            entity, {**props, **facets, "qualified_name": ".".join((*module, props["qualname"]))}
+        )
+
+    return replace(
+        batch,
+        entities=tuple(symbol(e) if e.label in SYMBOL_LABELS else e for e in batch.entities),
+        passages=tuple(annotate(p, {**p.metadata.to_dict(), **facets}) for p in batch.passages),
+        relations=tuple(
+            annotate(r, {**r.metadata.to_dict(), **facets})
+            if r.predicate in {"CONTAINS", "DEFINES", "DOCUMENTS", "IMPORTS"}
+            else r
+            for r in batch.relations
+        ),
     )
 
 
 def build(
-    repo: Path, workspace: Path, *, ref: str = "HEAD", url: str = TF_GNNS, max_files: int = 500
+    repo: Path,
+    workspace: Path,
+    *,
+    ref: str = "HEAD",
+    url: str = TF_GNNS,
+    max_files: int = 500,
+    embedding_model: str | None = None,
+    embedding_dimensions: int | None = None,
 ) -> dict:
     """Capture a tree, not its diff or the working directory. Publish readiness last."""
     if not re.fullmatch(r"https://github\.com/[\w.-]+/[\w.-]+", url):
@@ -59,7 +98,17 @@ def build(
     at = datetime.now(UTC)
     timing = RevisionTiming(valid=ValidInterval(start=at), observed_at=at, info_horizon=at)
     source = f"repo:{url.removeprefix('https://').lower()}"
-    manifest = {"format": 1, "repository": url, "files": {}, "gaps": {}}
+    embed_config = (
+        {"model": embedding_model, "dimensions": embedding_dimensions} if embedding_model else None
+    )
+    manifest = {
+        "format": 1,
+        "repository": url,
+        "files": {},
+        "gaps": {},
+        "linked": True,
+        "embeddings": embed_config,
+    }
     counts: Counter = Counter()
     base_registry = registry({})
     extensions = {ext for item in base_registry.enrichers for ext in item.extensions}
@@ -107,8 +156,12 @@ def build(
     # mkdir is exclusive. Failed builds are never opened by the read commands or reused.
     workspace.mkdir(parents=True, exist_ok=False)
     parsers = registry(python_files)
-    with _open(workspace) as kb:
-        for path, raw in blobs.items():
+    aliases = {}
+    with _open(workspace, linked=True, embeddings=_embedder(embed_config)) as kb:
+        for path in sorted(
+            blobs, key=lambda p: (PurePosixPath(p).suffix.lower() in _MEDIA_TYPES, p)
+        ):
+            raw = blobs[path]
             suffix = PurePosixPath(path).suffix.lower()
             capture = capture_bytes(
                 raw,
@@ -125,17 +178,14 @@ def build(
                 "language": parser.language,
                 "source_kind": "docs" if suffix in _MEDIA_TYPES else "code",
             }
-            batch = parse_enriched(capture, parser.parser)
-            # Keep a passage's kind (e.g. docstring) distinct from its file's source_kind.
-            batch = replace(
-                batch,
-                passages=tuple(
-                    p.model_copy(
-                        update={"metadata": Properties({**p.metadata.to_dict(), **facets})}
-                    )
-                    for p in batch.passages
-                ),
-            )
+            batch = _with_facets(parse_enriched(capture, parser.parser), facets)
+            if suffix in _MEDIA_TYPES:
+                batch = link_docs(capture, batch, aliases)
+                counts["symbol_links"] += sum(
+                    r.predicate == "MENTIONS_SYMBOL" for r in batch.relations
+                )
+            else:
+                index_symbols(batch, aliases)
             result = kb.ingest(
                 batch,
                 capture=capture,
@@ -154,6 +204,7 @@ def build(
         manifest["generation"] = kb.sync_index(as_of=cutoff)
         if not kb.index_status(as_of=cutoff).ready:
             raise ValueError("Snapshot index is not ready")
+        manifest["graph_commit"] = kb.index_status().graph_commit
     manifest["counts"] = dict(counts)
     pending = workspace / "snapshot.pending"
     pending.write_text(json.dumps(manifest, indent=2), encoding="utf-8")
@@ -174,7 +225,12 @@ def _load(workspace: Path) -> dict:
 def snapshot_info(workspace: Path) -> dict:
     """Public summary for local clients; do not disclose the Git object store's path."""
     manifest = _load(workspace)
-    return {key: manifest[key] for key in ("repository", "commit", "indexed_at", "counts", "gaps")}
+    return {
+        key: manifest[key] for key in ("repository", "commit", "indexed_at", "counts", "gaps")
+    } | {
+        "embeddings": (manifest.get("embeddings") or {}).get("model", "offline-hash"),
+        "linked": bool(manifest.get("linked")),
+    }
 
 
 def _line_offsets(raw: bytes) -> list[int]:
@@ -246,21 +302,43 @@ def _cite(manifest: dict, result: dict) -> dict:
 
 
 def search(
-    workspace: Path, query: str, *, kind: str | None = None, path: str | None = None
+    workspace: Path,
+    query: str,
+    *,
+    kind: str | None = None,
+    path: str | None = None,
+    path_prefix: str | None = None,
+    language: str | None = None,
+    entity_type: str | None = None,
+    mode: Literal["lexical", "hybrid"] = "lexical",
+    expand: bool = False,
 ) -> dict:
     if not query.strip() or len(query) > 1000:
         raise ValueError("Search requires a query of 1 to 1000 characters")
     manifest = _load(workspace)
-    filters = {key: value for key, value in {"source_kind": kind, "path": path}.items() if value}
-    with _open(workspace) as kb:
+    if path and path_prefix:
+        raise ValueError("Provide either path or path_prefix")
+    filters = {
+        key: value
+        for key, value in {
+            "source_kind": kind,
+            "path": path or ({"$prefix": path_prefix} if path_prefix else None),
+            "language": language,
+        }.items()
+        if value
+    }
+    embedder = _embedder(manifest.get("embeddings")) if mode == "hybrid" else None
+    with _open(workspace, linked=bool(manifest.get("linked")), embeddings=embedder) as kb:
         result = kb.retrieve(
             query,
-            mode="lexical",
+            mode=mode,
             as_of=datetime.fromisoformat(manifest["indexed_at"]),
             filters=filters,
-            seed_kinds=("entity", "chunk"),
+            seed_kinds=("entity",) if entity_type else ("entity", "chunk"),
+            entity_types=(entity_type,) if entity_type else None,
+            predicates=("MENTIONS_SYMBOL", "DOCUMENTS", "DEFINES") if expand else None,
             top_k=8,
-            hops=0,
+            hops=1 if expand else 0,
             max_tokens=2600,
         )
     if result.diagnostics.generation_id != manifest["generation"]:
@@ -269,12 +347,12 @@ def search(
 
 
 def related(
-    workspace: Path, entity: str, *, hops: int = 1, predicates: tuple[str, ...] = _LINKS
+    workspace: Path, entity: str, *, hops: int = 1, predicates: tuple[str, ...] = REPO_PREDICATES
 ) -> dict:
-    if not 1 <= hops <= 2 or not set(predicates) <= set(_LINKS):
+    if not 1 <= hops <= 2 or not set(predicates) <= set(REPO_PREDICATES):
         raise ValueError("Use 1–2 hops and the demo's structural predicates")
     manifest = _load(workspace)
-    with _open(workspace) as kb:
+    with _open(workspace, linked=bool(manifest.get("linked"))) as kb:
         result = kb.retrieve(
             mode="graph",
             as_of=datetime.fromisoformat(manifest["indexed_at"]),
@@ -297,16 +375,23 @@ def main() -> None:
     ingest.add_argument("--ref", default="HEAD")
     ingest.add_argument("--url", default=TF_GNNS)
     ingest.add_argument("--max-files", type=int, default=500)
+    ingest.add_argument(
+        "--embedding-model", help="OpenAI-compatible embedding model; omit for offline hash vectors"
+    )
+    ingest.add_argument("--embedding-dimensions", type=int)
     query = commands.add_parser("search", help="Find symbols and passages")
     query.add_argument("workspace", type=Path)
     query.add_argument("query")
     query.add_argument("--kind", choices=("code", "docs"))
     query.add_argument("--path", help="Restrict results to an exact repo-relative path")
+    query.add_argument("--path-prefix")
+    query.add_argument("--language")
+    query.add_argument("--mode", choices=("lexical", "hybrid"), default="lexical")
     graph = commands.add_parser("related", help="Expand a returned entity ID in either direction")
     graph.add_argument("workspace", type=Path)
     graph.add_argument("entity")
     graph.add_argument("--hops", type=int, choices=(1, 2), default=1)
-    graph.add_argument("--predicate", action="append", choices=_LINKS)
+    graph.add_argument("--predicate", action="append", choices=REPO_PREDICATES)
     read = commands.add_parser("read", help="Open a cited range from the original Git blob")
     read.add_argument("workspace", type=Path)
     read.add_argument("path")
@@ -316,16 +401,30 @@ def main() -> None:
     try:
         if args.command == "build":
             result = build(
-                args.repo, args.workspace, ref=args.ref, url=args.url, max_files=args.max_files
+                args.repo,
+                args.workspace,
+                ref=args.ref,
+                url=args.url,
+                max_files=args.max_files,
+                embedding_model=args.embedding_model,
+                embedding_dimensions=args.embedding_dimensions,
             )
         elif args.command == "search":
-            result = search(args.workspace, args.query, kind=args.kind, path=args.path)
+            result = search(
+                args.workspace,
+                args.query,
+                kind=args.kind,
+                path=args.path,
+                mode=args.mode,
+                language=args.language,
+                path_prefix=args.path_prefix,
+            )
         elif args.command == "related":
             result = related(
                 args.workspace,
                 args.entity,
                 hops=args.hops,
-                predicates=tuple(args.predicate or _LINKS),
+                predicates=tuple(args.predicate or REPO_PREDICATES),
             )
         else:
             result = read_lines(args.workspace, args.path, args.start, args.end)
