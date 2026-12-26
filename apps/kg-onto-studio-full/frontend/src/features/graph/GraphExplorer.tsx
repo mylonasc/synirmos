@@ -13,7 +13,12 @@ import {
   SlidersHorizontal,
   X,
 } from "lucide-react";
-import type { SimpleGraphPayload, SimpleState, SubgraphEvidence } from "../../api/types";
+import type {
+  RetrievalMode,
+  SimpleGraphPayload,
+  SimpleState,
+  SubgraphEvidence,
+} from "../../api/types";
 import { ApiError, simpleApi, type GraphQueryParams } from "../../api/client";
 import { useSimpleGraph } from "../../api/queries";
 import { classColor, cn } from "../../lib/utils";
@@ -36,11 +41,20 @@ interface GraphExplorerProps {
    * or the UTF-8 source evidence reader.
    */
   renderer?: GraphRendererComponent;
+  initialSeed?: {
+    entityId?: string;
+    label?: string;
+    query?: string;
+    mode?: RetrievalMode;
+  } | null;
+  onInitialSeedApplied?: () => void;
 }
 
 export function GraphExplorer({
   state,
   renderer: GraphCanvas = DefaultSvgGraphCanvas,
+  initialSeed = null,
+  onInitialSeedApplied,
 }: GraphExplorerProps) {
   // Server-side kb.subgraph() scoping controls
   const [documentId, setDocumentId] = useState<string>("");
@@ -94,6 +108,23 @@ export function GraphExplorer({
     setExtraPages([]);
     setPageError(null);
   }, [paramsKey]);
+
+  // Apply jump-link seed when navigating from Retrieve Workbench
+  useEffect(() => {
+    if (!initialSeed) return;
+    if (initialSeed.entityId) {
+      setSeedEntityId(initialSeed.entityId);
+      setSeedLabel(initialSeed.label ?? initialSeed.entityId);
+      setSelectedNodeId(initialSeed.entityId);
+      setSelectedEdgeId(null);
+      setHops(1);
+    } else if (initialSeed.query) {
+      setQueryText(initialSeed.query);
+      setAppliedQuery(initialSeed.query);
+      if (initialSeed.mode) setQueryMode(initialSeed.mode);
+    }
+    onInitialSeedApplied?.();
+  }, [initialSeed, onInitialSeedApplied]);
 
   const firstPageQuery = useSimpleGraph(queryParams, true);
 
