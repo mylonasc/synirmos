@@ -21,7 +21,11 @@ from .core.logging import get_logger, log_stage
 from .core.primitives import ensure_utc
 from .core.temporal import ReadPoint, RevisionTiming, ValidInterval
 from .embeddings.hybrid import EmbeddingModel, ItemKind
-from .extraction.prior_context import LinkSuggestion, select_prior_context
+from .extraction.prior_context import (
+    BatchPriorContextCache,
+    LinkSuggestion,
+    select_prior_context,
+)
 from .facade import KnowledgeStore, Synirmos, TrustedAccess
 from .ontology import Ontology
 from .parsing.enrichment import Enricher, Enrichment, parse_enriched
@@ -353,6 +357,7 @@ class KnowledgeBase:
                 prior_provider = None
                 if pipeline.context in {"graph", "hybrid"}:
                     strategy = pipeline.context
+                    prior_cache = BatchPriorContextCache()
 
                     def _prior(passage_text: str):
                         return select_prior_context(
@@ -378,6 +383,7 @@ class KnowledgeBase:
                             reasoning=pipeline.context_reasoning,
                             on_missing_index=pipeline.on_missing_index,
                             subject_source_instance=batch.source_instance,
+                            batch_cache=prior_cache,
                         )
 
                     prior_provider = _prior

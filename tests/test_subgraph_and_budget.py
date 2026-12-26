@@ -345,10 +345,16 @@ def test_subgraph_document_scope_walks_docling_sections_and_hides_table_figure_n
             observed_at=datetime.now(UTC),
             pipeline=Pipeline(extractor=stress_scale._architecture_extractor, context="none"),
         )
-        all_page = kb.subgraph()
+        all_page = kb.subgraph(include_structure=True)
         labels = {lbl for n in all_page.nodes for lbl in n.labels}
         assert "Table" not in labels and "Figure" not in labels
         assert {n.name for n in all_page.nodes} == {"TitansMemory", "AttentionCore"}
+        # Default (all-documents) view must also include Docling structure + passage text
+        assert any(
+            s.get("kind") == "Section"
+            and "TitansMemory depends on AttentionCore" in str(s.get("text") or "")
+            for s in all_page.structure_nodes
+        )
 
         doc_page = kb.subgraph(document_id="document:pdf-123", include_structure=True)
         assert {n.name for n in doc_page.nodes} == {"TitansMemory", "AttentionCore"}

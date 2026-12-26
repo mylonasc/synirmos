@@ -173,7 +173,10 @@ export interface SubgraphEvidenceSpan {
 
 export interface SubgraphEvidence {
   evidence_id: string;
-  span: SubgraphEvidenceSpan;
+  span: SubgraphEvidenceSpan | null;
+  locator?: string | null;
+  quote?: string | null;
+  source_instance?: string | null;
   properties: Record<string, unknown>;
 }
 

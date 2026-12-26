@@ -1,10 +1,13 @@
 import { useEffect, useMemo, useState } from "react";
 import {
   AlertTriangle,
+  BookOpen,
   ChevronRight,
+  Columns2,
   Crosshair,
   Layers,
   Loader2,
+  Network,
   RefreshCw,
   Search,
   SlidersHorizontal,
@@ -16,7 +19,7 @@ import { useSimpleGraph } from "../../api/queries";
 import { classColor, cn } from "../../lib/utils";
 import { DefaultSvgGraphCanvas } from "./DefaultSvgGraphCanvas";
 import { EvidenceInspector } from "./EvidenceInspector";
-import { SourceSpanReader } from "./SourceSpanReader";
+import { SourcePassageView } from "./SourcePassageView";
 import {
   mergeSubgraphPages,
   primaryClassOf,
@@ -53,6 +56,7 @@ export function GraphExplorer({
   const [limit, setLimit] = useState<number>(150);
 
   // Client-side display controls
+  const [viewMode, setViewMode] = useState<"split" | "source" | "graph">("split");
   const [layout, setLayout] = useState<GraphLayoutMode>("force");
   const [spread, setSpread] = useState<number>(1.0);
   const [showStructure, setShowStructure] = useState<boolean>(false);
@@ -151,10 +155,12 @@ export function GraphExplorer({
     const ent = merged.entities.find((e) => e.entity_id === nodeId);
     const firstEv = ent?.evidence_ids
       .map((id) => evidenceById.get(id))
-      .find((ev): ev is SubgraphEvidence => Boolean(ev?.span?.revision_id));
+      .find((ev): ev is SubgraphEvidence => Boolean(ev));
     if (firstEv) {
-      setActiveRevisionId(firstEv.span.revision_id);
       setActiveEvidenceId(firstEv.evidence_id);
+      if (firstEv.span?.revision_id) {
+        setActiveRevisionId(firstEv.span.revision_id);
+      }
     }
   }
 
@@ -165,10 +171,12 @@ export function GraphExplorer({
     const edge = merged.supports.find((e) => e.relationship_id === edgeId);
     const firstEv = edge?.evidence_ids
       .map((id) => evidenceById.get(id))
-      .find((ev): ev is SubgraphEvidence => Boolean(ev?.span?.revision_id));
+      .find((ev): ev is SubgraphEvidence => Boolean(ev));
     if (firstEv) {
-      setActiveRevisionId(firstEv.span.revision_id);
       setActiveEvidenceId(firstEv.evidence_id);
+      if (firstEv.span?.revision_id) {
+        setActiveRevisionId(firstEv.span.revision_id);
+      }
     }
   }
 
@@ -249,8 +257,54 @@ export function GraphExplorer({
           </p>
         </div>
 
-        {/* Layout & spread controls */}
+        {/* View mode + Layout & spread controls */}
         <div className="flex flex-wrap items-center gap-2 text-xs">
+          <div
+            role="group"
+            aria-label="Graph and source view layout"
+            className="inline-flex rounded-lg border border-slate-800 bg-slate-900 p-0.5"
+          >
+            <button
+              type="button"
+              onClick={() => setViewMode("split")}
+              className={cn(
+                "inline-flex items-center gap-1 rounded-md px-2.5 py-1 text-[11px] font-medium transition",
+                viewMode === "split"
+                  ? "bg-indigo-600/25 text-indigo-200"
+                  : "text-slate-400 hover:text-slate-200",
+              )}
+            >
+              <Columns2 className="h-3 w-3" />
+              Split
+            </button>
+            <button
+              type="button"
+              onClick={() => setViewMode("source")}
+              className={cn(
+                "inline-flex items-center gap-1 rounded-md px-2.5 py-1 text-[11px] font-medium transition",
+                viewMode === "source"
+                  ? "bg-cyan-600/25 text-cyan-200"
+                  : "text-slate-400 hover:text-slate-200",
+              )}
+            >
+              <BookOpen className="h-3 w-3" />
+              Source View
+            </button>
+            <button
+              type="button"
+              onClick={() => setViewMode("graph")}
+              className={cn(
+                "inline-flex items-center gap-1 rounded-md px-2.5 py-1 text-[11px] font-medium transition",
+                viewMode === "graph"
+                  ? "bg-indigo-600/25 text-indigo-200"
+                  : "text-slate-400 hover:text-slate-200",
+              )}
+            >
+              <Network className="h-3 w-3" />
+              Graph Only
+            </button>
+          </div>
+
           <div className="inline-flex rounded-lg border border-slate-800 bg-slate-900 p-0.5">
             {(["force", "radial", "grid"] as GraphLayoutMode[]).map((m) => (
               <button
@@ -545,84 +599,101 @@ export function GraphExplorer({
         </div>
       )}
 
-      {/* Main Split View: Pluggable Graph Canvas + Inspector & UTF-8 Source Reader */}
+      {/* Main Split / Source / Graph View */}
       <div className="grid grid-cols-1 gap-4 xl:grid-cols-12">
-        <div className="xl:col-span-8">
-          {firstPageQuery.isLoading ? (
-            <div className="flex h-[540px] items-center justify-center rounded-xl border border-slate-800 bg-slate-950 text-xs text-slate-400">
-              Loading scoped subgraph...
-            </div>
-          ) : firstPageQuery.error ? (
-            <div className="flex h-[540px] items-center justify-center rounded-xl border border-rose-500/40 bg-rose-500/10 p-6 text-xs text-rose-200">
-              Failed to load subgraph: {firstPageQuery.error.message}
-            </div>
-          ) : canvasData.nodes.length === 0 && documentId ? (
-            <div className="flex h-[540px] flex-col items-center justify-center rounded-xl border border-dashed border-slate-800 bg-slate-950/60 px-6 text-center">
-              <p className="text-sm font-medium text-slate-200">
-                No domain entities extracted for this document yet
-              </p>
-              <p className="mt-1.5 max-w-md text-xs text-slate-400">
-                Only structural sections and passages were stored (likely because the offline{" "}
-                <code className="text-slate-300">demo</code> pattern extractor ran, or the active
-                ontology did not match the document). Switch ontology in Step 1, choose an LLM
-                (JERE) or GLiNER extractor in Step 2, and re-ingest — or clear the document filter.
-              </p>
-              <div className="mt-4 flex flex-wrap items-center justify-center gap-2">
-                {merged.structureNodes.length > 0 && !showStructure && (
+        {viewMode !== "source" && (
+          <div className={viewMode === "graph" ? "xl:col-span-12" : "xl:col-span-7"}>
+            {firstPageQuery.isLoading ? (
+              <div className="flex h-[540px] items-center justify-center rounded-xl border border-slate-800 bg-slate-950 text-xs text-slate-400">
+                Loading scoped subgraph...
+              </div>
+            ) : firstPageQuery.error ? (
+              <div className="flex h-[540px] items-center justify-center rounded-xl border border-rose-500/40 bg-rose-500/10 p-6 text-xs text-rose-200">
+                Failed to load subgraph: {firstPageQuery.error.message}
+              </div>
+            ) : canvasData.nodes.length === 0 && documentId ? (
+              <div className="flex h-[540px] flex-col items-center justify-center rounded-xl border border-dashed border-slate-800 bg-slate-950/60 px-6 text-center">
+                <p className="text-sm font-medium text-slate-200">
+                  No domain entities extracted for this document yet
+                </p>
+                <p className="mt-1.5 max-w-md text-xs text-slate-400">
+                  Only structural sections and passages were stored (likely because the offline{" "}
+                  <code className="text-slate-300">demo</code> pattern extractor ran, or the active
+                  ontology did not match the document). Switch ontology in Step 1, choose an LLM
+                  (JERE) or GLiNER extractor in Step 2, and re-ingest — or clear the document filter.
+                </p>
+                <div className="mt-4 flex flex-wrap items-center justify-center gap-2">
+                  {merged.structureNodes.length > 0 && !showStructure && (
+                    <button
+                      type="button"
+                      onClick={() => setShowStructure(true)}
+                      className="rounded-lg bg-indigo-600 px-3 py-1.5 text-xs font-semibold text-white hover:bg-indigo-500"
+                    >
+                      Show Structural Nodes ({merged.structureNodes.length})
+                    </button>
+                  )}
                   <button
                     type="button"
-                    onClick={() => setShowStructure(true)}
-                    className="rounded-lg bg-indigo-600 px-3 py-1.5 text-xs font-semibold text-white hover:bg-indigo-500"
+                    onClick={() => setDocumentId("")}
+                    className="rounded-lg border border-slate-700 bg-slate-900 px-3 py-1.5 text-xs font-medium text-slate-200 hover:bg-slate-800"
                   >
-                    Show Structural Nodes ({merged.structureNodes.length})
+                    Show All Documents
                   </button>
-                )}
-                <button
-                  type="button"
-                  onClick={() => setDocumentId("")}
-                  className="rounded-lg border border-slate-700 bg-slate-900 px-3 py-1.5 text-xs font-medium text-slate-200 hover:bg-slate-800"
-                >
-                  Show All Documents
-                </button>
+                </div>
               </div>
-            </div>
-          ) : (
-            <GraphCanvas
-              nodes={canvasData.nodes}
-              edges={canvasData.edges}
+            ) : (
+              <GraphCanvas
+                nodes={canvasData.nodes}
+                edges={canvasData.edges}
+                selectedNodeId={selectedNodeId}
+                selectedEdgeId={selectedEdgeId}
+                layout={layout}
+                spread={spread}
+                onSelectNode={handleSelectNode}
+                onSelectEdge={handleSelectEdge}
+                onDoubleClickNode={(id) => handleExpandEgo(id, 1)}
+              />
+            )}
+          </div>
+        )}
+
+        {viewMode !== "graph" && (
+          <div
+            className={cn(
+              "flex flex-col gap-4",
+              viewMode === "source" ? "xl:col-span-12" : "xl:col-span-5",
+            )}
+          >
+            <SourcePassageView
+              merged={merged}
               selectedNodeId={selectedNodeId}
-              selectedEdgeId={selectedEdgeId}
-              layout={layout}
-              spread={spread}
+              selectedStructureNodeId={
+                selectedStructureNode ? String(selectedStructureNode.id ?? "") : null
+              }
+              selectedEdge={selectedEdge}
+              activeRevisionId={activeRevisionId}
+              activeEvidenceId={activeEvidenceId}
+              expanded={viewMode === "source"}
               onSelectNode={handleSelectNode}
               onSelectEdge={handleSelectEdge}
-              onDoubleClickNode={(id) => handleExpandEgo(id, 1)}
+              onSelectEvidence={(evId) => {
+                const found = evidenceById.get(evId);
+                if (found) handleSelectEvidence(found);
+              }}
             />
-          )}
-        </div>
-
-        <div className="flex flex-col gap-4 xl:col-span-4">
-          <EvidenceInspector
-            merged={merged}
-            selectedNode={selectedNode}
-            selectedStructureNode={selectedStructureNode}
-            selectedEdge={selectedEdge}
-            activeEvidenceId={activeEvidenceId}
-            onSelectNode={handleSelectNode}
-            onSelectEdge={handleSelectEdge}
-            onSelectEvidence={handleSelectEvidence}
-            onExpandEgo={handleExpandEgo}
-          />
-          <SourceSpanReader
-            revisionId={activeRevisionId}
-            evidenceList={merged.evidence}
-            activeEvidenceId={activeEvidenceId}
-            onSelectEvidence={(evId) => {
-              const found = evidenceById.get(evId);
-              if (found) handleSelectEvidence(found);
-            }}
-          />
-        </div>
+            <EvidenceInspector
+              merged={merged}
+              selectedNode={selectedNode}
+              selectedStructureNode={selectedStructureNode}
+              selectedEdge={selectedEdge}
+              activeEvidenceId={activeEvidenceId}
+              onSelectNode={handleSelectNode}
+              onSelectEdge={handleSelectEdge}
+              onSelectEvidence={handleSelectEvidence}
+              onExpandEgo={handleExpandEgo}
+            />
+          </div>
+        )}
       </div>
     </div>
   );

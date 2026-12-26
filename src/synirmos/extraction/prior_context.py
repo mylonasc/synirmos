@@ -68,6 +68,8 @@ _INTERNAL_LABELS: frozenset[str] = frozenset(
         "Chunk",
         "Document",
         "Section",
+        "Table",
+        "Figure",
         "Evidence",
         "EnrichmentObservation",
         "LocalOntologyDefinition",
@@ -81,6 +83,32 @@ _INTERNAL_LABELS: frozenset[str] = frozenset(
         "WorldAccessibility",
     }
 )
+
+
+@dataclass(frozen=True)
+class _GraphPriorSnapshot:
+    """Frozen, batch-scoped graph-prior snapshot avoiding repeated full scans."""
+
+    scope: GraphScope
+    incomplete: bool
+    admitted_entities: Mapping[str, EntityRecord]
+    admitted_edges: tuple[RelationshipRecord, ...]
+    evidence_by_id: Mapping[str, EvidenceRecord]
+    entity_tokens: Mapping[str, frozenset[str]]
+
+
+class BatchPriorContextCache:
+    """Single-batch prior-context cache valid while the graph is uncommitted.
+
+    Reuses the pinned commit head, stale-index degradation state, and full-graph
+    prior snapshot across all passages within one ``KnowledgeBase`` batch write
+    so prior selection is O(1) full scan per batch instead of O(passages * graph).
+    """
+
+    def __init__(self) -> None:
+        self.head_commit: int | None = None
+        self.index_missing: bool = False
+        self.graph_snapshot: _GraphPriorSnapshot | None = None
 
 
 @dataclass(frozen=True)
@@ -272,6 +300,85 @@ def _build_exposure_result(
     )
 
 
+def _load_graph_prior_snapshot(
+    graph: GestaltGraphStore,
+    policy: WritePolicy,
+    *,
+    point: ReadPoint,
+    compiled_filter: CompiledFilter,
+    extra_source_instances: tuple[str, ...] = (),
+    ontology_version: str | None = None,
+) -> _GraphPriorSnapshot:
+    profile = OntologyBundleMapper().profile
+    sources = tuple(sorted(set(policy.source_instances) | set(extra_source_instances)))
+
+    def _build_scope(pin) -> GraphScope:
+        return GraphScope(
+            principal_id=policy.principal_id,
+            authorization_fingerprint=policy.authorization_fingerprint,
+            snapshot=pin,
+            collection_ids=policy.collection_ids,
+            source_instances=sources,
+            approvals=policy.approvals,
+            limits=_PRIOR_READ_LIMITS,
+        )
+
+    with GestaltReadSessionFactory(graph).open_pinned(
+        point=point,
+        graph_profile_fingerprint=profile.fingerprint,
+        scope_builder=_build_scope,
+        ontology_release=ontology_version,
+    ) as session:
+        scope = session.scope
+        full = session.reader.read(ContextRequest(subject_id="extraction:prior-scan", scope=scope))
+        if full.status != ResultStatus.COMPLETE or full.gaps:
+            return _GraphPriorSnapshot(
+                scope=scope,
+                incomplete=True,
+                admitted_entities={},
+                admitted_edges=(),
+                evidence_by_id={},
+                entity_tokens={},
+            )
+
+    evidence_by_id = {ev.evidence_id: ev for ev in full.evidence}
+    admitted_entities = {
+        ent.entity_id: ent
+        for ent in full.entities
+        if not _INTERNAL_LABELS.intersection(ent.labels)
+        and (
+            compiled_filter.is_empty
+            or compiled_filter.matches(record_filter_metadata(ent, evidence_by_id))
+        )
+    }
+    admitted_edges = tuple(
+        rel
+        for rel in full.relationships
+        if positive_edge(rel)
+        and rel.source_id in admitted_entities
+        and rel.target_id in admitted_entities
+        and (
+            compiled_filter.is_empty
+            or compiled_filter.matches(record_filter_metadata(rel, evidence_by_id))
+        )
+    )
+    entity_tokens: dict[str, frozenset[str]] = {}
+    for eid, ent in admitted_entities.items():
+        toks: set[str] = set()
+        for alias in _entity_aliases(ent):
+            toks.update(_content_tokens(alias))
+        entity_tokens[eid] = frozenset(toks)
+
+    return _GraphPriorSnapshot(
+        scope=scope,
+        incomplete=False,
+        admitted_entities=admitted_entities,
+        admitted_edges=admitted_edges,
+        evidence_by_id=evidence_by_id,
+        entity_tokens=entity_tokens,
+    )
+
+
 def _select_graph_prior(
     graph: GestaltGraphStore,
     policy: WritePolicy,
@@ -286,65 +393,50 @@ def _select_graph_prior(
     diagnostics: tuple[str, ...],
     extra_source_instances: tuple[str, ...] = (),
     ontology_version: str | None = None,
+    batch_cache: BatchPriorContextCache | None = None,
 ) -> PriorContextBundle:
-    scope = _prior_scope(
-        graph,
-        policy,
-        point,
-        extra_source_instances=extra_source_instances,
-        ontology_version=ontology_version,
-    )
-    with GestaltReadSessionFactory(graph).open(scope) as session:
-        full = session.reader.read(ContextRequest(subject_id="extraction:prior-scan", scope=scope))
-        if full.status != ResultStatus.COMPLETE or full.gaps:
-            return PriorContextBundle(
-                requested_strategy=requested_strategy,
-                effective_strategy=effective_strategy,
-                exposure_fingerprint=json_fingerprint(
-                    [effective_strategy, scope.fingerprint, "incomplete"]
-                ),
-                valid_time=point.valid_time.isoformat(),
-                info_horizon=point.info_horizon.isoformat(),
-                generation_id=None,
-                scope=scope,
-                exposure_result=None,
-                entities=(),
-                relationships=(),
-                passages=(),
-                entity_projects={},
-                neighbor_names={},
-                diagnostics=(*diagnostics, "prior-context-read-incomplete"),
-            )
+    snapshot = batch_cache.graph_snapshot if batch_cache is not None else None
+    if snapshot is None:
+        snapshot = _load_graph_prior_snapshot(
+            graph,
+            policy,
+            point=point,
+            compiled_filter=compiled_filter,
+            extra_source_instances=extra_source_instances,
+            ontology_version=ontology_version,
+        )
+        if batch_cache is not None:
+            batch_cache.graph_snapshot = snapshot
 
-    evidence_by_id = {ev.evidence_id: ev for ev in full.evidence}
-    admitted_entities = {
-        ent.entity_id: ent
-        for ent in full.entities
-        if not _INTERNAL_LABELS.intersection(ent.labels)
-        and (
-            compiled_filter.is_empty
-            or compiled_filter.matches(record_filter_metadata(ent, evidence_by_id))
+    scope = snapshot.scope
+    if snapshot.incomplete:
+        return PriorContextBundle(
+            requested_strategy=requested_strategy,
+            effective_strategy=effective_strategy,
+            exposure_fingerprint=json_fingerprint(
+                [effective_strategy, scope.fingerprint, "incomplete"]
+            ),
+            valid_time=point.valid_time.isoformat(),
+            info_horizon=point.info_horizon.isoformat(),
+            generation_id=None,
+            scope=scope,
+            exposure_result=None,
+            entities=(),
+            relationships=(),
+            passages=(),
+            entity_projects={},
+            neighbor_names={},
+            diagnostics=(*diagnostics, "prior-context-read-incomplete"),
         )
-    }
-    admitted_edges = [
-        rel
-        for rel in full.relationships
-        if positive_edge(rel)
-        and rel.source_id in admitted_entities
-        and rel.target_id in admitted_entities
-        and (
-            compiled_filter.is_empty
-            or compiled_filter.matches(record_filter_metadata(rel, evidence_by_id))
-        )
-    ]
+
+    evidence_by_id = snapshot.evidence_by_id
+    admitted_entities = snapshot.admitted_entities
+    admitted_edges = snapshot.admitted_edges
 
     # Rank candidate prior entities by token overlap with the passage (bounded by top_k).
     query_tokens = _content_tokens(passage_text)
     scored: list[tuple[int, str]] = []
-    for eid, ent in admitted_entities.items():
-        ent_tokens = set()
-        for alias in _entity_aliases(ent):
-            ent_tokens.update(_content_tokens(alias))
+    for eid, ent_tokens in snapshot.entity_tokens.items():
         overlap = len(query_tokens & ent_tokens)
         if overlap > 0:
             scored.append((overlap, eid))
@@ -429,11 +521,17 @@ def select_prior_context(
     reasoning: bool = False,
     on_missing_index: MissingIndexPolicy = "error",
     subject_source_instance: str | None = None,
+    batch_cache: BatchPriorContextCache | None = None,
 ) -> PriorContextBundle:
     """Pin and retrieve bounded eligible prior context before persisting the current batch."""
     point = ReadPoint(valid_time=observed_at, info_horizon=observed_at)
     profile = OntologyBundleMapper().profile
-    head = current_commit(graph, point, profile.fingerprint)
+    if batch_cache is not None and batch_cache.head_commit is not None:
+        head = batch_cache.head_commit
+    else:
+        head = current_commit(graph, point, profile.fingerprint)
+        if batch_cache is not None:
+            batch_cache.head_commit = head
     compiled_filter = compile_filter(filters)
     extra_sources = (subject_source_instance,) if subject_source_instance else ()
     ont_version = None if ontology_release is None else ontology_release.version
@@ -471,6 +569,24 @@ def select_prior_context(
             diagnostics=(),
             extra_source_instances=extra_sources,
             ontology_version=ont_version,
+            batch_cache=batch_cache,
+        )
+
+    if batch_cache is not None and batch_cache.index_missing and on_missing_index == "degrade":
+        return _select_graph_prior(
+            graph,
+            policy,
+            point=point,
+            passage_text=passage_text,
+            compiled_filter=compiled_filter,
+            top_k=top_k,
+            hops=hops,
+            requested_strategy="hybrid",
+            effective_strategy="graph",
+            diagnostics=("prior-context-index-missing",),
+            extra_source_instances=extra_sources,
+            ontology_version=ont_version,
+            batch_cache=batch_cache,
         )
 
     # strategy == "hybrid": retrieve passages + entities/relations via S4/S5 hybrid retriever.
@@ -512,6 +628,8 @@ def select_prior_context(
             )
     except (StaleIndexError, ValueError):
         if on_missing_index == "degrade":
+            if batch_cache is not None:
+                batch_cache.index_missing = True
             return _select_graph_prior(
                 graph,
                 policy,
@@ -525,6 +643,7 @@ def select_prior_context(
                 diagnostics=("prior-context-index-missing",),
                 extra_source_instances=extra_sources,
                 ontology_version=ont_version,
+                batch_cache=batch_cache,
             )
         raise
 

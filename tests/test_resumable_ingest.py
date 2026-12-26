@@ -465,3 +465,50 @@ def test_extractor_port_with_graph_context_on_native_docling_passage_and_checkpo
             config = DoclingServeConfig(base_url="http://127.0.0.1:5001")
             with DoclingServeClient(config) as client:
                 kb.ingest_docling_async(12345, client)
+
+
+def test_batch_prior_context_cache_scans_graph_once_per_batch(tmp_path, monkeypatch):
+    """Within one uncommitted batch, prior-context selection must scan the committed
+    graph snapshot at most once across all passages rather than O(passages * graph)."""
+    from synirmos.extraction import prior_context as pc
+
+    ontology = stress_scale._architecture_ontology()
+    out = Enricher("simple:pdf", "rev:pdf-multi-passage")
+    doc = out.entity("Document", key="document:multi", evidence="docling:root")
+    for idx in range(6):
+        sec = out.entity("Section", key=f"document:multi:sec:{idx}", evidence=f"docling:s{idx}")
+        out.relate(doc, "HAS_SECTION", sec, evidence=f"docling:s{idx}")
+        out.native_passage(
+            f"Service{idx} depends on Gateway in passage {idx}.",
+            owner=sec,
+            locator=f"docling:#/texts/{idx}",
+        )
+    batch = out.finish()
+
+    scan_calls = 0
+    orig_loader = pc._load_graph_prior_snapshot
+
+    def _counting_loader(*args, **kwargs):
+        nonlocal scan_calls
+        scan_calls += 1
+        return orig_loader(*args, **kwargs)
+
+    monkeypatch.setattr(pc, "_load_graph_prior_snapshot", _counting_loader)
+
+    with KnowledgeBase.open(tmp_path / "kb", ontology=ontology) as kb:
+        kb.ingest_text(
+            "Gateway depends on Keycloak.",
+            key="seed",
+            pipeline=Pipeline(extractor=stress_scale._architecture_extractor, context="none"),
+        )
+        rep = kb.ingest(
+            batch,
+            observed_at=datetime.now(UTC),
+            pipeline=Pipeline(
+                extractor=stress_scale._architecture_extractor,
+                context="hybrid",
+                on_missing_index="degrade",
+            ),
+        )
+        assert rep.passages == 6
+        assert scan_calls == 1

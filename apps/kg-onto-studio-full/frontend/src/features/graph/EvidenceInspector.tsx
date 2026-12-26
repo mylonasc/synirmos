@@ -15,6 +15,30 @@ interface EvidenceInspectorProps {
   onExpandEgo: (nodeId: string, hops?: number) => void;
 }
 
+function formatEvidenceLocation(ev: SubgraphEvidence): { primary: string; secondary: string } {
+  if (ev.span) {
+    return {
+      primary: `bytes ${ev.span.start}..${ev.span.end}`,
+      secondary: `${ev.span.revision_id.slice(0, 18)}…`,
+    };
+  }
+  const loc =
+    ev.locator ??
+    (typeof ev.properties?.locator === "string" ? ev.properties.locator : null);
+  if (loc) {
+    const pageMatch = loc.match(/@page:(\d+)/);
+    const refPart = loc.split("@")[0] ?? loc;
+    return {
+      primary: pageMatch ? `page ${pageMatch[1]} · ${refPart}` : refPart,
+      secondary: ev.source_instance ?? "docling",
+    };
+  }
+  return {
+    primary: ev.evidence_id.slice(0, 22),
+    secondary: ev.source_instance ?? "provenance",
+  };
+}
+
 export function EvidenceInspector({
   merged,
   selectedNode,
@@ -160,7 +184,9 @@ export function EvidenceInspector({
               {nodeEvidence.map((ev) => {
                 const active = ev.evidence_id === activeEvidenceId;
                 const quote =
-                  typeof ev.properties.quote === "string" ? ev.properties.quote : null;
+                  ev.quote ??
+                  (typeof ev.properties.quote === "string" ? ev.properties.quote : null);
+                const loc = formatEvidenceLocation(ev);
                 return (
                   <button
                     key={ev.evidence_id}
@@ -176,9 +202,9 @@ export function EvidenceInspector({
                     <div className="flex items-center justify-between gap-2 text-[10px] text-slate-400">
                       <span className="inline-flex items-center gap-1 font-mono">
                         <Quote className="h-3 w-3 text-indigo-400" />
-                        bytes {ev.span.start}..{ev.span.end}
+                        {loc.primary}
                       </span>
-                      <span className="truncate">{ev.span.revision_id.slice(0, 18)}…</span>
+                      <span className="truncate">{loc.secondary}</span>
                     </div>
                     {quote && (
                       <p className="mt-1 line-clamp-2 text-[11px] italic text-slate-200">
@@ -301,7 +327,9 @@ export function EvidenceInspector({
               {edgeEvidence.map((ev) => {
                 const active = ev.evidence_id === activeEvidenceId;
                 const quote =
-                  typeof ev.properties.quote === "string" ? ev.properties.quote : null;
+                  ev.quote ??
+                  (typeof ev.properties.quote === "string" ? ev.properties.quote : null);
+                const loc = formatEvidenceLocation(ev);
                 return (
                   <button
                     key={ev.evidence_id}
@@ -315,10 +343,8 @@ export function EvidenceInspector({
                     )}
                   >
                     <div className="flex items-center justify-between text-[10px] text-slate-400">
-                      <span className="font-mono">
-                        bytes {ev.span.start}..{ev.span.end}
-                      </span>
-                      <span className="truncate">{ev.span.revision_id.slice(0, 18)}…</span>
+                      <span className="font-mono">{loc.primary}</span>
+                      <span className="truncate">{loc.secondary}</span>
                     </div>
                     {quote && (
                       <p className="mt-1 line-clamp-2 text-[11px] italic text-slate-200">

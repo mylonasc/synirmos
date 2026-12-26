@@ -389,6 +389,8 @@ def enrich_with_pipeline(
         extracted_entities = 0
         extracted_relations = 0
         cached_count = 0
+        prior_total_ms = 0.0
+        extract_total_ms = 0.0
 
         for idx, passage in enumerate(batch.passages):
             if cancel_event is not None and cancel_event.is_set():
@@ -448,7 +450,9 @@ def enrich_with_pipeline(
                     exp_fp = ctx["exposure_fingerprint"]
                 else:
                     assert prior_provider is not None
+                    t_prior = perf_counter()
                     prior_bundle = prior_provider(p_input.text)
+                    prior_total_ms += (perf_counter() - t_prior) * 1000.0
                     prior_diags = list(prior_bundle.diagnostics)
                     for diag in prior_diags:
                         out.note(diag)
@@ -469,6 +473,7 @@ def enrich_with_pipeline(
                 effective_strategies.append(eff_strategy)
                 exposure_fps.append(exp_fp)
 
+                t_ext = perf_counter()
                 result = extract(
                     p_input,
                     active_ontology.schema,
@@ -479,6 +484,7 @@ def enrich_with_pipeline(
                     limits=pipeline.limits,
                     ontology_release=active_ontology._release.version,
                 )
+                extract_total_ms += (perf_counter() - t_ext) * 1000.0
 
                 reused_keys = {}
                 suggestions = []
@@ -584,10 +590,13 @@ def enrich_with_pipeline(
         combined_fp = json_fingerprint(exposure_fps) if exposure_fps else None
         elapsed_ms = (perf_counter() - t_start) * 1000.0
         _LOGGER.info(
-            "Pipeline finished %d passage(s) in %.1fms (cached=%d effective_context=%s): "
+            "Pipeline finished %d passage(s) in %.1fms "
+            "(prior=%.1fms extract=%.1fms cached=%d effective_context=%s): "
             "entities=%d unique=%d relations=%d links=%d rejected=%d",
             len(batch.passages),
             elapsed_ms,
+            prior_total_ms,
+            extract_total_ms,
             cached_count,
             effective,
             extracted_entities,

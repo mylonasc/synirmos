@@ -1018,10 +1018,12 @@ def _graph_viz_payload(
         {
             "evidence_id": ev.evidence_id,
             "span": ev.span,
+            "locator": ev.locator,
+            "quote": ev.quote,
+            "source_instance": ev.source_instance,
             "properties": ev.properties,
         }
         for ev in page.evidence
-        if ev.span
     ]
     sources = [
         {

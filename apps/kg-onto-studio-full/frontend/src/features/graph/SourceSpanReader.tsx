@@ -34,7 +34,9 @@ export function buildUtf8HighlightedSegments(
 
   // Normalize and clamp spans inside [0, totalBytes], keeping active span priority on overlap
   const spans = evidenceList
-    .filter((ev) => ev.span && ev.span.end > ev.span.start)
+    .filter((ev): ev is SubgraphEvidence & { span: NonNullable<SubgraphEvidence["span"]> } =>
+      Boolean(ev.span && ev.span.end > ev.span.start),
+    )
     .map((ev) => ({
       id: ev.evidence_id,
       start: Math.max(0, Math.min(totalBytes, ev.span.start)),
@@ -93,7 +95,10 @@ export function SourceSpanReader({
   const docEvidence = useMemo(
     () =>
       evidenceList
-        .filter((ev) => ev.span?.revision_id === revisionId)
+        .filter(
+          (ev): ev is SubgraphEvidence & { span: NonNullable<SubgraphEvidence["span"]> } =>
+            Boolean(ev.span && ev.span.revision_id === revisionId),
+        )
         .sort((a, b) => a.span.start - b.span.start),
     [evidenceList, revisionId],
   );

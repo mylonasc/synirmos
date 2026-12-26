@@ -5,6 +5,7 @@ import { afterEach, describe, expect, it, vi } from "vitest";
 import type { SimpleGraphPayload, SimpleState } from "../../api/types";
 import { simpleApi } from "../../api/client";
 import { GraphExplorer } from "./GraphExplorer";
+import { buildAnnotatedPassageSegments } from "./SourcePassageView";
 import { buildUtf8HighlightedSegments } from "./SourceSpanReader";
 import type { GraphCanvasProps } from "./types";
 
@@ -245,5 +246,94 @@ describe("GraphExplorer", () => {
     const highlighted = segments.find((s) => s.evidenceId === "ev:1");
     expect(highlighted?.text).toBe("Gateway");
     expect(highlighted?.isActive).toBe(true);
+  });
+
+  it("renders annotated Docling PDF source passages with inline entities and relations marked", async () => {
+    const user = userEvent.setup();
+    const doclingPage: SimpleGraphPayload = {
+      ...PAGE_1,
+      entities: [
+        {
+          entity_id: "ent:titans",
+          labels: ["Method"],
+          properties: { name: "Titans", class_id: "onto:method", approval: "proposed" },
+          evidence_ids: ["ev:pdf1"],
+          degree: 1,
+          is_seed: false,
+        },
+        {
+          entity_id: "ent:babilong",
+          labels: ["Dataset"],
+          properties: { name: "BABILong", class_id: "onto:dataset", approval: "proposed" },
+          evidence_ids: ["ev:pdf1"],
+          degree: 1,
+          is_seed: false,
+        },
+      ],
+      supports: [
+        {
+          relationship_id: "rel:eval",
+          source_id: "ent:titans",
+          target_id: "ent:babilong",
+          predicate_id: "EVALUATED_ON",
+          properties: { predicate: "EVALUATED_ON", polarity: "positive", approval: "proposed" },
+          evidence_ids: ["ev:pdf1"],
+        },
+      ],
+      evidence: [
+        {
+          evidence_id: "ev:pdf1",
+          span: null,
+          locator: "#/texts/14@page:2:bbox:72.0,593.2,183.0,583.3",
+          source_instance: "simple:pdf",
+          properties: { locator: "#/texts/14@page:2:bbox:72.0,593.2,183.0,583.3" },
+        },
+      ],
+      structure: {
+        nodes: [
+          {
+            id: "sec:1",
+            kind: "Section",
+            heading: "5.4 BABILong Benchmark",
+            title: "5.4 BABILong Benchmark",
+            pages: [14],
+            source_key: "document:abc:#/texts/14",
+            document_title: "titans.pdf",
+            text: "We evaluate Titans on the BABILong benchmark for long-context reasoning.",
+          },
+        ],
+        edges: [],
+        mentions: [
+          ["sec:1", "ent:titans"],
+          ["sec:1", "ent:babilong"],
+        ],
+        mention_evidence: {},
+      },
+      page: { ...PAGE_1.page, truncated: false, next_cursor: null },
+    };
+
+    vi.spyOn(simpleApi, "getGraph").mockResolvedValue(doclingPage);
+    renderExplorer();
+
+    // Source View renders immediately with annotated entity marks & relation pill
+    expect(await screen.findByText(/Extracted Entities \(2\)/i)).toBeInTheDocument();
+    expect(screen.getByText(/Extracted Relations \(1\)/i)).toBeInTheDocument();
+    expect(screen.getAllByText("EVALUATED_ON").length).toBeGreaterThanOrEqual(2);
+
+    // Inline <mark> tags highlight both entities in the passage text
+    const segs = buildAnnotatedPassageSegments(
+      "We evaluate Titans on the BABILong benchmark.",
+      doclingPage.entities,
+      { selectedNodeId: "ent:titans", selectedEdge: doclingPage.supports[0] },
+    );
+    expect(segs.some((s) => s.entity?.entity_id === "ent:titans" && s.isActive)).toBe(true);
+    expect(segs.some((s) => s.entity?.entity_id === "ent:babilong" && s.isRelationEndpoint)).toBe(
+      true,
+    );
+
+    // Clicking the relation selects it in the inspector without crashing on span: null
+    await user.click(screen.getByRole("button", { name: /Titans.*EVALUATED_ON.*BABILong/i }));
+    expect(await screen.findByText(/Edge Evidence \(1\)/i)).toBeInTheDocument();
+    expect(screen.getByText(/page 2 · #\/texts\/14/i)).toBeInTheDocument();
   });
 });
