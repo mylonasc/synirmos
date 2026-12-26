@@ -32,11 +32,11 @@ const UPCOMING: Record<
     slice: "UI-3",
     title: "Interactive Graph Explorer & UTF-8 Evidence Reader",
     summary:
-      "Cytoscape.js canvas powered by cursor-paginated kb.subgraph() reads paired with a resizable UTF-8 source-span evidence inspector.",
+      "Renderer-agnostic graph canvas port powered by cursor-paginated kb.subgraph() reads, paired with a resizable UTF-8 source-span evidence inspector.",
     capabilities: [
+      "Pluggable GraphCanvas adapter interface so custom or third-party React/JS graph renderers drop in cleanly",
       "Scoped filtering by document, project metadata, entity type, hops, and fanout",
-      "Cursor pagination (Load Next Page), truncation badges, and double-click Ego Expand",
-      "Click any entity or relation to highlight exact UTF-8 byte spans in source text",
+      "Cursor pagination (Load Next Page), truncation badges, double-click Ego Expand, and synchronized UTF-8 span highlighting",
     ],
   },
   retrieve: {
