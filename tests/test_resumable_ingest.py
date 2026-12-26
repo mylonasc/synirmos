@@ -309,6 +309,41 @@ def test_resumable_validation_and_cancel_before_start(tmp_path):
         batch = out.finish()
         with pytest.raises(ValueError, match="run_id"):
             kb.ingest_batches_async([batch], run_id="../escape")
+
+
+def test_ingest_enrichment_auto_packs_when_native_encoding_exceeds_max_payload_bytes(tmp_path):
+    """Batches whose neutral JSON fits limits but native encoding amplifies past
+    max_payload_bytes must auto-pack into bounded sub-batches without WriteLimitError."""
+    from synirmos.core.graph import WriteLimits
+
+    ontology = stress_scale._architecture_ontology()
+    out = Enricher("test:pack", "rev:pack-1")
+    doc = out.entity("Document", key="dense-paper", evidence="doc:dense")
+    for idx in range(18):
+        pad = f"section-{idx} " + ("attention memory layer " * 120)
+        out.native_passage(
+            f"Service{idx} depends on CoreStore for persistence. {pad}",
+            owner=doc,
+            locator=f"p:{idx}",
+        )
+    batch = out.finish()
+
+    # Tight 256 KiB cap: neutral wire JSON (~210 KiB) fits inside 256 KiB, while
+    # native envelope + intent metadata (~550 KiB) exceeds 256 KiB and must auto-pack.
+    tight_limits = WriteLimits(max_records=1024, max_payload_bytes=256 * 1024)
+    with KnowledgeBase.open(tmp_path / "kb", ontology=ontology) as kb:
+        report = kb.ingest(
+            batch,
+            observed_at=datetime.now(UTC),
+            pipeline=Pipeline(extractor=stress_scale._architecture_extractor, context="none"),
+            limits=tight_limits,
+        )
+        assert report.passages == 18
+        rows = list(kb.cypher("MATCH (n:Service) RETURN n.name AS name"))
+        assert len(rows) == 18
+        # Sub-batching commits multiple bounded native transactions when amplified > limit.
+        assert (kb.index_status().graph_commit or 0) >= 2
+
         with pytest.raises(TypeError, match="ingest_docling_async"):
             config = DoclingServeConfig(base_url="http://127.0.0.1:5001")
             with DoclingServeClient(config) as client:

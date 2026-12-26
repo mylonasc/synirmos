@@ -1509,6 +1509,7 @@ def ingest_pdf(
             run_id=run_id,
             pipeline=pipeline,
             metadata=clean_meta,
+            limits=WriteLimits.for_large_document(),
         )
         summary = _graph_summary(kb)
         idx = _index_summary(kb)
@@ -1827,6 +1828,7 @@ class SimplePdfRunManager:
                         run_id=resolved_run_id,
                         pipeline=pipeline,
                         metadata=clean_meta,
+                        limits=WriteLimits.for_large_document(),
                         on_progress=_on_progress,
                     )
                     with self._lock:
