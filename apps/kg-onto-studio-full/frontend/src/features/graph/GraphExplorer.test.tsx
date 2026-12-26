@@ -1,5 +1,5 @@
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
-import { render, screen, waitFor } from "@testing-library/react";
+import { fireEvent, render, screen, waitFor } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import type { SimpleGraphPayload, SimpleState } from "../../api/types";
@@ -335,5 +335,11 @@ describe("GraphExplorer", () => {
     await user.click(screen.getByRole("button", { name: /Titans.*EVALUATED_ON.*BABILong/i }));
     expect(await screen.findByText(/Edge Evidence \(1\)/i)).toBeInTheDocument();
     expect(screen.getByText(/page 2 · #\/texts\/14/i)).toBeInTheDocument();
+
+    // Native non-passive wheel listener locks outer page scroll while zooming
+    const svg = screen.getByRole("img", { name: /Interactive knowledge graph canvas/i });
+    const wheelEvt = new WheelEvent("wheel", { deltaY: -100, cancelable: true, bubbles: true });
+    fireEvent(svg, wheelEvt);
+    expect(wheelEvt.defaultPrevented).toBe(true);
   });
 });

@@ -180,20 +180,38 @@ export function DefaultSvgGraphCanvas({
     }
   }
 
-  function handleWheel(e: React.WheelEvent<SVGSVGElement>) {
-    e.preventDefault();
-    const factor = e.deltaY < 0 ? 1.12 : 0.89;
-    const pt = clientToSvg(e.clientX, e.clientY);
-    setView((prev) => {
-      const nextScale = Math.max(0.2, Math.min(3.5, prev.scale * factor));
-      const ratio = nextScale / prev.scale;
-      return {
-        scale: nextScale,
-        x: pt.x - (pt.x - prev.x) * ratio,
-        y: pt.y - (pt.y - prev.y) * ratio,
-      };
-    });
-  }
+  const hasNodes = nodes.length > 0;
+
+  // Attach a non-passive native wheel listener so scrolling over the graph zooms
+  // without simultaneously scrolling the outer page (React's onWheel is passive).
+  useEffect(() => {
+    const svg = svgRef.current;
+    if (!svg) return;
+    const onNativeWheel = (e: WheelEvent) => {
+      e.preventDefault();
+      e.stopPropagation();
+      const factor = e.deltaY < 0 ? 1.12 : 0.89;
+      const rect = svg.getBoundingClientRect();
+      const pt =
+        !rect.width || !rect.height
+          ? { x: CANVAS_W / 2, y: CANVAS_H / 2 }
+          : {
+              x: ((e.clientX - rect.left) / rect.width) * CANVAS_W,
+              y: ((e.clientY - rect.top) / rect.height) * CANVAS_H,
+            };
+      setView((prev) => {
+        const nextScale = Math.max(0.2, Math.min(3.5, prev.scale * factor));
+        const ratio = nextScale / prev.scale;
+        return {
+          scale: nextScale,
+          x: pt.x - (pt.x - prev.x) * ratio,
+          y: pt.y - (pt.y - prev.y) * ratio,
+        };
+      });
+    };
+    svg.addEventListener("wheel", onNativeWheel, { passive: false });
+    return () => svg.removeEventListener("wheel", onNativeWheel);
+  }, [hasNodes]);
 
   function exportSvg() {
     if (!svgRef.current) return;
@@ -218,7 +236,7 @@ export function DefaultSvgGraphCanvas({
   }
 
   return (
-    <div className="relative overflow-hidden rounded-xl border border-slate-800 bg-slate-950">
+    <div className="relative overflow-hidden overscroll-contain rounded-xl border border-slate-800 bg-slate-950">
       {/* Floating canvas controls */}
       <div className="absolute right-3 top-3 z-10 flex items-center gap-1 rounded-lg border border-slate-800 bg-slate-900/90 p-1 shadow-lg backdrop-blur">
         <button
@@ -279,13 +297,12 @@ export function DefaultSvgGraphCanvas({
       <svg
         ref={svgRef}
         viewBox={`0 0 ${CANVAS_W} ${CANVAS_H}`}
-        className="block h-[540px] w-full cursor-grab select-none active:cursor-grabbing"
+        className="block h-[540px] w-full cursor-grab select-none touch-none overscroll-contain active:cursor-grabbing"
         role="img"
         aria-label="Interactive knowledge graph canvas"
         onPointerDown={handlePointerDownCanvas}
         onPointerMove={handlePointerMove}
         onPointerUp={handlePointerUp}
-        onWheel={handleWheel}
       >
         <defs>
           <marker
