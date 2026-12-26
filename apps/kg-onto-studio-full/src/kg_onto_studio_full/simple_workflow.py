@@ -2034,7 +2034,9 @@ def check_docling(
     return {"url": config.base_url, "available": available}
 
 
-def sync_index(w: Workbench) -> dict[str, Any]:
+def sync_index(
+    w: Workbench, *, force_rebuild: bool = False, retire_previous: bool = True
+) -> dict[str, Any]:
     if not _rag_available():
         raise ValueError(
             "LanceDB hybrid indexing requires the optional extra: uv sync --extra indexed"
@@ -2042,7 +2044,7 @@ def sync_index(w: Workbench) -> dict[str, Any]:
     meta = _load_meta(w.root)
     ontology = _build_ontology(meta.get("ontology"))
     with _open_kb(w.root, ontology) as kb:
-        generation_id = kb.sync_index()
+        generation_id = kb.sync_index(force_rebuild=force_rebuild, retire_previous=retire_previous)
         sync_report = kb.last_sync
         idx = _index_summary(kb)
     return {
@@ -2053,6 +2055,25 @@ def sync_index(w: Workbench) -> dict[str, Any]:
         "removed": len(sync_report.deleted_ids) if sync_report is not None else 0,
         "total": sync_report.written_rows if sync_report is not None else 0,
         "reason": sync_report.reason if sync_report is not None else "",
+        "index": idx,
+    }
+
+
+def prune_indexes(w: Workbench) -> dict[str, Any]:
+    if not _rag_available():
+        raise ValueError(
+            "LanceDB hybrid indexing requires the optional extra: uv sync --extra indexed"
+        )
+    meta = _load_meta(w.root)
+    ontology = _build_ontology(meta.get("ontology"))
+    with _open_kb(w.root, ontology) as kb:
+        report = kb.prune_retired_indexes()
+        idx = _index_summary(kb)
+    return {
+        "pruned_generations": list(report.pruned_generations),
+        "reclaimed_bytes": report.reclaimed_bytes,
+        "orphaned_temp_dirs": report.orphaned_temp_dirs,
+        "skipped_active": list(report.skipped_active),
         "index": idx,
     }
 

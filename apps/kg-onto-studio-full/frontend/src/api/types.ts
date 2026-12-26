@@ -360,3 +360,117 @@ export interface LogsResponse {
   entries: LogEntry[];
   next_seq: number;
 }
+
+export type RetrievalMode = "graph" | "lexical" | "vector" | "hybrid";
+
+export interface SimpleRetrieveRequest {
+  query: string;
+  mode: RetrievalMode;
+  filters?: Record<string, string | number | boolean> | null;
+  entity_types?: string[] | null;
+  reasoning: boolean;
+  max_tokens: number;
+  top_k: number;
+}
+
+export interface RetrievedCitation {
+  evidence_id: string;
+  version_id: string;
+  quote: string | null;
+  locator: string | null;
+  span: SubgraphEvidenceSpan | null;
+  source_instance: string;
+  text_origin: string;
+}
+
+export interface RetrievedPassage {
+  id: string;
+  text: string;
+  owner_id: string | null;
+  score: number | null;
+  why: string;
+  status: string;
+  locator: string | null;
+  citation_ids: string[];
+  metadata: Record<string, unknown>;
+}
+
+export interface RetrievedEntity {
+  id: string;
+  labels: string[];
+  name: string;
+  score: number | null;
+  why: string;
+  status: string;
+  citation_ids: string[];
+  properties: Record<string, unknown>;
+}
+
+export interface RetrievedRelation {
+  id: string;
+  source_id: string;
+  predicate: string;
+  target_id: string;
+  score: number | null;
+  hop: number;
+  why: string;
+  status: string;
+  citation_ids: string[];
+  properties: Record<string, unknown>;
+}
+
+export interface RetrievedInference {
+  derivation: string;
+  source_id: string;
+  predicate: string;
+  target_id: string;
+  base_relationship_ids: string[];
+  citation_ids: string[];
+  why: string;
+}
+
+export interface RetrievalDiagnostics {
+  mode: RetrievalMode;
+  valid_time: string;
+  info_horizon: string;
+  token_budget: number | null;
+  estimated_tokens: number;
+  truncated: boolean;
+  metadata_scans: number;
+  hydrated_records: number;
+  embed_calls: number;
+  gaps: string[];
+  uncited_record_ids: string[];
+  generation_id: string | null;
+}
+
+export interface RetrievalContextPayload {
+  query: string;
+  mode: RetrievalMode;
+  status: "complete" | "partial" | "empty";
+  passages: RetrievedPassage[];
+  entities: RetrievedEntity[];
+  relations: RetrievedRelation[];
+  inferences: RetrievedInference[];
+  citations: RetrievedCitation[];
+  diagnostics: RetrievalDiagnostics;
+}
+
+export interface SimpleRetrieveResponse {
+  markdown: string;
+  context: RetrievalContextPayload;
+}
+
+export interface SimpleCypherResponse {
+  columns: string[];
+  rows: Record<string, unknown>[];
+  count: number;
+}
+
+export interface PruneIndexesResponse {
+  pruned_generations: string[];
+  reclaimed_bytes: number;
+  orphaned_temp_dirs: number;
+  skipped_active: string[];
+  index: SimpleIndexStatus;
+}

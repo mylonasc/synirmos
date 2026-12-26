@@ -7,6 +7,7 @@ import type {
   SimpleIngestRequest,
   SimplePdfIngestParams,
   SimpleReplaceRequest,
+  SimpleRetrieveRequest,
 } from "./types";
 
 export const queryKeys = {
@@ -128,10 +129,33 @@ export function useSourceDocument(revisionId: string | null) {
 export function useSyncIndex() {
   const queryClient = useQueryClient();
   return useMutation({
-    mutationFn: () => simpleApi.syncIndex(),
+    mutationFn: (options?: { force_rebuild?: boolean; retire_previous?: boolean }) =>
+      simpleApi.syncIndex(options),
     onSuccess: () => {
       void queryClient.invalidateQueries({ queryKey: queryKeys.simpleState });
     },
+  });
+}
+
+export function usePruneIndexes() {
+  const queryClient = useQueryClient();
+  return useMutation({
+    mutationFn: () => simpleApi.pruneIndexes(),
+    onSuccess: () => {
+      void queryClient.invalidateQueries({ queryKey: queryKeys.simpleState });
+    },
+  });
+}
+
+export function useRetrieve() {
+  return useMutation({
+    mutationFn: (payload: SimpleRetrieveRequest) => simpleApi.retrieve(payload),
+  });
+}
+
+export function useRunCypher() {
+  return useMutation({
+    mutationFn: (query: string) => simpleApi.runCypher(query),
   });
 }
 

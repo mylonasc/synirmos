@@ -5,12 +5,16 @@ import type {
   LogsResponse,
   OntologyDict,
   PdfIngestRunView,
+  PruneIndexesResponse,
   SaveOntologyResponse,
+  SimpleCypherResponse,
   SimpleGraphPayload,
   SimpleIngestRequest,
   SimpleIngestResponse,
   SimplePdfIngestParams,
   SimpleReplaceRequest,
+  SimpleRetrieveRequest,
+  SimpleRetrieveResponse,
   SimpleSourceDocument,
   SimpleState,
   SyncIndexResponse,
@@ -159,7 +163,16 @@ export const simpleApi = {
   cancelIngestRun: (runId: string) =>
     postJson<PdfIngestRunView>(`/api/simple/ingest-runs/${encodeURIComponent(runId)}/cancel`, {}),
 
-  syncIndex: () => postJson<SyncIndexResponse>("/api/simple/sync-index", {}),
+  syncIndex: (options?: { force_rebuild?: boolean; retire_previous?: boolean }) =>
+    postJson<SyncIndexResponse>("/api/simple/sync-index", options ?? {}),
+
+  pruneIndexes: () => postJson<PruneIndexesResponse>("/api/simple/prune-indexes", {}),
+
+  retrieve: (payload: SimpleRetrieveRequest) =>
+    postJson<SimpleRetrieveResponse>("/api/simple/retrieve", payload),
+
+  runCypher: (query: string) =>
+    postJson<SimpleCypherResponse>("/api/simple/cypher", { query }),
 
   reset: () => postJson<{ reset: boolean }>("/api/simple/reset", {}),
 };

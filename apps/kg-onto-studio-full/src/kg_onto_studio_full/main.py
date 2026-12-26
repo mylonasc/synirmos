@@ -238,6 +238,11 @@ class SimpleCypher(Command):
     query: str = Field(min_length=1, max_length=4000)
 
 
+class SimpleSyncIndex(Command):
+    force_rebuild: bool = False
+    retire_previous: bool = True
+
+
 def _mount_react_ui(app: FastAPI, dist_dir: Path) -> None:
     resolved = dist_dir.resolve()
     assets_dir = resolved / "assets"
@@ -736,9 +741,17 @@ def register_simple_routes(
         return simple_workflow.check_docling(docling_url=data.docling_url)
 
     @app.post("/api/simple/sync-index")
-    def simple_sync_index(w: W):
-        with log_stage("studio.simple.sync_index"):
-            return simple_workflow.sync_index(w)
+    def simple_sync_index(w: W, data: SimpleSyncIndex | None = None):
+        opts = data or SimpleSyncIndex()
+        with log_stage("studio.simple.sync_index", force_rebuild=opts.force_rebuild):
+            return simple_workflow.sync_index(
+                w, force_rebuild=opts.force_rebuild, retire_previous=opts.retire_previous
+            )
+
+    @app.post("/api/simple/prune-indexes")
+    def simple_prune_indexes(w: W):
+        with log_stage("studio.simple.prune_indexes"):
+            return simple_workflow.prune_indexes(w)
 
     @app.post("/api/simple/retrieve")
     def simple_retrieve(data: SimpleRetrieve):

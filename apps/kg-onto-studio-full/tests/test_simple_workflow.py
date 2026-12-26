@@ -399,6 +399,9 @@ def test_simplified_graph_viz_sources_incremental_sync_and_aurora(tmp_path):
             sync2 = c.post("/api/simple/sync-index", json={}).json()
             assert sync2["mode"] == "incremental"
             assert sync2["reused"] > 0
+            prune = c.post("/api/simple/prune-indexes", json={})
+            assert prune.status_code == 200, prune.text
+            assert isinstance(prune.json()["pruned_generations"], list)
             graph_after = c.get("/api/simple/graph").json()
             assert any(ev["span"]["revision_id"] == new_rev for ev in graph_after["evidence"])
 

@@ -5,6 +5,8 @@ import { AppShell, type NavSection } from "./components/layout/AppShell";
 import { GraphExplorer } from "./features/graph/GraphExplorer";
 import { IngestionStudio } from "./features/ingest/IngestionStudio";
 import { OntologyDesigner } from "./features/ontology/OntologyDesigner";
+import { RetrieveAndCypherPage } from "./features/retrieve/RetrieveAndCypherPage";
+import type { GraphJumpTarget } from "./features/retrieve/RetrieveWorkbench";
 
 const queryClient = new QueryClient({
   defaultOptions: {
@@ -16,20 +18,9 @@ const queryClient = new QueryClient({
 });
 
 const UPCOMING: Record<
-  Exclude<NavSection, "ontology" | "ingest" | "graph">,
+  Exclude<NavSection, "ontology" | "ingest" | "graph" | "retrieve">,
   { slice: string; title: string; summary: string; capabilities: string[] }
 > = {
-  retrieve: {
-    slice: "UI-4",
-    title: "Grounded Retrieval Workbench & Cypher Console",
-    summary:
-      "Hybrid/Graph/Lexical/Vector retrieval with bounded subclass/inverse reasoning, balanced token-budget diagnostics, and tabular Cypher exploration.",
-    capabilities: [
-      "Interactive token-budget slider and asserted vs. inferred reasoning badges",
-      "Citation cards linking directly into Graph Explorer and Source Reader",
-      "Cypher preset queries rendered in a sortable TanStack Table with CSV/JSON export",
-    ],
-  },
   settings: {
     slice: "UI-5",
     title: "Model Providers & Diagnostics",
@@ -45,7 +36,13 @@ const UPCOMING: Record<
 
 export function WorkbenchApp() {
   const [section, setSection] = useState<NavSection>("ontology");
+  const [graphSeed, setGraphSeed] = useState<GraphJumpTarget | null>(null);
   const { data: state, isLoading, error } = useSimpleState();
+
+  function handleJumpToGraph(target: GraphJumpTarget) {
+    setGraphSeed(target);
+    setSection("graph");
+  }
 
   return (
     <AppShell
@@ -57,9 +54,22 @@ export function WorkbenchApp() {
     >
       {state && section === "ontology" && <OntologyDesigner state={state} />}
       {state && section === "ingest" && <IngestionStudio state={state} />}
-      {state && section === "graph" && <GraphExplorer state={state} />}
+      {state && section === "graph" && (
+        <GraphExplorer
+          state={state}
+          initialSeed={graphSeed}
+          onInitialSeedApplied={() => setGraphSeed(null)}
+        />
+      )}
+      {state && section === "retrieve" && (
+        <RetrieveAndCypherPage state={state} onJumpToGraph={handleJumpToGraph} />
+      )}
 
-      {state && section !== "ontology" && section !== "ingest" && section !== "graph" && (
+      {state &&
+        section !== "ontology" &&
+        section !== "ingest" &&
+        section !== "graph" &&
+        section !== "retrieve" && (
         <div className="mx-auto max-w-3xl rounded-2xl border border-slate-800 bg-slate-900/60 p-8">
           <span className="rounded-md bg-indigo-500/15 px-2.5 py-1 text-xs font-semibold text-indigo-300 ring-1 ring-inset ring-indigo-500/30">
             Scheduled for {UPCOMING[section].slice}
