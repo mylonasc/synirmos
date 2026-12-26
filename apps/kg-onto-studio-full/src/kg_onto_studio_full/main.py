@@ -9,7 +9,7 @@ from pathlib import Path
 from typing import Annotated, Literal
 
 from fastapi import Depends, FastAPI, Query, Request
-from fastapi.responses import FileResponse, JSONResponse
+from fastapi.responses import FileResponse, HTMLResponse, JSONResponse
 from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel, ConfigDict, Field, StringConstraints
 from starlette.concurrency import run_in_threadpool
@@ -33,6 +33,21 @@ from .workspace import Missing, Workbench, Workspace, point
 _LOGGER = get_logger("kg_onto_studio_full.api")
 
 STATIC = Path(__file__).with_name("static")
+FRONTEND_DIST = Path(__file__).resolve().parent.parent.parent / "frontend" / "dist"
+_MISSING_REACT_UI = """<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Synirmos KB Studio (React UI)</title>
+</head>
+<body>
+  <h1>Synirmos KB Studio React UI is not built yet</h1>
+  <p>Run <code>cd apps/kg-onto-studio-full/frontend &amp;&amp; npm install &amp;&amp; npm run build</code>, then reload <code>/app</code>.</p>
+  <p>You can still use the existing Studio UI at <a href="/">/</a>.</p>
+</body>
+</html>
+"""
 Short = Annotated[str, StringConstraints(strip_whitespace=True, min_length=1, max_length=240)]
 Rationale = Annotated[str, StringConstraints(strip_whitespace=True, min_length=1, max_length=1000)]
 Version = Annotated[str, StringConstraints(pattern=r"^[A-Za-z0-9][A-Za-z0-9._-]{0,39}$")]
@@ -223,7 +238,37 @@ class SimpleCypher(Command):
     query: str = Field(min_length=1, max_length=4000)
 
 
-def create_app(root: Path, *, env: Mapping[str, str] | None = None) -> FastAPI:
+def _mount_react_ui(app: FastAPI, dist_dir: Path) -> None:
+    resolved = dist_dir.resolve()
+    assets_dir = resolved / "assets"
+    if assets_dir.is_dir():
+        app.mount("/app/assets", StaticFiles(directory=assets_dir), name="react-ui-assets")
+
+    def _serve(subpath: str = ""):
+        index_file = resolved / "index.html"
+        if not index_file.is_file():
+            return HTMLResponse(_MISSING_REACT_UI)
+        if subpath:
+            candidate = (resolved / subpath).resolve()
+            if candidate.is_file() and resolved in candidate.parents:
+                return FileResponse(candidate)
+        return FileResponse(index_file)
+
+    @app.get("/app", include_in_schema=False)
+    def react_app_root():
+        return _serve()
+
+    @app.get("/app/{subpath:path}", include_in_schema=False)
+    def react_app_spa(subpath: str):
+        return _serve(subpath)
+
+
+def create_app(
+    root: Path,
+    *,
+    env: Mapping[str, str] | None = None,
+    frontend_dist: Path | None = None,
+) -> FastAPI:
     log_buffer = logs.install_app_logging(env=env)
     workspace = Workspace(root, env=env)
     jobs_api = jobs_module.Jobs(workspace)
@@ -263,10 +308,20 @@ def create_app(root: Path, *, env: Mapping[str, str] | None = None) -> FastAPI:
                 return JSONResponse({"detail": "Cross-origin writes are disabled"}, status_code=403)
         response = await call_next(request)
         response.headers["X-Content-Type-Options"] = "nosniff"
-        response.headers["Content-Security-Policy"] = "default-src 'self'; frame-ancestors 'none'"
-        if request.url.path == "/" or request.url.path.startswith("/static/"):
-            # Revalidate the UI so a page can never initialize with a previous editor.
-            response.headers["Cache-Control"] = "no-cache"
+        if request.url.path == "/app" or request.url.path.startswith("/app/"):
+            response.headers["Content-Security-Policy"] = (
+                "default-src 'self'; style-src 'self' 'unsafe-inline'; "
+                "img-src 'self' data: blob:; frame-ancestors 'none'"
+            )
+            if not request.url.path.startswith("/app/assets/"):
+                response.headers["Cache-Control"] = "no-cache"
+        else:
+            response.headers["Content-Security-Policy"] = (
+                "default-src 'self'; frame-ancestors 'none'"
+            )
+            if request.url.path == "/" or request.url.path.startswith("/static/"):
+                # Revalidate the UI so a page can never initialize with a previous editor.
+                response.headers["Cache-Control"] = "no-cache"
         return response
 
     def workbench() -> Iterator[Workbench]:
@@ -328,6 +383,7 @@ def create_app(root: Path, *, env: Mapping[str, str] | None = None) -> FastAPI:
         return FileResponse(STATIC / "index.html")
 
     app.mount("/static", StaticFiles(directory=STATIC), name="static")
+    _mount_react_ui(app, frontend_dist if frontend_dist is not None else FRONTEND_DIST)
     return app
 
 
