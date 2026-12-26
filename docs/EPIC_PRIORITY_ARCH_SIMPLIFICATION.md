@@ -40,6 +40,8 @@ and retire directly superseded code/docs in-slice as new paths reach parity.
 
 **Repo Agentic QA ([#217](https://github.com/mylonasc/synirmos/issues/217)):** hybrid retrieval, metadata filters, guarded parameterized Cypher, and byte-grounded docs-to-symbol links verified on `tf_gnns@86e3c0db` (271 links). Live Chromium QA with `gpt-4o-mini` and `text-embedding-3-small` returned a cited answer, successful tool trace and the linked subgraph. Full local gate passed (1,261 tests, 90.66% coverage, package build and installed-wheel smoke); the separate frontend build and three tests also passed. Next: review in #215.
 
+**Repo e2e walkthrough:** added `apps/repo_intelligence/e2e_workflow.py`: a Playwright script that starts the app, walks Explore (filtered search → DOCUMENTS graph → pinned source) and Agentic QA, asserts hybrid mode and bound Cypher parameters, and stores screenshots plus a Markdown manifest under the shots directory (outside the repo, like other generated reports). Passed live on `tf_gnns@86e3c0db` with `gpt-4.1-mini` + `text-embedding-3-small` (text_to_cypher, hybrid search_sources, one bounded read_source, cited answer). `gpt-4.1-mini` pages through files without explicit guidance, so the agent budget is now middleware-bound (8 model/8 tool calls, recursion 60) with a single-range read_source instruction. Provider-backed e2e stays out of CI because it needs `OPENAI_API_KEY`.
+
 ## Decision and motivation
 
 Synirmos should let a developer answer three questions with the same knowledge base:

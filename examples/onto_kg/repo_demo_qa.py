@@ -133,7 +133,8 @@ def make_repo_agent(workspace: Path, model, *, lock=None):
     @tool(response_format="content_and_artifact")
     def read_source(path: str, start_line: int, end_line: int) -> tuple[str, dict]:
         """Read up to 80 original lines from a repo-relative path at this snapshot. Use a
-        line range from a returned citation and include the resulting pinned URL in answers."""
+        line range from a returned citation and include the resulting pinned URL in answers.
+        Read only what you need; do not page through a whole file."""
         return tool_result(lambda: scoped(read_lines, path, start_line, end_line))
 
     hybrid = hybrid_search_tool(partial(scoped, search, mode="hybrid", expand=True))

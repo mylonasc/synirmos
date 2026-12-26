@@ -67,6 +67,26 @@ The trace appears with the answer; it does not expose model reasoning.
   provider appropriate for your repository. Starting without `--chat-model`
   (and without `REPO_CHAT_MODEL`) leaves QA off.
 
+## End-to-end browser walkthrough
+
+`e2e_workflow.py` drives a real browser through the whole workflow: filtered
+docs search, the `DOCUMENTS` graph, a pinned source reader, then an Agentic QA
+question with a cited answer, structured tool trace and docs-to-symbol
+subgraph. It starts its own server, asserts the hybrid tool mode and bound
+Cypher parameters, and stores screenshots plus a `manifest.md` (answer, Cypher,
+tool summary) in the shots directory:
+
+```bash
+uv run --locked --extra rag --extra openai --with playwright \
+  python apps/repo_intelligence/e2e_workflow.py "$snapshot" \
+  --chat-model gpt-4.1-mini --shots-dir /tmp/opencode/repo-intelligence-e2e
+```
+
+The snapshot must be built with `--embedding-model text-embedding-3-small` (the
+small default embedding model); the script exits with a rebuild hint otherwise.
+Because this exercises the hosted models, it needs `OPENAI_API_KEY` and is not
+part of CI. A failing run stores `failure.png` beside the other shots.
+
 ### Develop and test
 
 Keep the backend running on port 8780. `npm --prefix apps/repo_intelligence/frontend run dev`
