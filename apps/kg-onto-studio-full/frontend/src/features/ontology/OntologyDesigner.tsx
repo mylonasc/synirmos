@@ -3,11 +3,15 @@ import {
   AlertCircle,
   ArrowRight,
   CheckCircle2,
+  ChevronDown,
+  ChevronRight,
   Code2,
+  Filter,
   GitBranch,
   Plus,
   RotateCcw,
   Save,
+  Search,
   Sparkles,
   Trash2,
 } from "lucide-react";
@@ -18,9 +22,12 @@ import { classColor, cn } from "../../lib/utils";
 import { SchemaDiagram } from "./SchemaDiagram";
 import {
   cloneOntology,
+  formatTermList,
+  fromTermList,
   hasAncestor,
   isValidIdentifier,
   ontologyEquals,
+  toTermList,
   validateOntologyDraft,
 } from "./schemaUtils";
 
@@ -37,6 +44,15 @@ export function OntologyDesigner({ state }: OntologyDesignerProps) {
 
   const [selectedClass, setSelectedClass] = useState<string | null>(null);
   const [selectedRelation, setSelectedRelation] = useState<string | null>(null);
+
+  // Search & filter state for large ontologies (e.g. Drammar 22C/30R, Biomedical 18C/20R)
+  const [classSearch, setClassSearch] = useState("");
+  const [relSearch, setRelSearch] = useState("");
+  const [onlySelectedClassRels, setOnlySelectedClassRels] = useState(false);
+
+  // Expandable detail editors so large ontologies stay compact & scannable
+  const [expandedClass, setExpandedClass] = useState<string | null>(null);
+  const [expandedRel, setExpandedRel] = useState<string | null>(null);
 
   // Add class form
   const [newClassName, setNewClassName] = useState("");
@@ -72,6 +88,49 @@ export function OntologyDesigner({ state }: OntologyDesignerProps) {
   const entityNames = useMemo(() => Object.keys(draft.entities), [draft.entities]);
   const relationNames = useMemo(() => Object.keys(draft.relations), [draft.relations]);
 
+  const filteredEntityNames = useMemo(() => {
+    const q = classSearch.trim().toLowerCase();
+    if (!q) return entityNames;
+    return entityNames.filter((name) => {
+      const spec = draft.entities[name];
+      const hay = [
+        name,
+        ...(spec?.parents ?? []),
+        spec?.definition ?? "",
+        spec?.description ?? "",
+      ]
+        .join(" ")
+        .toLowerCase();
+      return hay.includes(q);
+    });
+  }, [classSearch, draft.entities, entityNames]);
+
+  const filteredRelationNames = useMemo(() => {
+    const q = relSearch.trim().toLowerCase();
+    return relationNames.filter((name) => {
+      const spec = draft.relations[name];
+      const domains = toTermList(spec?.domain);
+      const ranges = toTermList(spec?.range);
+      if (onlySelectedClassRels && selectedClass) {
+        if (!domains.includes(selectedClass) && !ranges.includes(selectedClass)) {
+          return false;
+        }
+      }
+      if (!q) return true;
+      const hay = [
+        name,
+        ...domains,
+        ...ranges,
+        spec?.inverse_of ?? "",
+        spec?.definition ?? "",
+        spec?.description ?? "",
+      ]
+        .join(" ")
+        .toLowerCase();
+      return hay.includes(q);
+    });
+  }, [draft.relations, onlySelectedClassRels, relSearch, relationNames, selectedClass]);
+
   function updateDraft(updater: (prev: OntologyDict) => OntologyDict, presetOverride?: string) {
     setDraft((prev) => {
       const next = updater(cloneOntology(prev));
@@ -93,6 +152,11 @@ export function OntologyDesigner({ state }: OntologyDesignerProps) {
     setJsonParseError(null);
     setSelectedClass(null);
     setSelectedRelation(null);
+    setExpandedClass(null);
+    setExpandedRel(null);
+    setClassSearch("");
+    setRelSearch("");
+    setOnlySelectedClassRels(false);
     setToast(null);
   }
 
@@ -115,6 +179,7 @@ export function OntologyDesigner({ state }: OntologyDesignerProps) {
     setNewClassParent("");
     setClassFormError(null);
     setSelectedClass(trimmed);
+    setExpandedClass(trimmed);
   }
 
   function handleToggleParent(className: string, parentName: string) {
@@ -153,13 +218,18 @@ export function OntologyDesigner({ state }: OntologyDesignerProps) {
       }
       for (const [rel, spec] of Object.entries(next.relations)) {
         const cleaned = { ...spec };
-        if (cleaned.domain === className) delete cleaned.domain;
-        if (cleaned.range === className) delete cleaned.range;
+        const nextDomain = fromTermList(toTermList(cleaned.domain).filter((d) => d !== className));
+        const nextRange = fromTermList(toTermList(cleaned.range).filter((r) => r !== className));
+        if (nextDomain) cleaned.domain = nextDomain;
+        else delete cleaned.domain;
+        if (nextRange) cleaned.range = nextRange;
+        else delete cleaned.range;
         next.relations[rel] = cleaned;
       }
       return next;
     });
     if (selectedClass === className) setSelectedClass(null);
+    if (expandedClass === className) setExpandedClass(null);
   }
 
   function handleAddRelation(e: React.FormEvent) {
@@ -185,19 +255,36 @@ export function OntologyDesigner({ state }: OntologyDesignerProps) {
     setNewRelRange("");
     setRelFormError(null);
     setSelectedRelation(trimmed);
+    setExpandedRel(trimmed);
   }
 
   function handleUpdateRelation(relName: string, patch: Partial<OntologyRelationSpec>) {
     updateDraft((next) => {
       const current = { ...(next.relations[relName] ?? {}), ...patch };
-      if (!current.domain) delete current.domain;
-      if (!current.range) delete current.range;
+      const domain = fromTermList(toTermList(current.domain));
+      const range = fromTermList(toTermList(current.range));
+      if (domain) current.domain = domain;
+      else delete current.domain;
+      if (range) current.range = range;
+      else delete current.range;
       if (!current.inverse_of) delete current.inverse_of;
       if (!current.symmetric) delete current.symmetric;
       if (!current.transitive) delete current.transitive;
       next.relations[relName] = current;
       return next;
     });
+  }
+
+  function handleToggleRelationEndpoint(
+    relName: string,
+    field: "domain" | "range",
+    className: string,
+  ) {
+    const spec = draft.relations[relName] ?? {};
+    const current = new Set(toTermList(spec[field]));
+    if (current.has(className)) current.delete(className);
+    else current.add(className);
+    handleUpdateRelation(relName, { [field]: fromTermList([...current]) });
   }
 
   function handleDeleteRelation(relName: string) {
@@ -213,6 +300,7 @@ export function OntologyDesigner({ state }: OntologyDesignerProps) {
       return next;
     });
     if (selectedRelation === relName) setSelectedRelation(null);
+    if (expandedRel === relName) setExpandedRel(null);
   }
 
   function handleJsonChange(raw: string) {
@@ -286,7 +374,8 @@ export function OntologyDesigner({ state }: OntologyDesignerProps) {
             <code className="rounded bg-slate-800 px-1.5 py-0.5 text-xs text-indigo-200">
               Ontology.from_dict
             </code>
-            — zero release ceremony required.
+            — from compact starter schemas to larger multi-level domain ontologies like Drammar and
+            Drug Discovery.
           </p>
         </div>
 
@@ -326,7 +415,7 @@ export function OntologyDesigner({ state }: OntologyDesignerProps) {
       <section aria-label="Ontology presets">
         <div className="mb-2 flex items-center justify-between">
           <h2 className="text-xs font-semibold uppercase tracking-wider text-slate-400">
-            Starter Presets
+            Ontology Presets ({Object.keys(state.presets).length})
           </h2>
           {activePreset === "custom" && (
             <span className="inline-flex items-center gap-1 rounded-full bg-amber-500/15 px-2.5 py-0.5 text-[11px] font-medium text-amber-300 ring-1 ring-amber-500/30">
@@ -335,11 +424,12 @@ export function OntologyDesigner({ state }: OntologyDesignerProps) {
             </span>
           )}
         </div>
-        <div className="grid grid-cols-1 gap-3 md:grid-cols-3">
+        <div className="grid grid-cols-1 gap-3 sm:grid-cols-2 lg:grid-cols-3">
           {Object.entries(state.presets).map(([key, preset]) => {
             const isSelected = activePreset === key;
             const entCount = Object.keys(preset.ontology.entities ?? {}).length;
             const relCount = Object.keys(preset.ontology.relations ?? {}).length;
+            const isLargePreset = entCount >= 10;
             return (
               <button
                 key={key}
@@ -354,9 +444,16 @@ export function OntologyDesigner({ state }: OntologyDesignerProps) {
               >
                 <div className="flex w-full items-center justify-between gap-2">
                   <span className="text-sm font-semibold text-slate-100">{preset.label}</span>
-                  <span className="shrink-0 rounded bg-slate-800/90 px-1.5 py-0.5 text-[11px] text-slate-300">
-                    {entCount}C · {relCount}R
-                  </span>
+                  <div className="flex shrink-0 items-center gap-1">
+                    {isLargePreset && (
+                      <span className="rounded bg-indigo-500/20 px-1.5 py-0.5 text-[10px] font-semibold text-indigo-200">
+                        Large
+                      </span>
+                    )}
+                    <span className="rounded bg-slate-800/90 px-1.5 py-0.5 text-[11px] text-slate-300">
+                      {entCount}C · {relCount}R
+                    </span>
+                  </div>
                 </div>
                 <p className="mt-1 line-clamp-2 text-xs text-slate-400">{preset.description}</p>
               </button>
@@ -371,8 +468,14 @@ export function OntologyDesigner({ state }: OntologyDesignerProps) {
           ontology={draft}
           selectedClass={selectedClass}
           selectedRelation={selectedRelation}
-          onSelectClass={setSelectedClass}
-          onSelectRelation={setSelectedRelation}
+          onSelectClass={(name) => {
+            setSelectedClass(name);
+            if (name) setExpandedClass(name);
+          }}
+          onSelectRelation={(name) => {
+            setSelectedRelation(name);
+            if (name) setExpandedRel(name);
+          }}
         />
       ) : (
         <section className="rounded-xl border border-slate-800 bg-slate-900/70 p-4">
@@ -390,7 +493,7 @@ export function OntologyDesigner({ state }: OntologyDesignerProps) {
             id="ontology-json"
             value={jsonText}
             onChange={(e) => handleJsonChange(e.target.value)}
-            rows={14}
+            rows={16}
             spellCheck={false}
             className="w-full rounded-lg border border-slate-700 bg-slate-950 p-3 font-mono text-xs text-slate-200 focus:border-indigo-500 focus:outline-none focus:ring-1 focus:ring-indigo-500"
           />
@@ -401,7 +504,7 @@ export function OntologyDesigner({ state }: OntologyDesignerProps) {
       <div className="grid grid-cols-1 gap-6 lg:grid-cols-2">
         {/* Entity classes panel */}
         <section className="flex flex-col rounded-xl border border-slate-800 bg-slate-900/60 p-4">
-          <div className="mb-3 flex items-center justify-between">
+          <div className="mb-3 flex items-center justify-between gap-2">
             <div>
               <h2 className="text-sm font-semibold text-slate-100">
                 Entity Classes ({entityNames.length})
@@ -410,9 +513,14 @@ export function OntologyDesigner({ state }: OntologyDesignerProps) {
                 Subclasses automatically support hierarchy-aware retrieval.
               </p>
             </div>
+            {classSearch && (
+              <span className="text-[11px] text-slate-400">
+                Showing {filteredEntityNames.length}
+              </span>
+            )}
           </div>
 
-          <form onSubmit={handleAddClass} className="mb-4 flex flex-wrap gap-2">
+          <form onSubmit={handleAddClass} className="mb-3 flex flex-wrap gap-2">
             <input
               type="text"
               value={newClassName}
@@ -428,7 +536,7 @@ export function OntologyDesigner({ state }: OntologyDesignerProps) {
               value={newClassParent}
               onChange={(e) => setNewClassParent(e.target.value)}
               aria-label="Parent class"
-              className="rounded-lg border border-slate-700 bg-slate-950 px-2.5 py-1.5 text-xs text-slate-200 focus:border-indigo-500 focus:outline-none"
+              className="max-w-44 rounded-lg border border-slate-700 bg-slate-950 px-2.5 py-1.5 text-xs text-slate-200 focus:border-indigo-500 focus:outline-none"
             >
               <option value="">No parent</option>
               {entityNames.map((name) => (
@@ -445,39 +553,76 @@ export function OntologyDesigner({ state }: OntologyDesignerProps) {
               Add Class
             </button>
           </form>
-          {classFormError && <p className="mb-3 text-xs text-rose-400">{classFormError}</p>}
+          {classFormError && <p className="mb-2 text-xs text-rose-400">{classFormError}</p>}
 
-          <div className="flex flex-col gap-2.5">
-            {entityNames.length === 0 ? (
+          {entityNames.length > 5 && (
+            <div className="relative mb-3">
+              <Search className="pointer-events-none absolute left-2.5 top-2 h-3.5 w-3.5 text-slate-500" />
+              <input
+                type="search"
+                value={classSearch}
+                onChange={(e) => setClassSearch(e.target.value)}
+                placeholder="Filter classes by name, parent, or definition..."
+                aria-label="Filter entity classes"
+                className="w-full rounded-lg border border-slate-800 bg-slate-950/90 py-1.5 pl-8 pr-3 text-xs text-slate-200 placeholder:text-slate-500 focus:border-indigo-500 focus:outline-none"
+              />
+            </div>
+          )}
+
+          <div className="flex max-h-[34rem] flex-col gap-2 overflow-y-auto pr-1">
+            {filteredEntityNames.length === 0 ? (
               <p className="rounded-lg border border-dashed border-slate-800 py-6 text-center text-xs text-slate-500">
-                No entity classes defined yet.
+                {entityNames.length === 0
+                  ? "No entity classes defined yet."
+                  : "No classes match the current filter."}
               </p>
             ) : (
-              entityNames.map((name) => {
+              filteredEntityNames.map((name) => {
                 const spec = draft.entities[name] ?? {};
                 const parents = spec.parents ?? [];
                 const palette = classColor(name);
                 const isSelected = selectedClass === name;
+                const isExpanded = expandedClass === name || entityNames.length <= 6;
                 const eligibleParents = entityNames.filter(
                   (cand) => cand !== name && !hasAncestor(draft.entities, cand, name),
                 );
+                const definition = spec.definition ?? spec.description;
                 return (
                   <div
                     key={name}
                     onClick={() => setSelectedClass(name)}
                     className={cn(
-                      "rounded-lg border p-3 transition",
+                      "rounded-lg border p-2.5 transition",
                       isSelected
                         ? "border-indigo-400/70 bg-slate-800/80"
                         : "border-slate-800 bg-slate-950/60 hover:border-slate-700",
                     )}
                   >
                     <div className="flex items-center justify-between gap-2">
-                      <div className="flex items-center gap-2">
-                        <span className={cn("h-2.5 w-2.5 rounded-full", palette.dot)} />
-                        <span className="text-sm font-semibold text-slate-100">{name}</span>
+                      <div className="flex min-w-0 items-center gap-2">
+                        {entityNames.length > 6 && (
+                          <button
+                            type="button"
+                            onClick={(ev) => {
+                              ev.stopPropagation();
+                              setExpandedClass(isExpanded ? null : name);
+                            }}
+                            aria-label={`Toggle parents for ${name}`}
+                            className="rounded p-0.5 text-slate-400 hover:bg-slate-800 hover:text-slate-200"
+                          >
+                            {isExpanded ? (
+                              <ChevronDown className="h-3.5 w-3.5" />
+                            ) : (
+                              <ChevronRight className="h-3.5 w-3.5" />
+                            )}
+                          </button>
+                        )}
+                        <span className={cn("h-2.5 w-2.5 shrink-0 rounded-full", palette.dot)} />
+                        <span className="truncate text-sm font-semibold text-slate-100">
+                          {name}
+                        </span>
                         {parents.length > 0 && (
-                          <span className="rounded bg-sky-500/15 px-1.5 py-0.5 text-[11px] text-sky-300">
+                          <span className="truncate rounded bg-sky-500/15 px-1.5 py-0.5 text-[11px] text-sky-300">
                             ↳ {parents.join(", ")}
                           </span>
                         )}
@@ -489,14 +634,18 @@ export function OntologyDesigner({ state }: OntologyDesignerProps) {
                           handleDeleteClass(name);
                         }}
                         aria-label={`Delete class ${name}`}
-                        className="rounded p-1 text-slate-500 transition hover:bg-rose-500/15 hover:text-rose-300"
+                        className="shrink-0 rounded p-1 text-slate-500 transition hover:bg-rose-500/15 hover:text-rose-300"
                       >
                         <Trash2 className="h-3.5 w-3.5" />
                       </button>
                     </div>
 
-                    {eligibleParents.length > 0 && (
-                      <div className="mt-2.5 flex flex-wrap items-center gap-1.5">
+                    {definition && (
+                      <p className="mt-1 line-clamp-2 text-[11px] text-slate-400">{definition}</p>
+                    )}
+
+                    {isExpanded && eligibleParents.length > 0 && (
+                      <div className="mt-2.5 flex flex-wrap items-center gap-1.5 border-t border-slate-800/70 pt-2">
                         <span className="text-[11px] text-slate-500">Parents:</span>
                         {eligibleParents.map((cand) => {
                           const active = parents.includes(cand);
@@ -530,17 +679,23 @@ export function OntologyDesigner({ state }: OntologyDesignerProps) {
 
         {/* Relations panel */}
         <section className="flex flex-col rounded-xl border border-slate-800 bg-slate-900/60 p-4">
-          <div className="mb-3">
-            <h2 className="text-sm font-semibold text-slate-100">
-              Relations ({relationNames.length})
-            </h2>
-            <p className="text-xs text-slate-400">
-              Configure domain/range constraints and bounded reasoning axioms (inverse, symmetric,
-              transitive).
-            </p>
+          <div className="mb-3 flex items-center justify-between gap-2">
+            <div>
+              <h2 className="text-sm font-semibold text-slate-100">
+                Relations ({relationNames.length})
+              </h2>
+              <p className="text-xs text-slate-400">
+                Configure domain/range constraints and bounded reasoning axioms.
+              </p>
+            </div>
+            {(relSearch || onlySelectedClassRels) && (
+              <span className="text-[11px] text-slate-400">
+                Showing {filteredRelationNames.length}
+              </span>
+            )}
           </div>
 
-          <form onSubmit={handleAddRelation} className="mb-4 flex flex-col gap-2">
+          <form onSubmit={handleAddRelation} className="mb-3 flex flex-col gap-2">
             <div className="flex gap-2">
               <input
                 type="text"
@@ -591,33 +746,107 @@ export function OntologyDesigner({ state }: OntologyDesignerProps) {
               </select>
             </div>
           </form>
-          {relFormError && <p className="mb-3 text-xs text-rose-400">{relFormError}</p>}
+          {relFormError && <p className="mb-2 text-xs text-rose-400">{relFormError}</p>}
 
-          <div className="flex flex-col gap-2.5">
-            {relationNames.length === 0 ? (
+          {relationNames.length > 5 && (
+            <div className="mb-3 flex flex-wrap items-center gap-2">
+              <div className="relative min-w-0 flex-1">
+                <Search className="pointer-events-none absolute left-2.5 top-2 h-3.5 w-3.5 text-slate-500" />
+                <input
+                  type="search"
+                  value={relSearch}
+                  onChange={(e) => setRelSearch(e.target.value)}
+                  placeholder="Filter relations by name, domain, range..."
+                  aria-label="Filter relations"
+                  className="w-full rounded-lg border border-slate-800 bg-slate-950/90 py-1.5 pl-8 pr-3 text-xs text-slate-200 placeholder:text-slate-500 focus:border-indigo-500 focus:outline-none"
+                />
+              </div>
+              {selectedClass && (
+                <button
+                  type="button"
+                  onClick={() => setOnlySelectedClassRels((v) => !v)}
+                  className={cn(
+                    "inline-flex items-center gap-1 rounded-lg border px-2.5 py-1.5 text-[11px] font-medium transition",
+                    onlySelectedClassRels
+                      ? "border-indigo-500/60 bg-indigo-500/20 text-indigo-200"
+                      : "border-slate-800 bg-slate-950 text-slate-400 hover:text-slate-200",
+                  )}
+                >
+                  <Filter className="h-3 w-3" />
+                  {selectedClass} only
+                </button>
+              )}
+            </div>
+          )}
+
+          <div className="flex max-h-[34rem] flex-col gap-2 overflow-y-auto pr-1">
+            {filteredRelationNames.length === 0 ? (
               <p className="rounded-lg border border-dashed border-slate-800 py-6 text-center text-xs text-slate-500">
-                No relations defined yet.
+                {relationNames.length === 0
+                  ? "No relations defined yet."
+                  : "No relations match the current filter."}
               </p>
             ) : (
-              relationNames.map((relName) => {
+              filteredRelationNames.map((relName) => {
                 const spec = draft.relations[relName] ?? {};
                 const isSelected = selectedRelation === relName;
+                const isExpanded = expandedRel === relName || relationNames.length <= 8;
                 const inverseOptions = relationNames.filter((r) => r !== relName);
+                const domains = toTermList(spec.domain);
+                const ranges = toTermList(spec.range);
+                const definition = spec.definition ?? spec.description;
                 return (
                   <div
                     key={relName}
                     onClick={() => setSelectedRelation(relName)}
                     className={cn(
-                      "rounded-lg border p-3 transition",
+                      "rounded-lg border p-2.5 transition",
                       isSelected
                         ? "border-indigo-400/70 bg-slate-800/80"
                         : "border-slate-800 bg-slate-950/60 hover:border-slate-700",
                     )}
                   >
                     <div className="flex items-center justify-between gap-2">
-                      <span className="font-mono text-xs font-semibold text-indigo-300">
-                        {relName}
-                      </span>
+                      <div className="flex min-w-0 flex-wrap items-center gap-1.5">
+                        {relationNames.length > 8 && (
+                          <button
+                            type="button"
+                            onClick={(ev) => {
+                              ev.stopPropagation();
+                              setExpandedRel(isExpanded ? null : relName);
+                            }}
+                            aria-label={`Toggle details for ${relName}`}
+                            className="rounded p-0.5 text-slate-400 hover:bg-slate-800 hover:text-slate-200"
+                          >
+                            {isExpanded ? (
+                              <ChevronDown className="h-3.5 w-3.5" />
+                            ) : (
+                              <ChevronRight className="h-3.5 w-3.5" />
+                            )}
+                          </button>
+                        )}
+                        <span className="font-mono text-xs font-semibold text-indigo-300">
+                          {relName}
+                        </span>
+                        <span className="text-[11px] text-slate-400">
+                          {formatTermList(spec.domain)} → {formatTermList(spec.range)}
+                        </span>
+                        {spec.inverse_of && (
+                          <span className="rounded bg-slate-800 px-1.5 py-0.5 text-[10px] text-indigo-200">
+                            ↔ {spec.inverse_of}
+                          </span>
+                        )}
+                        {spec.symmetric && (
+                          <span className="rounded bg-emerald-500/15 px-1.5 py-0.5 text-[10px] text-emerald-300">
+                            sym
+                          </span>
+                        )}
+                        {spec.transitive && (
+                          <span className="rounded bg-amber-500/15 px-1.5 py-0.5 text-[10px] text-amber-300">
+                            trans
+                          </span>
+                        )}
+                      </div>
                       <button
                         type="button"
                         onClick={(ev) => {
@@ -625,94 +854,163 @@ export function OntologyDesigner({ state }: OntologyDesignerProps) {
                           handleDeleteRelation(relName);
                         }}
                         aria-label={`Delete relation ${relName}`}
-                        className="rounded p-1 text-slate-500 transition hover:bg-rose-500/15 hover:text-rose-300"
+                        className="shrink-0 rounded p-1 text-slate-500 transition hover:bg-rose-500/15 hover:text-rose-300"
                       >
                         <Trash2 className="h-3.5 w-3.5" />
                       </button>
                     </div>
 
-                    <div className="mt-2.5 grid grid-cols-2 gap-2">
-                      <label className="flex flex-col gap-1 text-[11px] text-slate-400">
-                        Domain
-                        <select
-                          value={spec.domain ?? ""}
-                          onChange={(e) =>
-                            handleUpdateRelation(relName, { domain: e.target.value || undefined })
-                          }
-                          className="rounded-md border border-slate-800 bg-slate-900 px-2 py-1 text-xs text-slate-200 focus:border-indigo-500 focus:outline-none"
-                        >
-                          <option value="">Any (*)</option>
-                          {entityNames.map((cls) => (
-                            <option key={cls} value={cls}>
-                              {cls}
-                            </option>
-                          ))}
-                        </select>
-                      </label>
-                      <label className="flex flex-col gap-1 text-[11px] text-slate-400">
-                        Range
-                        <select
-                          value={spec.range ?? ""}
-                          onChange={(e) =>
-                            handleUpdateRelation(relName, { range: e.target.value || undefined })
-                          }
-                          className="rounded-md border border-slate-800 bg-slate-900 px-2 py-1 text-xs text-slate-200 focus:border-indigo-500 focus:outline-none"
-                        >
-                          <option value="">Any (*)</option>
-                          {entityNames.map((cls) => (
-                            <option key={cls} value={cls}>
-                              {cls}
-                            </option>
-                          ))}
-                        </select>
-                      </label>
-                    </div>
+                    {definition && (
+                      <p className="mt-1 line-clamp-2 text-[11px] text-slate-400">{definition}</p>
+                    )}
 
-                    <div className="mt-2.5 flex flex-wrap items-center gap-3 text-xs">
-                      <label className="flex items-center gap-1.5 text-[11px] text-slate-400">
-                        Inverse of
-                        <select
-                          value={spec.inverse_of ?? ""}
-                          onChange={(e) =>
-                            handleUpdateRelation(relName, {
-                              inverse_of: e.target.value || undefined,
-                            })
-                          }
-                          className="rounded border border-slate-800 bg-slate-900 px-1.5 py-0.5 text-[11px] text-slate-200"
-                        >
-                          <option value="">None</option>
-                          {inverseOptions.map((opt) => (
-                            <option key={opt} value={opt}>
-                              {opt}
-                            </option>
-                          ))}
-                        </select>
-                      </label>
+                    {isExpanded && (
+                      <div className="mt-2.5 space-y-2.5 border-t border-slate-800/70 pt-2.5">
+                        {domains.length <= 1 && ranges.length <= 1 ? (
+                          <div className="grid grid-cols-2 gap-2">
+                            <label className="flex flex-col gap-1 text-[11px] text-slate-400">
+                              Domain
+                              <select
+                                value={domains[0] ?? ""}
+                                onChange={(e) =>
+                                  handleUpdateRelation(relName, {
+                                    domain: e.target.value || undefined,
+                                  })
+                                }
+                                className="rounded-md border border-slate-800 bg-slate-900 px-2 py-1 text-xs text-slate-200 focus:border-indigo-500 focus:outline-none"
+                              >
+                                <option value="">Any (*)</option>
+                                {entityNames.map((cls) => (
+                                  <option key={cls} value={cls}>
+                                    {cls}
+                                  </option>
+                                ))}
+                              </select>
+                            </label>
+                            <label className="flex flex-col gap-1 text-[11px] text-slate-400">
+                              Range
+                              <select
+                                value={ranges[0] ?? ""}
+                                onChange={(e) =>
+                                  handleUpdateRelation(relName, {
+                                    range: e.target.value || undefined,
+                                  })
+                                }
+                                className="rounded-md border border-slate-800 bg-slate-900 px-2 py-1 text-xs text-slate-200 focus:border-indigo-500 focus:outline-none"
+                              >
+                                <option value="">Any (*)</option>
+                                {entityNames.map((cls) => (
+                                  <option key={cls} value={cls}>
+                                    {cls}
+                                  </option>
+                                ))}
+                              </select>
+                            </label>
+                          </div>
+                        ) : (
+                          <div className="space-y-2 text-[11px]">
+                            <div>
+                              <span className="text-slate-400">Domains (union):</span>
+                              <div className="mt-1 flex flex-wrap gap-1">
+                                {entityNames.map((cls) => {
+                                  const active = domains.includes(cls);
+                                  return (
+                                    <button
+                                      key={cls}
+                                      type="button"
+                                      onClick={(ev) => {
+                                        ev.stopPropagation();
+                                        handleToggleRelationEndpoint(relName, "domain", cls);
+                                      }}
+                                      className={cn(
+                                        "rounded border px-1.5 py-0.5 text-[10px]",
+                                        active
+                                          ? "border-indigo-500/60 bg-indigo-500/20 text-indigo-200"
+                                          : "border-slate-800 bg-slate-900 text-slate-400",
+                                      )}
+                                    >
+                                      {cls}
+                                    </button>
+                                  );
+                                })}
+                              </div>
+                            </div>
+                            <div>
+                              <span className="text-slate-400">Ranges (union):</span>
+                              <div className="mt-1 flex flex-wrap gap-1">
+                                {entityNames.map((cls) => {
+                                  const active = ranges.includes(cls);
+                                  return (
+                                    <button
+                                      key={cls}
+                                      type="button"
+                                      onClick={(ev) => {
+                                        ev.stopPropagation();
+                                        handleToggleRelationEndpoint(relName, "range", cls);
+                                      }}
+                                      className={cn(
+                                        "rounded border px-1.5 py-0.5 text-[10px]",
+                                        active
+                                          ? "border-indigo-500/60 bg-indigo-500/20 text-indigo-200"
+                                          : "border-slate-800 bg-slate-900 text-slate-400",
+                                      )}
+                                    >
+                                      {cls}
+                                    </button>
+                                  );
+                                })}
+                              </div>
+                            </div>
+                          </div>
+                        )}
 
-                      <label className="inline-flex cursor-pointer items-center gap-1.5 text-[11px] text-slate-300">
-                        <input
-                          type="checkbox"
-                          checked={Boolean(spec.symmetric)}
-                          onChange={(e) =>
-                            handleUpdateRelation(relName, { symmetric: e.target.checked })
-                          }
-                          className="rounded border-slate-700 bg-slate-900 accent-indigo-500"
-                        />
-                        Symmetric
-                      </label>
+                        <div className="flex flex-wrap items-center gap-3 text-xs">
+                          <label className="flex items-center gap-1.5 text-[11px] text-slate-400">
+                            Inverse of
+                            <select
+                              value={spec.inverse_of ?? ""}
+                              onChange={(e) =>
+                                handleUpdateRelation(relName, {
+                                  inverse_of: e.target.value || undefined,
+                                })
+                              }
+                              className="rounded border border-slate-800 bg-slate-900 px-1.5 py-0.5 text-[11px] text-slate-200"
+                            >
+                              <option value="">None</option>
+                              {inverseOptions.map((opt) => (
+                                <option key={opt} value={opt}>
+                                  {opt}
+                                </option>
+                              ))}
+                            </select>
+                          </label>
 
-                      <label className="inline-flex cursor-pointer items-center gap-1.5 text-[11px] text-slate-300">
-                        <input
-                          type="checkbox"
-                          checked={Boolean(spec.transitive)}
-                          onChange={(e) =>
-                            handleUpdateRelation(relName, { transitive: e.target.checked })
-                          }
-                          className="rounded border-slate-700 bg-slate-900 accent-indigo-500"
-                        />
-                        Transitive
-                      </label>
-                    </div>
+                          <label className="inline-flex cursor-pointer items-center gap-1.5 text-[11px] text-slate-300">
+                            <input
+                              type="checkbox"
+                              checked={Boolean(spec.symmetric)}
+                              onChange={(e) =>
+                                handleUpdateRelation(relName, { symmetric: e.target.checked })
+                              }
+                              className="rounded border-slate-700 bg-slate-900 accent-indigo-500"
+                            />
+                            Symmetric
+                          </label>
+
+                          <label className="inline-flex cursor-pointer items-center gap-1.5 text-[11px] text-slate-300">
+                            <input
+                              type="checkbox"
+                              checked={Boolean(spec.transitive)}
+                              onChange={(e) =>
+                                handleUpdateRelation(relName, { transitive: e.target.checked })
+                              }
+                              className="rounded border-slate-700 bg-slate-900 accent-indigo-500"
+                            />
+                            Transitive
+                          </label>
+                        </div>
+                      </div>
+                    )}
                   </div>
                 );
               })

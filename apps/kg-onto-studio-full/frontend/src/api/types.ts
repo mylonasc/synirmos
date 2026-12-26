@@ -1,14 +1,16 @@
 export interface OntologyEntitySpec {
   parents?: string[];
+  definition?: string;
   description?: string;
 }
 
 export interface OntologyRelationSpec {
-  domain?: string;
-  range?: string;
+  domain?: string | string[];
+  range?: string | string[];
   inverse_of?: string;
   symmetric?: boolean;
   transitive?: boolean;
+  definition?: string;
   description?: string;
 }
 

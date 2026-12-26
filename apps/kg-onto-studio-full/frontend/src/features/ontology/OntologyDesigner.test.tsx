@@ -7,6 +7,33 @@ import { simpleApi } from "../../api/client";
 import { OntologyDesigner } from "./OntologyDesigner";
 import { validateOntologyDraft } from "./schemaUtils";
 
+const LARGE_PRESET_ONTOLOGY = {
+  entities: {
+    DramaEntity: { definition: "Top-level narrative element" },
+    DramaEndurant: { parents: ["DramaEntity"] },
+    Agent: { parents: ["DramaEndurant"] },
+    Investigator: { parents: ["Agent"] },
+    Suspect: { parents: ["Agent"] },
+    Victim: { parents: ["Agent"] },
+    DramaPerdurant: { parents: ["DramaEntity"] },
+    Action: { parents: ["DramaPerdurant"] },
+    Plan: { parents: ["DramaPerdurant"] },
+    Conflict: { parents: ["DramaPerdurant"] },
+  },
+  relations: {
+    PERFORMS: { domain: "Agent", range: "Action" },
+    HAS_PLAN: { domain: "Agent", range: "Plan" },
+    IN_CONFLICT_WITH: {
+      domain: ["Agent", "Conflict"],
+      range: ["Agent", "Conflict"],
+      symmetric: true,
+    },
+    PRECEDES: { domain: "Action", range: "Action", transitive: true },
+    TARGETS_AGENT: { domain: "Plan", range: "Agent" },
+    EXECUTES: { domain: "Action", range: "Plan" },
+  },
+};
+
 const SAMPLE_STATE: SimpleState = {
   preset: "architecture",
   ontology: {
@@ -42,6 +69,12 @@ const SAMPLE_STATE: SimpleState = {
         entities: { Person: {}, Organization: {} },
         relations: { WORKS_FOR: { domain: "Person", range: "Organization" } },
       },
+      suggested_queries: [],
+    },
+    drammar: {
+      label: "Drammar narrative (10C · 6R sample)",
+      description: "Multi-level narrative schema with multi-domain/range relations",
+      ontology: LARGE_PRESET_ONTOLOGY,
       suggested_queries: [],
     },
   },
@@ -139,31 +172,44 @@ describe("OntologyDesigner", () => {
       }),
       "custom",
     );
-    expect(await screen.findByText(/Saved ontology \(3 classes, 3 relations\)/i)).toBeInTheDocument();
+    expect(
+      await screen.findByText(/Saved ontology \(3 classes, 3 relations\)/i),
+    ).toBeInTheDocument();
     spy.mockRestore();
   });
 
-  it("switches presets and enables Apply Ontology", async () => {
+  it("handles large ontologies (Drammar) with search filtering and multi-domain/range unions", async () => {
     const user = userEvent.setup();
     renderDesigner();
 
-    await user.click(screen.getByRole("button", { name: /Observatory & research/i }));
-    expect(screen.getByText("Entity Classes (2)")).toBeInTheDocument();
-    expect(screen.getByText("Relations (1)")).toBeInTheDocument();
-    expect(screen.getByRole("button", { name: /Apply Ontology/i })).toBeEnabled();
+    await user.click(screen.getByRole("button", { name: /Drammar narrative/i }));
+    expect(screen.getByText("Entity Classes (10)")).toBeInTheDocument();
+    expect(screen.getByText("Relations (6)")).toBeInTheDocument();
+    expect(screen.getByText(/Agent \| Conflict → Agent \| Conflict/i)).toBeInTheDocument();
+
+    // Filter classes by search term
+    const classFilter = screen.getByLabelText("Filter entity classes");
+    await user.type(classFilter, "Investigator");
+    expect(screen.getByText("Showing 1")).toBeInTheDocument();
+
+    // Filter relations by search term
+    const relFilter = screen.getByLabelText("Filter relations");
+    await user.type(relFilter, "PRECEDES");
+    expect(screen.getAllByText("Showing 1").length).toBeGreaterThanOrEqual(2);
   });
 
-  it("detects inheritance cycles and unknown inverse relations", () => {
+  it("detects inheritance cycles, unknown multi-range targets, and unknown inverses", () => {
     const issues = validateOntologyDraft({
       entities: {
         A: { parents: ["B"] },
         B: { parents: ["A"] },
       },
       relations: {
-        LINKS: { domain: "A", range: "UnknownClass", inverse_of: "MISSING" },
+        LINKS: { domain: ["A", "MissingDomain"], range: "UnknownClass", inverse_of: "MISSING" },
       },
     });
     expect(issues.some((i) => i.message.includes("cycle"))).toBe(true);
+    expect(issues.some((i) => i.message.includes("unknown domain"))).toBe(true);
     expect(issues.some((i) => i.message.includes("unknown range"))).toBe(true);
     expect(issues.some((i) => i.message.includes("unknown inverse"))).toBe(true);
   });

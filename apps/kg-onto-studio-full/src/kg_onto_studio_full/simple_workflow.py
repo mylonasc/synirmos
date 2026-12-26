@@ -16,6 +16,7 @@ import shutil
 from collections.abc import Mapping
 from dataclasses import asdict, replace
 from datetime import UTC, datetime
+from functools import lru_cache
 from importlib.util import find_spec
 from pathlib import Path
 from typing import Any
@@ -38,6 +39,7 @@ from synirmos.integrations.docling import (
 from synirmos.processing.agentic import JereExtractor, ProposerVocabulary
 from synirmos.processing.agentic.common import AgentCache
 from synirmos.processing.agentic.limits import JereLimits
+from synirmos.processing.ontology.rdf import RDFReadLimits, import_ontology_document
 from synirmos.sources.text_document import capture_binary, capture_text
 from synirmos.storage.local_replacement import lexical_projection
 
@@ -53,6 +55,249 @@ MAX_PDF_BYTES = 50 * 1024 * 1024
 _INTERNAL_LABELS = frozenset({"Evidence", "EnrichmentObservation", "LocalOntologyDefinition"})
 _STRUCTURAL_LABELS = frozenset({"Document", "Section", "Chunk", "Note"})
 _STRUCTURAL_REL_TYPES = frozenset({"PART_OF", "NEXT_CHUNK", "MENTIONS"})
+_ASSETS_DIR = Path(__file__).resolve().parent / "assets"
+
+
+@lru_cache(maxsize=1)
+def _drammar_ontology_dict() -> dict[str, Any]:
+    """Load the bundled Drammar narrative ontology directly from ``assets/drammar.ttl``."""
+    ttl = (_ASSETS_DIR / "drammar.ttl").read_bytes()
+    manifest = json.loads((_ASSETS_DIR / "drammar.policy.json").read_text(encoding="utf-8"))
+    imported = import_ontology_document(
+        ttl,
+        base_iri=manifest["base_iri"],
+        manifest=manifest,
+        limits=RDFReadLimits(max_bytes=256_000, max_triples=4096),
+    )
+    registry = imported.registry
+    class_id_to_name = {cls.class_id: cls.name for cls in registry.classes}
+    prop_id_to_name = {
+        prop.property_id: prop.property_id.removeprefix("onto:").upper()
+        for prop in registry.properties
+        if prop.datatype is None
+    }
+
+    entities: dict[str, dict[str, Any]] = {}
+    for cls in registry.classes:
+        spec: dict[str, Any] = {}
+        parents = [class_id_to_name[pid] for pid in cls.parent_ids if pid in class_id_to_name]
+        if parents:
+            spec["parents"] = parents
+        if cls.definition:
+            spec["definition"] = cls.definition
+        entities[cls.name] = spec
+
+    relations: dict[str, dict[str, Any]] = {}
+    for prop in registry.properties:
+        if prop.datatype is not None:
+            continue
+        key = prop_id_to_name[prop.property_id]
+        spec = {}
+        domains = [class_id_to_name[d] for d in prop.domains if d in class_id_to_name]
+        ranges = [class_id_to_name[r] for r in prop.ranges if r in class_id_to_name]
+        if len(domains) == 1:
+            spec["domain"] = domains[0]
+        elif len(domains) > 1:
+            spec["domain"] = domains
+        if len(ranges) == 1:
+            spec["range"] = ranges[0]
+        elif len(ranges) > 1:
+            spec["range"] = ranges
+        if prop.entailment:
+            inv = prop.entailment.inverse_of
+            if inv and inv in prop_id_to_name:
+                spec["inverse_of"] = prop_id_to_name[inv]
+            if prop.entailment.symmetric:
+                spec["symmetric"] = True
+            if prop.entailment.transitive:
+                spec["transitive"] = True
+        if prop.definition:
+            spec["definition"] = prop.definition
+        relations[key] = spec
+
+    return {"entities": entities, "relations": relations}
+
+
+_BIOMEDICAL_ONTOLOGY: dict[str, Any] = {
+    "entities": {
+        "BiologicalEntity": {
+            "definition": "Top-level biological concept in translational drug discovery.",
+        },
+        "MolecularTarget": {
+            "parents": ["BiologicalEntity"],
+            "definition": "Gene or protein target modulated by a therapeutic compound.",
+        },
+        "Gene": {
+            "parents": ["MolecularTarget"],
+            "definition": "Human or model-organism gene symbol (e.g. EGFR, KRAS, TP53).",
+        },
+        "Protein": {
+            "parents": ["MolecularTarget"],
+            "definition": "Protein, kinase, receptor, or enzyme encoded by a gene.",
+        },
+        "Pathway": {
+            "parents": ["BiologicalEntity"],
+            "definition": "Signaling or metabolic pathway (e.g. MAPK/ERK, PI3K/AKT).",
+        },
+        "CellType": {
+            "parents": ["BiologicalEntity"],
+            "definition": "Cell lineage, tissue cell type, or cancer cell line.",
+        },
+        "Disease": {
+            "parents": ["BiologicalEntity"],
+            "definition": "Clinical disease, indication, or oncology subtype.",
+        },
+        "Phenotype": {
+            "parents": ["BiologicalEntity"],
+            "definition": "Observable physiological, cellular, or clinical phenotype.",
+        },
+        "ChemicalEntity": {
+            "definition": "Chemical compound, drug candidate, or therapeutic modality.",
+        },
+        "SmallMolecule": {
+            "parents": ["ChemicalEntity"],
+            "definition": "Low-molecular-weight chemical compound or kinase inhibitor.",
+        },
+        "Biologic": {
+            "parents": ["ChemicalEntity"],
+            "definition": "Antibody, peptide, ADC, or nucleic-acid therapeutic.",
+        },
+        "Drug": {
+            "parents": ["ChemicalEntity"],
+            "definition": "Approved or investigational drug product.",
+        },
+        "EvidenceEntity": {
+            "definition": "Experimental or clinical evidence artifact supporting biomedical claims.",
+        },
+        "Assay": {
+            "parents": ["EvidenceEntity"],
+            "definition": "Biochemical, cellular, or in-vivo experimental assay (IC50, Kd, EC50).",
+        },
+        "ClinicalTrial": {
+            "parents": ["EvidenceEntity"],
+            "definition": "Interventional or observational clinical study (Phase I–III).",
+        },
+        "Biomarker": {
+            "parents": ["EvidenceEntity"],
+            "definition": "Diagnostic, prognostic, or predictive response biomarker.",
+        },
+        "AdverseEvent": {
+            "parents": ["EvidenceEntity"],
+            "definition": "Safety signal, toxicity, or treatment-emergent adverse event.",
+        },
+        "Publication": {
+            "parents": ["EvidenceEntity"],
+            "definition": "Peer-reviewed article, preprint, or regulatory filing.",
+        },
+    },
+    "relations": {
+        "TARGETS": {
+            "domain": "ChemicalEntity",
+            "range": "MolecularTarget",
+            "inverse_of": "TARGETED_BY",
+            "definition": "Compound engages or modulates a molecular target.",
+        },
+        "TARGETED_BY": {
+            "domain": "MolecularTarget",
+            "range": "ChemicalEntity",
+            "definition": "Inverse of TARGETS.",
+        },
+        "INHIBITS": {
+            "domain": "ChemicalEntity",
+            "range": ["MolecularTarget", "Pathway"],
+            "definition": "Compound inhibits enzymatic activity or pathway signaling.",
+        },
+        "ACTIVATES": {
+            "domain": "ChemicalEntity",
+            "range": ["MolecularTarget", "Pathway"],
+            "definition": "Compound acts as an agonist or activator of a target or pathway.",
+        },
+        "BINDS": {
+            "domain": "ChemicalEntity",
+            "range": "Protein",
+            "definition": "Direct physical binding interaction with a protein.",
+        },
+        "TREATS": {
+            "domain": "ChemicalEntity",
+            "range": "Disease",
+            "inverse_of": "TREATED_BY",
+            "definition": "Therapeutic indication or clinical efficacy against a disease.",
+        },
+        "TREATED_BY": {
+            "domain": "Disease",
+            "range": "ChemicalEntity",
+            "definition": "Inverse of TREATS.",
+        },
+        "CAUSES": {
+            "domain": "ChemicalEntity",
+            "range": "AdverseEvent",
+            "definition": "Treatment-associated adverse event or dose-limiting toxicity.",
+        },
+        "CONTRAINDICATED_FOR": {
+            "domain": "Drug",
+            "range": "Disease",
+            "definition": "Clinical contraindication in a disease or patient subpopulation.",
+        },
+        "ENCODES": {
+            "domain": "Gene",
+            "range": "Protein",
+            "definition": "Gene encodes a protein product.",
+        },
+        "PARTICIPATES_IN": {
+            "domain": "MolecularTarget",
+            "range": "Pathway",
+            "definition": "Gene or protein participates in a biological pathway.",
+        },
+        "PART_OF_PATHWAY": {
+            "domain": "Pathway",
+            "range": "Pathway",
+            "transitive": True,
+            "definition": "Sub-pathway containment (transitive).",
+        },
+        "UPREGULATES": {
+            "domain": ["MolecularTarget", "ChemicalEntity"],
+            "range": ["MolecularTarget", "Pathway"],
+            "definition": "Increases expression or signaling flux.",
+        },
+        "DOWNREGULATES": {
+            "domain": ["MolecularTarget", "ChemicalEntity"],
+            "range": ["MolecularTarget", "Pathway"],
+            "definition": "Decreases expression or signaling flux.",
+        },
+        "INTERACTS_WITH": {
+            "domain": "Protein",
+            "range": "Protein",
+            "symmetric": True,
+            "definition": "Protein-protein interaction (symmetric).",
+        },
+        "ASSOCIATED_WITH": {
+            "domain": ["MolecularTarget", "Pathway", "Biomarker"],
+            "range": ["Disease", "Phenotype"],
+            "symmetric": True,
+            "definition": "Genetic, mechanistic, or clinical association.",
+        },
+        "METABOLIZES": {
+            "domain": "Protein",
+            "range": "ChemicalEntity",
+            "definition": "Enzyme (e.g. CYP3A4) metabolizes a compound.",
+        },
+        "MEASURED_IN": {
+            "domain": ["ChemicalEntity", "MolecularTarget"],
+            "range": "Assay",
+            "definition": "Activity or affinity measured in an assay.",
+        },
+        "EVALUATED_IN": {
+            "domain": ["ChemicalEntity", "Disease"],
+            "range": "ClinicalTrial",
+            "definition": "Drug or indication evaluated in a clinical trial.",
+        },
+        "BIOMARKER_FOR": {
+            "domain": "Biomarker",
+            "range": ["Disease", "ChemicalEntity"],
+            "definition": "Biomarker predicts disease state or drug response.",
+        },
+    },
+}
 
 ONTOLOGY_PRESETS: dict[str, dict[str, Any]] = {
     "architecture": {
@@ -144,6 +389,56 @@ ONTOLOGY_PRESETS: dict[str, dict[str, Any]] = {
                 "filters": "",
                 "entity_types": "Dataset",
                 "reasoning": False,
+            },
+        ],
+    },
+    "drammar": {
+        "label": "Drammar narrative (22 classes · 30 relations)",
+        "description": (
+            "Full 4-level Drammar narrative ontology from assets/drammar.ttl: "
+            "Agents, Investigators, Suspects, Plans, Goals, Actions, Conflicts, "
+            "Timelines, and Places with inverse, symmetric, and transitive relations."
+        ),
+        "ontology": _drammar_ontology_dict(),
+        "suggested_queries": [
+            {
+                "label": "Investigator · plans & goals",
+                "query": "Holmes",
+                "filters": "",
+                "entity_types": "Agent",
+                "reasoning": True,
+            },
+            {
+                "label": "Timeline · PRECEDES transitive",
+                "query": "TimelineUnit",
+                "filters": "",
+                "entity_types": "DramaPerdurant",
+                "reasoning": True,
+            },
+        ],
+    },
+    "biomedical": {
+        "label": "Drug discovery & biomedical (18 classes · 20 relations)",
+        "description": (
+            "Multi-level translational drug-discovery schema: Genes, Proteins, "
+            "Pathways, Diseases, SmallMolecules, Biologics, Assays, ClinicalTrials, "
+            "and Biomarkers with inverse, symmetric, and transitive axioms."
+        ),
+        "ontology": _BIOMEDICAL_ONTOLOGY,
+        "suggested_queries": [
+            {
+                "label": "Targets & inhibitors · MolecularTarget",
+                "query": "EGFR",
+                "filters": "",
+                "entity_types": "MolecularTarget",
+                "reasoning": True,
+            },
+            {
+                "label": "Drug efficacy & safety",
+                "query": "Osimertinib",
+                "filters": "",
+                "entity_types": "ChemicalEntity",
+                "reasoning": True,
             },
         ],
     },
@@ -602,12 +897,18 @@ def _graph_summary(kb: KnowledgeBase) -> dict[str, Any]:
     }
 
 
+def _format_endpoint(value: Any) -> str:
+    if isinstance(value, (list, tuple)):
+        return " | ".join(str(item) for item in value if item) or "*"
+    return str(value) if value else "*"
+
+
 def _describe_relation(spec: Mapping[str, Any]) -> str:
     parts: list[str] = []
     domain = spec.get("domain")
     range_ = spec.get("range")
     if domain or range_:
-        parts.append(f"{domain or '*'} → {range_ or '*'}")
+        parts.append(f"{_format_endpoint(domain)} → {_format_endpoint(range_)}")
     if spec.get("inverse_of"):
         parts.append(f"inverse of {spec['inverse_of']}")
     if spec.get("symmetric"):
