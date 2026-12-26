@@ -185,12 +185,14 @@ def test_bad_embeddings_do_not_publish_partial_generation(backend, tmp_path, ide
 
 
 def test_build_admission_precedes_model_calls(backend, tmp_path, identity):
+    from synirmos.integrations.lancedb import _MAX_ITEMS, _MAX_PAYLOAD_BYTES
+
     model = FixtureEmbeddings()
     entry = item("e", "orchid")
     for corpus, error in [
         ([entry, entry], "duplicate"),
-        ([entry] * 4097, "at most"),
-        ([item("big", "x" * (32 * 1024 * 1024))], "byte limit"),
+        ([entry] * (_MAX_ITEMS + 1), "at most"),
+        ([item("big", "x" * _MAX_PAYLOAD_BYTES)], "byte limit"),
         ([item("invalid", "orchid", invalid=float("nan"))], "JSON"),
     ]:
         with pytest.raises(ValueError, match=error):

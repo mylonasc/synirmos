@@ -235,7 +235,7 @@ def _first_scalar(sources: list[dict], *keys: str) -> str | None:
 
 def _owner_property_chain(
     record_id: str,
-    entities: dict[str, EntityRecord],
+    props_by_id: dict[str, dict],
     parent_by_child: dict[str, str],
 ) -> list[dict]:
     chain: list[dict] = []
@@ -243,10 +243,10 @@ def _owner_property_chain(
     curr = parent_by_child.get(record_id)
     while curr and curr not in seen and len(chain) < 6:
         seen.add(curr)
-        ent = entities.get(curr)
-        if ent is None:
+        props = props_by_id.get(curr)
+        if props is None:
             break
-        chain.append(ent.properties.to_dict())
+        chain.append(props)
         curr = parent_by_child.get(curr)
     return chain
 
@@ -256,14 +256,23 @@ def record_filter_metadata(
     evidence_by_id: dict[str, EvidenceRecord],
     *,
     owner_props: list[dict] | None = None,
+    record_props: dict | None = None,
+    evidence_props_by_id: dict[str, dict] | None = None,
 ) -> dict[str, object]:
     """Compute unified filterable metadata for a graph entity, chunk, or relationship."""
-    props = record.properties.to_dict()
-    ev_props = [
-        ev.properties.to_dict()
-        for ev_id in record.evidence_ids
-        if (ev := evidence_by_id.get(ev_id)) is not None
-    ]
+    props = record.properties.to_dict() if record_props is None else record_props
+    if evidence_props_by_id is not None:
+        ev_props = [
+            ep
+            for ev_id in record.evidence_ids
+            if (ep := evidence_props_by_id.get(ev_id)) is not None
+        ]
+    else:
+        ev_props = [
+            ev.properties.to_dict()
+            for ev_id in record.evidence_ids
+            if (ev := evidence_by_id.get(ev_id)) is not None
+        ]
     sources = [props, *(owner_props or ()), *ev_props]
     meta: dict[str, object] = {}
 
@@ -356,11 +365,13 @@ def evidence_filter_metadata(
 
 def _project(context: ContextResult) -> dict[str, tuple[IndexItem, GraphRecord]]:
     entities = {entity.entity_id: entity for entity in context.entities}
+    props_by_id = {entity.entity_id: entity.properties.to_dict() for entity in context.entities}
     evidence_by_id = {ev.evidence_id: ev for ev in context.evidence}
+    ev_props_by_id = {ev.evidence_id: ev.properties.to_dict() for ev in context.evidence}
     same_as_peers, same_as_decisions = _same_as_groups(context.entities)
     parent_by_child: dict[str, str] = {}
     for entity in context.entities:
-        owner = entity.properties.to_dict().get("owner")
+        owner = props_by_id[entity.entity_id].get("owner")
         if isinstance(owner, str) and owner in entities:
             parent_by_child[entity.entity_id] = owner
     for edge in context.relationships:
@@ -377,16 +388,26 @@ def _project(context: ContextResult) -> dict[str, tuple[IndexItem, GraphRecord]]
         if not is_chunk and any(label in _NON_DOMAIN_NODE_LABELS for label in entity.labels):
             continue
         kind = "chunk" if is_chunk else "entity"
-        fields = (
-            _text_fields(entity, "text")
+        e_props = props_by_id[entity.entity_id]
+        field_names = (
+            ("text",)
             if kind == "chunk"
-            else _text_fields(entity, "name", "qualname", "path", "class_id", "description")
+            else ("name", "qualname", "path", "class_id", "description")
         )
+        fields = [
+            val for fn in field_names if isinstance(val := e_props.get(fn), str) and val.strip()
+        ]
         peers = same_as_peers.get(entity.entity_id, ())
         key = contract_id("hybrid-item", "node", entity.entity_id)
-        owner_chain = _owner_property_chain(entity.entity_id, entities, parent_by_child)
+        owner_chain = _owner_property_chain(entity.entity_id, props_by_id, parent_by_child)
         metadata: dict[str, object] = {
-            **record_filter_metadata(entity, evidence_by_id, owner_props=owner_chain),
+            **record_filter_metadata(
+                entity,
+                evidence_by_id,
+                owner_props=owner_chain,
+                record_props=e_props,
+                evidence_props_by_id=ev_props_by_id,
+            ),
             "record_type": kind,
             "graph_id": entity.entity_id,
             "graph_version": entity.version_id,
@@ -394,11 +415,11 @@ def _project(context: ContextResult) -> dict[str, tuple[IndexItem, GraphRecord]]
             "evidence_ids": list(entity.evidence_ids),
         }
         if kind == "chunk":
-            owner = entity.properties.to_dict().get("owner")
+            owner = e_props.get("owner")
             if isinstance(owner, str) and owner:
                 metadata["owner_id"] = owner
         if kind == "entity":
-            class_id = entity.properties.to_dict().get("class_id")
+            class_id = e_props.get("class_id")
             if isinstance(class_id, str) and class_id:
                 metadata["class_id"] = class_id
                 class_label = humanize_term(class_id)
@@ -420,12 +441,34 @@ def _project(context: ContextResult) -> dict[str, tuple[IndexItem, GraphRecord]]
             continue
         source = entities[edge.source_id]
         target = entities[edge.target_id]
-        source_label = (_text_fields(source, "name", "qualname", "path") or [source.entity_id])[0]
-        target_label = (_text_fields(target, "name", "qualname", "path") or [target.entity_id])[0]
+        src_props = props_by_id[edge.source_id]
+        tgt_props = props_by_id[edge.target_id]
+        source_label = next(
+            (
+                v
+                for k in ("name", "qualname", "path")
+                if isinstance(v := src_props.get(k), str) and v.strip()
+            ),
+            source.entity_id,
+        )
+        target_label = next(
+            (
+                v
+                for k in ("name", "qualname", "path")
+                if isinstance(v := tgt_props.get(k), str) and v.strip()
+            ),
+            target.entity_id,
+        )
         pred_label = humanize_term(edge.predicate_id) or edge.predicate_id
         key = contract_id("hybrid-item", "edge", edge.relationship_id)
+        edge_props = edge.properties.to_dict()
         metadata = {
-            **record_filter_metadata(edge, evidence_by_id),
+            **record_filter_metadata(
+                edge,
+                evidence_by_id,
+                record_props=edge_props,
+                evidence_props_by_id=ev_props_by_id,
+            ),
             "record_type": "relation",
             "graph_id": edge.relationship_id,
             "graph_version": edge.version_id,
@@ -433,16 +476,21 @@ def _project(context: ContextResult) -> dict[str, tuple[IndexItem, GraphRecord]]
             "predicate": edge.predicate_id,
             "source_id": edge.source_id,
             "target_id": edge.target_id,
-            "polarity": edge.properties.to_dict().get("polarity", ClaimPolarity.POSITIVE.value),
-            "epistemic_world": edge.properties.to_dict().get("epistemic_world", "world"),
-            "holder_agent_id": edge.properties.to_dict().get("holder_agent_id"),
+            "polarity": edge_props.get("polarity", ClaimPolarity.POSITIVE.value),
+            "epistemic_world": edge_props.get("epistemic_world", "world"),
+            "holder_agent_id": edge_props.get("holder_agent_id"),
             "evidence_ids": list(edge.evidence_ids),
         }
+        extra_edge_fields = [
+            v
+            for k in ("polarity", "description")
+            if isinstance(v := edge_props.get(k), str) and v.strip()
+        ]
         text = "\n".join(
             [
                 f"{source_label} {pred_label} {target_label}",
                 edge.predicate_id,
-                *_text_fields(edge, "polarity", "description"),
+                *extra_edge_fields,
             ]
         )
         projected[key] = (

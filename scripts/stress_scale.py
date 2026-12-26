@@ -16,6 +16,8 @@ from __future__ import annotations
 
 import argparse
 import json
+import math
+import random
 import re
 import resource
 import sys
@@ -1013,12 +1015,182 @@ def run_resumable_async(tier: Tier, root: Path) -> WorkloadOutcome:
     )
 
 
+def run_ann_crossover(tier: Tier, root: Path) -> WorkloadOutcome:
+    """Measure exact cosine vs. IVF_FLAT ANN crossover, recall, scope isolation, and reuse."""
+    t0 = perf_counter()
+    if find_spec("lancedb") is None:
+        return WorkloadOutcome(
+            workload="ann-crossover",
+            tier=tier,
+            ok=True,
+            elapsed_seconds=0.0,
+            peak_rss_mib=_peak_rss_mib(),
+            disk_bytes=0,
+            metrics={"skipped": "lancedb not installed"},
+            checks={"lancedb_optional_skip": True},
+        )
+
+    from synirmos.core.contracts import json_fingerprint
+    from synirmos.embeddings.hybrid import IndexIdentity, IndexItem
+    from synirmos.integrations.lancedb import LanceDBHybridIndex, default_ann_nprobes
+
+    sizes_by_tier: dict[Tier, tuple[int, ...]] = {
+        "smoke": (1_000, 5_000),
+        "medium": (1_000, 10_000, 25_000),
+        "large": (1_000, 10_000, 25_000, 50_000),
+    }
+    sizes = sizes_by_tier[tier]
+    dim = 32
+    rng = random.Random(192)
+    clusters = [[rng.gauss(0.0, 1.0) for _ in range(dim)] for _ in range(24)]
+
+    def _unit_vec(idx: int) -> list[float]:
+        base = clusters[idx % len(clusters)]
+        vec = [b + rng.gauss(0.0, 0.22) for b in base]
+        norm = math.hypot(*vec)
+        return [v / norm for v in vec]
+
+    class _ClusterEmbedder:
+        dimension = dim
+
+        def __init__(self, lookup: dict[str, list[float]]) -> None:
+            self._lookup = lookup
+            self.doc_calls = 0
+
+        def embed_documents(self, texts: list[str]) -> list[list[float]]:
+            self.doc_calls += 1
+            return [self._lookup[t] for t in texts]
+
+        def embed_query(self, text: str) -> list[float]:
+            return self._lookup[text]
+
+    checks: dict[str, bool] = {}
+    scale_rows: list[dict[str, Any]] = []
+    with log_stage("stress.ann_crossover", tier=tier, max_items=sizes[-1]):
+        root.mkdir(parents=True, exist_ok=True)
+        for n_items in sizes:
+            vec_lookup: dict[str, list[float]] = {}
+            items: list[IndexItem] = []
+            for i in range(n_items):
+                proj = "Apollo" if i % 2 == 0 else "Hermes"
+                txt = f"Service{i} cluster {i % len(clusters)} project {proj}"
+                vec_lookup[txt] = _unit_vec(i)
+                items.append(
+                    IndexItem(
+                        item_id=f"hybrid-item:{i:06d}",
+                        kind="entity",
+                        text=txt,
+                        metadata={"project": [proj], "labels": ["Service"]},
+                    )
+                )
+            query_texts = [items[i * (n_items // 12)].text for i in range(12)]
+            emb = _ClusterEmbedder(vec_lookup)
+
+            exact_id = IndexIdentity(
+                scope_fingerprint=json_fingerprint(["ann-bench", tier, n_items]),
+                projection_fingerprint=json_fingerprint(["proj", n_items]),
+                embedding_fingerprint=json_fingerprint(["emb", dim]),
+                dimension=dim,
+                vector_search="exact",
+            )
+            ann_id = exact_id.model_copy(update={"vector_search": "ann"})
+
+            t_eb = perf_counter()
+            exact_idx = LanceDBHybridIndex.build(root / f"exact-{n_items}", exact_id, items, emb)
+            exact_build_ms = (perf_counter() - t_eb) * 1000.0
+
+            # Measure exact cosine ground truth and latency.
+            exact_gt: list[set[str]] = []
+            exact_lats: list[float] = []
+            for qt in query_texts:
+                ts = perf_counter()
+                hits = exact_idx.search(qt, top_k=10, mode="vector")
+                exact_lats.append((perf_counter() - ts) * 1000.0)
+                exact_gt.append({h.item.item_id for h in hits})
+
+            # Reuse vectors via export_vectors() to build IVF_FLAT ANN generation (zero re-embedding!).
+            exported, _ = exact_idx.export_vectors()
+            precomputed = {iid: vec for iid, (_, vec) in exported.items()}
+            emb.doc_calls = 0
+            t_ab = perf_counter()
+            ann_idx = LanceDBHybridIndex.build(
+                root / f"ann-{n_items}",
+                ann_id,
+                items,
+                emb,
+                precomputed_vectors=precomputed,
+            )
+            ann_build_ms = (perf_counter() - t_ab) * 1000.0
+            checks[f"ann_reuse_zero_embeds_{n_items}"] = emb.doc_calls == 0
+
+            # Measure adaptive default nprobes vs legacy nprobes=1.
+            adaptive_nprobes = default_ann_nprobes(n_items)
+            ann_lats: list[float] = []
+            ann_recalls: list[float] = []
+            np1_recalls: list[float] = []
+            for qt, gt in zip(query_texts, exact_gt, strict=True):
+                ts = perf_counter()
+                hits = ann_idx.search(qt, top_k=10, mode="vector")
+                ann_lats.append((perf_counter() - ts) * 1000.0)
+                ann_recalls.append(len({h.item.item_id for h in hits} & gt) / max(1, len(gt)))
+                hits_1 = ann_idx.search(qt, top_k=10, mode="vector", nprobes=1)
+                np1_recalls.append(len({h.item.item_id for h in hits_1} & gt) / max(1, len(gt)))
+
+            # Verify scope/metadata prefilter isolation under ANN search.
+            scoped_hits = ann_idx.search(
+                query_texts[0],
+                top_k=10,
+                mode="vector",
+                sql_filter="array_has(col_project, 'Apollo')",
+            )
+            checks[f"ann_scope_isolation_{n_items}"] = bool(scoped_hits) and all(
+                "Apollo" in (h.item.metadata.get("project") or []) for h in scoped_hits
+            )
+
+            exact_lats.sort()
+            ann_lats.sort()
+            mean_adaptive_r10 = sum(ann_recalls) / len(ann_recalls)
+            mean_np1_r10 = sum(np1_recalls) / len(np1_recalls)
+            checks[f"ann_adaptive_recall_ok_{n_items}"] = mean_adaptive_r10 >= 0.90
+            checks[f"ann_adaptive_beats_or_matches_np1_{n_items}"] = (
+                mean_adaptive_r10 >= mean_np1_r10 - 1e-9
+            )
+
+            scale_rows.append(
+                {
+                    "items": n_items,
+                    "partitions": max(2, math.isqrt(n_items)),
+                    "adaptive_nprobes": adaptive_nprobes,
+                    "exact_build_ms": round(exact_build_ms, 1),
+                    "ann_build_ms": round(ann_build_ms, 1),
+                    "exact_p50_ms": round(exact_lats[len(exact_lats) // 2], 2),
+                    "exact_p95_ms": round(exact_lats[int(0.95 * (len(exact_lats) - 1))], 2),
+                    "ann_p50_ms": round(ann_lats[len(ann_lats) // 2], 2),
+                    "ann_p95_ms": round(ann_lats[int(0.95 * (len(ann_lats) - 1))], 2),
+                    "ann_recall_at_10": round(mean_adaptive_r10, 3),
+                    "legacy_np1_recall_at_10": round(mean_np1_r10, 3),
+                }
+            )
+
+    return WorkloadOutcome(
+        workload="ann-crossover",
+        tier=tier,
+        ok=all(checks.values()),
+        elapsed_seconds=round(perf_counter() - t0, 3),
+        peak_rss_mib=_peak_rss_mib(),
+        disk_bytes=_dir_bytes(root),
+        metrics={"scales": scale_rows},
+        checks=checks,
+    )
+
+
 WORKLOADS: dict[str, Callable[[Tier, Path], WorkloadOutcome]] = {
     "docling-pdf": run_docling_pdf,
     "repo-corpus": run_repo_corpus,
     "narrative-hubs": run_narrative_hubs,
     "corpus-churn": run_corpus_churn,
     "resumable-async": run_resumable_async,
+    "ann-crossover": run_ann_crossover,
 }
 
 

@@ -20,7 +20,7 @@ from .core.limits import ReadLimits
 from .core.logging import get_logger, log_stage
 from .core.primitives import ensure_utc
 from .core.temporal import ReadPoint, RevisionTiming, ValidInterval
-from .embeddings.hybrid import EmbeddingModel, ItemKind, VectorSearch
+from .embeddings.hybrid import EmbeddingModel, ItemKind
 from .extraction.prior_context import LinkSuggestion, select_prior_context
 from .facade import KnowledgeStore, Synirmos, TrustedAccess
 from .ontology import Ontology
@@ -43,13 +43,20 @@ from .resumable import (
 from .retrieval.context import RetrievalContext, RetrievalMode
 from .retrieval.local import (
     local_index_status,
+    prune_local_indexes,
     retire_local_index,
     retrieve_local,
     sync_local_index,
 )
 from .sources.text_document import CapturedDocument, capture_text
 from .storage.errors import ReadIntegrityError
-from .storage.index_sync import IndexStatus, SyncReport
+from .storage.index_sync import (
+    ANN_AUTO_THRESHOLD,
+    IndexStatus,
+    PruneReport,
+    SyncReport,
+    VectorSearchPolicy,
+)
 from .storage.local_replacement import document_records, lexical_projection, replacement_batch
 from .storage.local_supports import (
     SUPPORT_READ_LIMITS,
@@ -729,6 +736,11 @@ class KnowledgeBase:
         """Logically retire a generation (fail closed even after reopen; files preserved)."""
         retire_local_index(self._index_dir, generation_id)
 
+    def prune_retired_indexes(self) -> PruneReport:
+        """Reclaim disk space for retired generations not referenced by active pins."""
+        with self._sync_lock:
+            return prune_local_indexes(self._index_dir)
+
     def sync_index(
         self,
         *,
@@ -737,7 +749,9 @@ class KnowledgeBase:
         info_horizon: datetime | None = None,
         force_rebuild: bool = False,
         retire_previous: bool = False,
-        vector_search: VectorSearch = "exact",
+        prune_retired: bool = False,
+        vector_search: VectorSearchPolicy = "exact",
+        ann_threshold: int = ANN_AUTO_THRESHOLD,
     ) -> str:
         """Incrementally sync or rebuild a sealed LanceDB generation; returns generation_id."""
         with self._sync_lock:
@@ -752,7 +766,9 @@ class KnowledgeBase:
                 info_horizon=info_horizon,
                 force_rebuild=force_rebuild,
                 retire_previous=retire_previous,
+                prune_retired=prune_retired,
                 vector_search=vector_search,
+                ann_threshold=ann_threshold,
             )
             self._last_sync = report
             return report.generation_id
