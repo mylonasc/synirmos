@@ -156,7 +156,7 @@ describe("OntologyDesigner", () => {
 
     expect(screen.getByText("Relations (3)")).toBeInTheDocument();
 
-    const saveBtn = screen.getByRole("button", { name: /Apply Ontology/i });
+    const saveBtn = screen.getAllByRole("button", { name: /Apply Ontology/i })[0];
     expect(saveBtn).toBeEnabled();
     await user.click(saveBtn);
 

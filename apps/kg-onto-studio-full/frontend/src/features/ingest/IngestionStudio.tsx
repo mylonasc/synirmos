@@ -64,13 +64,64 @@ function formatBytes(bytes: number): string {
   return `${(bytes / (1024 * 1024)).toFixed(2)} MiB`;
 }
 
+const STORAGE_ENGINE_KEY = "synirmos.ingest.engine";
+const STORAGE_CTX_KEY = "synirmos.ingest.contextMode";
+const STORAGE_CONSENT_KEY = "synirmos.ingest.consent";
+
+function readStoredString(key: string, fallback: string): string {
+  try {
+    return window.sessionStorage.getItem(key) ?? fallback;
+  } catch {
+    return fallback;
+  }
+}
+
 export function IngestionStudio({ state }: IngestionStudioProps) {
   const [tab, setTab] = useState<InputTab>("pdf");
 
-  // Shared pipeline settings
-  const [engine, setEngine] = useState<string>(state.engines[0]?.id ?? "demo");
-  const [contextMode, setContextMode] = useState<ContextMode>("none");
-  const [consent, setConsent] = useState(false);
+  // Shared pipeline settings (persisted in sessionStorage so tab switches don't reset engine!)
+  const [engine, setEngineState] = useState<string>(() => {
+    const saved = readStoredString(STORAGE_ENGINE_KEY, "");
+    if (saved && state.engines.some((e) => e.id === saved)) return saved;
+    return state.engines[0]?.id ?? "demo";
+  });
+  const [contextMode, setContextModeState] = useState<ContextMode>(() => {
+    const saved = readStoredString(STORAGE_CTX_KEY, "none");
+    if (saved === "none" || saved === "structural" || saved === "graph" || saved === "hybrid") {
+      return saved;
+    }
+    return "none";
+  });
+  const [consent, setConsentState] = useState<boolean>(
+    () => readStoredString(STORAGE_CONSENT_KEY, "false") === "true",
+  );
+
+  function setEngine(next: string) {
+    setEngineState(next);
+    try {
+      window.sessionStorage.setItem(STORAGE_ENGINE_KEY, next);
+    } catch {
+      /* ignore */
+    }
+  }
+
+  function setContextMode(next: ContextMode) {
+    setContextModeState(next);
+    try {
+      window.sessionStorage.setItem(STORAGE_CTX_KEY, next);
+    } catch {
+      /* ignore */
+    }
+  }
+
+  function setConsent(next: boolean) {
+    setConsentState(next);
+    try {
+      window.sessionStorage.setItem(STORAGE_CONSENT_KEY, next ? "true" : "false");
+    } catch {
+      /* ignore */
+    }
+  }
   const [metadata, setMetadata] = useState<Record<string, string | number | boolean>>({});
   const [metaKey, setMetaKey] = useState("");
   const [metaVal, setMetaVal] = useState("");

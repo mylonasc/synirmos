@@ -288,6 +288,8 @@ export interface PdfIngestRunView {
   run_id: string;
   filename: string;
   key: string;
+  engine?: string;
+  ontology_preset?: string;
   status: string;
   stage: string;
   active: boolean;
@@ -300,6 +302,8 @@ export interface PdfIngestRunView {
   conversion_error_count?: number;
   conversion_errors?: string[];
   diagnostics?: string[];
+  domain_entities_added?: number | null;
+  domain_relations_added?: number | null;
   progress: IngestProgressSnapshot;
   document: SimpleDocumentRecord | null;
   report?: {

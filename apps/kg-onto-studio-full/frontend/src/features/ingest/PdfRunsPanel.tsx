@@ -135,6 +135,16 @@ export function PdfRunsPanel({
                   <code className="rounded bg-slate-900 px-1.5 py-0.5 text-[11px] text-slate-400">
                     {run.run_id}
                   </code>
+                  {run.engine && (
+                    <span className="rounded bg-slate-900 px-1.5 py-0.5 text-[10px] text-slate-300">
+                      engine: {run.engine}
+                    </span>
+                  )}
+                  {run.ontology_preset && (
+                    <span className="rounded bg-slate-900 px-1.5 py-0.5 text-[10px] text-slate-300">
+                      ontology: {run.ontology_preset}
+                    </span>
+                  )}
                   {p.conversion_reused && (
                     <span className="rounded bg-cyan-500/15 px-1.5 py-0.5 text-[10px] font-medium text-cyan-300">
                       Conversion reused
@@ -208,11 +218,35 @@ export function PdfRunsPanel({
                   </strong>
                 </span>
                 <span>
-                  Extracted: <strong className="text-slate-200">{p.entities}</strong> entities ·{" "}
-                  <strong className="text-slate-200">{p.relationships}</strong> relations
+                  Graph records: <strong className="text-slate-200">{p.entities}</strong> nodes ·{" "}
+                  <strong className="text-slate-200">{p.relationships}</strong> edges
+                  {typeof run.domain_entities_added === "number" && (
+                    <>
+                      {" "}
+                      (<strong className="text-indigo-300">+{run.domain_entities_added}</strong>{" "}
+                      domain entities,{" "}
+                      <strong className="text-indigo-300">+{run.domain_relations_added ?? 0}</strong>{" "}
+                      domain relations)
+                    </>
+                  )}
                 </span>
                 {p.elapsed_ms > 0 && <span>{(p.elapsed_ms / 1000).toFixed(2)}s</span>}
               </div>
+
+              {run.status === "completed" &&
+                run.engine !== "none" &&
+                run.domain_entities_added === 0 && (
+                  <div
+                    role="status"
+                    className="mt-2 rounded-lg border border-amber-500/35 bg-amber-500/10 px-3 py-1.5 text-[11px] text-amber-200"
+                  >
+                    0 domain entities matched the active ontology (
+                    <strong>{run.ontology_preset ?? "custom"}</strong>) using engine{" "}
+                    <strong>{run.engine ?? "demo"}</strong>. Only structural sections/passages were
+                    stored — pick an LLM (JERE) or GLiNER engine and apply a matching ontology in
+                    Step 1 to extract domain entities.
+                  </div>
+                )}
 
               {partial && (
                 <div

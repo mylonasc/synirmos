@@ -1759,6 +1759,8 @@ class SimplePdfRunManager:
                 "run_id": resolved_run_id,
                 "filename": filename,
                 "key": native_key,
+                "engine": engine,
+                "ontology_preset": meta.get("preset", "custom"),
                 "status": "pending",
                 "stage": "queued",
                 "started_at": started.isoformat(),
@@ -1768,6 +1770,8 @@ class SimplePdfRunManager:
                 "conversion_error_count": 0,
                 "conversion_errors": [],
                 "diagnostics": [],
+                "domain_entities_added": None,
+                "domain_relations_added": None,
                 "progress": IngestProgress(
                     run_id=resolved_run_id,
                     status="pending",
@@ -1822,6 +1826,7 @@ class SimplePdfRunManager:
                     DoclingServeClient(config, transport=transport) as docling,
                     _open_kb(ws_root, active_ontology) as kb,
                 ):
+                    before_summary = _graph_summary(kb)
                     handle = kb.ingest_docling_async(
                         captured,
                         docling,
@@ -1838,6 +1843,13 @@ class SimplePdfRunManager:
                     if cancel_event.is_set():
                         handle.cancel()
                     report = handle.wait()
+                    after_summary = _graph_summary(kb)
+                domain_entities_added = max(
+                    0, after_summary["entity_count"] - before_summary["entity_count"]
+                )
+                domain_relations_added = max(
+                    0, after_summary["relation_count"] - before_summary["relation_count"]
+                )
 
                 revision_id = report.base_revision_id or captured.revision.revision_id
                 doc_record = _record_pdf_document(
@@ -1875,6 +1887,8 @@ class SimplePdfRunManager:
                         rec["conversion_error_count"] = conv_err_count
                         rec["conversion_errors"] = conv_errs
                         rec["diagnostics"] = diags
+                        rec["domain_entities_added"] = domain_entities_added
+                        rec["domain_relations_added"] = domain_relations_added
                         rec["document"] = doc_record
                         rec["report"] = {
                             "run_id": report.run_id,

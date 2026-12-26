@@ -531,6 +531,25 @@ export function GraphExplorer({
             <div className="flex h-[540px] items-center justify-center rounded-xl border border-rose-500/40 bg-rose-500/10 p-6 text-xs text-rose-200">
               Failed to load subgraph: {firstPageQuery.error.message}
             </div>
+          ) : canvasData.nodes.length === 0 && documentId ? (
+            <div className="flex h-[540px] flex-col items-center justify-center rounded-xl border border-dashed border-slate-800 bg-slate-950/60 px-6 text-center">
+              <p className="text-sm font-medium text-slate-200">
+                No domain entities extracted for this document yet
+              </p>
+              <p className="mt-1.5 max-w-md text-xs text-slate-400">
+                Only structural sections and passages were stored (likely because the offline{" "}
+                <code className="text-slate-300">demo</code> pattern extractor ran, or the active
+                ontology did not match the document). Switch ontology in Step 1, choose an LLM
+                (JERE) or GLiNER extractor in Step 2, and re-ingest — or clear the document filter.
+              </p>
+              <button
+                type="button"
+                onClick={() => setDocumentId("")}
+                className="mt-4 rounded-lg border border-slate-700 bg-slate-900 px-3 py-1.5 text-xs font-medium text-slate-200 hover:bg-slate-800"
+              >
+                Show All Documents
+              </button>
+            </div>
           ) : (
             <GraphCanvas
               nodes={canvasData.nodes}
