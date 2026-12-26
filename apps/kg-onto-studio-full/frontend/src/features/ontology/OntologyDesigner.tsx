@@ -380,6 +380,19 @@ export function OntologyDesigner({ state }: OntologyDesignerProps) {
         </div>
 
         <div className="flex items-center gap-2">
+          {isDirty && (
+            <button
+              type="button"
+              disabled={
+                validationIssues.length > 0 || Boolean(jsonParseError) || saveMutation.isPending
+              }
+              onClick={handleSave}
+              className="inline-flex items-center gap-1.5 rounded-lg bg-indigo-600 px-3 py-1.5 text-xs font-semibold text-white shadow-sm transition hover:bg-indigo-500 disabled:opacity-40"
+            >
+              <Save className="h-3.5 w-3.5" />
+              {saveMutation.isPending ? "Saving..." : "Apply Ontology"}
+            </button>
+          )}
           <div className="inline-flex rounded-lg border border-slate-800 bg-slate-900 p-0.5">
             <button
               type="button"

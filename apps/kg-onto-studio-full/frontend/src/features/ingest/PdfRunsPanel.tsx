@@ -1,5 +1,6 @@
 import {
   AlertCircle,
+  AlertTriangle,
   CheckCircle2,
   Loader2,
   Play,
@@ -18,8 +19,23 @@ interface PdfRunsPanelProps {
   onUseRunIdForResume: (run: PdfIngestRunView) => void;
 }
 
-function statusMeta(status: string) {
-  switch (status) {
+function isPartialConversion(run: PdfIngestRunView): boolean {
+  return Boolean(
+    run.partial_conversion ||
+      (run.conversion_error_count ?? 0) > 0 ||
+      run.diagnostics?.includes("docling-partial-conversion"),
+  );
+}
+
+function statusMeta(run: PdfIngestRunView) {
+  if (run.status === "completed" && isPartialConversion(run)) {
+    return {
+      label: "Partial Conversion",
+      tone: "border-amber-500/50 bg-amber-500/15 text-amber-200",
+      icon: AlertTriangle,
+    };
+  }
+  switch (run.status) {
     case "completed":
       return {
         label: "Completed",
@@ -40,7 +56,7 @@ function statusMeta(status: string) {
       };
     default:
       return {
-        label: status.charAt(0).toUpperCase() + status.slice(1),
+        label: run.status.charAt(0).toUpperCase() + run.status.slice(1),
         tone: "border-indigo-500/40 bg-indigo-500/15 text-indigo-200",
         icon: Loader2,
       };
@@ -86,7 +102,8 @@ export function PdfRunsPanel({
 
       <div className="flex flex-col gap-2.5">
         {runs.map((run) => {
-          const meta = statusMeta(run.status);
+          const meta = statusMeta(run);
+          const partial = isPartialConversion(run);
           const Icon = meta.icon;
           const p = run.progress;
           const pct =
@@ -118,6 +135,24 @@ export function PdfRunsPanel({
                   <code className="rounded bg-slate-900 px-1.5 py-0.5 text-[11px] text-slate-400">
                     {run.run_id}
                   </code>
+                  {(run.extraction_config?.label || run.engine) && (
+                    <span className="rounded border border-indigo-500/30 bg-indigo-500/10 px-1.5 py-0.5 text-[10px] font-medium text-indigo-200">
+                      {run.extraction_config?.label || run.engine}
+                    </span>
+                  )}
+                  {run.extraction_config?.context_mode && (
+                    <span className="rounded bg-slate-900 px-1.5 py-0.5 text-[10px] text-slate-300">
+                      ctx: {run.extraction_config.context_mode}
+                    </span>
+                  )}
+                  {(run.ontology_preset ||
+                    typeof run.extraction_config?.ontology_classes === "number") && (
+                    <span className="rounded bg-slate-900 px-1.5 py-0.5 text-[10px] text-slate-300">
+                      ontology:{" "}
+                      {run.ontology_preset ??
+                        `${run.extraction_config?.ontology_classes ?? 0}C/${run.extraction_config?.ontology_relations ?? 0}R`}
+                    </span>
+                  )}
                   {p.conversion_reused && (
                     <span className="rounded bg-cyan-500/15 px-1.5 py-0.5 text-[10px] font-medium text-cyan-300">
                       Conversion reused
@@ -160,13 +195,15 @@ export function PdfRunsPanel({
                 <div
                   className={cn(
                     "h-full transition-all duration-300",
-                    run.status === "completed"
-                      ? "bg-emerald-500"
-                      : run.status === "failed"
-                        ? "bg-rose-500"
-                        : run.status === "cancelled"
-                          ? "bg-amber-500"
-                          : "bg-indigo-500",
+                    run.status === "completed" && partial
+                      ? "bg-amber-500"
+                      : run.status === "completed"
+                        ? "bg-emerald-500"
+                        : run.status === "failed"
+                          ? "bg-rose-500"
+                          : run.status === "cancelled"
+                            ? "bg-amber-500"
+                            : "bg-indigo-500",
                   )}
                   style={{ width: `${pct}%` }}
                 />
@@ -189,11 +226,59 @@ export function PdfRunsPanel({
                   </strong>
                 </span>
                 <span>
-                  Extracted: <strong className="text-slate-200">{p.entities}</strong> entities ·{" "}
-                  <strong className="text-slate-200">{p.relationships}</strong> relations
+                  Graph records: <strong className="text-slate-200">{p.entities}</strong> nodes ·{" "}
+                  <strong className="text-slate-200">{p.relationships}</strong> edges
+                  {typeof run.domain_entities_added === "number" && (
+                    <>
+                      {" "}
+                      (<strong className="text-indigo-300">+{run.domain_entities_added}</strong>{" "}
+                      domain entities,{" "}
+                      <strong className="text-indigo-300">+{run.domain_relations_added ?? 0}</strong>{" "}
+                      domain relations)
+                    </>
+                  )}
                 </span>
                 {p.elapsed_ms > 0 && <span>{(p.elapsed_ms / 1000).toFixed(2)}s</span>}
               </div>
+
+              {run.status === "completed" &&
+                run.engine !== "none" &&
+                run.domain_entities_added === 0 && (
+                  <div
+                    role="status"
+                    className="mt-2 rounded-lg border border-amber-500/35 bg-amber-500/10 px-3 py-1.5 text-[11px] text-amber-200"
+                  >
+                    0 domain entities matched the active ontology (
+                    <strong>{run.ontology_preset ?? "custom"}</strong>) using engine{" "}
+                    <strong>{run.engine ?? "demo"}</strong>. Only structural sections/passages were
+                    stored — pick an LLM (JERE) or GLiNER engine and apply a matching ontology in
+                    Step 1 to extract domain entities.
+                  </div>
+                )}
+
+              {partial && (
+                <div
+                  role="alert"
+                  className="mt-2 rounded-lg border border-amber-500/40 bg-amber-500/10 px-3 py-2 text-xs text-amber-200"
+                >
+                  <p className="font-semibold text-amber-300">
+                    Docling reported a partial conversion
+                    {(run.conversion_error_count ?? 0) > 0
+                      ? ` (${run.conversion_error_count} error${run.conversion_error_count === 1 ? "" : "s"})`
+                      : ""}
+                    — some pages were skipped.
+                  </p>
+                  {run.conversion_errors && run.conversion_errors.length > 0 && (
+                    <ul className="mt-1 list-disc space-y-0.5 pl-4 text-[11px] text-amber-100/90">
+                      {run.conversion_errors.slice(0, 3).map((msg, idx) => (
+                        <li key={idx} className="break-words">
+                          {msg.length > 220 ? `${msg.slice(0, 220)}…` : msg}
+                        </li>
+                      ))}
+                    </ul>
+                  )}
+                </div>
+              )}
 
               {run.error && <p className="mt-1.5 text-xs text-rose-300">{run.error}</p>}
             </div>

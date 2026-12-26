@@ -308,6 +308,19 @@ class DoclingServeClient:
                 headers=merged_headers or None,
                 **kwargs,
             )
+        except httpx.TimeoutException as exc:
+            _LOGGER.warning(
+                "docling-serve timed out after %.1fs for %s %s: %s",
+                self._config.timeout_seconds,
+                method,
+                path,
+                exc,
+            )
+            raise DoclingConnectionError(
+                f"docling-serve at {self._config.base_url} timed out after "
+                f"{self._config.timeout_seconds:.0f}s on {path}. Large multi-page PDFs on CPU "
+                f"may require a higher timeout_seconds or verifying that docling-serve is not overloaded."
+            ) from exc
         except httpx.HTTPError as exc:
             _LOGGER.warning("docling-serve request failed for %s %s: %s", method, path, exc)
             raise DoclingConnectionError(
@@ -316,8 +329,9 @@ class DoclingServeClient:
             ) from exc
         if response.status_code >= 400:
             detail = _extract_http_error_detail(response)
+            hint = _http_error_guidance(response.status_code, path, detail)
             raise DoclingConversionError(
-                f"docling-serve returned HTTP {response.status_code} for {path}: {detail}",
+                f"docling-serve returned HTTP {response.status_code} for {path}: {detail}{hint}",
                 status_code=response.status_code,
             )
         return response
@@ -349,7 +363,10 @@ def _build_conversion_result(
     status = str(payload.get("status") or "success")
     errors = _parse_errors(payload.get("errors"))
     if status.lower() == "failure":
-        detail = "; ".join(errors) if errors else "conversion failed"
+        unique_errors = list(dict.fromkeys(errors))
+        detail = "; ".join(unique_errors[:3]) if unique_errors else "conversion failed"
+        if len(errors) > len(unique_errors[:3]):
+            detail += f" (+{len(errors) - len(unique_errors[:3])} more error(s))"
         raise DoclingConversionError(
             f"docling-serve conversion failed for {fallback_filename!r}: {detail}",
             errors=errors,
@@ -447,6 +464,24 @@ def _parse_errors(raw: Any) -> tuple[str, ...]:
             if str(msg).strip():
                 messages.append(str(msg).strip())
     return tuple(messages)
+
+
+def _http_error_guidance(status_code: int, path: str, detail: str) -> str:
+    lower = detail.lower()
+    if status_code == 404 and "task result not found" in lower:
+        return (
+            " (Hint: docling-serve aborted or evicted the conversion task before producing a "
+            "result—commonly caused by GPU out-of-memory on CUDA images or sync-wait timeout on "
+            f"large PDFs. Check docling-serve logs or run CPU inference: {DOCLING_DOCKER_COMMAND})"
+        )
+    if status_code == 413:
+        return " (Hint: uploaded document exceeds docling-serve's server-side payload size limit.)"
+    if status_code >= 500:
+        return (
+            f" (Hint: docling-serve encountered an internal worker error on {path}; "
+            "inspect the docling-serve container logs for details.)"
+        )
+    return ""
 
 
 def _extract_http_error_detail(response: httpx.Response) -> str:

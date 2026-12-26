@@ -2,6 +2,7 @@ import { useState } from "react";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { useSimpleState } from "./api/queries";
 import { AppShell, type NavSection } from "./components/layout/AppShell";
+import { GraphExplorer } from "./features/graph/GraphExplorer";
 import { IngestionStudio } from "./features/ingest/IngestionStudio";
 import { OntologyDesigner } from "./features/ontology/OntologyDesigner";
 
@@ -15,20 +16,9 @@ const queryClient = new QueryClient({
 });
 
 const UPCOMING: Record<
-  Exclude<NavSection, "ontology" | "ingest">,
+  Exclude<NavSection, "ontology" | "ingest" | "graph">,
   { slice: string; title: string; summary: string; capabilities: string[] }
 > = {
-  graph: {
-    slice: "UI-3",
-    title: "Interactive Graph Explorer & UTF-8 Evidence Reader",
-    summary:
-      "Renderer-agnostic graph canvas port powered by cursor-paginated kb.subgraph() reads, paired with a resizable UTF-8 source-span evidence inspector.",
-    capabilities: [
-      "Pluggable GraphCanvas adapter interface so custom or third-party React/JS graph renderers drop in cleanly",
-      "Scoped filtering by document, project metadata, entity type, hops, and fanout",
-      "Cursor pagination (Load Next Page), truncation badges, double-click Ego Expand, and synchronized UTF-8 span highlighting",
-    ],
-  },
   retrieve: {
     slice: "UI-4",
     title: "Grounded Retrieval Workbench & Cypher Console",
@@ -67,8 +57,9 @@ export function WorkbenchApp() {
     >
       {state && section === "ontology" && <OntologyDesigner state={state} />}
       {state && section === "ingest" && <IngestionStudio state={state} />}
+      {state && section === "graph" && <GraphExplorer state={state} />}
 
-      {state && section !== "ontology" && section !== "ingest" && (
+      {state && section !== "ontology" && section !== "ingest" && section !== "graph" && (
         <div className="mx-auto max-w-3xl rounded-2xl border border-slate-800 bg-slate-900/60 p-8">
           <span className="rounded-md bg-indigo-500/15 px-2.5 py-1 text-xs font-semibold text-indigo-300 ring-1 ring-inset ring-indigo-500/30">
             Scheduled for {UPCOMING[section].slice}

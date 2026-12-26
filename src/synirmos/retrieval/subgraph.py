@@ -63,11 +63,15 @@ _INTERNAL_LABELS: frozenset[str] = frozenset(
         "WorldAccessibility",
     }
 )
-_STRUCTURAL_LABELS: frozenset[str] = frozenset({"Document", "Section", "Chunk", "Note"})
+_STRUCTURAL_LABELS: frozenset[str] = frozenset(
+    {"Document", "Section", "Chunk", "Note", "Table", "Figure"}
+)
 _NON_DOMAIN_LABELS: frozenset[str] = (
     _INTERNAL_LABELS | _STRUCTURAL_LABELS | frozenset({"ReviewedSameAs", "ReviewedSynthesis"})
 )
-_STRUCTURAL_REL_TYPES: frozenset[str] = frozenset({"PART_OF", "NEXT_CHUNK", "MENTIONS"})
+_STRUCTURAL_REL_TYPES: frozenset[str] = frozenset(
+    {"PART_OF", "NEXT_CHUNK", "MENTIONS", "HAS_SECTION", "HAS_TABLE", "HAS_FIGURE"}
+)
 _PROVENANCE_PREFIX = "prov_"
 
 __all__ = [
@@ -348,7 +352,7 @@ def _resolve_document_scope_current(
         rev = props.get("revision_id")
         if isinstance(rev, str) and rev:
             rev_ids.add(rev)
-        for field in ("title", "source_key"):
+        for field in ("title", "source_key", "key", "filename"):
             val = props.get(field)
             if isinstance(val, str) and val:
                 doc_keys.add(val)
@@ -360,17 +364,23 @@ def _resolve_document_scope_current(
             _record_doc(document_id, found[document_id][1])
         else:
             for nid, _, props in graph.nodes_with_label("Document"):
-                if props.get("title") == document_id or props.get("source_key") == document_id:
+                if (
+                    props.get("title") == document_id
+                    or props.get("source_key") == document_id
+                    or props.get("key") == document_id
+                    or props.get("filename") == document_id
+                ):
                     _record_doc(nid, props)
     elif revision_id is not None:
         for nid, _, props in graph.nodes_with_label("Document"):
             if props.get("revision_id") == revision_id:
                 _record_doc(nid, props)
 
-    # Walk Document <-PART_OF- Section <-PART_OF- Chunk and Note nodes to collect MENTIONS targets.
+    # Walk Document -> HAS_SECTION/HAS_TABLE/HAS_FIGURE and <-PART_OF- Section/Table/Figure/Chunk
+    # to collect all structural containers and MENTIONS targets (covers both text and Docling PDFs).
     struct_ids: set[str] = set(doc_ids)
     frontier = set(doc_ids)
-    for _ in range(3):
+    for _ in range(4):
         if not frontier:
             break
         next_f: set[str] = set()
@@ -379,10 +389,15 @@ def _resolve_document_scope_current(
                 if child not in struct_ids:
                     struct_ids.add(child)
                     next_f.add(child)
+            for rel in ("HAS_SECTION", "HAS_TABLE", "HAS_FIGURE"):
+                for child in graph.neighbors(sid, rel, "out"):
+                    if child not in struct_ids:
+                        struct_ids.add(child)
+                        next_f.add(child)
         frontier = next_f
 
     if rev_ids or doc_keys:
-        for lbl in ("Note", "Chunk", "Section"):
+        for lbl in ("Note", "Chunk", "Section", "Table", "Figure"):
             for nid, _, props in graph.nodes_with_label(lbl):
                 if props.get("revision_id") in rev_ids or props.get("key") in doc_keys:
                     struct_ids.add(nid)
@@ -391,95 +406,329 @@ def _resolve_document_scope_current(
     for sid in struct_ids:
         for target in graph.neighbors(sid, "MENTIONS", "out"):
             mentioned.add(target)
-        for target in graph.neighbors(sid, "HAS_SECTION", "out"):
-            for sub in graph.neighbors(target, "MENTIONS", "out"):
-                mentioned.add(sub)
     return doc_ids, rev_ids, mentioned
+
+
+_MAX_STRUCTURE_NODES = 250
+_MAX_PASSAGE_TEXT_CHARS = 12_000
+
+
+def _doc_matches_scope(
+    nid: str,
+    props: Mapping[str, Any],
+    *,
+    document_id: str | None,
+    revision_id: str | None,
+    rev_ids: set[str],
+) -> bool:
+    if document_id is not None:
+        return (
+            nid == document_id
+            or props.get("title") == document_id
+            or props.get("source_key") == document_id
+            or props.get("key") == document_id
+            or props.get("filename") == document_id
+        )
+    if revision_id is not None:
+        rev = props.get("revision_id")
+        return rev == revision_id
+    if rev_ids:
+        rev = props.get("revision_id")
+        return rev in rev_ids or any(
+            isinstance(r, str) and r.startswith(f"{rev}:") for r in rev_ids if rev
+        )
+    return True
+
+
+def _collect_docling_structure(
+    graph: GestaltGraphStore,
+    doc_id: str,
+    doc: dict[str, Any],
+    *,
+    page_node_ids: set[str],
+    container_nodes: dict[str, dict[str, Any]],
+    chunk_nodes: dict[str, dict[str, Any]],
+    struct_edges: list[tuple[str, str, str]],
+    mentions: list[tuple[str, str]],
+    seen_mentions: set[tuple[str, str]],
+    budget_remaining: int,
+) -> int:
+    """Walk Docling Document -> HAS_SECTION/HAS_TABLE/HAS_FIGURE <- PART_OF <- Chunk -> MENTIONS."""
+    rel_kind_map = (
+        ("HAS_SECTION", "Section"),
+        ("HAS_TABLE", "Table"),
+        ("HAS_FIGURE", "Figure"),
+    )
+    remaining = budget_remaining
+    for rel_type, expected_kind in rel_kind_map:
+        if remaining <= 0:
+            break
+        child_ids = graph.neighbors(doc_id, rel_type, "out")
+        if not child_ids:
+            continue
+        batch = graph.get_nodes_batch(child_ids)
+        for cid in child_ids:
+            if remaining <= 0:
+                break
+            entry = batch.get(cid)
+            if entry is None:
+                continue
+            clabels, cprops = entry
+            kind = (
+                expected_kind
+                if expected_kind in clabels
+                else (clabels[0] if clabels else expected_kind)
+            )
+            if cid not in container_nodes:
+                container_nodes[cid] = {
+                    "id": cid,
+                    "kind": kind,
+                    "heading": cprops.get("heading"),
+                    "title": cprops.get("heading")
+                    or cprops.get("caption")
+                    or cprops.get("label")
+                    or cprops.get("key")
+                    or kind,
+                    "key": cprops.get("key"),
+                    "source_key": cprops.get("source_key"),
+                    "pages": cprops.get("pages"),
+                    "document_title": doc.get("title"),
+                    "revision_id": doc.get("revision_id"),
+                }
+                remaining -= 1
+            struct_edges.append((doc_id, rel_type, cid))
+            for target in graph.neighbors(cid, "MENTIONS", "out"):
+                if target in page_node_ids and (cid, target) not in seen_mentions:
+                    seen_mentions.add((cid, target))
+                    mentions.append((cid, target))
+
+            # Collect native-passage Chunk children linked via PART_OF (deduped by text)
+            chk_ids = graph.neighbors(cid, "PART_OF", "in")
+            if not chk_ids or remaining <= 0:
+                continue
+            chk_batch = graph.get_nodes_batch(chk_ids)
+            seen_texts: set[str] = set()
+            for chk_id in chk_ids:
+                if remaining <= 0:
+                    break
+                c_entry = chk_batch.get(chk_id)
+                if c_entry is None:
+                    continue
+                chk_labels, chk_props = c_entry
+                if "Chunk" not in chk_labels:
+                    continue
+                raw_text = str(chk_props.get("text") or "")
+                if raw_text and not container_nodes[cid].get("text"):
+                    container_nodes[cid]["text"] = raw_text[:_MAX_PASSAGE_TEXT_CHARS]
+                if raw_text in seen_texts:
+                    continue
+                seen_texts.add(raw_text)
+                if chk_id not in chunk_nodes:
+                    chunk_nodes[chk_id] = {
+                        "id": chk_id,
+                        "kind": "Chunk",
+                        "owner_id": cid,
+                        "heading": container_nodes[cid].get("heading"),
+                        "title": (raw_text[:48] + "…")
+                        if len(raw_text) > 48
+                        else (raw_text or "Chunk"),
+                        "text": raw_text[:_MAX_PASSAGE_TEXT_CHARS],
+                        "pages": cprops.get("pages"),
+                        "source_key": cprops.get("source_key"),
+                        "document_title": doc.get("title"),
+                        "span_start": chk_props.get("span_start", 0),
+                        "span_end": chk_props.get("span_end", 0),
+                        "revision_id": doc.get("revision_id"),
+                    }
+                    remaining -= 1
+                struct_edges.append((chk_id, "PART_OF", cid))
+                for target in graph.neighbors(chk_id, "MENTIONS", "out"):
+                    if target in page_node_ids and (chk_id, target) not in seen_mentions:
+                        seen_mentions.add((chk_id, target))
+                        mentions.append((chk_id, target))
+    return remaining
+
+
+def _docling_doc_mentions_page(
+    graph: GestaltGraphStore, doc_nid: str, page_node_ids: set[str]
+) -> bool:
+    for rel_type in ("HAS_SECTION", "HAS_TABLE", "HAS_FIGURE"):
+        for cid in graph.neighbors(doc_nid, rel_type, "out"):
+            for target in graph.neighbors(cid, "MENTIONS", "out"):
+                if target in page_node_ids:
+                    return True
+    return False
+
+
+def _collect_text_structure(
+    graph: GestaltGraphStore,
+    doc_id: str,
+    doc: dict[str, Any],
+    *,
+    page_node_ids: set[str],
+    section_nodes: dict[str, dict[str, Any]],
+    chunk_nodes: dict[str, dict[str, Any]],
+    struct_edges: list[tuple[str, str, str]],
+    mentions: list[tuple[str, str]],
+    seen_mentions: set[tuple[str, str]],
+    budget_remaining: int,
+) -> int:
+    """Walk Text/Markdown Document <-PART_OF- Section <-PART_OF- Chunk(occurrence:...)."""
+    remaining = budget_remaining
+    for sec_id in graph.neighbors(doc_id, "PART_OF", "in"):
+        if remaining <= 0:
+            break
+        sec_found = graph.get_nodes_batch([sec_id])
+        if sec_id not in sec_found:
+            continue
+        sec_labels, sec_props = sec_found[sec_id]
+        if "Section" not in sec_labels:
+            continue
+        section_nodes[sec_id] = {
+            "id": sec_id,
+            "kind": "Section",
+            "heading": sec_props.get("heading"),
+            "title": sec_props.get("heading") or doc.get("title"),
+            "ordinal": sec_props.get("ordinal", 0),
+            "span_start": sec_props.get("span_start"),
+            "span_end": sec_props.get("span_end"),
+            "document_title": doc.get("title"),
+            "revision_id": doc.get("revision_id"),
+        }
+        remaining -= 1
+        struct_edges.append((sec_id, "PART_OF", doc_id))
+
+        for chk_id in graph.neighbors(sec_id, "PART_OF", "in"):
+            if remaining <= 0 or not chk_id.startswith("occurrence:"):
+                continue
+            chk_found = graph.get_nodes_batch([chk_id])
+            if chk_id not in chk_found:
+                continue
+            chk_labels, chk_props = chk_found[chk_id]
+            if "Chunk" not in chk_labels:
+                continue
+            raw_text = str(chk_props.get("text") or "")
+            chunk_nodes[chk_id] = {
+                "id": chk_id,
+                "kind": "Chunk",
+                "owner_id": sec_id,
+                "heading": sec_props.get("heading"),
+                "title": f"Chunk {chk_props.get('span_start', 0)}..{chk_props.get('span_end', 0)}",
+                "text": raw_text[:_MAX_PASSAGE_TEXT_CHARS],
+                "document_title": doc.get("title"),
+                "span_start": chk_props.get("span_start", 0),
+                "span_end": chk_props.get("span_end", 0),
+                "revision_id": doc.get("revision_id"),
+            }
+            remaining -= 1
+            struct_edges.append((chk_id, "PART_OF", sec_id))
+            for target in graph.neighbors(chk_id, "MENTIONS", "out"):
+                if target in page_node_ids and (chk_id, target) not in seen_mentions:
+                    seen_mentions.add((chk_id, target))
+                    mentions.append((chk_id, target))
+    return remaining
 
 
 def _load_structure_for_page_current(
     graph: GestaltGraphStore,
     page_nodes: list[SubgraphNode],
     evidence_map: dict[str, SubgraphEvidence],
+    *,
+    document_id: str | None = None,
+    revision_id: str | None = None,
 ) -> tuple[
     tuple[dict[str, Any], ...],
     tuple[tuple[str, str, str], ...],
     tuple[tuple[str, str], ...],
     dict[str, tuple[str, ...]],
 ]:
-    """Build bounded Document/Section/Chunk structure covering only the returned page's entities."""
+    """Build bounded Document/Section/Table/Figure/Chunk structure for the current view."""
     rev_ids: set[str] = set()
     for ev in evidence_map.values():
         if ev.span and ev.span.get("revision_id"):
             rev_ids.add(str(ev.span["revision_id"]))
+        prop_rev = ev.properties.get("revision_id")
+        if isinstance(prop_rev, str) and prop_rev:
+            rev_ids.add(prop_rev)
 
     doc_nodes: dict[str, dict[str, Any]] = {}
     section_nodes: dict[str, dict[str, Any]] = {}
     chunk_nodes: dict[str, dict[str, Any]] = {}
+    page_node_ids = {n.id for n in page_nodes}
 
     for nid, _, props in graph.nodes_with_label("Document"):
-        rev = props.get("revision_id")
-        if rev_ids and rev not in rev_ids:
+        matched = _doc_matches_scope(
+            nid,
+            props,
+            document_id=document_id,
+            revision_id=revision_id,
+            rev_ids=rev_ids
+            if (document_id is None and revision_id is None and page_nodes)
+            else set(),
+        )
+        if (
+            not matched
+            and document_id is None
+            and revision_id is None
+            and not props.get("revision_id")
+            and page_node_ids
+            and _docling_doc_mentions_page(graph, nid, page_node_ids)
+        ):
+            matched = True
+        if not matched:
             continue
         doc_nodes[nid] = {
             "id": nid,
             "kind": "Document",
-            "title": props.get("title") or nid,
-            "revision_id": rev,
+            "title": props.get("title") or props.get("filename") or props.get("key") or nid,
+            "revision_id": props.get("revision_id"),
+            "filename": props.get("filename"),
+            "page_count": props.get("page_count"),
         }
 
     struct_edges: list[tuple[str, str, str]] = []
-    for doc_id, doc in doc_nodes.items():
-        for sec_id in graph.neighbors(doc_id, "PART_OF", "in"):
-            sec_found = graph.get_nodes_batch([sec_id])
-            if sec_id not in sec_found:
-                continue
-            sec_labels, sec_props = sec_found[sec_id]
-            if "Section" not in sec_labels:
-                continue
-            section_nodes[sec_id] = {
-                "id": sec_id,
-                "kind": "Section",
-                "heading": sec_props.get("heading"),
-                "ordinal": sec_props.get("ordinal", 0),
-                "span_start": sec_props.get("span_start"),
-                "span_end": sec_props.get("span_end"),
-                "revision_id": doc.get("revision_id"),
-                "title": doc.get("title"),
-            }
-            struct_edges.append((sec_id, "PART_OF", doc_id))
+    mentions: list[tuple[str, str]] = []
+    mention_evidence: dict[str, list[str]] = {}
+    seen_mentions: set[tuple[str, str]] = set()
+    budget = max(0, _MAX_STRUCTURE_NODES - len(doc_nodes))
 
-            for chk_id in graph.neighbors(sec_id, "PART_OF", "in"):
-                if not chk_id.startswith("occurrence:"):
-                    continue
-                chk_found = graph.get_nodes_batch([chk_id])
-                if chk_id not in chk_found:
-                    continue
-                chk_labels, chk_props = chk_found[chk_id]
-                if "Chunk" not in chk_labels:
-                    continue
-                chunk_nodes[chk_id] = {
-                    "id": chk_id,
-                    "kind": "Chunk",
-                    "span_start": chk_props.get("span_start", 0),
-                    "span_end": chk_props.get("span_end", 0),
-                    "revision_id": doc.get("revision_id"),
-                    "title": doc.get("title"),
-                }
-                struct_edges.append((chk_id, "PART_OF", sec_id))
+    for doc_id, doc in doc_nodes.items():
+        if budget <= 0:
+            break
+        budget = _collect_text_structure(
+            graph,
+            doc_id,
+            doc,
+            page_node_ids=page_node_ids,
+            section_nodes=section_nodes,
+            chunk_nodes=chunk_nodes,
+            struct_edges=struct_edges,
+            mentions=mentions,
+            seen_mentions=seen_mentions,
+            budget_remaining=budget,
+        )
+        budget = _collect_docling_structure(
+            graph,
+            doc_id,
+            doc,
+            page_node_ids=page_node_ids,
+            container_nodes=section_nodes,
+            chunk_nodes=chunk_nodes,
+            struct_edges=struct_edges,
+            mentions=mentions,
+            seen_mentions=seen_mentions,
+            budget_remaining=budget,
+        )
 
     chunks_by_rev: dict[str, list[dict[str, Any]]] = {}
     for chk in chunk_nodes.values():
-        if chk.get("revision_id"):
+        if chk.get("revision_id") and chk["id"].startswith("occurrence:"):
             chunks_by_rev.setdefault(str(chk["revision_id"]), []).append(chk)
     for bucket in chunks_by_rev.values():
         bucket.sort(key=lambda item: (item.get("span_start") or 0, item.get("span_end") or 0))
         for prev_chk, next_chk in zip(bucket, bucket[1:], strict=False):
             struct_edges.append((prev_chk["id"], "NEXT_CHUNK", next_chk["id"]))
 
-    mentions: list[tuple[str, str]] = []
-    mention_evidence: dict[str, list[str]] = {}
-    seen_mentions: set[tuple[str, str]] = set()
     for node in page_nodes:
         for eid in node.evidence_ids:
             ev = evidence_map.get(eid)
@@ -908,9 +1157,15 @@ def read_local_subgraph(
         struct_edges: tuple[tuple[str, str, str], ...] = ()
         struct_mentions: tuple[tuple[str, str], ...] = ()
         struct_mention_ev: dict[str, tuple[str, ...]] = {}
-        if include_structure and not local_pin.is_historical and page_nodes:
+        if include_structure and not local_pin.is_historical:
             struct_nodes, struct_edges, struct_mentions, struct_mention_ev = (
-                _load_structure_for_page_current(graph, page_nodes, page_ev_map)
+                _load_structure_for_page_current(
+                    graph,
+                    page_nodes,
+                    page_ev_map,
+                    document_id=document_id,
+                    revision_id=revision_id,
+                )
             )
 
         next_offset = offset + len(page_node_ids)

@@ -251,4 +251,51 @@ describe("IngestionStudio", () => {
       }),
     );
   });
+
+  it("surfaces Partial Conversion badge and Docling errors when a PDF run partially fails", async () => {
+    vi.spyOn(simpleApi, "listIngestRuns").mockResolvedValue({
+      runs: [
+        {
+          run_id: "pdf-partial-1",
+          filename: "paper.pdf",
+          key: "paper",
+          status: "completed",
+          stage: "completed",
+          active: false,
+          can_cancel: false,
+          can_resume: false,
+          started_at: "2026-12-26T16:22:24Z",
+          updated_at: "2026-12-26T16:22:35Z",
+          error: null,
+          partial_conversion: true,
+          conversion_error_count: 26,
+          conversion_errors: ["CUDA out of memory. Tried to allocate 100.00 MiB."],
+          diagnostics: ["docling-partial-conversion"],
+          progress: {
+            run_id: "pdf-partial-1",
+            status: "completed",
+            stage: "completed",
+            total_batches: 1,
+            completed_batches: 1,
+            total_passages: 2,
+            completed_passages: 2,
+            cached_passages: 0,
+            conversion_reused: false,
+            entities: 4,
+            relationships: 3,
+            passages: 2,
+            elapsed_ms: 7400,
+            message: "",
+            error: null,
+          },
+          document: null,
+        },
+      ],
+    });
+
+    renderStudio();
+    expect(await screen.findByText("Partial Conversion")).toBeInTheDocument();
+    expect(screen.getByText(/Docling reported a partial conversion \(26 errors\)/i)).toBeInTheDocument();
+    expect(screen.getByText(/CUDA out of memory/i)).toBeInTheDocument();
+  });
 });

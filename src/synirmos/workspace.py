@@ -15,13 +15,17 @@ from uuid import UUID, uuid4
 from .core.context import ContextRequest, KnowledgeQuery, ResultStatus
 from .core.contracts import ArtifactSpec, SourceKey, json_fingerprint
 from .core.documents import ContentReference, TextDocument
-from .core.graph import ApprovalStatus, Visibility, WriteLimits
+from .core.graph import ApprovalStatus, GraphWriteBatch, Visibility, WriteLimits
 from .core.limits import ReadLimits
 from .core.logging import get_logger, log_stage
 from .core.primitives import ensure_utc
 from .core.temporal import ReadPoint, RevisionTiming, ValidInterval
 from .embeddings.hybrid import EmbeddingModel, ItemKind
-from .extraction.prior_context import LinkSuggestion, select_prior_context
+from .extraction.prior_context import (
+    BatchPriorContextCache,
+    LinkSuggestion,
+    select_prior_context,
+)
 from .facade import KnowledgeStore, Synirmos, TrustedAccess
 from .ontology import Ontology
 from .parsing.enrichment import Enricher, Enrichment, parse_enriched
@@ -50,6 +54,7 @@ from .retrieval.local import (
 )
 from .retrieval.subgraph import SubgraphPage, read_local_subgraph
 from .sources.text_document import CapturedDocument, capture_text
+from .storage.batches import iter_write_batches
 from .storage.errors import ReadIntegrityError
 from .storage.index_sync import (
     ANN_AUTO_THRESHOLD,
@@ -352,6 +357,7 @@ class KnowledgeBase:
                 prior_provider = None
                 if pipeline.context in {"graph", "hybrid"}:
                     strategy = pipeline.context
+                    prior_cache = BatchPriorContextCache()
 
                     def _prior(passage_text: str):
                         return select_prior_context(
@@ -377,6 +383,7 @@ class KnowledgeBase:
                             reasoning=pipeline.context_reasoning,
                             on_missing_index=pipeline.on_missing_index,
                             subject_source_instance=batch.source_instance,
+                            batch_cache=prior_cache,
                         )
 
                     prior_provider = _prior
@@ -451,9 +458,20 @@ class KnowledgeBase:
                 t_write = perf_counter()
                 written_records = len(writes.entities) + len(writes.relationships)
                 if writes.entities or writes.relationships:
-                    self._graph.writer(
+                    writer = self._graph.writer(
                         profile=profile, policy=self._policy, limits=effective_limits
-                    ).write(writes)
+                    )
+                    if writer.encoded_payload_bytes(writes) <= effective_limits.max_payload_bytes:
+                        writer.write(writes)
+                    else:
+                        for sub_batch in iter_write_batches(
+                            (*writes.entities, *writes.relationships),
+                            context=writes.context,
+                            limits=effective_limits,
+                            payload_size=writer.encoded_payload_bytes,
+                        ):
+                            if isinstance(sub_batch, GraphWriteBatch):
+                                writer.write(sub_batch)
                     self._graph.prepare_reads()
                 if ontology_fingerprint is not None:
                     prev_bound = self._bound_ontologies.get(ontology_fingerprint)

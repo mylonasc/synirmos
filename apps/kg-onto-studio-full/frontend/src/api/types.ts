@@ -173,7 +173,10 @@ export interface SubgraphEvidenceSpan {
 
 export interface SubgraphEvidence {
   evidence_id: string;
-  span: SubgraphEvidenceSpan;
+  span: SubgraphEvidenceSpan | null;
+  locator?: string | null;
+  quote?: string | null;
+  source_instance?: string | null;
   properties: Record<string, unknown>;
 }
 
@@ -284,10 +287,26 @@ export interface IngestProgressSnapshot {
   error: string | null;
 }
 
+export interface ExtractionConfigSummary {
+  extractor?: string;
+  provider?: string | null;
+  model?: string | null;
+  label?: string;
+  context_mode?: string;
+  on_schema_error?: string;
+  ontology_fingerprint?: string | null;
+  ontology_classes?: number;
+  ontology_relations?: number;
+  max_pages_per_batch?: number;
+}
+
 export interface PdfIngestRunView {
   run_id: string;
   filename: string;
   key: string;
+  engine?: string;
+  ontology_preset?: string;
+  extraction_config?: ExtractionConfigSummary;
   status: string;
   stage: string;
   active: boolean;
@@ -296,6 +315,12 @@ export interface PdfIngestRunView {
   started_at: string | null;
   updated_at: string | null;
   error: string | null;
+  partial_conversion?: boolean;
+  conversion_error_count?: number;
+  conversion_errors?: string[];
+  diagnostics?: string[];
+  domain_entities_added?: number | null;
+  domain_relations_added?: number | null;
   progress: IngestProgressSnapshot;
   document: SimpleDocumentRecord | null;
   report?: {

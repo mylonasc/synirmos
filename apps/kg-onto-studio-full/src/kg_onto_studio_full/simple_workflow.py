@@ -61,8 +61,10 @@ MAX_TEXT_CHARS = 48_000
 MAX_PDF_BYTES = 50 * 1024 * 1024
 
 _INTERNAL_LABELS = frozenset({"Evidence", "EnrichmentObservation", "LocalOntologyDefinition"})
-_STRUCTURAL_LABELS = frozenset({"Document", "Section", "Chunk", "Note"})
-_STRUCTURAL_REL_TYPES = frozenset({"PART_OF", "NEXT_CHUNK", "MENTIONS"})
+_STRUCTURAL_LABELS = frozenset({"Document", "Section", "Chunk", "Note", "Table", "Figure"})
+_STRUCTURAL_REL_TYPES = frozenset(
+    {"PART_OF", "NEXT_CHUNK", "MENTIONS", "HAS_SECTION", "HAS_TABLE", "HAS_FIGURE"}
+)
 _ASSETS_DIR = Path(__file__).resolve().parent / "assets"
 
 
@@ -1016,10 +1018,12 @@ def _graph_viz_payload(
         {
             "evidence_id": ev.evidence_id,
             "span": ev.span,
+            "locator": ev.locator,
+            "quote": ev.quote,
+            "source_instance": ev.source_instance,
             "properties": ev.properties,
         }
         for ev in page.evidence
-        if ev.span
     ]
     sources = [
         {
@@ -1509,6 +1513,7 @@ def ingest_pdf(
             run_id=run_id,
             pipeline=pipeline,
             metadata=clean_meta,
+            limits=WriteLimits.for_large_document(),
         )
         summary = _graph_summary(kb)
         idx = _index_summary(kb)
@@ -1598,23 +1603,73 @@ def _record_pdf_document(
     return record
 
 
-def _checkpoint_to_run_view(raw: Mapping[str, Any]) -> dict[str, Any]:
+def _extract_conversion_warnings(
+    raw: Mapping[str, Any], *, conversion_path: Path | None = None
+) -> tuple[bool, int, list[str]]:
+    meta = raw.get("meta") if isinstance(raw.get("meta"), Mapping) else {}
+    conv_status = str(meta.get("conversion_status") or "")
+    error_count = int(meta.get("conversion_error_count") or 0)
+    errors = [str(e) for e in (meta.get("conversion_errors") or []) if e]
+    if (
+        error_count == 0
+        and not errors
+        and conversion_path is not None
+        and conversion_path.is_file()
+    ):
+        try:
+            conv_raw = json.loads(conversion_path.read_text(encoding="utf-8"))
+            res = conv_raw.get("result") if isinstance(conv_raw, Mapping) else None
+            if isinstance(res, Mapping):
+                conv_status = str(res.get("status") or conv_status)
+                raw_errors = [str(e) for e in (res.get("errors") or []) if e]
+                error_count = len(raw_errors)
+                errors = list(dict.fromkeys(raw_errors))[:5]
+        except (OSError, ValueError):
+            pass
+    partial = conv_status == "partial_success" or error_count > 0
+    return partial, error_count, errors
+
+
+def _checkpoint_to_run_view(
+    raw: Mapping[str, Any], *, conversion_path: Path | None = None
+) -> dict[str, Any]:
     completed_batches = raw.get("completed_batches")
-    completed_count = len(completed_batches) if isinstance(completed_batches, list) else 0
+    completed_count = (
+        len(completed_batches)
+        if isinstance(completed_batches, list)
+        else int(completed_batches or 0)
+    )
     total_batches = int(raw.get("total_batches") or 0)
     status = str(raw.get("status") or "unknown")
+    meta = raw.get("meta") if isinstance(raw.get("meta"), Mapping) else {}
+    ext_cfg = (
+        dict(raw.get("extraction_config"))
+        if isinstance(raw.get("extraction_config"), Mapping)
+        else {}
+    )
+    partial, conv_error_count, conv_errors = _extract_conversion_warnings(
+        raw, conversion_path=conversion_path
+    )
     return {
         "run_id": str(raw.get("run_id") or ""),
-        "filename": str(raw.get("filename") or raw.get("document_key") or ""),
-        "key": str(raw.get("document_key") or raw.get("filename") or ""),
+        "filename": str(
+            meta.get("filename") or raw.get("filename") or raw.get("document_key") or ""
+        ),
+        "key": str(meta.get("filename") or raw.get("document_key") or raw.get("filename") or ""),
+        "engine": ext_cfg.get("label") or ext_cfg.get("extractor"),
+        "extraction_config": ext_cfg,
         "status": status,
         "stage": status,
         "active": False,
         "can_cancel": False,
         "can_resume": status in {"failed", "cancelled", "converting", "extracting", "committing"},
-        "started_at": raw.get("created_at") or raw.get("updated_at"),
+        "started_at": raw.get("created_at") or raw.get("observed_at") or raw.get("updated_at"),
         "updated_at": raw.get("updated_at"),
         "error": raw.get("error"),
+        "partial_conversion": partial,
+        "conversion_error_count": conv_error_count,
+        "conversion_errors": conv_errors,
+        "diagnostics": ["docling-partial-conversion"] if partial else [],
         "progress": {
             "run_id": str(raw.get("run_id") or ""),
             "status": status,
@@ -1717,11 +1772,24 @@ class SimplePdfRunManager:
                 "run_id": resolved_run_id,
                 "filename": filename,
                 "key": native_key,
+                "engine": engine,
+                "ontology_preset": meta.get("preset", "custom"),
+                "extraction_config": {
+                    "extractor": engine,
+                    "context_mode": context_mode,
+                    "max_pages_per_batch": max_pages_per_batch,
+                },
                 "status": "pending",
                 "stage": "queued",
                 "started_at": started.isoformat(),
                 "updated_at": started.isoformat(),
                 "error": None,
+                "partial_conversion": False,
+                "conversion_error_count": 0,
+                "conversion_errors": [],
+                "diagnostics": [],
+                "domain_entities_added": None,
+                "domain_relations_added": None,
                 "progress": IngestProgress(
                     run_id=resolved_run_id,
                     status="pending",
@@ -1742,6 +1810,8 @@ class SimplePdfRunManager:
                     rec["stage"] = progress.stage
                     rec["updated_at"] = now_iso
                     rec["progress"] = progress.to_dict()
+                    if progress.extraction_config:
+                        rec["extraction_config"] = dict(progress.extraction_config)
                     if progress.error:
                         rec["error"] = progress.error
 
@@ -1776,6 +1846,7 @@ class SimplePdfRunManager:
                     DoclingServeClient(config, transport=transport) as docling,
                     _open_kb(ws_root, active_ontology) as kb,
                 ):
+                    before_summary = _graph_summary(kb)
                     handle = kb.ingest_docling_async(
                         captured,
                         docling,
@@ -1784,6 +1855,7 @@ class SimplePdfRunManager:
                         run_id=resolved_run_id,
                         pipeline=pipeline,
                         metadata=clean_meta,
+                        limits=WriteLimits.for_large_document(),
                         on_progress=_on_progress,
                     )
                     with self._lock:
@@ -1791,6 +1863,13 @@ class SimplePdfRunManager:
                     if cancel_event.is_set():
                         handle.cancel()
                     report = handle.wait()
+                    after_summary = _graph_summary(kb)
+                domain_entities_added = max(
+                    0, after_summary["entity_count"] - before_summary["entity_count"]
+                )
+                domain_relations_added = max(
+                    0, after_summary["relation_count"] - before_summary["relation_count"]
+                )
 
                 revision_id = report.base_revision_id or captured.revision.revision_id
                 doc_record = _record_pdf_document(
@@ -1807,12 +1886,31 @@ class SimplePdfRunManager:
                     at=at,
                     report=report,
                 )
+                cp_store = IngestCheckpointStore(_kb_dir(ws_root) / ".ingest-checkpoints")
+                cp_state = cp_store.load_state(resolved_run_id) or {}
+                conv_path = (
+                    _kb_dir(ws_root) / ".ingest-checkpoints" / resolved_run_id / "conversion.json"
+                )
+                partial_conv, conv_err_count, conv_errs = _extract_conversion_warnings(
+                    cp_state, conversion_path=conv_path
+                )
+                diags = list(report.diagnostics)
+                if "docling-partial-conversion" in diags:
+                    partial_conv = True
                 with self._lock:
                     rec = self._runs.get(resolved_run_id)
                     if rec is not None:
                         rec["status"] = "completed"
                         rec["stage"] = "completed"
                         rec["updated_at"] = datetime.now(UTC).isoformat()
+                        rec["partial_conversion"] = partial_conv
+                        rec["conversion_error_count"] = conv_err_count
+                        rec["conversion_errors"] = conv_errs
+                        rec["diagnostics"] = diags
+                        rec["domain_entities_added"] = domain_entities_added
+                        rec["domain_relations_added"] = domain_relations_added
+                        if report.extraction_config:
+                            rec["extraction_config"] = dict(report.extraction_config)
                         rec["document"] = doc_record
                         rec["report"] = {
                             "run_id": report.run_id,
@@ -1824,7 +1922,7 @@ class SimplePdfRunManager:
                             "entities": report.entities,
                             "relationships": report.relationships,
                             "passages": report.passages,
-                            "diagnostics": list(report.diagnostics),
+                            "diagnostics": diags,
                             "rejected": list(report.rejected),
                         }
             except IngestCancelledError:
@@ -1855,10 +1953,13 @@ class SimplePdfRunManager:
         return initial_view
 
     def list_runs(self, ws_root: Path) -> list[dict[str, Any]]:
-        store = IngestCheckpointStore(_kb_dir(ws_root) / ".ingest-checkpoints")
+        cp_root = _kb_dir(ws_root) / ".ingest-checkpoints"
+        store = IngestCheckpointStore(cp_root)
         merged: dict[str, dict[str, Any]] = {}
         for raw in store.list_runs():
-            view = _checkpoint_to_run_view(raw)
+            rid = str(raw.get("run_id") or "")
+            conv_path = (cp_root / rid / "conversion.json") if rid else None
+            view = _checkpoint_to_run_view(raw, conversion_path=conv_path)
             if view["run_id"]:
                 merged[view["run_id"]] = view
         with self._lock:
@@ -1874,11 +1975,12 @@ class SimplePdfRunManager:
         with self._lock:
             if run_id in self._runs:
                 return self._snapshot(run_id)
-        store = IngestCheckpointStore(_kb_dir(ws_root) / ".ingest-checkpoints")
+        cp_root = _kb_dir(ws_root) / ".ingest-checkpoints"
+        store = IngestCheckpointStore(cp_root)
         raw = store.load_state(run_id)
         if raw is None:
             raise Missing(f"Unknown PDF ingest run: {run_id}")
-        return _checkpoint_to_run_view(raw)
+        return _checkpoint_to_run_view(raw, conversion_path=cp_root / run_id / "conversion.json")
 
     def cancel(self, run_id: str) -> dict[str, Any]:
         with self._lock:

@@ -145,20 +145,29 @@ def _build_operation(
         timing = revision.timing
         is_native = False
     else:
-        # Native-rendered text (e.g. PDF table cell): synthesize a local render buffer
+        # Native-rendered text (e.g. PDF section/table cell): synthesize a local render buffer
         # strictly for running the proposer; never persist its offsets as original bytes.
+        # When prior-context exposure is pinned, align the synthetic buffer's source_instance
+        # and timing with the exposure scope so ExtractionOperation validation admits it.
+        if exposure is not None and exposure.scope.source_instances:
+            native_source = exposure.scope.source_instances[0]
+            pt = exposure.scope.snapshot.point
+            native_at = min(pt.valid_time, pt.info_horizon)
+        else:
+            native_source = "local:native-render"
+            native_at = _DEFAULT_TIME
         captured = capture_text(
             passage.text,
             document=TextDocument(
                 key=SourceKey(
-                    source_instance="local:native-render",
+                    source_instance=native_source,
                     native_key=passage.locator or "rendered:0",
                 )
             ),
             timing=RevisionTiming(
-                valid=ValidInterval(start=_DEFAULT_TIME),
-                observed_at=_DEFAULT_TIME,
-                info_horizon=_DEFAULT_TIME,
+                valid=ValidInterval(start=native_at),
+                observed_at=native_at,
+                info_horizon=native_at,
             ),
         )
         revision = captured.revision

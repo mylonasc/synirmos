@@ -309,7 +309,206 @@ def test_resumable_validation_and_cancel_before_start(tmp_path):
         batch = out.finish()
         with pytest.raises(ValueError, match="run_id"):
             kb.ingest_batches_async([batch], run_id="../escape")
+
+
+def test_ingest_enrichment_auto_packs_when_native_encoding_exceeds_max_payload_bytes(tmp_path):
+    """Batches whose neutral JSON fits limits but native encoding amplifies past
+    max_payload_bytes must auto-pack into bounded sub-batches without WriteLimitError."""
+    from synirmos.core.graph import WriteLimits
+
+    ontology = stress_scale._architecture_ontology()
+    out = Enricher("test:pack", "rev:pack-1")
+    doc = out.entity("Document", key="dense-paper", evidence="doc:dense")
+    for idx in range(18):
+        pad = f"section-{idx} " + ("attention memory layer " * 120)
+        out.native_passage(
+            f"Service{idx} depends on CoreStore for persistence. {pad}",
+            owner=doc,
+            locator=f"p:{idx}",
+        )
+    batch = out.finish()
+
+    # Tight 256 KiB cap: neutral wire JSON (~210 KiB) fits inside 256 KiB, while
+    # native envelope + intent metadata (~550 KiB) exceeds 256 KiB and must auto-pack.
+    tight_limits = WriteLimits(max_records=1024, max_payload_bytes=256 * 1024)
+    with KnowledgeBase.open(tmp_path / "kb", ontology=ontology) as kb:
+        report = kb.ingest(
+            batch,
+            observed_at=datetime.now(UTC),
+            pipeline=Pipeline(extractor=stress_scale._architecture_extractor, context="none"),
+            limits=tight_limits,
+        )
+        assert report.passages == 18
+        rows = list(kb.cypher("MATCH (n:Service) RETURN n.name AS name"))
+        assert len(rows) == 18
+        # Sub-batching commits multiple bounded native transactions when amplified > limit.
+        assert (kb.index_status().graph_commit or 0) >= 2
+
+
+def test_extractor_port_with_graph_context_on_native_docling_passage_and_checkpoint_config(
+    tmp_path,
+):
+    """Port-based extractors (like JereExtractor/GlinerExtractor) must work on Docling
+    NativePassage batches with context='graph' without failing ExtractionOperation scope
+    validation, and resumable checkpoints must persist structured extraction_config."""
+    import httpx
+
+    from synirmos.core.extraction import (
+        EntityCandidate,
+        EvidenceSpan,
+        ExtractionCandidates,
+    )
+    from synirmos.core.ports.extraction import Extractor
+    from synirmos.integrations.docling import (
+        DoclingConnectionError,
+        DoclingConversionError,
+        DoclingServeClient,
+        DoclingServeConfig,
+    )
+
+    class _StubPortExtractor(Extractor):
+        def __init__(self, model_id: str) -> None:
+            self.model_id = model_id
+            self.calls = 0
+
+        def propose(self, operation, *, run_id):
+            self.calls += 1
+            text = operation.subject.text
+            needle = "TitansMemory"
+            if needle not in text:
+                return ExtractionCandidates(operation=operation, run_id=run_id)
+            start = len(text[: text.index(needle)].encode("utf-8"))
+            end = start + len(needle.encode("utf-8"))
+            span = operation.subject.span.model_copy(update={"start": start, "end": end})
+            return ExtractionCandidates(
+                operation=operation,
+                run_id=run_id,
+                entities=(
+                    EntityCandidate(
+                        operation_id=operation.operation_id,
+                        local_key="e1",
+                        class_id="onto:service",
+                        name=needle,
+                        evidence=(EvidenceSpan(span=span, quote=needle),),
+                    ),
+                ),
+                relations=(),
+            )
+
+    ontology = stress_scale._architecture_ontology()
+    out = Enricher("simple:pdf", "rev:pdf-port-1")
+    doc = out.entity("Document", key="document:titans", evidence="docling:root")
+    sec = out.entity("Section", key="document:titans:sec:0", evidence="docling:sec:0")
+    out.relate(doc, "HAS_SECTION", sec, evidence="docling:sec:0")
+    out.native_passage(
+        "TitansMemory learns to memorize at test time.",
+        owner=sec,
+        locator="docling:#/texts/0",
+    )
+    batch = out.finish()
+
+    port_ext = _StubPortExtractor("openai:gpt-4.1-mini")
+    with KnowledgeBase.open(tmp_path / "kb", ontology=ontology) as kb:
+        # Seed baseline entity so graph prior context produces a real ExposureSet
+        kb.ingest_text(
+            "Gateway depends on Keycloak.",
+            key="seed",
+            pipeline=Pipeline(extractor=stress_scale._architecture_extractor, context="none"),
+        )
+        handle = kb.ingest_batches_async(
+            [batch],
+            run_id="port-graph-ctx-run",
+            observed_at=datetime.now(UTC),
+            pipeline=Pipeline(extractor=port_ext, context="graph"),
+        )
+        report = handle.wait(timeout=10.0)
+        assert report.status == "completed"
+        assert port_ext.calls == 1
+        assert report.extraction_config is not None
+        assert report.extraction_config["extractor"] == "_StubPortExtractor"
+        assert report.extraction_config["provider"] == "openai"
+        assert report.extraction_config["model"] == "gpt-4.1-mini"
+        assert report.extraction_config["context_mode"] == "graph"
+        assert report.extraction_config["ontology_classes"] == 2
+
+        checkpoints = kb.list_ingest_checkpoints()
+        cp = next(c for c in checkpoints if c["run_id"] == "port-graph-ctx-run")
+        assert cp["extraction_config"]["model"] == "gpt-4.1-mini"
+
+        names = {row["name"] for row in kb.cypher("MATCH (n:Service) RETURN n.name AS name")}
+        assert "TitansMemory" in names
+
+    # Verify high-level DoclingServeClient messages for 404 task eviction & timeout
+    evicted_transport = httpx.MockTransport(
+        lambda _req: httpx.Response(
+            404,
+            json={"detail": "Task result not found. Please wait for a completion status."},
+        )
+    )
+    with DoclingServeClient(
+        DoclingServeConfig(base_url="http://127.0.0.1:5001"), transport=evicted_transport
+    ) as client:
+        with pytest.raises(DoclingConversionError, match="GPU out-of-memory"):
+            client.convert_bytes(b"%PDF-1.7\n%%EOF\n", filename="titans.pdf")
+
+    def _timeout_handler(_req):
+        raise httpx.ReadTimeout("timed out")
+
+    with DoclingServeClient(
+        DoclingServeConfig(base_url="http://127.0.0.1:5001", timeout_seconds=12.0),
+        transport=httpx.MockTransport(_timeout_handler),
+    ) as client:
+        with pytest.raises(DoclingConnectionError, match="timed out after 12s"):
+            client.convert_bytes(b"%PDF-1.7\n%%EOF\n", filename="titans.pdf")
+
         with pytest.raises(TypeError, match="ingest_docling_async"):
             config = DoclingServeConfig(base_url="http://127.0.0.1:5001")
             with DoclingServeClient(config) as client:
                 kb.ingest_docling_async(12345, client)
+
+
+def test_batch_prior_context_cache_scans_graph_once_per_batch(tmp_path, monkeypatch):
+    """Within one uncommitted batch, prior-context selection must scan the committed
+    graph snapshot at most once across all passages rather than O(passages * graph)."""
+    from synirmos.extraction import prior_context as pc
+
+    ontology = stress_scale._architecture_ontology()
+    out = Enricher("simple:pdf", "rev:pdf-multi-passage")
+    doc = out.entity("Document", key="document:multi", evidence="docling:root")
+    for idx in range(6):
+        sec = out.entity("Section", key=f"document:multi:sec:{idx}", evidence=f"docling:s{idx}")
+        out.relate(doc, "HAS_SECTION", sec, evidence=f"docling:s{idx}")
+        out.native_passage(
+            f"Service{idx} depends on Gateway in passage {idx}.",
+            owner=sec,
+            locator=f"docling:#/texts/{idx}",
+        )
+    batch = out.finish()
+
+    scan_calls = 0
+    orig_loader = pc._load_graph_prior_snapshot
+
+    def _counting_loader(*args, **kwargs):
+        nonlocal scan_calls
+        scan_calls += 1
+        return orig_loader(*args, **kwargs)
+
+    monkeypatch.setattr(pc, "_load_graph_prior_snapshot", _counting_loader)
+
+    with KnowledgeBase.open(tmp_path / "kb", ontology=ontology) as kb:
+        kb.ingest_text(
+            "Gateway depends on Keycloak.",
+            key="seed",
+            pipeline=Pipeline(extractor=stress_scale._architecture_extractor, context="none"),
+        )
+        rep = kb.ingest(
+            batch,
+            observed_at=datetime.now(UTC),
+            pipeline=Pipeline(
+                extractor=stress_scale._architecture_extractor,
+                context="hybrid",
+                on_missing_index="degrade",
+            ),
+        )
+        assert rep.passages == 6
+        assert scan_calls == 1

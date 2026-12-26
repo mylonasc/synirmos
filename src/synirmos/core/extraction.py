@@ -107,10 +107,35 @@ class ExtractionOperation(ContractModel):
     @model_validator(mode="after")
     def pinned_inputs(self) -> Self:
         scope = self.exposure.scope
-        if not scope.includes(self.subject.visibility):
-            raise ValueError("extraction subject is outside the effective scope")
+        vis = self.subject.visibility
+        if not scope.includes(vis):
+            reasons: list[str] = []
+            if vis.source_instance not in scope.source_instances:
+                reasons.append(
+                    f"source_instance {vis.source_instance!r} not in {scope.source_instances!r}"
+                )
+            if not set(vis.collection_ids).intersection(scope.collection_ids):
+                reasons.append(
+                    f"collection_ids {vis.collection_ids!r} disjoint from {scope.collection_ids!r}"
+                )
+            if vis.approval not in scope.approvals:
+                reasons.append(f"approval {vis.approval.value!r} not in scope approvals")
+            if vis.available_at > scope.snapshot.point.info_horizon:
+                reasons.append(
+                    f"available_at {vis.available_at.isoformat()} exceeds "
+                    f"info_horizon {scope.snapshot.point.info_horizon.isoformat()}"
+                )
+            if not vis.timing.valid.contains(scope.snapshot.point.valid_time):
+                reasons.append(
+                    f"valid_time {scope.snapshot.point.valid_time.isoformat()} outside subject interval"
+                )
+            detail = f" ({'; '.join(reasons)})" if reasons else ""
+            raise ValueError(f"extraction subject is outside the effective scope{detail}")
         if self.profile.ontology_release != scope.snapshot.ontology_release:
-            raise ValueError("extraction profile must match the pinned ontology release")
+            raise ValueError(
+                f"extraction profile ontology_release ({self.profile.ontology_release!r}) "
+                f"must match the pinned ontology release ({scope.snapshot.ontology_release!r})"
+            )
         return self
 
     @property

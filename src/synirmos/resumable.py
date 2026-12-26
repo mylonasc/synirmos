@@ -28,7 +28,12 @@ from .core.logging import get_logger, log_stage
 from .core.primitives import ensure_utc
 from .extraction.prior_context import LinkSuggestion
 from .parsing.enrichment import Enrichment
-from .pipeline import CachedPassageExtraction, IngestCancelledError, Pipeline
+from .pipeline import (
+    CachedPassageExtraction,
+    IngestCancelledError,
+    Pipeline,
+    describe_extractor,
+)
 from .sources.text_document import CapturedDocument
 from .storage.local_supports import SupportStats
 
@@ -82,6 +87,34 @@ def _write_json_atomic(path: Path, payload: Mapping[str, Any]) -> None:
         raise
 
 
+def _build_extraction_config(
+    kb: KnowledgeBase,
+    pipeline: Pipeline | None,
+    *,
+    max_pages_per_batch: int | None = None,
+) -> dict[str, Any]:
+    active_ontology = (
+        pipeline.ontology
+        if (pipeline is not None and pipeline.ontology is not None)
+        else kb._ontology
+    )
+    ext_info = describe_extractor(pipeline.extractor if pipeline is not None else None)
+    cfg: dict[str, Any] = {
+        "extractor": ext_info["extractor"],
+        "provider": ext_info["provider"],
+        "model": ext_info["model"],
+        "label": ext_info["label"],
+        "context_mode": pipeline.context if pipeline is not None else "none",
+        "on_schema_error": pipeline.on_schema_error if pipeline is not None else "report",
+        "ontology_fingerprint": active_ontology.fingerprint[:16] if active_ontology else None,
+        "ontology_classes": len(active_ontology.native_labels()) if active_ontology else 0,
+        "ontology_relations": len(active_ontology.native_predicates()) if active_ontology else 0,
+    }
+    if max_pages_per_batch is not None:
+        cfg["max_pages_per_batch"] = max_pages_per_batch
+    return cfg
+
+
 @dataclass(frozen=True)
 class IngestProgress:
     """Structured snapshot emitted as a background or resumable ingest progresses."""
@@ -101,6 +134,7 @@ class IngestProgress:
     elapsed_ms: float = 0.0
     message: str = ""
     error: str | None = None
+    extraction_config: dict[str, Any] | None = None
 
     def to_dict(self) -> dict[str, Any]:
         return {
@@ -119,6 +153,7 @@ class IngestProgress:
             "elapsed_ms": round(self.elapsed_ms, 2),
             "message": self.message,
             "error": self.error,
+            "extraction_config": dict(self.extraction_config) if self.extraction_config else {},
         }
 
 
@@ -146,6 +181,7 @@ class ResumableIngestReport:
     document_key: str | None = None
     base_revision_id: str | None = None
     observed_at: datetime | None = None
+    extraction_config: dict[str, Any] | None = None
 
 
 class IngestCheckpointStore:
@@ -431,6 +467,7 @@ def _execute_batches(
     limits: WriteLimits | None,
     observed_at: datetime | None,
     capture: CapturedDocument | None,
+    max_pages_per_batch: int | None = None,
 ) -> ResumableIngestReport:
     t_start = perf_counter()
     run_id = handle.run_id
@@ -465,6 +502,9 @@ def _execute_batches(
     reports: list[StructureReport] = []
     batches_reused = 0
     loader_meta: dict[str, Any] = {}
+    extraction_config = _build_extraction_config(
+        kb, pipeline, max_pages_per_batch=max_pages_per_batch
+    )
 
     def _persist_state(status: IngestStatus, *, error: str | None = None) -> None:
         store.save_state(
@@ -480,6 +520,7 @@ def _execute_batches(
                 "cached_passages": cached_passages,
                 "conversion_reused": conversion_reused,
                 "committed_batches": committed_raw,
+                "extraction_config": extraction_config,
                 "meta": loader_meta,
                 "error": error,
                 "updated_at": datetime.now(UTC).isoformat(),
@@ -505,6 +546,7 @@ def _execute_batches(
             elapsed_ms=(perf_counter() - t_start) * 1000.0,
             message=message,
             error=error,
+            extraction_config=extraction_config,
         )
         handle._emit(prog)
 
@@ -697,6 +739,7 @@ def _execute_batches(
                 document_key=loader_meta.get("document_key"),
                 base_revision_id=loader_meta.get("base_revision_id"),
                 observed_at=effective_observed_at,
+                extraction_config=extraction_config,
             )
         except IngestCancelledError as exc:
             _persist_state("cancelled", error=str(exc))
@@ -852,6 +895,7 @@ def start_docling_ingest(
             )
             or result.filename
         )
+        unique_errors = list(dict.fromkeys(str(err) for err in result.errors if err))
         meta = {
             "filename": result.filename,
             "source_instance": resolved_source,
@@ -859,6 +903,9 @@ def start_docling_ingest(
             "document_key": resolved_key,
             "page_count": len(result.pages),
             "content_digest": result.content_digest,
+            "conversion_status": result.status,
+            "conversion_error_count": len(result.errors),
+            "conversion_errors": unique_errors[:5],
         }
         store.save_conversion(resolved_id, result, fingerprint=fp, meta=meta)
         return batches, False, meta
@@ -874,6 +921,7 @@ def start_docling_ingest(
             limits=limits,
             observed_at=effective_obs,
             capture=None,
+            max_pages_per_batch=max_pages_per_batch,
         )
     )
     return handle
