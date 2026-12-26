@@ -144,7 +144,7 @@ class KnowledgeBase:
         self._root = root
         self._embeddings = embeddings
         self._last_sync: SyncReport | None = None
-        self._bound_ontologies: set[str] = set()
+        self._bound_ontologies: dict[str, datetime] = {}
         self._source = f"local:{identity}"
         self._policy = WritePolicy(
             principal_id="local",
@@ -390,7 +390,9 @@ class KnowledgeBase:
                 ).write(writes)
                 self._graph.prepare_reads()
             if ontology_fingerprint is not None:
-                self._bound_ontologies.add(ontology_fingerprint)
+                prev_bound = self._bound_ontologies.get(ontology_fingerprint)
+                if prev_bound is None or timing.observed_at < prev_bound:
+                    self._bound_ontologies[ontology_fingerprint] = timing.observed_at
             write_ms = (perf_counter() - t_write) * 1000.0
             total_ms = (perf_counter() - t_start) * 1000.0
             _LOGGER.info(
@@ -523,18 +525,19 @@ class KnowledgeBase:
         if active is None:
             return None, None
         fingerprint = active.fingerprint
-        if fingerprint in self._bound_ontologies:
+        observed_at = visibility.timing.observed_at
+        bound_since = self._bound_ontologies.get(fingerprint)
+        if bound_since is not None and observed_at >= bound_since:
             return fingerprint, None
         def_id = definition_id(fingerprint)
         if self._graph.current_node(def_id) is None:
             return fingerprint, definition_write(active._release, visibility)
-        with self._read_at(
-            visibility.timing.observed_at, limits=self._binding_limits(limits)
-        ) as reader:
+        with self._read_at(observed_at, limits=self._binding_limits(limits)) as reader:
             existing = self._record_at(def_id, reader)
         if existing is not None:
             read_definition(existing, fingerprint)
-            self._bound_ontologies.add(fingerprint)
+            if bound_since is None or observed_at < bound_since:
+                self._bound_ontologies[fingerprint] = observed_at
             return fingerprint, None
         return fingerprint, definition_write(active._release, visibility)
 
