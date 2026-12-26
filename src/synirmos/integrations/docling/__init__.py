@@ -3,9 +3,11 @@
 from .client import DoclingServeClient
 from .document import parse_docling_document, render_markdown_table
 from .enrichment import (
+    docling_batches,
     docling_chunk_parser,
     docling_parser,
     enrich_docling,
+    enrich_docling_batches,
     enrich_docling_chunks,
 )
 from .models import (
@@ -57,9 +59,11 @@ __all__ = [
     "DoclingSizeLimitError",
     "DoclingTable",
     "DoclingTableMode",
+    "docling_batches",
     "docling_chunk_parser",
     "docling_parser",
     "enrich_docling",
+    "enrich_docling_batches",
     "enrich_docling_chunks",
     "parse_docling_document",
     "render_markdown_table",

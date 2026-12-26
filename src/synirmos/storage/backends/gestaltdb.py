@@ -194,6 +194,20 @@ class GestaltGraphStore:
         found = self._db.get_node(logical_id)
         return dict(found.properties) if found is not None else None
 
+    def current_edge(self, logical_id: str) -> dict[str, Any] | None:
+        self.check_ready()
+        found = self._db.get_edge(logical_id)
+        return dict(found.properties) if found is not None else None
+
+    def existing_current_ids(
+        self, node_ids: Sequence[str], edge_ids: Sequence[str]
+    ) -> tuple[tuple[str, ...], tuple[str, ...]]:
+        """Return the subset of logical IDs that currently exist in LMDB (O(1) per ID)."""
+        self.check_ready()
+        present_nodes = tuple(nid for nid in node_ids if self._db.get_node(nid) is not None)
+        present_edges = tuple(eid for eid in edge_ids if self._db.get_edge(eid) is not None)
+        return present_nodes, present_edges
+
     def find_nodes(self, label: str, property_name: str, value: Any) -> list[dict[str, Any]]:
         self.check_ready()
         if property_name not in self._db.index_statistics().get("indexed_node_properties", ()):

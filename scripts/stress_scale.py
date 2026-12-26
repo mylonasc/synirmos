@@ -41,9 +41,9 @@ from synirmos.integrations.docling import (
     DoclingConvertOptions,
     DoclingServeClient,
     DoclingServeConfig,
-    docling_parser,
+    docling_batches,
 )
-from synirmos.sources.text_document import capture_bytes, capture_file
+from synirmos.sources.text_document import capture_binary, capture_bytes, capture_file
 
 Tier = Literal["smoke", "medium", "large"]
 _LOGGER = get_logger("stress_scale")
@@ -279,61 +279,56 @@ def run_docling_pdf(tier: Tier, root: Path) -> WorkloadOutcome:
         return httpx.Response(404)
 
     with log_stage("stress.docling_pdf", tier=tier, pdf_mib=pdf_mib, pages=pages):
-        # Probe A: Observe default DocumentLimits ceiling honestly.
-        try:
-            capture_bytes(raw_pdf, document=doc_ref, media_type="application/pdf", timing=timing)
-            checks["default_capture_accepted"] = True
-        except Exception as exc:
-            msg = f"default capture_bytes ({pdf_mib} MiB): {type(exc).__name__}: {exc}"
-            observed_limits.append(msg)
-            _LOGGER.warning("Observed default limit: %s", msg)
-            checks["default_capture_hit_2mib_limit"] = "max_content_bytes" in str(exc)
-
-        # Probe B: Explicit capture ceiling, then test default WriteLimits vs raised WriteLimits.
-        captured = capture_bytes(
+        # Capture using explicit binary artifact limits (50 MiB default) and convert once
+        # into page-bounded batches so even 60-150 page PDFs fit inside default WriteLimits().
+        captured = capture_binary(
             raw_pdf,
             document=doc_ref,
             media_type="application/pdf",
             timing=timing,
-            limits=DocumentLimits(max_content_bytes=(pdf_mib + 1) * 1024 * 1024),
+            limits=DocumentLimits.for_binary(max_content_bytes=max(50, pdf_mib + 1) * 1024 * 1024),
         )
         ontology = _architecture_ontology()
         embeddings = HashEmbeddings(dimension=64) if _rag_available() else None
         transport = httpx.MockTransport(_mock_handler)
-        client_cfg = DoclingServeConfig(max_file_bytes=(pdf_mib + 1) * 1024 * 1024)
+        client_cfg = DoclingServeConfig(max_file_bytes=max(50, pdf_mib + 1) * 1024 * 1024)
         pipeline = Pipeline(extractor=_architecture_extractor, context="none")
+
+        total_entities = 0
+        total_relationships = 0
+        total_passages = 0
+        all_diagnostics: list[str] = []
+        all_rejected: list[str] = []
 
         with (
             DoclingServeClient(client_cfg, transport=transport) as docling,
             KnowledgeBase.open(root, ontology=ontology, embeddings=embeddings) as kb,
         ):
-            parser = docling_parser(
-                docling, options=DoclingConvertOptions(to_formats=("md", "json"))
+            conversion, batches = docling_batches(
+                captured,
+                docling,
+                options=DoclingConvertOptions(to_formats=("md", "json")),
+                document_key=filename,
+                max_pages_per_batch=10,
             )
-            # Test default WriteLimits first to observe if single-commit 256-record ceiling trips.
-            try:
+            for batch in batches:
                 report = kb.ingest(
-                    captured, parser=parser, pipeline=pipeline, metadata={"project": "Spec"}
-                )
-                used_raised_write_limits = False
-            except Exception as exc:
-                msg = f"default WriteLimits ({pages}p PDF): {type(exc).__name__}: {exc}"
-                observed_limits.append(msg)
-                _LOGGER.warning("Observed default limit: %s", msg)
-                used_raised_write_limits = True
-                raised = WriteLimits(
-                    max_records=max(2048, pages * 40), max_payload_bytes=32 * 1024 * 1024
-                )
-                report = kb.ingest(
-                    captured,
-                    parser=parser,
+                    batch,
+                    observed_at=at,
                     pipeline=pipeline,
                     metadata={"project": "Spec"},
-                    limits=raised,
                 )
+                total_entities += report.entities
+                total_relationships += report.relationships
+                total_passages += report.passages
+                all_diagnostics.extend(report.diagnostics)
+                all_rejected.extend(report.rejected)
 
-            checks["ingested_sections_and_tables"] = report.passages >= max(1, pages // 5)
-            checks["no_rejected_candidates"] = len(report.rejected) == 0
+            doc_nodes = list(kb.cypher("MATCH (d:Document) RETURN id(d) AS id"))
+            checks["single_canonical_document"] = len(doc_nodes) == 1
+            checks["converted_markdown_available"] = bool((conversion.markdown or "").strip())
+            checks["ingested_sections_and_tables"] = total_passages >= max(1, pages // 5)
+            checks["no_rejected_candidates"] = len(all_rejected) == 0
 
             sync_info: dict[str, Any] = {}
             if embeddings is not None:
@@ -360,11 +355,11 @@ def run_docling_pdf(tier: Tier, root: Path) -> WorkloadOutcome:
             metrics = {
                 "pdf_bytes": len(raw_pdf),
                 "pages": pages,
-                "entities": report.entities,
-                "relationships": report.relationships,
-                "passages": report.passages,
-                "used_raised_write_limits": used_raised_write_limits,
-                "diagnostics": list(report.diagnostics),
+                "batches": len(batches),
+                "entities": total_entities,
+                "relationships": total_relationships,
+                "passages": total_passages,
+                "diagnostics": all_diagnostics,
                 "sync": sync_info,
                 "retrieved_entities": len(ans.entities),
                 "retrieved_inferences": len(ans.inferences),

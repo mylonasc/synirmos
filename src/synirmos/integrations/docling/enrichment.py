@@ -7,7 +7,7 @@ from pathlib import Path
 from typing import Any
 
 from ...core.contracts import ArtifactSpec, content_digest
-from ...parsing.enrichment import Enricher
+from ...parsing.enrichment import Enricher, Enrichment
 from ...sources.text_document import CapturedDocument
 from .client import DoclingServeClient
 from .models import (
@@ -19,9 +19,11 @@ from .models import (
 )
 
 __all__ = [
+    "docling_batches",
     "docling_chunk_parser",
     "docling_parser",
     "enrich_docling",
+    "enrich_docling_batches",
     "enrich_docling_chunks",
 ]
 
@@ -70,6 +72,119 @@ def enrich_docling(
 
     if result.errors:
         out.note("docling-partial-conversion")
+
+
+def enrich_docling_batches(
+    result: DoclingConversionResult,
+    *,
+    source_instance: str,
+    base_revision_id: str,
+    document_key: str | None = None,
+    max_pages_per_batch: int = 10,
+) -> list[Enrichment]:
+    """Split a multi-page Docling conversion into page-bounded :class:`Enrichment` batches.
+
+    Each batch anchors its sections, tables, and figures to the same canonical
+    ``Document`` entity key while using a deterministic per-page-range
+    ``revision_id``, keeping large PDFs comfortably inside default
+    :class:`synirmos.core.graph.WriteLimits` without re-converting the PDF.
+    """
+    if type(max_pages_per_batch) is not int or max_pages_per_batch < 1:
+        raise ValueError("max_pages_per_batch must be a positive integer")
+
+    doc_key = (document_key or result.filename).strip() or result.filename
+    if not (result.sections or result.tables or result.pictures):
+        out = Enricher(source_instance, base_revision_id)
+        enrich_docling(result, out, document_key=doc_key)
+        return [out.finish()]
+
+    def _bucket(pages: Sequence[int]) -> int:
+        first_page = min(pages) if pages else 1
+        return max(0, (first_page - 1) // max_pages_per_batch)
+
+    buckets: dict[int, tuple[list[Any], list[Any], list[Any]]] = {}
+    for sec in result.sections:
+        buckets.setdefault(_bucket(sec.pages), ([], [], []))[0].append(sec)
+    for tbl in result.tables:
+        buckets.setdefault(_bucket(tbl.pages), ([], [], []))[1].append(tbl)
+    for pic in result.pictures:
+        buckets.setdefault(_bucket(pic.pages), ([], [], []))[2].append(pic)
+
+    doc_meta: dict[str, Any] = {
+        "filename": result.filename,
+        "source_kind": "docling",
+        "page_count": len(result.pages),
+    }
+    if result.content_digest is not None:
+        doc_meta["content_digest"] = result.content_digest
+
+    batches: list[Enrichment] = []
+    for bucket_idx in sorted(buckets):
+        sec_items, tbl_items, pic_items = buckets[bucket_idx]
+        start_page = bucket_idx * max_pages_per_batch + 1
+        end_page = start_page + max_pages_per_batch - 1
+        batch_rev = (
+            base_revision_id
+            if len(buckets) == 1
+            else f"{base_revision_id}:pages-{start_page}-{end_page}"
+        )
+        out = Enricher(source_instance, batch_rev)
+        out.describe_parser(result.artifact)
+        root = out.entity("Document", key=doc_key, evidence="docling:root", metadata=doc_meta)
+        _emit_sections(result, out, root=root, doc_key=doc_key, sections=sec_items)
+        _emit_tables(result, out, root=root, doc_key=doc_key, tables=tbl_items)
+        _emit_pictures(result, out, root=root, doc_key=doc_key, pictures=pic_items)
+        if result.errors:
+            out.note("docling-partial-conversion")
+        batches.append(out.finish())
+    return batches
+
+
+def docling_batches(
+    source: DoclingSource,
+    client: DoclingServeClient,
+    *,
+    options: DoclingConvertOptions | None = None,
+    document_key: str | None = None,
+    source_instance: str | None = None,
+    base_revision_id: str | None = None,
+    max_pages_per_batch: int = 10,
+) -> tuple[DoclingConversionResult, list[Enrichment]]:
+    """Convert once via Docling and return ``(result, page_batches)`` for bounded ingestion."""
+    if isinstance(source, DoclingConversionResult):
+        result = source
+        resolved_source = source_instance or "docling:result"
+        resolved_rev = base_revision_id or f"docling:{result.content_digest or result.filename}"
+        resolved_key = document_key or result.filename
+    elif isinstance(source, CapturedDocument):
+        name = Path(source.revision.document.key.native_key).name or "document.pdf"
+        result = client.convert_bytes(
+            source.data,
+            filename=name,
+            media_type=source.revision.media_type,
+            options=options,
+        )
+        resolved_source = source_instance or source.revision.document.key.source_instance
+        resolved_rev = base_revision_id or source.revision.revision_id
+        resolved_key = document_key or source.revision.document.document_id
+    elif isinstance(source, (Path, str)):
+        file_path = Path(source)
+        result = client.convert_file(file_path, options=options)
+        resolved_source = source_instance or "docling:file"
+        resolved_rev = base_revision_id or f"docling:{result.content_digest or file_path.name}"
+        resolved_key = document_key or file_path.name
+    else:
+        raise TypeError(
+            "docling_batches expects a file path, CapturedDocument, or DoclingConversionResult"
+        )
+    batches = enrich_docling_batches(
+        result,
+        source_instance=resolved_source,
+        base_revision_id=resolved_rev,
+        document_key=resolved_key,
+        max_pages_per_batch=max_pages_per_batch,
+    )
+    return result, batches
 
 
 def enrich_docling_chunks(
@@ -233,8 +348,9 @@ def _emit_sections(
     *,
     root: str,
     doc_key: str,
+    sections: Sequence[Any] | None = None,
 ) -> None:
-    for section in result.sections:
+    for section in result.sections if sections is None else sections:
         locator = _element_locator(section.ref, section.bboxes)
         meta: dict[str, Any] = {
             "heading": section.heading,
@@ -266,8 +382,9 @@ def _emit_tables(
     *,
     root: str,
     doc_key: str,
+    tables: Sequence[Any] | None = None,
 ) -> None:
-    for table in result.tables:
+    for table in result.tables if tables is None else tables:
         locator = _element_locator(table.ref, table.bboxes)
         meta: dict[str, Any] = {
             "filename": result.filename,
@@ -302,8 +419,9 @@ def _emit_pictures(
     *,
     root: str,
     doc_key: str,
+    pictures: Sequence[Any] | None = None,
 ) -> None:
-    for picture in result.pictures:
+    for picture in result.pictures if pictures is None else pictures:
         locator = _element_locator(picture.ref, picture.bboxes)
         meta: dict[str, Any] = {"filename": result.filename}
         if picture.caption:

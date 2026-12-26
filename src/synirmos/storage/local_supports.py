@@ -126,7 +126,12 @@ def _available(visibility: Visibility, at: datetime) -> Visibility:
 
 
 def merge_supports(
-    reader, batch: GraphWriteBatch, *, at: datetime
+    reader,
+    batch: GraphWriteBatch,
+    *,
+    at: datetime,
+    candidate_node_ids: Sequence[str] | None = None,
+    candidate_edge_ids: Sequence[str] | None = None,
 ) -> tuple[GraphWriteBatch, SupportStats]:
     """Add supports to a fact the graph already holds, or record it once when new.
 
@@ -138,15 +143,27 @@ def merge_supports(
     observation cannot leak its supports into an earlier read.
     """
 
-    rows = current_rows(
-        reader,
-        [row.entity_id for row in batch.entities if row.evidence_ids],
-        {
-            row.relationship_id: (row.source_id, row.target_id)
-            for row in batch.relationships
-            if row.evidence_ids
-        },
-    )
+    all_nodes = [row.entity_id for row in batch.entities if row.evidence_ids]
+    all_edges = {
+        row.relationship_id: (row.source_id, row.target_id)
+        for row in batch.relationships
+        if row.evidence_ids
+    }
+    if candidate_node_ids is not None:
+        allowed_nodes = set(candidate_node_ids)
+        query_nodes = [nid for nid in all_nodes if nid in allowed_nodes]
+    else:
+        query_nodes = all_nodes
+    if candidate_edge_ids is not None:
+        allowed_edges = set(candidate_edge_ids)
+        query_edges = {rid: pair for rid, pair in all_edges.items() if rid in allowed_edges}
+    else:
+        query_edges = all_edges
+
+    if not query_nodes and not query_edges:
+        rows = Rows({}, {})
+    else:
+        rows = current_rows(reader, query_nodes, query_edges)
     counts = {"new": 0, "supported": 0, "recorded": 0}
 
     def adjust(row):
