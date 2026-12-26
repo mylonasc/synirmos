@@ -343,7 +343,7 @@ def _embedder_config(
     )
 
 
-def _scope_for_pin(
+def scope_for_pin(
     policy: WritePolicy,
     pin,
     *,
@@ -358,6 +358,9 @@ def _scope_for_pin(
         approvals=policy.approvals,
         limits=limits,
     )
+
+
+_scope_for_pin = scope_for_pin
 
 
 def _local_scope(
@@ -872,6 +875,7 @@ def _finalize_context(
     hydrated_records: int,
     embed_calls: int,
     generation_id: str | None = None,
+    passage_budget_ratio: float = 0.35,
 ) -> RetrievalContext:
     visible_evidence = _visible_evidence_map(evidence_map, plan)
     admitted_chunks = [
@@ -942,6 +946,7 @@ def _finalize_context(
         embed_calls=embed_calls,
         generation_id=generation_id,
         extra_gaps=tuple(extra_gaps),
+        passage_budget_ratio=passage_budget_ratio,
     )
 
 
@@ -1219,6 +1224,7 @@ def _retrieve_indexed_local(
     max_tokens: int | None,
     seed_kinds: tuple[ItemKind, ...],
     candidate_k: int | None,
+    passage_budget_ratio: float = 0.35,
 ) -> RetrievalContext:
     if not query.strip():
         raise ValueError(f"mode={mode!r} requires a non-blank query string")
@@ -1279,6 +1285,7 @@ def _retrieve_indexed_local(
             hydrated_records=hydrator.hydrated_records,
             embed_calls=ledger.llm_requests,
             generation_id=entry["generation_id"],
+            passage_budget_ratio=passage_budget_ratio,
         )
 
 
@@ -1503,6 +1510,7 @@ def _retrieve_graph_local(
     entity_ids: tuple[str, ...] | None,
     relationship_ids: tuple[str, ...] | None,
     labels: tuple[str, ...] | None,
+    passage_budget_ratio: float = 0.35,
 ) -> RetrievalContext:
     if not any(
         (
@@ -1569,6 +1577,7 @@ def _retrieve_graph_local(
                 metadata_scans=0,
                 hydrated_records=len(entities_map),
                 embed_calls=0,
+                passage_budget_ratio=passage_budget_ratio,
             )
 
         full = reader.read(ContextRequest(subject_id="retrieval:graph-scan", scope=scope))
@@ -1625,6 +1634,7 @@ def _retrieve_graph_local(
             metadata_scans=len(entities_map) + len(edges_map),
             hydrated_records=len(sel.chunk_ids) + len(sel.entity_ids) + len(sel.edge_ids),
             embed_calls=0,
+            passage_budget_ratio=passage_budget_ratio,
         )
 
 
@@ -1659,6 +1669,7 @@ def retrieve_local(
     max_inferences: int = 100,
     max_reasoning_steps: int = 3,
     candidate_k: int | None = None,
+    passage_budget_ratio: float = 0.35,
 ) -> RetrievalContext:
     """Unified local retrieval across lexical (BM25), vector, hybrid (RRF), and graph modes."""
     if mode not in _VALID_MODES:
@@ -1706,6 +1717,7 @@ def retrieve_local(
                 entity_ids=tuple(entity_ids) if entity_ids is not None else None,
                 relationship_ids=tuple(relationship_ids) if relationship_ids is not None else None,
                 labels=tuple(labels) if labels is not None else None,
+                passage_budget_ratio=passage_budget_ratio,
             )
         else:
             result = _retrieve_indexed_local(
@@ -1724,6 +1736,7 @@ def retrieve_local(
                 max_tokens=max_tokens,
                 seed_kinds=seed_kinds,
                 candidate_k=candidate_k,
+                passage_budget_ratio=passage_budget_ratio,
             )
         elapsed_ms = (perf_counter() - t_start) * 1000.0
         diag = result.diagnostics

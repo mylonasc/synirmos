@@ -424,3 +424,25 @@ def test_simplified_graph_viz_sources_incremental_sync_and_aurora(tmp_path):
         aurora_graph = c.get("/api/simple/graph").json()
         assert len(aurora_graph["entities"]) == 7
         assert len(aurora_graph["supports"]) == 12
+        assert aurora_graph["page"]["total_matched_nodes"] == 7
+        assert aurora_graph["page"]["truncated"] is False
+
+        # Paginated subgraph view via cursor returns disjoint complete entity slices.
+        page1 = c.get("/api/simple/graph", params={"limit": 3}).json()
+        assert len(page1["entities"]) == 3
+        assert page1["page"]["truncated"] is True
+        assert page1["page"]["next_cursor"] is not None
+        page2 = c.get(
+            "/api/simple/graph",
+            params={"limit": 3, "cursor": page1["page"]["next_cursor"]},
+        ).json()
+        assert len(page2["entities"]) == 3
+        assert not (
+            {e["entity_id"] for e in page1["entities"]}
+            & {e["entity_id"] for e in page2["entities"]}
+        )
+
+        # Seeded neighborhood view returns only the bounded ego-graph.
+        seed_id = aurora_graph["entities"][0]["entity_id"]
+        ego = c.get("/api/simple/graph", params={"seed_entity_id": seed_id, "hops": 1}).json()
+        assert any(e["entity_id"] == seed_id and e["is_seed"] for e in ego["entities"])

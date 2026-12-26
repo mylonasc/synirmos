@@ -617,9 +617,24 @@ def _describe_relation(spec: Mapping[str, Any]) -> str:
     return " · ".join(parts)
 
 
-def _graph_viz_payload(kb: KnowledgeBase, meta: Mapping[str, Any]) -> dict[str, Any]:
-    """Project local KnowledgeBase nodes, relations, structure, and byte-span evidence
-    into the exact payload expected by ``mountGraphSourcesViz``."""
+def _graph_viz_payload(
+    kb: KnowledgeBase,
+    meta: Mapping[str, Any],
+    *,
+    document_id: str | None = None,
+    revision_id: str | None = None,
+    seed_entity_id: str | None = None,
+    query: str | None = None,
+    query_mode: str = "graph",
+    project: str | None = None,
+    entity_type: str | None = None,
+    hops: int = 1,
+    fanout: int = 25,
+    limit: int = 150,
+    max_edges: int = 400,
+    cursor: str | None = None,
+) -> dict[str, Any]:
+    """Project a scoped, paginated ``kb.subgraph()`` page for ``mountGraphSourcesViz``."""
     ontology_dict = meta.get("ontology") or {}
     classes = [
         {
@@ -642,186 +657,61 @@ def _graph_viz_payload(kb: KnowledgeBase, meta: Mapping[str, Any]) -> dict[str, 
         for name, spec in (ontology_dict.get("relations") or {}).items()
     ]
 
-    all_nodes = list(
-        kb.cypher(
-            "MATCH (n) RETURN id(n) AS id, labels(n) AS labels, properties(n) AS props LIMIT 1000"
-        )
+    page = kb.subgraph(
+        document_id=document_id,
+        revision_id=revision_id,
+        filters={"project": project} if project else None,
+        entity_types=[entity_type] if entity_type else None,
+        seed_entity_ids=[seed_entity_id] if seed_entity_id else None,
+        query=query,
+        query_mode=query_mode,  # type: ignore[arg-type]
+        hops=hops,
+        fanout=fanout,
+        include_structure=True,
+        include_evidence=True,
+        limit=limit,
+        max_edges=max_edges,
+        cursor=cursor,
     )
-    all_edges = list(
-        kb.cypher(
-            "MATCH (a)-[r]->(b) "
-            "RETURN id(r) AS rid, id(a) AS src, labels(a) AS src_labels, "
-            "type(r) AS pred, id(b) AS tgt, labels(b) AS tgt_labels, properties(r) AS props LIMIT 1000"
-        )
-    )
-
-    evidence_by_id: dict[str, dict[str, Any]] = {}
-    doc_nodes: dict[str, dict[str, Any]] = {}
-    section_nodes: dict[str, dict[str, Any]] = {}
-    chunk_nodes: dict[str, dict[str, Any]] = {}
-    domain_entities: dict[str, dict[str, Any]] = {}
-
-    for row in all_nodes:
-        nid = row["id"]
-        labels = list(row.get("labels") or [])
-        props = dict(row.get("props") or {})
-        if "Evidence" in labels:
-            span = props.get("source_span")
-            ev_props = dict(props.get("evidence_properties") or {})
-            normalized_span = None
-            if isinstance(span, Mapping) and span.get("revision_id"):
-                normalized_span = {
-                    "revision_id": span["revision_id"],
-                    "start": int(span.get("start", 0)),
-                    "end": int(span.get("end", 0)),
-                }
-            evidence_by_id[nid] = {
-                "evidence_id": nid,
-                "span": normalized_span,
-                "properties": ev_props,
-            }
-        elif "Document" in labels:
-            doc_nodes[nid] = {
-                "id": nid,
-                "kind": "Document",
-                "title": props.get("title") or nid,
-                "revision_id": props.get("revision_id"),
-            }
-        elif "Section" in labels:
-            section_nodes[nid] = {
-                "id": nid,
-                "kind": "Section",
-                "heading": props.get("heading"),
-                "ordinal": props.get("ordinal", 0),
-                "span_start": props.get("span_start"),
-                "span_end": props.get("span_end"),
-                "revision_id": None,
-            }
-        elif "Chunk" in labels and str(nid).startswith("occurrence:"):
-            chunk_nodes[nid] = {
-                "id": nid,
-                "kind": "Chunk",
-                "span_start": props.get("span_start", 0),
-                "span_end": props.get("span_end", 0),
-                "revision_id": None,
-                "title": None,
-            }
-        elif _is_domain_node(labels):
-            class_id = labels[0]
-            eids = list(dict.fromkeys(props.get("prov_evidence_ids") or []))
-            domain_entities[nid] = {
-                "entity_id": nid,
-                "labels": labels,
-                "properties": {
-                    "name": props.get("name") or nid,
-                    "class_id": class_id,
-                    "approval": "proposed",
-                },
-                "evidence_ids": eids,
-            }
-
-    # Resolve Section -> Document and Chunk -> Section structural edges to propagate revision_id.
-    struct_edges: list[list[str]] = []
-    section_to_doc: dict[str, str] = {}
-    chunk_to_section: dict[str, str] = {}
-    for edge in all_edges:
-        src, pred, tgt = edge["src"], edge["pred"], edge["tgt"]
-        if pred in {"PART_OF", "NEXT_CHUNK"}:
-            if src in section_nodes and tgt in doc_nodes:
-                section_to_doc[src] = tgt
-                struct_edges.append([src, pred, tgt])
-            elif src in chunk_nodes and tgt in section_nodes:
-                chunk_to_section[src] = tgt
-                struct_edges.append([src, pred, tgt])
-            elif src in chunk_nodes and tgt in chunk_nodes:
-                struct_edges.append([src, pred, tgt])
-
-    for sec_id, doc_id in section_to_doc.items():
-        doc = doc_nodes[doc_id]
-        section_nodes[sec_id]["revision_id"] = doc.get("revision_id")
-        section_nodes[sec_id]["title"] = doc.get("title")
-    for chk_id, sec_id in chunk_to_section.items():
-        sec = section_nodes[sec_id]
-        chunk_nodes[chk_id]["revision_id"] = sec.get("revision_id")
-        chunk_nodes[chk_id]["title"] = sec.get("title")
-
-    # Collect domain supports & propagate MENTIONS evidence back onto entities + covering chunks.
-    supports: list[dict[str, Any]] = []
-    for edge in all_edges:
-        src, pred, tgt = edge["src"], edge["pred"], edge["tgt"]
-        props = dict(edge.get("props") or {})
-        eids = list(dict.fromkeys(props.get("prov_evidence_ids") or []))
-        if pred == "MENTIONS" and tgt in domain_entities:
-            existing = domain_entities[tgt]["evidence_ids"]
-            for eid in eids:
-                if eid not in existing:
-                    existing.append(eid)
-        elif (
-            pred not in _STRUCTURAL_REL_TYPES and src in domain_entities and tgt in domain_entities
-        ):
-            supports.append(
-                {
-                    "relationship_id": edge["rid"],
-                    "source_id": src,
-                    "target_id": tgt,
-                    "predicate_id": pred,
-                    "properties": {
-                        "predicate": pred,
-                        "polarity": "positive",
-                        "approval": "proposed",
-                    },
-                    "evidence_ids": eids,
-                }
-            )
-
-    # Map entity evidence byte spans onto the covering Document Chunk nodes for MENTIONS edges.
-    chunks_by_rev: dict[str, list[dict[str, Any]]] = {}
-    for chk in chunk_nodes.values():
-        if chk.get("revision_id"):
-            chunks_by_rev.setdefault(chk["revision_id"], []).append(chk)
-    for bucket in chunks_by_rev.values():
-        bucket.sort(key=lambda item: (item.get("span_start") or 0, item.get("span_end") or 0))
-
-    mentions: list[list[str]] = []
-    mention_evidence: dict[str, list[str]] = {}
-    seen_mentions: set[tuple[str, str]] = set()
-    for ent in domain_entities.values():
-        ent_id = ent["entity_id"]
-        for eid in ent["evidence_ids"]:
-            ev = evidence_by_id.get(eid)
-            span = ev.get("span") if ev else None
-            if not span or not span.get("revision_id"):
-                continue
-            candidates = chunks_by_rev.get(span["revision_id"]) or []
-            if not candidates:
-                continue
-            start = span.get("start", 0)
-            chosen = next(
-                (
-                    chk
-                    for chk in candidates
-                    if (chk.get("span_start") or 0) <= start < (chk.get("span_end") or 0)
-                ),
-                candidates[0],
-            )
-            pair = (chosen["id"], ent_id)
-            if pair not in seen_mentions:
-                seen_mentions.add(pair)
-                mentions.append([chosen["id"], ent_id])
-            mkey = f"{chosen['id']}|{ent_id}"
-            bucket = mention_evidence.setdefault(mkey, [])
-            if eid not in bucket:
-                bucket.append(eid)
-
-    referenced_eids = {
-        eid
-        for item in [*domain_entities.values(), *supports]
-        for eid in item.get("evidence_ids") or []
-    }
-    referenced_evidence = [
-        ev for eid, ev in evidence_by_id.items() if eid in referenced_eids and ev.get("span")
+    entities = [
+        {
+            "entity_id": node.id,
+            "labels": list(node.labels),
+            "properties": {
+                "name": node.name,
+                "class_id": node.class_id,
+                "approval": node.status,
+            },
+            "evidence_ids": list(node.evidence_ids),
+            "degree": node.degree,
+            "is_seed": node.is_seed,
+        }
+        for node in page.nodes
     ]
-    struct_nodes = [*doc_nodes.values(), *section_nodes.values(), *chunk_nodes.values()]
+    supports = [
+        {
+            "relationship_id": edge.id,
+            "source_id": edge.source_id,
+            "target_id": edge.target_id,
+            "predicate_id": edge.predicate,
+            "properties": {
+                "predicate": edge.predicate,
+                "polarity": "positive",
+                "approval": edge.status,
+            },
+            "evidence_ids": list(edge.evidence_ids),
+        }
+        for edge in page.edges
+    ]
+    referenced_evidence = [
+        {
+            "evidence_id": ev.evidence_id,
+            "span": ev.span,
+            "properties": ev.properties,
+        }
+        for ev in page.evidence
+        if ev.span
+    ]
     sources = [
         {
             "id": doc["revision_id"],
@@ -837,17 +727,18 @@ def _graph_viz_payload(kb: KnowledgeBase, meta: Mapping[str, Any]) -> dict[str, 
         "status": "proposed",
         "classes": classes,
         "predicates": predicates,
-        "entities": list(domain_entities.values()),
+        "entities": entities,
         "supports": supports,
         "evidence": referenced_evidence,
         "structure": {
-            "nodes": struct_nodes,
-            "edges": struct_edges,
-            "mentions": mentions,
-            "mention_evidence": mention_evidence,
+            "nodes": list(page.structure_nodes),
+            "edges": [list(edge) for edge in page.structure_edges],
+            "mentions": [list(pair) for pair in page.structure_mentions],
+            "mention_evidence": {k: list(v) for k, v in page.structure_mention_evidence.items()},
         },
         "identity_decisions": [],
         "sources": sources,
+        "page": page.to_dict()["page"],
     }
 
 
@@ -930,10 +821,26 @@ def get_state(w: Workbench) -> dict[str, Any]:
     }
 
 
-def get_graph_viz(w: Workbench) -> dict[str, Any]:
-    meta = _load_meta(w.root)
+def get_graph_viz(
+    w: Workbench | Path,
+    *,
+    document_id: str | None = None,
+    revision_id: str | None = None,
+    seed_entity_id: str | None = None,
+    query: str | None = None,
+    query_mode: str = "graph",
+    project: str | None = None,
+    entity_type: str | None = None,
+    hops: int = 1,
+    fanout: int = 25,
+    limit: int = 150,
+    max_edges: int = 400,
+    cursor: str | None = None,
+) -> dict[str, Any]:
+    root = w.root if isinstance(w, Workbench) else Path(w)
+    meta = _load_meta(root)
     ontology = _build_ontology(meta.get("ontology"))
-    if not _kb_dir(w.root).exists():
+    if not _kb_dir(root).exists():
         return {
             "status": "proposed",
             "classes": [
@@ -950,9 +857,36 @@ def get_graph_viz(w: Workbench) -> dict[str, Any]:
             "structure": {"nodes": [], "edges": [], "mentions": [], "mention_evidence": {}},
             "identity_decisions": [],
             "sources": [],
+            "page": {
+                "total_matched_nodes": 0,
+                "total_matched_edges": 0,
+                "returned_nodes": 0,
+                "returned_edges": 0,
+                "truncated": False,
+                "truncation_reasons": [],
+                "next_cursor": None,
+                "commit_horizon": 0,
+                "elapsed_ms": 0.0,
+                "scope": {},
+            },
         }
-    with _open_kb(w.root, ontology) as kb:
-        return _graph_viz_payload(kb, meta)
+    with _open_kb(root, ontology) as kb:
+        return _graph_viz_payload(
+            kb,
+            meta,
+            document_id=document_id,
+            revision_id=revision_id,
+            seed_entity_id=seed_entity_id,
+            query=query,
+            query_mode=query_mode,
+            project=project,
+            entity_type=entity_type,
+            hops=hops,
+            fanout=fanout,
+            limit=limit,
+            max_edges=max_edges,
+            cursor=cursor,
+        )
 
 
 def get_source(w: Workbench, revision_id: str) -> dict[str, Any]:
