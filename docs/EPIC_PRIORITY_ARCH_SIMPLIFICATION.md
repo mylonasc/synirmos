@@ -38,7 +38,7 @@ and retire directly superseded code/docs in-slice as new paths reach parity.
 
 **Repo Intelligence UI ([#216](https://github.com/mylonasc/synirmos/issues/216)):** [standalone React client](../apps/repo_intelligence/README.md) and loopback API reuse the pinned snapshot and Studio’s renderer without changing Studio. Verified in Chromium on `tf_gnns@86e3c0db`: model-doc graph links, exact directive and code lines, and mobile width. Clean npm build, two frontend tests, and four focused Python tests passed; standalone CI job added. Next: review in draft PR #215.
 
-**Repo Agentic QA ([#217](https://github.com/mylonasc/synirmos/issues/217)):** hybrid retrieval, metadata filters, guarded parameterized Cypher, and byte-grounded docs-to-symbol links verified on `tf_gnns@86e3c0db` (271 links). Live Chromium QA with `gpt-4o-mini` and `text-embedding-3-small` returned a cited answer, successful tool trace and the linked subgraph. Seven focused Python and three frontend tests passed. Next: complete the full gate and review in #215.
+**Repo Agentic QA ([#217](https://github.com/mylonasc/synirmos/issues/217)):** hybrid retrieval, metadata filters, guarded parameterized Cypher, and byte-grounded docs-to-symbol links verified on `tf_gnns@86e3c0db` (271 links). Live Chromium QA with `gpt-4o-mini` and `text-embedding-3-small` returned a cited answer, successful tool trace and the linked subgraph. Full local gate passed (1,261 tests, 90.66% coverage, package build and installed-wheel smoke); the separate frontend build and three tests also passed. Next: review in #215.
 
 ## Decision and motivation
 
