@@ -4,22 +4,22 @@
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
   <title>KG Onto Studio Full</title>
-  <link rel="stylesheet" href="/static/studio.css?v=16">
-  <script type="module" src="/static/studio.js?v=20"></script>
+  <link rel="stylesheet" href="/static/studio.css?v=17">
+  <script type="module" src="/static/studio.js?v=21"></script>
 </head>
 <body>
   <header>
     <div class="eyebrow">SYNIRMOS / WORKFLOW DEMO</div>
     <h1>KG Onto Studio Full</h1>
-    <p>From ontology and source evidence to a reviewed, queryable graph.</p>
+    <p id="header-subtitle">From ontology and source evidence to a reviewed, queryable graph.</p>
     <div class="toolbar"><span class="tag">Local workspace</span><label>Working release <select id="release"></select></label><button type="button" id="full-reset" class="danger" data-tip="Wipes all extracted entities, relation supports, staged proposals, captured sources, saved pins, LanceDB indexes, and ontology releases from this demo workspace while keeping configured LLM providers and model settings.">Full reset</button></div>
   </header>
   <div class="mode-tabs" role="tablist" aria-label="Workspace mode">
-    <button type="button" id="tab-governed" class="mode-tab" role="tab" aria-selected="true" data-mode="governed">
+    <button type="button" id="tab-governed" class="mode-tab" role="tab" aria-selected="true" data-mode="governed" data-tip="Switch to the full governed Synirmos workflow with immutable RDFS/OWL releases, staging journals, entity-linking review, bitemporal snapshot pins, and Horn rule packs.">
       <span>Full governed workflow</span>
       <small>Ontology releases · staging &amp; review · snapshot pins · rule packs</small>
     </button>
-    <button type="button" id="tab-simple" class="mode-tab" role="tab" aria-selected="false" aria-controls="simple-workspace" data-mode="simple">
+    <button type="button" id="tab-simple" class="mode-tab" role="tab" aria-selected="false" aria-controls="simple-workspace" data-mode="simple" data-tip="Switch to the zero-ceremony local KnowledgeBase workflow (Ontology.from_dict, kb.ingest_text, kb.replace_text, kb.sync_index, kb.retrieve, kb.cypher) without release publication or review gates.">
       <span>Simplified workflow</span>
       <small>Direct KnowledgeBase · Ontology · Pipeline · RetrievalContext (no publication ceremony)</small>
     </button>
@@ -54,6 +54,27 @@
       <li class="feedback"><strong>Evolve ontology → Ontology → Extract &amp; review.</strong> Review and publish a new vocabulary release. Its compiled schema guides the next extraction run.</li>
     </ul>
     <p class="workflow-note">LanceDB searches a saved snapshot. Building or querying the index does not trigger extraction or change the ontology.</p>
+  </nav>
+  <nav id="simple-workflow-nav" class="workflow" aria-labelledby="simple-workflow-title" aria-describedby="simple-workflow-description" hidden>
+    <div class="workflow-header">
+      <h2 id="simple-workflow-title">Simplified workflow map</h2>
+      <ul class="workflow-key" aria-label="Simplified arrow legend">
+        <li>Direct handoff</li><li class="configuration">Configures</li><li class="context">Optional prior context</li>
+      </ul>
+    </div>
+    <div class="workflow-map simple-workflow-map" id="simple-workflow-map">
+      <svg class="workflow-arrows" aria-hidden="true">
+        <defs><marker id="simple-workflow-tip" orient="auto" markerWidth="8" markerHeight="8" refX="7" refY="4" markerUnits="userSpaceOnUse"><path d="M 0 0 L 8 4 L 0 8 Z" fill="context-stroke"/></marker></defs>
+        <g id="simple-workflow-edges"></g>
+      </svg>
+      <button type="button" data-simple-pane="simple-ontology" aria-current="step" data-tip="Define or pick a direct Ontology dictionary (classes, subclass parents, and inverse relations) with zero release publication ceremony."><span>1 · Ontology</span><small id="simple-map-ontology">Loading…</small></button>
+      <button type="button" data-simple-pane="simple-ingest" data-tip="Ingest plain text, Markdown, or PDF documents directly into the local KnowledgeBase with optional prior context and atomic revision replacement."><span>2 · Ingest</span><small id="simple-map-ingest">0 ingested</small></button>
+      <button type="button" data-simple-pane="simple-models" class="configuration" data-tip="Configure shared OpenAI-compatible, Ollama, or local CPU GLiNER extractors used by both workflows."><span>Model settings</span><small id="simple-map-models">Shared LLMs &amp; GLiNER</small></button>
+      <button type="button" data-simple-pane="simple-index" class="configuration" data-tip="Incrementally sync the local LanceDB hybrid (BM25 + vector) sidecar index, reusing unchanged vectors across replacements."><span>Hybrid index</span><small id="simple-map-index">Not synced</small></button>
+      <button type="button" data-simple-pane="simple-explore" data-tip="Explore the interactive Graph + Sources visualizer and run unified kb.retrieve queries with metadata filters, subclass selection, and bounded inverse reasoning."><span>3 · Graph &amp; retrieve</span><small id="simple-map-explore">0 entities · 0 rels</small></button>
+      <button type="button" data-simple-pane="simple-cypher" data-tip="Run direct read-only Cypher queries against the local GestaltDB graph and inspect structured table results."><span>4 · Cypher</span><small id="simple-map-cypher">Direct GestaltDB</small></button>
+    </div>
+    <p id="simple-workflow-description">Direct local <code>KnowledgeBase</code> flow: define an inline <code>Ontology</code>, ingest text/Markdown/PDF straight to <code>proposed</code> graph records (no staging or approval gates), then explore visually, sync the incremental LanceDB index, retrieve with reasoning, or query with Cypher.</p>
   </nav>
   <main>
     <p id="notice" role="status" aria-live="polite">Loading workspace…</p>
@@ -210,6 +231,10 @@
       </div>
     </section>
     <section id="models" class="pane" hidden>
+      <div id="models-return-simple" class="simple-return-bar" hidden>
+        <span>You opened <strong>Model settings</strong> from the <strong>Simplified workflow</strong>. Saved LLM providers are shared automatically.</span>
+        <button type="button" id="models-back-simple" class="primary" data-tip="Return directly to the Simplified workflow tab with your updated LLM provider and extractor settings.">← Return to Simplified workflow</button>
+      </div>
       <h2>Model and provider settings</h2>
       <p>Settings are saved in this workspace. Nothing is downloaded, probed or sent until you explicitly request it. API keys are stored separately and are never returned in API responses or index manifests.</p>
       <details open>
@@ -305,60 +330,72 @@
       <div class="simple-banner">
         <div>
           <h2>Simplified workflow · Local <code>KnowledgeBase</code></h2>
-          <p>Uses Synirmos’s ordinary API directly (<code>Ontology.from_dict</code> → <code>kb.ingest_text</code> / <code>docling_parser</code> → <code>kb.sync_index</code> → <code>kb.retrieve</code> / <code>kb.cypher</code>). No ontology releases, staging journals, write policies, review approvals, or job queues — local facts stay <code>proposed</code> in an isolated store.</p>
+          <p>Uses Synirmos’s ordinary API directly (<code>Ontology.from_dict</code> → <code>kb.ingest_text</code> / <code>docling_parser</code> → <code>kb.sync_index</code> → <code>kb.retrieve</code> / <code>kb.cypher</code>). Local facts stay <code>proposed</code> in an isolated store.</p>
         </div>
         <div class="toolbar">
-          <button type="button" id="simple-open-models">Model settings</button>
-          <button type="button" id="simple-reset" class="danger">Reset simplified KB</button>
+          <button type="button" id="simple-open-models" data-tip="Open shared Model & provider settings to configure OpenAI-compatible, Ollama, or local CPU GLiNER extractors for the Simplified workflow.">Model settings</button>
+          <button type="button" id="simple-reset" class="danger" data-tip="Clear all documents, extracted proposed facts, and LanceDB index files inside the isolated simple_kb store (leaves the Full governed workspace and saved LLM providers untouched).">Reset simplified KB</button>
         </div>
       </div>
 
-      <article class="card">
+      <article id="simple-pane-ontology" class="card simple-subpane">
         <h3>1 · Direct ontology (no release publication)</h3>
         <p id="simple-ontology-status">Loading ontology…</p>
         <div class="toolbar" id="simple-ontology-presets"></div>
-        <form id="simple-ontology-form">
-          <label>Inline ontology JSON (<code>entities</code> &amp; <code>relations</code>)
-            <textarea id="simple-ontology-json" rows="7" spellcheck="false"></textarea>
-          </label>
-          <button class="primary">Apply ontology</button>
-        </form>
+        <div id="simple-ontology-visual" class="simple-schema-box"></div>
+        <details id="simple-ontology-editor-details">
+          <summary>Edit inline ontology JSON (<code>entities</code> &amp; <code>relations</code>)</summary>
+          <form id="simple-ontology-form">
+            <label><span>Inline ontology JSON (<code>entities</code> &amp; <code>relations</code>)</span>
+              <textarea id="simple-ontology-json" rows="12" spellcheck="false"></textarea>
+            </label>
+            <div class="toolbar">
+              <button class="primary" data-tip="Validate this JSON dictionary via Ontology.from_dict and apply it immediately to the local KnowledgeBase without creating an immutable release.">Apply ontology</button>
+              <button type="button" id="simple-goto-ingest" data-tip="Proceed to step 2 to ingest sample notes, custom text, or PDFs using this active ontology.">Continue to 2 · Ingest →</button>
+            </div>
+          </form>
+        </details>
       </article>
 
-      <article class="card">
+      <article id="simple-pane-ingest" class="card simple-subpane" hidden>
         <h3>2 · Ingest text, Markdown, or PDF</h3>
-        <div class="toolbar" id="simple-samples"></div>
+        <p>Pick a bundled sample below (its matching ontology preset is applied automatically) or load/paste your own document. Facts are extracted and written directly as <code>proposed</code> records with verbatim UTF-8 byte spans.</p>
+        <div id="simple-samples"></div>
         <form id="simple-ingest-form">
           <div class="toolbar">
-            <label>Document key<input id="simple-key" value="guide" required maxlength="240"></label>
-            <label>Format<select id="simple-media-type"><option value="text/plain">Plain text</option><option value="text/markdown">Markdown</option></select></label>
-            <label>Metadata (<code>key=value</code> or JSON)<input id="simple-metadata" placeholder="project=Apollo"></label>
+            <label><span>Document key</span><input id="simple-key" value="guide" required maxlength="240"></label>
+            <label><span>Format</span><select id="simple-media-type"><option value="text/plain">Plain text</option><option value="text/markdown">Markdown</option></select></label>
+            <label><span>Metadata (<code>key=value</code> or JSON)</span><input id="simple-metadata" placeholder="project=Apollo"></label>
           </div>
           <div class="toolbar">
-            <label>Extractor<select id="simple-engine"></select></label>
-            <label>Prior context<select id="simple-context-mode"><option value="none">none</option><option value="structural">structural</option><option value="graph">graph</option><option value="hybrid">hybrid (auto-degrades if unsynced)</option></select></label>
-            <label>Replace existing revision (optional)<select id="simple-replacing"><option value="">New document (do not replace)</option></select></label>
+            <label><span>Extractor</span><select id="simple-engine"></select></label>
+            <label><span>Prior context</span><select id="simple-context-mode"><option value="none">none</option><option value="structural">structural</option><option value="graph">graph</option><option value="hybrid">hybrid (auto-degrades if unsynced)</option></select></label>
+            <label><span>Replace existing revision (optional)</span><select id="simple-replacing"><option value="">New document (do not replace)</option></select></label>
           </div>
           <div id="simple-llm-consent-row" hidden>
-            <label class="check"><input type="checkbox" id="simple-llm-consent"> Send this text to the selected LLM provider configured in Model settings</label>
+            <label class="check"><input type="checkbox" id="simple-llm-consent"> <span>Send this text to the selected LLM provider configured in Model settings</span></label>
           </div>
-          <label>Load local UTF-8 file (optional)<input type="file" id="simple-text-file" accept=".txt,.md,.markdown,text/plain,text/markdown"></label>
-          <label>Document text<textarea id="simple-text" rows="4" required maxlength="48000" placeholder="Gateway depends on Keycloak for OIDC authentication."></textarea></label>
-          <button class="primary">Ingest now</button>
+          <label><span>Load local UTF-8 file (optional)</span><input type="file" id="simple-text-file" accept=".txt,.md,.markdown,text/plain,text/markdown"></label>
+          <label><span>Document text</span><textarea id="simple-text" rows="5" required maxlength="48000" placeholder="Gateway depends on Keycloak for OIDC authentication."></textarea></label>
+          <div class="toolbar">
+            <button class="primary" id="simple-ingest-submit" data-tip="Calls kb.ingest_text (or kb.replace_text when replacing a revision) with the chosen Pipeline extractor and prior-context strategy, writing proposed entities, relations, and byte-span evidence directly to GestaltDB.">Ingest now</button>
+            <button type="button" id="simple-goto-explore" data-tip="Jump to step 3 to inspect the interactive Graph + Sources visualization, sync the LanceDB hybrid index, and run kb.retrieve.">Inspect in 3 · Graph &amp; retrieve →</button>
+          </div>
         </form>
+        <div id="simple-ingest-feedback" class="simple-inline-feedback" hidden></div>
 
         <details class="simple-docling-box">
           <summary>Ingest a PDF via local Docling (<code>docling-serve-cpu</code>)</summary>
           <p>Requires <code>docker run -p 5001:5001 ghcr.io/docling-project/docling-serve-cpu</code> running locally.</p>
           <div class="toolbar">
-            <label>Docling server URL<input id="simple-docling-url" value="http://127.0.0.1:5001" maxlength="240"></label>
-            <button type="button" id="simple-docling-check">Check Docling</button>
+            <label><span>Docling server URL</span><input id="simple-docling-url" value="http://127.0.0.1:5001" maxlength="240"></label>
+            <button type="button" id="simple-docling-check" data-tip="Probe GET /health on the configured docling-serve-cpu endpoint without uploading any file.">Check Docling</button>
             <small id="simple-docling-status"></small>
           </div>
           <form id="simple-pdf-form" class="toolbar">
-            <label>PDF file<input type="file" id="simple-pdf-file" accept=".pdf,application/pdf"></label>
-            <label>Document key (optional)<input id="simple-pdf-key" placeholder="Defaults to filename" maxlength="240"></label>
-            <button class="primary">Convert &amp; ingest PDF</button>
+            <label><span>PDF file</span><input type="file" id="simple-pdf-file" accept=".pdf,application/pdf"></label>
+            <label><span>Document key (optional)</span><input id="simple-pdf-key" placeholder="Defaults to filename" maxlength="240"></label>
+            <button class="primary" data-tip="Sends the selected local PDF to docling-serve-cpu via Synirmos's docling_parser and ingests the resulting layout, sections, passages, and extracted facts into simple_kb.">Convert &amp; ingest PDF</button>
           </form>
         </details>
 
@@ -366,38 +403,45 @@
         <div id="simple-docs-list" class="grid"></div>
       </article>
 
-      <article class="card">
-        <h3>3 · Incremental index, unified retrieve &amp; Cypher</h3>
-        <div class="toolbar simple-status-strip">
+      <article id="simple-pane-explore" class="card simple-subpane" hidden>
+        <h3>3 · Graph + Sources, incremental index &amp; unified retrieval</h3>
+        <div id="simple-index-strip" class="toolbar simple-status-strip">
           <span class="tag" id="simple-doc-count">0 ingested</span>
-          <span class="tag" id="simple-entity-count">0 entities</span>
-          <span class="tag" id="simple-relation-count">0 relations</span>
+          <span class="tag" id="simple-entity-count">0 domain entities</span>
+          <span class="tag" id="simple-relation-count">0 domain relations</span>
           <span class="tag" id="simple-index-badge">Index: not synced yet</span>
-          <button type="button" id="simple-sync-index">Sync hybrid index</button>
+          <button type="button" id="simple-sync-index" data-tip="Runs kb.sync_index() to build or incrementally update the local LanceDB BM25 + vector index, reusing vectors for unchanged entities, relations, and passages.">Sync hybrid index</button>
+          <small id="simple-sync-report"></small>
         </div>
-        <div id="simple-graph-preview"></div>
+
+        <div id="simple-graph-viz"></div>
 
         <h4>Unified retrieval (<code>kb.retrieve</code>)</h4>
+        <div id="simple-query-chips" class="simple-query-chips"></div>
         <form id="simple-retrieve-form">
           <div class="toolbar">
-            <label>Query<input id="simple-query" value="Gateway" required maxlength="1000"></label>
-            <label>Mode<select id="simple-retrieve-mode"><option value="graph">graph (always available)</option><option value="lexical">lexical (LanceDB BM25)</option><option value="vector">vector (LanceDB)</option><option value="hybrid">hybrid (BM25 + vector)</option></select></label>
-            <label>Metadata filters<input id="simple-filters" placeholder="project=Apollo"></label>
-            <label>Entity types<input id="simple-entity-types" placeholder="Component"></label>
-            <label>Max tokens<input id="simple-max-tokens" type="number" value="1200" min="64" max="16000"></label>
+            <label><span>Query</span><input id="simple-query" value="Gateway" required maxlength="1000"></label>
+            <label><span>Mode</span><select id="simple-retrieve-mode"><option value="graph">graph (always available)</option><option value="lexical">lexical (LanceDB BM25)</option><option value="vector">vector (LanceDB)</option><option value="hybrid">hybrid (BM25 + vector)</option></select></label>
+            <label><span>Metadata filters</span><input id="simple-filters" placeholder="project=Apollo"></label>
+            <label><span>Entity types</span><input id="simple-entity-types" placeholder="Component"></label>
+            <label><span>Max tokens</span><input id="simple-max-tokens" type="number" value="1200" min="64" max="16000"></label>
           </div>
+          <small id="simple-mode-hint" class="simple-mode-hint" hidden>Sync the hybrid index above to unlock lexical (BM25), vector, and hybrid retrieval modes.</small>
           <div class="toolbar">
-            <label class="check"><input type="checkbox" id="simple-reasoning" checked> Enable bounded reasoning (subclass + inverse)</label>
-            <button class="primary">Retrieve</button>
+            <label class="check"><input type="checkbox" id="simple-reasoning" checked> <span>Enable bounded reasoning (subclass + inverse)</span></label>
+            <button class="primary" data-tip="Executes kb.retrieve() with metadata filters, ontology subclass expansion, and optional bounded inverse reasoning, returning a cited RetrievalContext.">Retrieve</button>
           </div>
         </form>
         <div id="simple-retrieve-view"></div>
+      </article>
 
-        <h4>Direct Cypher explorer (<code>kb.cypher</code>)</h4>
+      <article id="simple-pane-cypher" class="card simple-subpane" hidden>
+        <h3>4 · Direct Cypher explorer (<code>kb.cypher</code>)</h3>
+        <p>Query the local GestaltDB graph directly using Cypher. Results render as a compact table alongside the raw JSON rows.</p>
         <div class="toolbar" id="simple-cypher-presets"></div>
         <form id="simple-cypher-form">
-          <label>Cypher query<textarea id="simple-cypher-query" rows="2" spellcheck="false" required></textarea></label>
-          <button>Run Cypher</button>
+          <label><span>Cypher query</span><textarea id="simple-cypher-query" rows="3" spellcheck="false" required></textarea></label>
+          <button class="primary" data-tip="Executes a direct read-only Cypher query against the local KnowledgeBase's GestaltDB store via kb.cypher().">Run Cypher</button>
         </form>
         <div id="simple-cypher-view"></div>
       </article>

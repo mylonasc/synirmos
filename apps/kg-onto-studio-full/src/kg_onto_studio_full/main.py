@@ -498,6 +498,14 @@ def register_simple_routes(app: FastAPI, workbench, workspace: Workspace) -> Non
     def simple_state(w: W):
         return simple_workflow.get_state(w)
 
+    @app.get("/api/simple/graph")
+    def simple_graph(w: W):
+        return simple_workflow.get_graph_viz(w)
+
+    @app.get("/api/simple/sources/{revision_id:path}")
+    def simple_source(revision_id: str, w: W):
+        return simple_workflow.get_source(w, revision_id)
+
     @app.post("/api/simple/ontology")
     def simple_set_ontology(data: SimpleOntologyUpdate, w: W):
         return simple_workflow.set_ontology(w, ontology_dict=data.ontology, preset=data.preset)

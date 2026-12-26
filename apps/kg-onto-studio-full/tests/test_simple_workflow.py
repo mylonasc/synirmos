@@ -19,10 +19,13 @@ def test_simplified_tab_ui_and_assets_are_served(tmp_path):
         html = c.get("/").text
         assert 'id="tab-governed"' in html
         assert 'id="tab-simple"' in html
+        assert 'id="simple-workflow-nav"' in html
         assert 'id="simple-workspace"' in html
+        assert 'id="simple-graph-viz"' in html
         js = c.get("/static/simple-workflow.js")
         assert js.status_code == 200
         assert "initSimpleWorkflow" in js.text
+        assert "mountGraphSourcesViz" in js.text
 
 
 def test_simplified_ingest_replace_sync_retrieve_and_cypher(tmp_path):
@@ -253,3 +256,93 @@ def test_simplified_docling_pdf_ingestion_offline(tmp_path, monkeypatch):
             json={"query": "MATCH (a)-[:REQUIRES]->(b) RETURN a.name AS src, b.name AS dst"},
         )
         assert cypher.json()["rows"] == [{"src": "Gateway", "dst": "Keycloak"}]
+
+
+def test_simplified_graph_viz_sources_incremental_sync_and_aurora(tmp_path):
+    with _client(tmp_path) as c:
+        # Multi-note Apollo + Hermes scenario with connected Service -> Component graph.
+        for sample_id in ("gateway-auth", "billing-service", "hermes-telemetry"):
+            sample = next(s for s in simple_workflow.SAMPLE_NOTES if s["id"] == sample_id)
+            resp = c.post(
+                "/api/simple/ingest",
+                json={
+                    "key": sample["key"],
+                    "text": sample["text"],
+                    "media_type": sample["media_type"],
+                    "metadata": sample["metadata"],
+                    "engine": "demo",
+                },
+            )
+            assert resp.status_code == 201, resp.text
+
+        # Domain counts exclude internal Evidence/Document/Chunk bookkeeping nodes.
+        state = c.get("/api/simple/state").json()
+        assert state["graph"]["entity_count"] == 7
+        assert state["graph"]["relation_count"] == 5
+
+        # Graph + Sources payload carries classes, entities, supports, byte-span evidence & mentions.
+        graph = c.get("/api/simple/graph").json()
+        assert len(graph["entities"]) == 7
+        assert len(graph["supports"]) == 5
+        assert len(graph["evidence"]) >= 5
+        assert len(graph["structure"]["mentions"]) >= 7
+        first_rev = graph["sources"][0]["id"]
+        src = c.get(f"/api/simple/sources/{first_rev}")
+        assert src.status_code == 200
+        assert "Gateway depends on Keycloak" in src.json()["text"]
+        assert c.get("/api/simple/sources/revision:missing").status_code == 404
+
+        # Built-in Cypher presets return non-null labels/titles.
+        for preset in state["cypher_presets"]:
+            cypher = c.post("/api/simple/cypher", json={"query": preset["query"]})
+            assert cypher.status_code == 200, cypher.text
+            assert cypher.json()["count"] >= 1
+            if preset["label"] == "Documents":
+                assert all(row["document"] is not None for row in cypher.json()["rows"])
+
+        # Incremental sync reuses unchanged vectors after replacing one document.
+        if state["index"]["rag_available"]:
+            sync1 = c.post("/api/simple/sync-index", json={}).json()
+            assert sync1["embedded"] > 0
+            replaced = c.post(
+                "/api/simple/replace",
+                json={
+                    "key": "guide",
+                    "replacing": first_rev,
+                    "text": "Gateway depends on Vault for token signing and secrets.",
+                    "metadata": {"project": "Apollo"},
+                    "engine": "demo",
+                },
+            )
+            assert replaced.status_code == 201, replaced.text
+            new_rev = replaced.json()["document"]["revision_id"]
+            sync2 = c.post("/api/simple/sync-index", json={}).json()
+            assert sync2["mode"] == "incremental"
+            assert sync2["reused"] > 0
+            graph_after = c.get("/api/simple/graph").json()
+            assert any(ev["span"]["revision_id"] == new_rev for ev in graph_after["evidence"])
+
+        # Aurora 4-chapter report works offline on the research preset too.
+        assert c.post("/api/simple/reset", json={}).status_code == 200
+        research = simple_workflow.ONTOLOGY_PRESETS["research"]["ontology"]
+        assert (
+            c.post(
+                "/api/simple/ontology", json={"ontology": research, "preset": "research"}
+            ).status_code
+            == 200
+        )
+        aurora = next(s for s in simple_workflow.SAMPLE_NOTES if s["id"] == "aurora-report")
+        resp = c.post(
+            "/api/simple/ingest",
+            json={
+                "key": aurora["key"],
+                "text": aurora["text"],
+                "media_type": aurora["media_type"],
+                "metadata": aurora["metadata"],
+                "engine": "demo",
+            },
+        )
+        assert resp.status_code == 201, resp.text
+        aurora_graph = c.get("/api/simple/graph").json()
+        assert len(aurora_graph["entities"]) == 7
+        assert len(aurora_graph["supports"]) == 12
