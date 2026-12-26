@@ -1,7 +1,7 @@
 import {buildClassPalette, mountGraphSourcesViz} from "./graph-viz.js?v=4";
-import {initSimpleWorkflow} from "./simple-workflow.js?v=1";
+import {initSimpleWorkflow} from "./simple-workflow.js?v=2";
 import {turtleEditor} from "./turtle-editor.js";
-import {connectWorkflow} from "./workflow-map.js?v=5";
+import {connectWorkflow} from "./workflow-map.js?v=6";
 
 const $ = (id) => document.getElementById(id);
 const draftInput = $("turtle-draft");

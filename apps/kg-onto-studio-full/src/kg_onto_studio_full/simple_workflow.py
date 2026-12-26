@@ -10,11 +10,12 @@ All locally ingested facts stay ``proposed`` in an isolated ``simple_kb/`` store
 from __future__ import annotations
 
 import base64
+import hashlib
 import json
 import re
 import shutil
 from collections.abc import Mapping
-from dataclasses import asdict
+from dataclasses import asdict, replace
 from datetime import UTC, datetime
 from importlib.util import find_spec
 from pathlib import Path
@@ -23,9 +24,11 @@ from typing import Any
 from synirmos import KnowledgeBase, Ontology, Pipeline
 from synirmos.core.contracts import SourceKey
 from synirmos.core.documents import TextDocument
+from synirmos.core.graph import ApprovalStatus, Visibility, WriteLimits
 from synirmos.core.models import LLMSettings
 from synirmos.core.temporal import RevisionTiming, ValidInterval
 from synirmos.embeddings.hash import HashEmbeddings
+from synirmos.enrichment import Enricher
 from synirmos.extraction.profiles import allowlist_for_schema
 from synirmos.integrations.docling import (
     DEFAULT_DOCLING_URL,
@@ -38,14 +41,20 @@ from synirmos.processing.agentic import JereExtractor, ProposerVocabulary
 from synirmos.processing.agentic.common import AgentCache
 from synirmos.processing.agentic.limits import JereLimits
 from synirmos.sources.text_document import capture_bytes, capture_text
+from synirmos.storage.local_replacement import lexical_projection
 
-from . import models
-from .workspace import Workbench
+from . import demo, models
+from .workspace import Missing, Workbench
 
 SIMPLE_DIR = "simple_kb"
+SIMPLE_SOURCES_DIR = "sources"
 SIMPLE_META = "simple_kb_meta.json"
 MAX_TEXT_CHARS = 48_000
 MAX_PDF_BYTES = 20 * 1024 * 1024
+
+_INTERNAL_LABELS = frozenset({"Evidence", "EnrichmentObservation", "LocalOntologyDefinition"})
+_STRUCTURAL_LABELS = frozenset({"Document", "Section", "Chunk", "Note"})
+_STRUCTURAL_REL_TYPES = frozenset({"PART_OF", "NEXT_CHUNK", "MENTIONS"})
 
 ONTOLOGY_PRESETS: dict[str, dict[str, Any]] = {
     "architecture": {
@@ -65,10 +74,36 @@ ONTOLOGY_PRESETS: dict[str, dict[str, Any]] = {
                 "SUPPORTS": {"domain": "Component", "range": "Component"},
             },
         },
+        "suggested_queries": [
+            {
+                "label": "Gateway · Apollo · Component + inverse",
+                "query": "Gateway",
+                "filters": "project=Apollo",
+                "entity_types": "Component",
+                "reasoning": True,
+            },
+            {
+                "label": "BillingService · Apollo dependencies",
+                "query": "BillingService",
+                "filters": "project=Apollo",
+                "entity_types": "Component",
+                "reasoning": True,
+            },
+            {
+                "label": "TelemetryCollector · Hermes isolated",
+                "query": "TelemetryCollector",
+                "filters": "project=Hermes",
+                "entity_types": "Component",
+                "reasoning": True,
+            },
+        ],
     },
     "research": {
         "label": "Observatory & research",
-        "description": "People, organizations, methods, and datasets with WORKS_FOR ↔ EMPLOYS.",
+        "description": (
+            "People, organizations, methods, and datasets with WORKS_FOR ↔ EMPLOYS, "
+            "development, validation, dataset use, and collaboration."
+        ),
         "ontology": {
             "entities": {
                 "Person": {},
@@ -84,14 +119,49 @@ ONTOLOGY_PRESETS: dict[str, dict[str, Any]] = {
                 },
                 "EMPLOYS": {"domain": "Organization", "range": "Person"},
                 "DEVELOPED": {"domain": "Person", "range": "Method"},
+                "VALIDATED": {"domain": "Person", "range": "Method"},
+                "PUBLISHED": {"domain": "Organization", "range": "Dataset"},
                 "EVALUATED_ON": {"domain": "Method", "range": "Dataset"},
+                "COLLABORATES_WITH": {"domain": "Person", "range": "Person"},
             },
         },
+        "suggested_queries": [
+            {
+                "label": "Ada Vale · WORKS_FOR ↔ EMPLOYS",
+                "query": "Ada Vale",
+                "filters": "",
+                "entity_types": "",
+                "reasoning": True,
+            },
+            {
+                "label": "Aurora method · cross-chapter links",
+                "query": "Aurora method",
+                "filters": "topic=aurora",
+                "entity_types": "",
+                "reasoning": True,
+            },
+            {
+                "label": "Harbor Signal Archive · datasets",
+                "query": "Harbor Signal Archive",
+                "filters": "",
+                "entity_types": "Dataset",
+                "reasoning": False,
+            },
+        ],
     },
     "empty": {
         "label": "Schema-less (structure only)",
         "description": "Ingest documents, sections, and passages without constraining domain types.",
         "ontology": {"entities": {}, "relations": {}},
+        "suggested_queries": [
+            {
+                "label": "Search passages",
+                "query": "Gateway",
+                "filters": "",
+                "entity_types": "",
+                "reasoning": False,
+            },
+        ],
     },
 }
 
@@ -106,10 +176,35 @@ SAMPLE_NOTES: tuple[dict[str, Any], ...] = (
         "text": "Gateway depends on Keycloak for OIDC authentication.",
     },
     {
+        "id": "billing-service",
+        "title": "Billing service note",
+        "preset": "architecture",
+        "key": "billing",
+        "media_type": "text/plain",
+        "metadata": {"project": "Apollo"},
+        "text": (
+            "BillingService depends on Gateway for authenticated requests.\n"
+            "BillingService depends on PostgresLedger for invoice storage."
+        ),
+    },
+    {
+        "id": "hermes-telemetry",
+        "title": "Hermes telemetry note",
+        "preset": "architecture",
+        "key": "telemetry",
+        "media_type": "text/plain",
+        "metadata": {"project": "Hermes"},
+        "text": (
+            "TelemetryCollector depends on ClickHouse for event aggregation.\n"
+            "AlertRouter depends on TelemetryCollector for metric streams."
+        ),
+    },
+    {
         "id": "gateway-vault",
         "title": "Gateway replacement note",
         "preset": "architecture",
         "key": "guide",
+        "replaces_key": "guide",
         "media_type": "text/plain",
         "metadata": {"project": "Apollo"},
         "text": "Gateway depends on Vault for token signing and secrets.",
@@ -128,39 +223,88 @@ SAMPLE_NOTES: tuple[dict[str, Any], ...] = (
             "Aurora is evaluated on BioBench."
         ),
     },
+    {
+        "id": "aurora-report",
+        "title": "Aurora field report (4 chapters)",
+        "preset": "research",
+        "key": "aurora-report",
+        "media_type": "text/markdown",
+        "metadata": {"topic": "aurora"},
+        "text": demo.REPORT_TEXT,
+    },
 )
 
 CYPHER_PRESETS: tuple[dict[str, str], ...] = (
     {
-        "label": "All entities",
-        "query": "MATCH (n) RETURN labels(n) AS labels, n.name AS name LIMIT 50",
+        "label": "Domain entities",
+        "query": "MATCH (n) WHERE n.name IS NOT NULL RETURN labels(n) AS labels, n.name AS name LIMIT 50",
     },
     {
-        "label": "All relations",
-        "query": "MATCH (a)-[r]->(b) RETURN a.name AS source, type(r) AS rel, b.name AS target LIMIT 50",
+        "label": "Domain relations",
+        "query": (
+            "MATCH (a)-[r]->(b) WHERE a.name IS NOT NULL AND b.name IS NOT NULL "
+            "RETURN a.name AS source, type(r) AS rel, b.name AS target LIMIT 50"
+        ),
     },
     {
-        "label": "Documents & passages",
-        "query": "MATCH (d:Document) RETURN d.name AS document, labels(d) AS labels LIMIT 25",
+        "label": "Documents",
+        "query": (
+            "MATCH (d:Document) "
+            "RETURN d.title AS document, d.byte_length AS bytes, d.revision_id AS revision LIMIT 25"
+        ),
+    },
+    {
+        "label": "All graph nodes",
+        "query": (
+            "MATCH (n) "
+            "RETURN labels(n) AS labels, coalesce(n.name, n.title, n.heading, n.key, id(n)) AS label LIMIT 50"
+        ),
     },
 )
+
+_PERSON_PAT = r"[A-Z][a-z]+(?:\s+[A-Z][a-z]+)?"
+_MULTIWORD_CAP = r"[A-Z][A-Za-z0-9_-]+(?:\s+[A-Z][A-Za-z0-9_-]+){0,3}"
+_METHOD_PAT = r"[A-Z][A-Za-z0-9_-]+(?:\s+(?:method|[A-Z][A-Za-z0-9_-]+))?"
 
 _RE_DEPENDS = re.compile(
     r"\b([A-Z][A-Za-z0-9_-]+)\s+(?:depends on|requires)\s+([A-Z][A-Za-z0-9_-]+)\b"
 )
-_RE_WORKS = re.compile(
-    r"\b([A-Z][a-z]+(?:\s+[A-Z][a-z]+)?)\s+works for\s+([A-Z][A-Za-z0-9]+(?:\s+[A-Z][A-Za-z0-9]+)?)\b"
-)
-_RE_DEVELOPED = re.compile(
-    r"\b([A-Z][a-z]+(?:\s+[A-Z][a-z]+)?)\s+developed\s+([A-Z][A-Za-z0-9_-]+)\b"
+_RE_WORKS = re.compile(rf"\b({_PERSON_PAT})\s+works for\s+({_MULTIWORD_CAP})\b")
+_RE_DEVELOPED = re.compile(rf"\b({_PERSON_PAT})\s+develop(?:ed|s)(?:\s+the)?\s+({_METHOD_PAT})\b")
+_RE_VALIDATED = re.compile(rf"\b({_PERSON_PAT})\s+validate(?:d|s)(?:\s+the)?\s+({_METHOD_PAT})\b")
+_RE_PUBLISHED = re.compile(
+    rf"\b({_MULTIWORD_CAP})\s+publish(?:ed|es)(?:\s+the)?\s+({_MULTIWORD_CAP})\b"
 )
 _RE_EVALUATED = re.compile(
-    r"\b([A-Z][A-Za-z0-9_-]+)\s+(?:is\s+)?evaluated on\s+([A-Z][A-Za-z0-9_-]+)\b"
+    rf"\b({_METHOD_PAT})\s+(?:(?:is\s+)?evaluated on|uses(?:\s+the)?)\s+({_MULTIWORD_CAP})\b"
 )
+_RE_COLLABORATES = re.compile(rf"\b({_PERSON_PAT})\s+collaborates with\s+({_PERSON_PAT})\b")
 
 
 def _kb_dir(root: Path) -> Path:
     return root / SIMPLE_DIR
+
+
+def _sources_dir(root: Path) -> Path:
+    return _kb_dir(root) / SIMPLE_SOURCES_DIR
+
+
+def _source_file(root: Path, revision_id: str) -> Path:
+    digest = hashlib.sha256(revision_id.encode("utf-8")).hexdigest()
+    return _sources_dir(root) / f"{digest}.txt"
+
+
+def _save_source_text(root: Path, revision_id: str, text: str) -> None:
+    target = _source_file(root, revision_id)
+    target.parent.mkdir(parents=True, exist_ok=True)
+    target.write_text(text, encoding="utf-8")
+
+
+def _load_source_text(root: Path, revision_id: str) -> str | None:
+    target = _source_file(root, revision_id)
+    if target.is_file():
+        return target.read_text(encoding="utf-8")
+    return None
 
 
 def _meta_path(root: Path) -> Path:
@@ -221,12 +365,15 @@ def _pattern_extractor(ontology: Ontology | None):
 
     def _extract(passage, _schema, _context):
         text = passage.text
-        entities: dict[tuple[str, str], dict[str, str]] = {}
+        entities: dict[str, dict[str, str]] = {}
         relations: list[dict[str, str]] = []
 
         def _add_entity(name: str, label: str) -> None:
-            if label in allowed_entities:
-                entities[(name, label)] = {"name": name, "label": label, "quote": name}
+            if label not in allowed_entities:
+                return
+            existing = entities.get(name)
+            if existing is None or (existing["label"] == "Component" and label == "Service"):
+                entities[name] = {"name": name, "label": label, "quote": name}
 
         def _pick_label(*candidates: str) -> str | None:
             for candidate in candidates:
@@ -240,8 +387,14 @@ def _pattern_extractor(ontology: Ontology | None):
             if subj_label and obj_label:
                 for match in _RE_DEPENDS.finditer(text):
                     left, right = match.group(1), match.group(2)
+                    right_label = (
+                        "Service"
+                        if "Service" in allowed_entities
+                        and right.endswith(("Service", "Gateway", "Router", "Collector"))
+                        else obj_label
+                    )
                     _add_entity(left, subj_label)
-                    _add_entity(right, obj_label)
+                    _add_entity(right, right_label)
                     relations.append(
                         {
                             "subject": left,
@@ -279,6 +432,34 @@ def _pattern_extractor(ontology: Ontology | None):
                     }
                 )
 
+        if "VALIDATED" in allowed_relations and {"Person", "Method"} <= allowed_entities:
+            for match in _RE_VALIDATED.finditer(text):
+                left, right = match.group(1), match.group(2)
+                _add_entity(left, "Person")
+                _add_entity(right, "Method")
+                relations.append(
+                    {
+                        "subject": left,
+                        "predicate": "VALIDATED",
+                        "object": right,
+                        "quote": match.group(0),
+                    }
+                )
+
+        if "PUBLISHED" in allowed_relations and {"Organization", "Dataset"} <= allowed_entities:
+            for match in _RE_PUBLISHED.finditer(text):
+                left, right = match.group(1), match.group(2)
+                _add_entity(left, "Organization")
+                _add_entity(right, "Dataset")
+                relations.append(
+                    {
+                        "subject": left,
+                        "predicate": "PUBLISHED",
+                        "object": right,
+                        "quote": match.group(0),
+                    }
+                )
+
         if "EVALUATED_ON" in allowed_relations and {"Method", "Dataset"} <= allowed_entities:
             for match in _RE_EVALUATED.finditer(text):
                 left, right = match.group(1), match.group(2)
@@ -288,6 +469,20 @@ def _pattern_extractor(ontology: Ontology | None):
                     {
                         "subject": left,
                         "predicate": "EVALUATED_ON",
+                        "object": right,
+                        "quote": match.group(0),
+                    }
+                )
+
+        if "COLLABORATES_WITH" in allowed_relations and "Person" in allowed_entities:
+            for match in _RE_COLLABORATES.finditer(text):
+                left, right = match.group(1), match.group(2)
+                _add_entity(left, "Person")
+                _add_entity(right, "Person")
+                relations.append(
+                    {
+                        "subject": left,
+                        "predicate": "COLLABORATES_WITH",
                         "object": right,
                         "quote": match.group(0),
                     }
@@ -366,20 +561,295 @@ def _build_extractor(
     raise ValueError(f"Unsupported simplified extractor engine: {engine!r}")
 
 
-def _graph_summary(kb: KnowledgeBase) -> dict[str, Any]:
-    entity_rows = list(
-        kb.cypher("MATCH (n) RETURN id(n) AS id, labels(n) AS labels, n.name AS name LIMIT 100")
+def _is_domain_node(labels: list[str] | tuple[str, ...]) -> bool:
+    return bool(labels) and not any(
+        label in _INTERNAL_LABELS or label in _STRUCTURAL_LABELS for label in labels
     )
-    rel_rows = list(
+
+
+def _graph_summary(kb: KnowledgeBase) -> dict[str, Any]:
+    raw_nodes = list(
+        kb.cypher("MATCH (n) RETURN id(n) AS id, labels(n) AS labels, n.name AS name LIMIT 500")
+    )
+    raw_rels = list(
         kb.cypher(
-            "MATCH (a)-[r]->(b) RETURN a.name AS source, type(r) AS predicate, b.name AS target LIMIT 100"
+            "MATCH (a)-[r]->(b) "
+            "RETURN labels(a) AS src_labels, a.name AS source, type(r) AS predicate, "
+            "labels(b) AS tgt_labels, b.name AS target LIMIT 500"
         )
     )
+    domain_entities = [
+        {"id": row["id"], "labels": row["labels"], "name": row["name"]}
+        for row in raw_nodes
+        if _is_domain_node(row.get("labels") or [])
+    ]
+    structural_count = sum(
+        1
+        for row in raw_nodes
+        if any(label in _STRUCTURAL_LABELS for label in (row.get("labels") or []))
+    )
+    domain_relations = [
+        {"source": row["source"], "predicate": row["predicate"], "target": row["target"]}
+        for row in raw_rels
+        if row.get("predicate") not in _STRUCTURAL_REL_TYPES
+        and _is_domain_node(row.get("src_labels") or [])
+        and _is_domain_node(row.get("tgt_labels") or [])
+    ]
     return {
-        "entity_count": len(entity_rows),
-        "relation_count": len(rel_rows),
-        "entities": entity_rows[:50],
-        "relations": rel_rows[:50],
+        "entity_count": len(domain_entities),
+        "relation_count": len(domain_relations),
+        "structural_count": structural_count,
+        "entities": domain_entities[:50],
+        "relations": domain_relations[:50],
+    }
+
+
+def _describe_relation(spec: Mapping[str, Any]) -> str:
+    parts: list[str] = []
+    domain = spec.get("domain")
+    range_ = spec.get("range")
+    if domain or range_:
+        parts.append(f"{domain or '*'} → {range_ or '*'}")
+    if spec.get("inverse_of"):
+        parts.append(f"inverse of {spec['inverse_of']}")
+    if spec.get("symmetric"):
+        parts.append("symmetric")
+    if spec.get("transitive"):
+        parts.append("transitive")
+    return " · ".join(parts)
+
+
+def _graph_viz_payload(kb: KnowledgeBase, meta: Mapping[str, Any]) -> dict[str, Any]:
+    """Project local KnowledgeBase nodes, relations, structure, and byte-span evidence
+    into the exact payload expected by ``mountGraphSourcesViz``."""
+    ontology_dict = meta.get("ontology") or {}
+    classes = [
+        {
+            "id": name,
+            "name": name,
+            "definition": (
+                f"Subtype of {', '.join(spec['parents'])}"
+                if isinstance(spec, Mapping) and spec.get("parents")
+                else ""
+            ),
+        }
+        for name, spec in (ontology_dict.get("entities") or {}).items()
+    ]
+    predicates = [
+        {
+            "id": name,
+            "name": name,
+            "definition": _describe_relation(spec) if isinstance(spec, Mapping) else "",
+        }
+        for name, spec in (ontology_dict.get("relations") or {}).items()
+    ]
+
+    all_nodes = list(
+        kb.cypher(
+            "MATCH (n) RETURN id(n) AS id, labels(n) AS labels, properties(n) AS props LIMIT 1000"
+        )
+    )
+    all_edges = list(
+        kb.cypher(
+            "MATCH (a)-[r]->(b) "
+            "RETURN id(r) AS rid, id(a) AS src, labels(a) AS src_labels, "
+            "type(r) AS pred, id(b) AS tgt, labels(b) AS tgt_labels, properties(r) AS props LIMIT 1000"
+        )
+    )
+
+    evidence_by_id: dict[str, dict[str, Any]] = {}
+    doc_nodes: dict[str, dict[str, Any]] = {}
+    section_nodes: dict[str, dict[str, Any]] = {}
+    chunk_nodes: dict[str, dict[str, Any]] = {}
+    domain_entities: dict[str, dict[str, Any]] = {}
+
+    for row in all_nodes:
+        nid = row["id"]
+        labels = list(row.get("labels") or [])
+        props = dict(row.get("props") or {})
+        if "Evidence" in labels:
+            span = props.get("source_span")
+            ev_props = dict(props.get("evidence_properties") or {})
+            normalized_span = None
+            if isinstance(span, Mapping) and span.get("revision_id"):
+                normalized_span = {
+                    "revision_id": span["revision_id"],
+                    "start": int(span.get("start", 0)),
+                    "end": int(span.get("end", 0)),
+                }
+            evidence_by_id[nid] = {
+                "evidence_id": nid,
+                "span": normalized_span,
+                "properties": ev_props,
+            }
+        elif "Document" in labels:
+            doc_nodes[nid] = {
+                "id": nid,
+                "kind": "Document",
+                "title": props.get("title") or nid,
+                "revision_id": props.get("revision_id"),
+            }
+        elif "Section" in labels:
+            section_nodes[nid] = {
+                "id": nid,
+                "kind": "Section",
+                "heading": props.get("heading"),
+                "ordinal": props.get("ordinal", 0),
+                "span_start": props.get("span_start"),
+                "span_end": props.get("span_end"),
+                "revision_id": None,
+            }
+        elif "Chunk" in labels and str(nid).startswith("occurrence:"):
+            chunk_nodes[nid] = {
+                "id": nid,
+                "kind": "Chunk",
+                "span_start": props.get("span_start", 0),
+                "span_end": props.get("span_end", 0),
+                "revision_id": None,
+                "title": None,
+            }
+        elif _is_domain_node(labels):
+            class_id = labels[0]
+            eids = list(dict.fromkeys(props.get("prov_evidence_ids") or []))
+            domain_entities[nid] = {
+                "entity_id": nid,
+                "labels": labels,
+                "properties": {
+                    "name": props.get("name") or nid,
+                    "class_id": class_id,
+                    "approval": "proposed",
+                },
+                "evidence_ids": eids,
+            }
+
+    # Resolve Section -> Document and Chunk -> Section structural edges to propagate revision_id.
+    struct_edges: list[list[str]] = []
+    section_to_doc: dict[str, str] = {}
+    chunk_to_section: dict[str, str] = {}
+    for edge in all_edges:
+        src, pred, tgt = edge["src"], edge["pred"], edge["tgt"]
+        if pred in {"PART_OF", "NEXT_CHUNK"}:
+            if src in section_nodes and tgt in doc_nodes:
+                section_to_doc[src] = tgt
+                struct_edges.append([src, pred, tgt])
+            elif src in chunk_nodes and tgt in section_nodes:
+                chunk_to_section[src] = tgt
+                struct_edges.append([src, pred, tgt])
+            elif src in chunk_nodes and tgt in chunk_nodes:
+                struct_edges.append([src, pred, tgt])
+
+    for sec_id, doc_id in section_to_doc.items():
+        doc = doc_nodes[doc_id]
+        section_nodes[sec_id]["revision_id"] = doc.get("revision_id")
+        section_nodes[sec_id]["title"] = doc.get("title")
+    for chk_id, sec_id in chunk_to_section.items():
+        sec = section_nodes[sec_id]
+        chunk_nodes[chk_id]["revision_id"] = sec.get("revision_id")
+        chunk_nodes[chk_id]["title"] = sec.get("title")
+
+    # Collect domain supports & propagate MENTIONS evidence back onto entities + covering chunks.
+    supports: list[dict[str, Any]] = []
+    for edge in all_edges:
+        src, pred, tgt = edge["src"], edge["pred"], edge["tgt"]
+        props = dict(edge.get("props") or {})
+        eids = list(dict.fromkeys(props.get("prov_evidence_ids") or []))
+        if pred == "MENTIONS" and tgt in domain_entities:
+            existing = domain_entities[tgt]["evidence_ids"]
+            for eid in eids:
+                if eid not in existing:
+                    existing.append(eid)
+        elif (
+            pred not in _STRUCTURAL_REL_TYPES and src in domain_entities and tgt in domain_entities
+        ):
+            supports.append(
+                {
+                    "relationship_id": edge["rid"],
+                    "source_id": src,
+                    "target_id": tgt,
+                    "predicate_id": pred,
+                    "properties": {
+                        "predicate": pred,
+                        "polarity": "positive",
+                        "approval": "proposed",
+                    },
+                    "evidence_ids": eids,
+                }
+            )
+
+    # Map entity evidence byte spans onto the covering Document Chunk nodes for MENTIONS edges.
+    chunks_by_rev: dict[str, list[dict[str, Any]]] = {}
+    for chk in chunk_nodes.values():
+        if chk.get("revision_id"):
+            chunks_by_rev.setdefault(chk["revision_id"], []).append(chk)
+    for bucket in chunks_by_rev.values():
+        bucket.sort(key=lambda item: (item.get("span_start") or 0, item.get("span_end") or 0))
+
+    mentions: list[list[str]] = []
+    mention_evidence: dict[str, list[str]] = {}
+    seen_mentions: set[tuple[str, str]] = set()
+    for ent in domain_entities.values():
+        ent_id = ent["entity_id"]
+        for eid in ent["evidence_ids"]:
+            ev = evidence_by_id.get(eid)
+            span = ev.get("span") if ev else None
+            if not span or not span.get("revision_id"):
+                continue
+            candidates = chunks_by_rev.get(span["revision_id"]) or []
+            if not candidates:
+                continue
+            start = span.get("start", 0)
+            chosen = next(
+                (
+                    chk
+                    for chk in candidates
+                    if (chk.get("span_start") or 0) <= start < (chk.get("span_end") or 0)
+                ),
+                candidates[0],
+            )
+            pair = (chosen["id"], ent_id)
+            if pair not in seen_mentions:
+                seen_mentions.add(pair)
+                mentions.append([chosen["id"], ent_id])
+            mkey = f"{chosen['id']}|{ent_id}"
+            bucket = mention_evidence.setdefault(mkey, [])
+            if eid not in bucket:
+                bucket.append(eid)
+
+    referenced_eids = {
+        eid
+        for item in [*domain_entities.values(), *supports]
+        for eid in item.get("evidence_ids") or []
+    }
+    referenced_evidence = [
+        ev for eid, ev in evidence_by_id.items() if eid in referenced_eids and ev.get("span")
+    ]
+    struct_nodes = [*doc_nodes.values(), *section_nodes.values(), *chunk_nodes.values()]
+    sources = [
+        {
+            "id": doc["revision_id"],
+            "title": doc["key"],
+            "key": doc["key"],
+            "source_kind": doc.get("source_kind", "text"),
+            "replaced_by": doc.get("replaced_by"),
+        }
+        for doc in meta.get("documents") or []
+    ]
+
+    return {
+        "status": "proposed",
+        "classes": classes,
+        "predicates": predicates,
+        "entities": list(domain_entities.values()),
+        "supports": supports,
+        "evidence": referenced_evidence,
+        "structure": {
+            "nodes": struct_nodes,
+            "edges": struct_edges,
+            "mentions": mentions,
+            "mention_evidence": mention_evidence,
+        },
+        "identity_decisions": [],
+        "sources": sources,
     }
 
 
@@ -431,7 +901,13 @@ def get_state(w: Workbench) -> dict[str, Any]:
             summary = _graph_summary(kb)
             idx = _index_summary(kb)
     else:
-        summary = {"entity_count": 0, "relation_count": 0, "entities": [], "relations": []}
+        summary = {
+            "entity_count": 0,
+            "relation_count": 0,
+            "structural_count": 0,
+            "entities": [],
+            "relations": [],
+        }
         idx = {
             "rag_available": _rag_available(),
             "ready": False,
@@ -453,6 +929,52 @@ def get_state(w: Workbench) -> dict[str, Any]:
         "index": idx,
         "engines": _engine_choices(w),
         "default_docling_url": DEFAULT_DOCLING_URL,
+    }
+
+
+def get_graph_viz(w: Workbench) -> dict[str, Any]:
+    meta = _load_meta(w.root)
+    ontology = _build_ontology(meta.get("ontology"))
+    if not _kb_dir(w.root).exists():
+        return {
+            "status": "proposed",
+            "classes": [
+                {"id": name, "name": name, "definition": ""}
+                for name in (meta.get("ontology") or {}).get("entities") or {}
+            ],
+            "predicates": [
+                {"id": name, "name": name, "definition": ""}
+                for name in (meta.get("ontology") or {}).get("relations") or {}
+            ],
+            "entities": [],
+            "supports": [],
+            "evidence": [],
+            "structure": {"nodes": [], "edges": [], "mentions": [], "mention_evidence": {}},
+            "identity_decisions": [],
+            "sources": [],
+        }
+    with _open_kb(w.root, ontology) as kb:
+        return _graph_viz_payload(kb, meta)
+
+
+def get_source(w: Workbench, revision_id: str) -> dict[str, Any]:
+    meta = _load_meta(w.root)
+    doc = next(
+        (row for row in meta.get("documents") or [] if row.get("revision_id") == revision_id),
+        None,
+    )
+    if doc is None:
+        raise Missing(f"Unknown simplified source revision: {revision_id}")
+    text = _load_source_text(w.root, revision_id)
+    if text is None:
+        text = doc.get("preview") or ""
+    return {
+        "id": revision_id,
+        "title": doc["key"],
+        "key": doc["key"],
+        "text": text,
+        "source_kind": doc.get("source_kind", "text"),
+        "metadata": doc.get("metadata") or {},
     }
 
 
@@ -528,6 +1050,7 @@ def ingest_text(
         summary = _graph_summary(kb)
         idx = _index_summary(kb)
 
+    _save_source_text(w.root, report.document.revision_id, text)
     record = {
         "key": key,
         "revision_id": report.document.revision_id,
@@ -591,29 +1114,32 @@ def replace_text(
         if pipeline is not None:
             at = report.document.observed_at
             timing = RevisionTiming(valid=ValidInterval(start=at), observed_at=at, info_horizon=at)
+            source_key = SourceKey(source_instance=kb._source, native_key=key)
             captured = capture_text(
                 text,
-                document=TextDocument(
-                    key=SourceKey(source_instance=kb._source, native_key=key),
-                    title=key,
-                ),
+                document=TextDocument(key=source_key, title=key),
                 timing=timing,
-                media_type=media_type,
+                media_type="text/plain",
             )
-
-            def _note_parser(src, out):
+            revision = captured.revision.model_copy(update={"supersedes_revision_id": replacing})
+            captured = replace(captured, revision=revision)
+            visibility = Visibility(
+                source_instance=kb._source,
+                collection_ids=kb._policy.collection_ids,
+                timing=timing,
+                approval=ApprovalStatus.PROPOSED,
+            )
+            _, pre_chunks, _ = lexical_projection(captured, visibility, limits=WriteLimits())
+            if pre_chunks:
+                out = Enricher.for_document(captured.revision, captured.data)
                 owner = out.entity("Note", key=key, evidence=f"note:{key}", metadata={"key": key})
-                out.native_passage(
-                    text,
-                    owner=owner,
-                    locator=f"note:{key}:{report.document.revision_id}",
-                    metadata={"key": key, "kind": "note"},
-                )
-
-            kb.ingest(captured, parser=_note_parser, pipeline=pipeline, metadata=clean_meta)
+                for chunk in pre_chunks:
+                    out.passage(chunk.span, owner=owner, metadata={"key": key, "kind": "note"})
+                kb.ingest(out.finish(), capture=captured, pipeline=pipeline, metadata=clean_meta)
         summary = _graph_summary(kb)
         idx = _index_summary(kb)
 
+    _save_source_text(w.root, report.document.revision_id, text)
     for existing in meta["documents"]:
         if existing["revision_id"] == replacing:
             existing["replaced_by"] = report.document.revision_id
@@ -710,6 +1236,8 @@ def ingest_pdf(
         summary = _graph_summary(kb)
         idx = _index_summary(kb)
 
+    preview = f"PDF converted via Docling ({filename}, {len(raw)} bytes)"
+    _save_source_text(w.root, report.revision_id, preview)
     record = {
         "key": native_key,
         "revision_id": report.revision_id,
@@ -720,7 +1248,7 @@ def ingest_pdf(
         "metadata": clean_meta or {},
         "engine": engine,
         "context": report.effective_context,
-        "preview": f"PDF converted via Docling ({filename}, {len(raw)} bytes)",
+        "preview": preview,
         "ingested_at": at.isoformat(),
         "replaced_by": None,
     }

@@ -38,9 +38,14 @@ Use the top-level **Simplified workflow** tab for a zero-ceremony local
 `KnowledgeBase` walkthrough (`Ontology.from_dict` → `kb.ingest_text` /
 `kb.replace_text` / optional Docling PDF conversion via `docling-serve-cpu` →
 `kb.sync_index` → `kb.retrieve` & `kb.cypher`) without ontology releases,
-staging journals, review approvals, write policies, or job queues. It stores
-its `proposed` facts in an isolated `simple_kb/` directory inside the
-workspace and shares configured LLM providers from **Model settings**.
+staging journals, review approvals, write policies, or job queues. It provides
+its own **Simplified workflow map**, visual ontology class/relation chips,
+multi-note **Apollo + Hermes** and **Aurora field report (4 chapters)** samples,
+the same interactive **Graph + Sources** visualizer (color-coded entities +
+synchronized UTF-8 source reader and minimap), filterable retrieval cards with
+bounded subclass/inverse reasoning, and tabular Cypher results. It stores its
+`proposed` facts in an isolated `simple_kb/` directory inside the workspace and
+shares configured LLM providers from **Model settings**.
 
 Use the **Workflow map** in the **Full governed workflow** tab to open any of
 the six governed stages and see their status.
