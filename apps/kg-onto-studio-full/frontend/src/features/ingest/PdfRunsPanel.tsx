@@ -135,14 +135,22 @@ export function PdfRunsPanel({
                   <code className="rounded bg-slate-900 px-1.5 py-0.5 text-[11px] text-slate-400">
                     {run.run_id}
                   </code>
-                  {run.engine && (
-                    <span className="rounded bg-slate-900 px-1.5 py-0.5 text-[10px] text-slate-300">
-                      engine: {run.engine}
+                  {(run.extraction_config?.label || run.engine) && (
+                    <span className="rounded border border-indigo-500/30 bg-indigo-500/10 px-1.5 py-0.5 text-[10px] font-medium text-indigo-200">
+                      {run.extraction_config?.label || run.engine}
                     </span>
                   )}
-                  {run.ontology_preset && (
+                  {run.extraction_config?.context_mode && (
                     <span className="rounded bg-slate-900 px-1.5 py-0.5 text-[10px] text-slate-300">
-                      ontology: {run.ontology_preset}
+                      ctx: {run.extraction_config.context_mode}
+                    </span>
+                  )}
+                  {(run.ontology_preset ||
+                    typeof run.extraction_config?.ontology_classes === "number") && (
+                    <span className="rounded bg-slate-900 px-1.5 py-0.5 text-[10px] text-slate-300">
+                      ontology:{" "}
+                      {run.ontology_preset ??
+                        `${run.extraction_config?.ontology_classes ?? 0}C/${run.extraction_config?.ontology_relations ?? 0}R`}
                     </span>
                   )}
                   {p.conversion_reused && (

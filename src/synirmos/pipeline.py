@@ -297,6 +297,48 @@ def _passage_input(passage, capture: CapturedDocument | None) -> PassageInput:
     )
 
 
+def describe_extractor(extractor: Any) -> dict[str, str | None]:
+    """Return a JSON-safe summary of an extractor's type, provider, and model."""
+    if extractor is None:
+        return {"extractor": "none", "provider": None, "model": None, "label": "none"}
+    if isinstance(extractor, Extractor):
+        kind = type(extractor).__name__
+        model_id = getattr(extractor, "model_id", None)
+        provider: str | None = None
+        model: str | None = None
+        settings = getattr(extractor, "settings", None) or getattr(extractor, "_settings", None)
+        if settings is not None:
+            raw_provider = getattr(settings, "provider", None)
+            raw_model = getattr(settings, "model", None)
+            if isinstance(raw_provider, str) and raw_provider:
+                provider = raw_provider
+            if isinstance(raw_model, str) and raw_model:
+                model = raw_model
+        if isinstance(model_id, str) and model_id:
+            if ":" in model_id and provider is None:
+                prefix, rest = model_id.split(":", 1)
+                if prefix and rest:
+                    provider = prefix
+                    model = model or rest
+            elif model is None:
+                model = model_id
+        parts = [kind]
+        if provider and model:
+            parts.append(f"{provider}/{model}")
+        elif model:
+            parts.append(model)
+        elif provider:
+            parts.append(provider)
+        return {
+            "extractor": kind,
+            "provider": provider,
+            "model": model,
+            "label": " · ".join(parts),
+        }
+    fn_name = getattr(extractor, "__name__", None) or type(extractor).__name__
+    return {"extractor": str(fn_name), "provider": "callable", "model": None, "label": str(fn_name)}
+
+
 def enrich_with_pipeline(
     batch: Enrichment,
     *,
@@ -328,7 +370,8 @@ def enrich_with_pipeline(
         )
 
     t_start = perf_counter()
-    extractor_name = type(pipeline.extractor).__name__
+    extractor_desc = describe_extractor(pipeline.extractor)
+    extractor_name = extractor_desc["label"] or type(pipeline.extractor).__name__
     with log_stage(
         "kb.pipeline",
         extractor=extractor_name,
@@ -358,6 +401,7 @@ def enrich_with_pipeline(
                     "passage_id": passage.id,
                     "text": p_input.text,
                     "ontology": active_ontology.fingerprint,
+                    "extractor": extractor_desc,
                     "context": pipeline.context,
                     "on_schema_error": pipeline.on_schema_error,
                 }

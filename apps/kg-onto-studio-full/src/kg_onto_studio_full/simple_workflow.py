@@ -1632,10 +1632,19 @@ def _checkpoint_to_run_view(
     raw: Mapping[str, Any], *, conversion_path: Path | None = None
 ) -> dict[str, Any]:
     completed_batches = raw.get("completed_batches")
-    completed_count = len(completed_batches) if isinstance(completed_batches, list) else 0
+    completed_count = (
+        len(completed_batches)
+        if isinstance(completed_batches, list)
+        else int(completed_batches or 0)
+    )
     total_batches = int(raw.get("total_batches") or 0)
     status = str(raw.get("status") or "unknown")
     meta = raw.get("meta") if isinstance(raw.get("meta"), Mapping) else {}
+    ext_cfg = (
+        dict(raw.get("extraction_config"))
+        if isinstance(raw.get("extraction_config"), Mapping)
+        else {}
+    )
     partial, conv_error_count, conv_errors = _extract_conversion_warnings(
         raw, conversion_path=conversion_path
     )
@@ -1645,6 +1654,8 @@ def _checkpoint_to_run_view(
             meta.get("filename") or raw.get("filename") or raw.get("document_key") or ""
         ),
         "key": str(meta.get("filename") or raw.get("document_key") or raw.get("filename") or ""),
+        "engine": ext_cfg.get("label") or ext_cfg.get("extractor"),
+        "extraction_config": ext_cfg,
         "status": status,
         "stage": status,
         "active": False,
@@ -1761,6 +1772,11 @@ class SimplePdfRunManager:
                 "key": native_key,
                 "engine": engine,
                 "ontology_preset": meta.get("preset", "custom"),
+                "extraction_config": {
+                    "extractor": engine,
+                    "context_mode": context_mode,
+                    "max_pages_per_batch": max_pages_per_batch,
+                },
                 "status": "pending",
                 "stage": "queued",
                 "started_at": started.isoformat(),
@@ -1792,6 +1808,8 @@ class SimplePdfRunManager:
                     rec["stage"] = progress.stage
                     rec["updated_at"] = now_iso
                     rec["progress"] = progress.to_dict()
+                    if progress.extraction_config:
+                        rec["extraction_config"] = dict(progress.extraction_config)
                     if progress.error:
                         rec["error"] = progress.error
 
@@ -1889,6 +1907,8 @@ class SimplePdfRunManager:
                         rec["diagnostics"] = diags
                         rec["domain_entities_added"] = domain_entities_added
                         rec["domain_relations_added"] = domain_relations_added
+                        if report.extraction_config:
+                            rec["extraction_config"] = dict(report.extraction_config)
                         rec["document"] = doc_record
                         rec["report"] = {
                             "run_id": report.run_id,

@@ -284,12 +284,26 @@ export interface IngestProgressSnapshot {
   error: string | null;
 }
 
+export interface ExtractionConfigSummary {
+  extractor?: string;
+  provider?: string | null;
+  model?: string | null;
+  label?: string;
+  context_mode?: string;
+  on_schema_error?: string;
+  ontology_fingerprint?: string | null;
+  ontology_classes?: number;
+  ontology_relations?: number;
+  max_pages_per_batch?: number;
+}
+
 export interface PdfIngestRunView {
   run_id: string;
   filename: string;
   key: string;
   engine?: string;
   ontology_preset?: string;
+  extraction_config?: ExtractionConfigSummary;
   status: string;
   stage: string;
   active: boolean;
