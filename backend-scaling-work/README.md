@@ -1,0 +1,31 @@
+# Backend Scaling Work (Epic #191)
+
+Interactive review notebooks for testing each backend-scaling implementation slice
+([Epic #191](https://github.com/mylonasc/synirmos/issues/191)) on a single machine
+before merging into `priority-api-simplifications`.
+
+## Convention
+
+Every slice **S1–S5** ships a self-contained, runnable notebook in
+`backend-scaling-work/notebooks/` prefixed with `BEW-S<N>` (Backend Scaling Work —
+Slice `N`):
+
+| Slice | Issue | Notebook | Focus |
+| --- | --- | --- | --- |
+| S1 | #193 | [BEW-S1_pipeline_logging_and_stress_harness.ipynb](notebooks/BEW-S1_pipeline_logging_and_stress_harness.ipynb) | Structured `KnowledgeBase` stage logging + 4 single-machine stress workloads |
+| S2 | #194 | `BEW-S2_*.ipynb` (planned) | Large binary capture, page/section-batched commits, ingest throughput |
+| S3 | #195 | `BEW-S3_*.ipynb` (planned) | Resumable async ingestion + multipart uploads |
+| S4 | #192 | `BEW-S4_*.ipynb` (planned) | Incremental index sync projection + ANN crossover |
+| S5 | #196 | `BEW-S5_*.ipynb` (planned) | Scoped/paginated subgraph reads + high-hub retrieval budget balancing |
+
+## Running
+
+From the repository root:
+
+```bash
+uv run --with jupyter jupyter lab backend-scaling-work/notebooks/
+```
+
+All notebooks run offline on disposable temporary stores and stream Synirmos's
+stage-contextualized pipeline logs (`kb.ingest`, `kb.pipeline`, `kb.sync_index`,
+`kb.retrieve`, `kb.replace_text`, `kb.withdraw`) directly into cell output.

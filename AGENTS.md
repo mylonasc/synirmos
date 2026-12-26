@@ -74,6 +74,11 @@ Core correctness invariants (binding across all changes):
 - Each slice ships code, focused tests, migration notes and an informative
   notebook or executable example explaining the seam. Reviewable checkpoints
   do not replace full acceptance or a slice PR. Do not merge PRs automatically.
+- **Backend scaling slices ([Epic #191](https://github.com/mylonasc/synirmos/issues/191)):**
+  Every implementation slice (`S1`–`S5`) must add a runnable review notebook in
+  `backend-scaling-work/notebooks/` prefixed with `BEW-S<N>` (e.g.
+  `BEW-S1_*.ipynb`) so the user can interactively run and verify the slice
+  before merging.
 
 ## Parsing and chunking reuse
 
