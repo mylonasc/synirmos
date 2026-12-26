@@ -312,3 +312,44 @@ def test_stress_subgraph_read_smoke(tmp_path):
     assert outcome.checks["ego_hub_bounded_and_honest"] is True
     assert outcome.checks["query_seeded_subgraph_ok"] is True
     assert outcome.checks["hub_retrieve_preserves_passages_and_relations"] is True
+
+
+def test_subgraph_document_scope_walks_docling_sections_and_hides_table_figure_nodes(tmp_path):
+    """Docling PDFs anchor Sections/Tables/Figures via HAS_SECTION/HAS_TABLE/HAS_FIGURE;
+    kb.subgraph(document_id=...) must return domain entities extracted from those sections
+    while keeping Table and Figure structural containers out of domain nodes."""
+    from datetime import UTC, datetime
+
+    from synirmos import KnowledgeBase, Pipeline
+    from synirmos.enrichment import Enricher
+
+    ontology = stress_scale._architecture_ontology()
+    out = Enricher("simple:pdf", "rev:pdf-1")
+    doc = out.entity("Document", key="document:pdf-123", evidence="docling:root")
+    sec = out.entity("Section", key="document:pdf-123:sec:0", evidence="docling:sec:0")
+    tbl = out.entity("Table", key="document:pdf-123:tbl:0", evidence="docling:tbl:0")
+    fig = out.entity("Figure", key="document:pdf-123:fig:0", evidence="docling:fig:0")
+    out.relate(doc, "HAS_SECTION", sec, evidence="docling:sec:0")
+    out.relate(doc, "HAS_TABLE", tbl, evidence="docling:tbl:0")
+    out.relate(doc, "HAS_FIGURE", fig, evidence="docling:fig:0")
+    out.native_passage(
+        "TitansMemory depends on AttentionCore for test-time memorization.",
+        owner=sec,
+        locator="docling:#/texts/1",
+    )
+    batch = out.finish()
+
+    with KnowledgeBase.open(tmp_path / "kb", ontology=ontology) as kb:
+        kb.ingest(
+            batch,
+            observed_at=datetime.now(UTC),
+            pipeline=Pipeline(extractor=stress_scale._architecture_extractor, context="none"),
+        )
+        all_page = kb.subgraph()
+        labels = {lbl for n in all_page.nodes for lbl in n.labels}
+        assert "Table" not in labels and "Figure" not in labels
+        assert {n.name for n in all_page.nodes} == {"TitansMemory", "AttentionCore"}
+
+        doc_page = kb.subgraph(document_id="document:pdf-123")
+        assert {n.name for n in doc_page.nodes} == {"TitansMemory", "AttentionCore"}
+        assert doc_page.returned_edges == 1

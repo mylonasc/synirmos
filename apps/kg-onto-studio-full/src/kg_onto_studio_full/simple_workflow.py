@@ -61,8 +61,10 @@ MAX_TEXT_CHARS = 48_000
 MAX_PDF_BYTES = 50 * 1024 * 1024
 
 _INTERNAL_LABELS = frozenset({"Evidence", "EnrichmentObservation", "LocalOntologyDefinition"})
-_STRUCTURAL_LABELS = frozenset({"Document", "Section", "Chunk", "Note"})
-_STRUCTURAL_REL_TYPES = frozenset({"PART_OF", "NEXT_CHUNK", "MENTIONS"})
+_STRUCTURAL_LABELS = frozenset({"Document", "Section", "Chunk", "Note", "Table", "Figure"})
+_STRUCTURAL_REL_TYPES = frozenset(
+    {"PART_OF", "NEXT_CHUNK", "MENTIONS", "HAS_SECTION", "HAS_TABLE", "HAS_FIGURE"}
+)
 _ASSETS_DIR = Path(__file__).resolve().parent / "assets"
 
 

@@ -715,28 +715,42 @@ export function IngestionStudio({ state }: IngestionStudioProps) {
             </label>
           </div>
 
-          <div className="mt-4 flex items-center justify-end gap-3">
-            {runId && (
-              <button
-                type="button"
-                onClick={() => setRunId("")}
-                className="text-xs text-slate-400 hover:text-slate-200"
-              >
-                Clear run ID
-              </button>
-            )}
-            <button
-              type="submit"
-              disabled={!pdfFile || isBusy}
-              className="inline-flex items-center gap-2 rounded-lg bg-indigo-600 px-4 py-2 text-xs font-semibold text-white transition hover:bg-indigo-500 disabled:cursor-not-allowed disabled:opacity-40"
-            >
-              {startPdfMutation.isPending ? (
-                <Loader2 className="h-3.5 w-3.5 animate-spin" />
-              ) : (
-                <FileUp className="h-3.5 w-3.5" />
+          <div className="mt-4 flex flex-wrap items-center justify-between gap-3">
+            <div className="text-[11px] text-slate-400">
+              <span>
+                Active ontology: <strong className="text-slate-200">{state.preset}</strong> ·
+                Engine: <strong className="text-slate-200">{selectedEngine?.label ?? engine}</strong>
+              </span>
+              {engine === "demo" && (
+                <p className="mt-0.5 text-amber-300/90">
+                  Tip: Built-in pattern extractor only matches simple demo sentences (e.g. “X
+                  depends on Y”). Select an LLM (JERE) or GLiNER engine above for real PDFs.
+                </p>
               )}
-              {runId ? `Resume PDF Run (${runId})` : "Start Resumable PDF Ingest"}
-            </button>
+            </div>
+            <div className="flex items-center gap-3">
+              {runId && (
+                <button
+                  type="button"
+                  onClick={() => setRunId("")}
+                  className="text-xs text-slate-400 hover:text-slate-200"
+                >
+                  Clear run ID
+                </button>
+              )}
+              <button
+                type="submit"
+                disabled={!pdfFile || isBusy}
+                className="inline-flex items-center gap-2 rounded-lg bg-indigo-600 px-4 py-2 text-xs font-semibold text-white transition hover:bg-indigo-500 disabled:cursor-not-allowed disabled:opacity-40"
+              >
+                {startPdfMutation.isPending ? (
+                  <Loader2 className="h-3.5 w-3.5 animate-spin" />
+                ) : (
+                  <FileUp className="h-3.5 w-3.5" />
+                )}
+                {runId ? `Resume PDF Run (${runId})` : "Start Resumable PDF Ingest"}
+              </button>
+            </div>
           </div>
         </form>
       )}

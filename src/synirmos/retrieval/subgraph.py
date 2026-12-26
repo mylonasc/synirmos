@@ -63,11 +63,15 @@ _INTERNAL_LABELS: frozenset[str] = frozenset(
         "WorldAccessibility",
     }
 )
-_STRUCTURAL_LABELS: frozenset[str] = frozenset({"Document", "Section", "Chunk", "Note"})
+_STRUCTURAL_LABELS: frozenset[str] = frozenset(
+    {"Document", "Section", "Chunk", "Note", "Table", "Figure"}
+)
 _NON_DOMAIN_LABELS: frozenset[str] = (
     _INTERNAL_LABELS | _STRUCTURAL_LABELS | frozenset({"ReviewedSameAs", "ReviewedSynthesis"})
 )
-_STRUCTURAL_REL_TYPES: frozenset[str] = frozenset({"PART_OF", "NEXT_CHUNK", "MENTIONS"})
+_STRUCTURAL_REL_TYPES: frozenset[str] = frozenset(
+    {"PART_OF", "NEXT_CHUNK", "MENTIONS", "HAS_SECTION", "HAS_TABLE", "HAS_FIGURE"}
+)
 _PROVENANCE_PREFIX = "prov_"
 
 __all__ = [
@@ -348,7 +352,7 @@ def _resolve_document_scope_current(
         rev = props.get("revision_id")
         if isinstance(rev, str) and rev:
             rev_ids.add(rev)
-        for field in ("title", "source_key"):
+        for field in ("title", "source_key", "key", "filename"):
             val = props.get(field)
             if isinstance(val, str) and val:
                 doc_keys.add(val)
@@ -360,17 +364,23 @@ def _resolve_document_scope_current(
             _record_doc(document_id, found[document_id][1])
         else:
             for nid, _, props in graph.nodes_with_label("Document"):
-                if props.get("title") == document_id or props.get("source_key") == document_id:
+                if (
+                    props.get("title") == document_id
+                    or props.get("source_key") == document_id
+                    or props.get("key") == document_id
+                    or props.get("filename") == document_id
+                ):
                     _record_doc(nid, props)
     elif revision_id is not None:
         for nid, _, props in graph.nodes_with_label("Document"):
             if props.get("revision_id") == revision_id:
                 _record_doc(nid, props)
 
-    # Walk Document <-PART_OF- Section <-PART_OF- Chunk and Note nodes to collect MENTIONS targets.
+    # Walk Document -> HAS_SECTION/HAS_TABLE/HAS_FIGURE and <-PART_OF- Section/Table/Figure/Chunk
+    # to collect all structural containers and MENTIONS targets (covers both text and Docling PDFs).
     struct_ids: set[str] = set(doc_ids)
     frontier = set(doc_ids)
-    for _ in range(3):
+    for _ in range(4):
         if not frontier:
             break
         next_f: set[str] = set()
@@ -379,10 +389,15 @@ def _resolve_document_scope_current(
                 if child not in struct_ids:
                     struct_ids.add(child)
                     next_f.add(child)
+            for rel in ("HAS_SECTION", "HAS_TABLE", "HAS_FIGURE"):
+                for child in graph.neighbors(sid, rel, "out"):
+                    if child not in struct_ids:
+                        struct_ids.add(child)
+                        next_f.add(child)
         frontier = next_f
 
     if rev_ids or doc_keys:
-        for lbl in ("Note", "Chunk", "Section"):
+        for lbl in ("Note", "Chunk", "Section", "Table", "Figure"):
             for nid, _, props in graph.nodes_with_label(lbl):
                 if props.get("revision_id") in rev_ids or props.get("key") in doc_keys:
                     struct_ids.add(nid)
@@ -391,9 +406,6 @@ def _resolve_document_scope_current(
     for sid in struct_ids:
         for target in graph.neighbors(sid, "MENTIONS", "out"):
             mentioned.add(target)
-        for target in graph.neighbors(sid, "HAS_SECTION", "out"):
-            for sub in graph.neighbors(target, "MENTIONS", "out"):
-                mentioned.add(sub)
     return doc_ids, rev_ids, mentioned
 
 
