@@ -7,6 +7,7 @@ from collections.abc import Iterable, Mapping
 from dataclasses import dataclass, field
 from datetime import UTC, datetime
 from pathlib import Path
+from time import perf_counter
 from typing import Any
 
 from ..core.budgets import BudgetLedger
@@ -14,6 +15,7 @@ from ..core.context import ContextRequest, EvidenceRecord, KnowledgeQuery, Resul
 from ..core.contracts import json_fingerprint
 from ..core.graph import EntityRecord, GraphScope, RelationshipRecord
 from ..core.limits import ReadLimitError, ReadLimits
+from ..core.logging import get_logger, log_stage
 from ..core.models import Budgets
 from ..core.ports.knowledge import KnowledgeReader
 from ..core.primitives import ensure_utc
@@ -66,6 +68,7 @@ LOCAL_RETRIEVAL_READ_LIMITS = ReadLimits(
     max_results=4096,
     max_output_bytes=32 * 1024 * 1024,
 )
+_LOGGER = get_logger(__name__)
 _PINS_FILE = "pins.json"
 _PENDING_FILE = "pending.json"
 _VALID_MODES: frozenset[str] = frozenset({"lexical", "vector", "hybrid", "graph"})
@@ -1570,48 +1573,73 @@ def retrieve_local(
         raise ValueError("seed_kinds must be a non-empty subset of ('chunk', 'entity', 'relation')")
     if mode != "graph" and any((entity_ids, relationship_ids, labels)):
         raise ValueError("entity_ids, relationship_ids, and labels require mode='graph'")
-    local_pin = resolve_read_point(as_of=as_of, valid_time=valid_time, info_horizon=info_horizon)
-    plan = _build_query_plan(
-        ontology_release=ontology_release,
-        predicates=predicates,
-        relations=relations,
-        filters=filters,
-        seed_filters=seed_filters,
-        entity_types=entity_types,
-        include_subclasses=include_subclasses,
-        reasoning=reasoning,
-        max_inferences=max_inferences,
-        max_reasoning_steps=max_reasoning_steps,
-    )
-    if mode == "graph":
-        return _retrieve_graph_local(
-            graph,
-            policy,
-            query,
-            plan,
-            local_pin=local_pin,
-            top_k=top_k,
-            hops=hops,
-            fanout=fanout,
-            max_tokens=max_tokens,
-            entity_ids=tuple(entity_ids) if entity_ids is not None else None,
-            relationship_ids=tuple(relationship_ids) if relationship_ids is not None else None,
-            labels=tuple(labels) if labels is not None else None,
+    t_start = perf_counter()
+    with log_stage("kb.retrieve", mode=mode, top_k=top_k, hops=hops, reasoning=reasoning):
+        local_pin = resolve_read_point(
+            as_of=as_of, valid_time=valid_time, info_horizon=info_horizon
         )
-    return _retrieve_indexed_local(
-        graph,
-        policy,
-        index_dir,
-        query,
-        plan,
-        mode=mode,
-        embedder=embedder,
-        ontology_fingerprint=ontology_fingerprint,
-        local_pin=local_pin,
-        top_k=top_k,
-        hops=hops,
-        fanout=fanout,
-        max_tokens=max_tokens,
-        seed_kinds=seed_kinds,
-        candidate_k=candidate_k,
-    )
+        plan = _build_query_plan(
+            ontology_release=ontology_release,
+            predicates=predicates,
+            relations=relations,
+            filters=filters,
+            seed_filters=seed_filters,
+            entity_types=entity_types,
+            include_subclasses=include_subclasses,
+            reasoning=reasoning,
+            max_inferences=max_inferences,
+            max_reasoning_steps=max_reasoning_steps,
+        )
+        if mode == "graph":
+            result = _retrieve_graph_local(
+                graph,
+                policy,
+                query,
+                plan,
+                local_pin=local_pin,
+                top_k=top_k,
+                hops=hops,
+                fanout=fanout,
+                max_tokens=max_tokens,
+                entity_ids=tuple(entity_ids) if entity_ids is not None else None,
+                relationship_ids=tuple(relationship_ids) if relationship_ids is not None else None,
+                labels=tuple(labels) if labels is not None else None,
+            )
+        else:
+            result = _retrieve_indexed_local(
+                graph,
+                policy,
+                index_dir,
+                query,
+                plan,
+                mode=mode,
+                embedder=embedder,
+                ontology_fingerprint=ontology_fingerprint,
+                local_pin=local_pin,
+                top_k=top_k,
+                hops=hops,
+                fanout=fanout,
+                max_tokens=max_tokens,
+                seed_kinds=seed_kinds,
+                candidate_k=candidate_k,
+            )
+        elapsed_ms = (perf_counter() - t_start) * 1000.0
+        diag = result.diagnostics
+        _LOGGER.info(
+            "Retrieve finished in %.1fms (status=%s): passages=%d entities=%d relations=%d "
+            "inferences=%d citations=%d scans=%d hydrated=%d tokens=%d truncated=%s",
+            elapsed_ms,
+            result.status,
+            len(result.passages),
+            len(result.entities),
+            len(result.relations),
+            len(result.inferences),
+            len(result.citations),
+            diag.metadata_scans,
+            diag.hydrated_records,
+            diag.estimated_tokens,
+            diag.truncated,
+        )
+        if diag.gaps:
+            _LOGGER.warning("Retrieve returned %d gap(s): %s", len(diag.gaps), list(diag.gaps[:3]))
+        return result
