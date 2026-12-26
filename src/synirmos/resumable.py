@@ -852,6 +852,7 @@ def start_docling_ingest(
             )
             or result.filename
         )
+        unique_errors = list(dict.fromkeys(str(err) for err in result.errors if err))
         meta = {
             "filename": result.filename,
             "source_instance": resolved_source,
@@ -859,6 +860,9 @@ def start_docling_ingest(
             "document_key": resolved_key,
             "page_count": len(result.pages),
             "content_digest": result.content_digest,
+            "conversion_status": result.status,
+            "conversion_error_count": len(result.errors),
+            "conversion_errors": unique_errors[:5],
         }
         store.save_conversion(resolved_id, result, fingerprint=fp, meta=meta)
         return batches, False, meta

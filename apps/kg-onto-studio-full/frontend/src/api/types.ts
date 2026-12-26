@@ -296,6 +296,10 @@ export interface PdfIngestRunView {
   started_at: string | null;
   updated_at: string | null;
   error: string | null;
+  partial_conversion?: boolean;
+  conversion_error_count?: number;
+  conversion_errors?: string[];
+  diagnostics?: string[];
   progress: IngestProgressSnapshot;
   document: SimpleDocumentRecord | null;
   report?: {

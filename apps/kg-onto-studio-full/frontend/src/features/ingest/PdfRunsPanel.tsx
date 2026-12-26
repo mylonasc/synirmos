@@ -1,5 +1,6 @@
 import {
   AlertCircle,
+  AlertTriangle,
   CheckCircle2,
   Loader2,
   Play,
@@ -18,8 +19,23 @@ interface PdfRunsPanelProps {
   onUseRunIdForResume: (run: PdfIngestRunView) => void;
 }
 
-function statusMeta(status: string) {
-  switch (status) {
+function isPartialConversion(run: PdfIngestRunView): boolean {
+  return Boolean(
+    run.partial_conversion ||
+      (run.conversion_error_count ?? 0) > 0 ||
+      run.diagnostics?.includes("docling-partial-conversion"),
+  );
+}
+
+function statusMeta(run: PdfIngestRunView) {
+  if (run.status === "completed" && isPartialConversion(run)) {
+    return {
+      label: "Partial Conversion",
+      tone: "border-amber-500/50 bg-amber-500/15 text-amber-200",
+      icon: AlertTriangle,
+    };
+  }
+  switch (run.status) {
     case "completed":
       return {
         label: "Completed",
@@ -40,7 +56,7 @@ function statusMeta(status: string) {
       };
     default:
       return {
-        label: status.charAt(0).toUpperCase() + status.slice(1),
+        label: run.status.charAt(0).toUpperCase() + run.status.slice(1),
         tone: "border-indigo-500/40 bg-indigo-500/15 text-indigo-200",
         icon: Loader2,
       };
@@ -86,7 +102,8 @@ export function PdfRunsPanel({
 
       <div className="flex flex-col gap-2.5">
         {runs.map((run) => {
-          const meta = statusMeta(run.status);
+          const meta = statusMeta(run);
+          const partial = isPartialConversion(run);
           const Icon = meta.icon;
           const p = run.progress;
           const pct =
@@ -160,13 +177,15 @@ export function PdfRunsPanel({
                 <div
                   className={cn(
                     "h-full transition-all duration-300",
-                    run.status === "completed"
-                      ? "bg-emerald-500"
-                      : run.status === "failed"
-                        ? "bg-rose-500"
-                        : run.status === "cancelled"
-                          ? "bg-amber-500"
-                          : "bg-indigo-500",
+                    run.status === "completed" && partial
+                      ? "bg-amber-500"
+                      : run.status === "completed"
+                        ? "bg-emerald-500"
+                        : run.status === "failed"
+                          ? "bg-rose-500"
+                          : run.status === "cancelled"
+                            ? "bg-amber-500"
+                            : "bg-indigo-500",
                   )}
                   style={{ width: `${pct}%` }}
                 />
@@ -194,6 +213,30 @@ export function PdfRunsPanel({
                 </span>
                 {p.elapsed_ms > 0 && <span>{(p.elapsed_ms / 1000).toFixed(2)}s</span>}
               </div>
+
+              {partial && (
+                <div
+                  role="alert"
+                  className="mt-2 rounded-lg border border-amber-500/40 bg-amber-500/10 px-3 py-2 text-xs text-amber-200"
+                >
+                  <p className="font-semibold text-amber-300">
+                    Docling reported a partial conversion
+                    {(run.conversion_error_count ?? 0) > 0
+                      ? ` (${run.conversion_error_count} error${run.conversion_error_count === 1 ? "" : "s"})`
+                      : ""}
+                    — some pages were skipped.
+                  </p>
+                  {run.conversion_errors && run.conversion_errors.length > 0 && (
+                    <ul className="mt-1 list-disc space-y-0.5 pl-4 text-[11px] text-amber-100/90">
+                      {run.conversion_errors.slice(0, 3).map((msg, idx) => (
+                        <li key={idx} className="break-words">
+                          {msg.length > 220 ? `${msg.slice(0, 220)}…` : msg}
+                        </li>
+                      ))}
+                    </ul>
+                  )}
+                </div>
+              )}
 
               {run.error && <p className="mt-1.5 text-xs text-rose-300">{run.error}</p>}
             </div>

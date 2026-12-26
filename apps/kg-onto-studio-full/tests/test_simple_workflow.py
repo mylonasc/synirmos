@@ -604,3 +604,70 @@ def test_async_pdf_ingest_runs_poll_resume_and_cancel(tmp_path, monkeypatch):
 
         # Unknown run returns 404
         assert c.get("/api/simple/ingest-runs/no-such-run").status_code == 404
+
+
+def test_async_pdf_partial_conversion_surfaces_docling_errors(tmp_path, monkeypatch):
+    import time
+
+    partial_docling = {
+        "status": "partial_success",
+        "processing_time": 0.05,
+        "errors": [
+            "CUDA out of memory. Tried to allocate 100.00 MiB.",
+            "CUDA out of memory. Tried to allocate 100.00 MiB.",
+        ],
+        "document": {
+            "filename": "partial.pdf",
+            "md_content": "# Section\n\nGateway depends on Keycloak.",
+            "json_content": {
+                "pages": {"1": {"page_no": 1}},
+                "texts": [
+                    {
+                        "self_ref": "#/texts/0",
+                        "label": "text",
+                        "text": "Gateway depends on Keycloak.",
+                        "prov": [{"page_no": 1}],
+                    }
+                ],
+                "tables": [],
+                "pictures": [],
+            },
+        },
+    }
+
+    transport = httpx.MockTransport(
+        lambda req: httpx.Response(200, json=partial_docling)
+        if req.url.path == "/v1/convert/file"
+        else httpx.Response(404)
+    )
+    orig_client = simple_workflow.DoclingServeClient
+
+    class _PatchedClient(orig_client):
+        def __init__(self, config, *, transport=None):
+            super().__init__(config, transport=transport or _mock_t)
+
+    _mock_t = transport
+    monkeypatch.setattr(simple_workflow, "DoclingServeClient", _PatchedClient)
+
+    with _client(tmp_path) as c:
+        started = c.post(
+            "/api/simple/ingest-pdf-async",
+            files={"file": ("partial.pdf", b"%PDF-1.7\n% partial\n%%EOF\n", "application/pdf")},
+            data={"key": "partial-doc", "engine": "demo", "run_id": "ui2-partial-1"},
+        )
+        assert started.status_code == 202
+
+        deadline = time.monotonic() + 10.0
+        final = None
+        while time.monotonic() < deadline:
+            body = c.get("/api/simple/ingest-runs/ui2-partial-1").json()
+            if body["status"] in {"completed", "failed", "cancelled"}:
+                final = body
+                break
+            time.sleep(0.05)
+
+        assert final is not None
+        assert final["status"] == "completed"
+        assert final["partial_conversion"] is True
+        assert final["conversion_error_count"] == 2
+        assert any("CUDA out of memory" in err for err in final["conversion_errors"])
