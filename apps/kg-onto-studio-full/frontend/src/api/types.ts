@@ -1,0 +1,240 @@
+export interface OntologyEntitySpec {
+  parents?: string[];
+  description?: string;
+}
+
+export interface OntologyRelationSpec {
+  domain?: string;
+  range?: string;
+  inverse_of?: string;
+  symmetric?: boolean;
+  transitive?: boolean;
+  description?: string;
+}
+
+export interface OntologyDict {
+  entities: Record<string, OntologyEntitySpec>;
+  relations: Record<string, OntologyRelationSpec>;
+}
+
+export interface SuggestedQuery {
+  label: string;
+  query: string;
+  filters: string;
+  entity_types: string;
+  reasoning: boolean;
+}
+
+export interface OntologyPreset {
+  label: string;
+  description: string;
+  ontology: OntologyDict;
+  suggested_queries: SuggestedQuery[];
+}
+
+export interface SimpleSampleNote {
+  id: string;
+  title: string;
+  preset: string;
+  key: string;
+  replaces_key?: string;
+  media_type: "text/plain" | "text/markdown";
+  metadata: Record<string, string | number | boolean>;
+  text: string;
+}
+
+export interface CypherPreset {
+  label: string;
+  query: string;
+}
+
+export interface SimpleDocumentRecord {
+  key: string;
+  revision_id: string;
+  document_id: string;
+  source_kind: "text" | "markdown" | "pdf";
+  chunks: number;
+  sections: number;
+  metadata: Record<string, string | number | boolean>;
+  engine: string;
+  context: string;
+  preview: string;
+  ingested_at: string;
+  supersedes?: string | null;
+  replaced_by?: string | null;
+  run_id?: string | null;
+  batches?: number | null;
+}
+
+export interface SimpleGraphEntitySummary {
+  id: string;
+  labels: string[];
+  name: string | null;
+}
+
+export interface SimpleGraphRelationSummary {
+  source: string | null;
+  predicate: string;
+  target: string | null;
+}
+
+export interface SimpleGraphSummary {
+  entity_count: number;
+  relation_count: number;
+  structural_count: number;
+  entities: SimpleGraphEntitySummary[];
+  relations: SimpleGraphRelationSummary[];
+}
+
+export interface SimpleIndexStatus {
+  rag_available: boolean;
+  ready: boolean;
+  stale: boolean;
+  needs_rebuild: boolean;
+  reason: string;
+  generation_id: string | null;
+  indexed_commit: number | null;
+  graph_commit: number | null;
+}
+
+export interface EngineChoice {
+  id: string;
+  label: string;
+  needs_consent: boolean;
+  provider_id?: string;
+}
+
+export interface SimpleState {
+  preset: string;
+  ontology: OntologyDict;
+  presets: Record<string, OntologyPreset>;
+  samples: SimpleSampleNote[];
+  cypher_presets: CypherPreset[];
+  documents: SimpleDocumentRecord[];
+  graph: SimpleGraphSummary;
+  index: SimpleIndexStatus;
+  engines: EngineChoice[];
+  default_docling_url: string;
+}
+
+export interface SaveOntologyResponse {
+  preset: string;
+  ontology: OntologyDict;
+  entity_types: string[];
+  relation_types: string[];
+}
+
+export interface SyncIndexResponse {
+  generation_id: string;
+  mode: string;
+  embedded: number;
+  reused: number;
+  removed: number;
+  total: number;
+  reason: string;
+  index: SimpleIndexStatus;
+}
+
+export interface SubgraphNode {
+  entity_id: string;
+  labels: string[];
+  properties: {
+    name?: string;
+    class_id?: string;
+    approval?: string;
+    [key: string]: unknown;
+  };
+  evidence_ids: string[];
+  degree: number;
+  is_seed: boolean;
+}
+
+export interface SubgraphEdge {
+  relationship_id: string;
+  source_id: string;
+  target_id: string;
+  predicate_id: string;
+  properties: {
+    predicate?: string;
+    polarity?: string;
+    approval?: string;
+    [key: string]: unknown;
+  };
+  evidence_ids: string[];
+}
+
+export interface SubgraphEvidenceSpan {
+  revision_id: string;
+  start: number;
+  end: number;
+}
+
+export interface SubgraphEvidence {
+  evidence_id: string;
+  span: SubgraphEvidenceSpan;
+  properties: Record<string, unknown>;
+}
+
+export interface SubgraphPageMeta {
+  total_matched_nodes: number;
+  total_matched_edges: number;
+  returned_nodes: number;
+  returned_edges: number;
+  truncated: boolean;
+  truncation_reasons: string[];
+  next_cursor: string | null;
+  commit_horizon: number;
+  elapsed_ms: number;
+  scope: Record<string, unknown>;
+}
+
+export interface SimpleGraphPayload {
+  status: string;
+  classes: Array<{ id: string; name: string; definition: string }>;
+  predicates: Array<{ id: string; name: string; definition: string }>;
+  entities: SubgraphNode[];
+  supports: SubgraphEdge[];
+  evidence: SubgraphEvidence[];
+  structure: {
+    nodes: Array<Record<string, unknown>>;
+    edges: Array<[string, string, string]>;
+    mentions: Array<[string, string]>;
+    mention_evidence: Record<string, string[]>;
+  };
+  identity_decisions: unknown[];
+  sources: Array<{
+    id: string;
+    title: string;
+    key: string;
+    source_kind: string;
+    replaced_by?: string | null;
+  }>;
+  page: SubgraphPageMeta;
+}
+
+export interface SimpleSourceDocument {
+  id: string;
+  title: string;
+  key: string;
+  text: string;
+  source_kind: string;
+  metadata: Record<string, unknown>;
+}
+
+export type LogLevel = "DEBUG" | "INFO" | "WARNING" | "ERROR";
+
+export interface LogEntry {
+  seq: number;
+  timestamp: string;
+  level: LogLevel;
+  logger: string;
+  stage: string;
+  message: string;
+  fields: Record<string, unknown>;
+}
+
+export interface LogsResponse {
+  level: LogLevel;
+  entries: LogEntry[];
+  next_seq: number;
+}

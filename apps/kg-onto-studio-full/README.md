@@ -15,7 +15,17 @@ uv sync --locked
 CUDA_VISIBLE_DEVICES="" uv run --locked kg-onto-studio-full
 ```
 
-Open <http://127.0.0.1:8776>. To use a fresh workspace, pass `--data
+Open <http://127.0.0.1:8776>. To try the new React + TypeScript KB Construction
+UI (Epic #204), build `frontend/` once and open <http://127.0.0.1:8776/app>:
+
+```sh
+(cd frontend && npm ci && npm run build)
+```
+
+For frontend development with hot reload, keep the backend running on port 8776
+and start Vite on port 5174 (`cd frontend && npm run dev`).
+
+To use a fresh workspace, pass `--data
 /path/to/another-directory`; to change the port, use `--port`. By default,
 `.workspace/` holds the GestaltDB graph and its history, original text and UI
 catalog (SQLite), staging journal, local agent cache, and ontology artifacts.

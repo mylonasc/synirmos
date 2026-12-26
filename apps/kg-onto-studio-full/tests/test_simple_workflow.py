@@ -446,3 +446,36 @@ def test_simplified_graph_viz_sources_incremental_sync_and_aurora(tmp_path):
         seed_id = aurora_graph["entities"][0]["entity_id"]
         ego = c.get("/api/simple/graph", params={"seed_entity_id": seed_id, "hops": 1}).json()
         assert any(e["entity_id"] == seed_id and e["is_seed"] for e in ego["entities"])
+
+
+def test_react_ui_mounted_at_app_route(tmp_path):
+    empty_dist = tmp_path / "empty-dist"
+    with TestClient(
+        create_app(tmp_path / "ws-empty", env={}, frontend_dist=empty_dist),
+        base_url="http://localhost",
+    ) as c:
+        missing = c.get("/app")
+        assert missing.status_code == 200
+        assert "not built yet" in missing.text
+        assert "style-src 'self' 'unsafe-inline'" in missing.headers["Content-Security-Policy"]
+
+    built_dist = tmp_path / "built-dist"
+    (built_dist / "assets").mkdir(parents=True)
+    (built_dist / "index.html").write_text("<!doctype html><div id='root'>OK</div>", "utf-8")
+    (built_dist / "assets" / "app.js").write_text("console.log('ok');", "utf-8")
+    with TestClient(
+        create_app(tmp_path / "ws-built", env={}, frontend_dist=built_dist),
+        base_url="http://localhost",
+    ) as c:
+        root_resp = c.get("/app")
+        assert root_resp.status_code == 200
+        assert "<div id='root'>OK</div>" in root_resp.text
+        assert root_resp.headers["Cache-Control"] == "no-cache"
+
+        spa_resp = c.get("/app/ontology")
+        assert spa_resp.status_code == 200
+        assert "<div id='root'>OK</div>" in spa_resp.text
+
+        asset_resp = c.get("/app/assets/app.js")
+        assert asset_resp.status_code == 200
+        assert "console.log('ok')" in asset_resp.text
