@@ -131,6 +131,9 @@ export const simpleApi = {
     if (params.maxPagesPerBatch) {
       form.append("max_pages_per_batch", String(params.maxPagesPerBatch));
     }
+    if (params.bypassDoclingCache) {
+      form.append("bypass_docling_cache", "true");
+    }
     if (params.metadata && Object.keys(params.metadata).length > 0) {
       form.append("metadata", JSON.stringify(params.metadata));
     }

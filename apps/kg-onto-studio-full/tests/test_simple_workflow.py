@@ -226,8 +226,10 @@ def test_simplified_docling_pdf_ingestion_offline(tmp_path, monkeypatch):
     mock_transport = httpx.MockTransport(_mock_handler)
     orig_client = simple_workflow.DoclingServeClient
 
-    def _patched_client(config=None, *, client=None, transport=None):
-        return orig_client(config, client=client, transport=transport or mock_transport)
+    def _patched_client(config=None, *, client=None, transport=None, cache=None):
+        return orig_client(
+            config, client=client, transport=transport or mock_transport, cache=cache
+        )
 
     monkeypatch.setattr(simple_workflow, "DoclingServeClient", _patched_client)
 
@@ -554,8 +556,8 @@ def test_async_pdf_ingest_runs_poll_resume_and_cancel(tmp_path, monkeypatch):
     orig_client = simple_workflow.DoclingServeClient
 
     class _PatchedClient(orig_client):
-        def __init__(self, config, *, transport=None):
-            super().__init__(config, transport=transport or _mock_t)
+        def __init__(self, config, *, transport=None, cache=None):
+            super().__init__(config, transport=transport or _mock_t, cache=cache)
 
     _mock_t = transport
     monkeypatch.setattr(simple_workflow, "DoclingServeClient", _PatchedClient)
@@ -598,6 +600,59 @@ def test_async_pdf_ingest_runs_poll_resume_and_cancel(tmp_path, monkeypatch):
         assert final["status"] == "completed", final
         assert final["document"]["key"] == "async-spec"
         assert calls["convert"] == 1
+
+        # Second upload with a brand-new run_id reuses library-level .docling-cache (0 new calls!)
+        started2 = c.post(
+            "/api/simple/ingest-pdf-async",
+            files={
+                "file": ("async-spec.pdf", b"%PDF-1.7\n% async demo\n%%EOF\n", "application/pdf")
+            },
+            data={
+                "key": "async-spec-v2",
+                "engine": "demo",
+                "run_id": "ui2-run-2",
+                "max_pages_per_batch": "2",
+            },
+        )
+        assert started2.status_code == 202, started2.text
+        deadline2 = time.monotonic() + 10.0
+        final2 = None
+        while time.monotonic() < deadline2:
+            body2 = c.get("/api/simple/ingest-runs/ui2-run-2").json()
+            if body2["status"] in {"completed", "failed", "cancelled"}:
+                final2 = body2
+                break
+            time.sleep(0.05)
+        assert final2 is not None
+        assert final2["status"] == "completed", final2
+        assert final2["progress"]["conversion_reused"] is True
+        assert calls["convert"] == 1
+
+        # Explicit bypass_docling_cache=true forces a fresh conversion call
+        started3 = c.post(
+            "/api/simple/ingest-pdf-async",
+            files={
+                "file": ("async-spec.pdf", b"%PDF-1.7\n% async demo\n%%EOF\n", "application/pdf")
+            },
+            data={
+                "key": "async-spec-v3",
+                "engine": "demo",
+                "run_id": "ui2-run-3",
+                "bypass_docling_cache": "true",
+            },
+        )
+        assert started3.status_code == 202, started3.text
+        deadline3 = time.monotonic() + 10.0
+        final3 = None
+        while time.monotonic() < deadline3:
+            body3 = c.get("/api/simple/ingest-runs/ui2-run-3").json()
+            if body3["status"] in {"completed", "failed", "cancelled"}:
+                final3 = body3
+                break
+            time.sleep(0.05)
+        assert final3 is not None
+        assert final3["status"] == "completed", final3
+        assert calls["convert"] == 2
 
         runs = c.get("/api/simple/ingest-runs").json()["runs"]
         assert any(r["run_id"] == "ui2-run-1" and r["status"] == "completed" for r in runs)
@@ -643,8 +698,8 @@ def test_async_pdf_partial_conversion_surfaces_docling_errors(tmp_path, monkeypa
     orig_client = simple_workflow.DoclingServeClient
 
     class _PatchedClient(orig_client):
-        def __init__(self, config, *, transport=None):
-            super().__init__(config, transport=transport or _mock_t)
+        def __init__(self, config, *, transport=None, cache=None):
+            super().__init__(config, transport=transport or _mock_t, cache=cache)
 
     _mock_t = transport
     monkeypatch.setattr(simple_workflow, "DoclingServeClient", _PatchedClient)

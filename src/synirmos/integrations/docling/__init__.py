@@ -1,5 +1,6 @@
 """Docling integration backed by ``docling-serve`` (CPU or GPU)."""
 
+from .cache import DoclingConversionCache, docling_conversion_cache_key
 from .client import DoclingServeClient
 from .document import parse_docling_document, render_markdown_table
 from .enrichment import (
@@ -15,6 +16,7 @@ from .models import (
     DOCLING_ARTIFACT_IMPLEMENTATION,
     DOCLING_ARTIFACT_VERSION,
     DOCLING_DOCKER_COMMAND,
+    DOCLING_WRAPPER_CACHE_VERSION,
     DoclingBoundingBox,
     DoclingChunk,
     DoclingChunkOptions,
@@ -40,11 +42,13 @@ __all__ = [
     "DOCLING_ARTIFACT_IMPLEMENTATION",
     "DOCLING_ARTIFACT_VERSION",
     "DOCLING_DOCKER_COMMAND",
+    "DOCLING_WRAPPER_CACHE_VERSION",
     "DoclingBoundingBox",
     "DoclingChunk",
     "DoclingChunkOptions",
     "DoclingChunkStrategy",
     "DoclingConnectionError",
+    "DoclingConversionCache",
     "DoclingConversionError",
     "DoclingConversionResult",
     "DoclingConvertOptions",
@@ -61,6 +65,7 @@ __all__ = [
     "DoclingTableMode",
     "docling_batches",
     "docling_chunk_parser",
+    "docling_conversion_cache_key",
     "docling_parser",
     "enrich_docling",
     "enrich_docling_batches",

@@ -600,6 +600,8 @@ async def _parse_pdf_multipart_request(request: Request) -> dict:
         "consent": fields.get("consent", "").strip().lower() in {"1", "true", "yes", "on"},
         "run_id": fields.get("run_id", "").strip() or None,
         "max_pages_per_batch": max_pages_per_batch,
+        "bypass_docling_cache": fields.get("bypass_docling_cache", "").strip().lower()
+        in {"1", "true", "yes", "on"},
     }
 
 

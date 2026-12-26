@@ -134,6 +134,7 @@ export function IngestionStudio({ state }: IngestionStudioProps) {
   const [doclingUrl, setDoclingUrl] = useState(state.default_docling_url);
   const [maxPagesPerBatch, setMaxPagesPerBatch] = useState(10);
   const [runId, setRunId] = useState("");
+  const [bypassDoclingCache, setBypassDoclingCache] = useState(false);
   const [doclingStatus, setDoclingStatus] = useState<{
     checked: boolean;
     available: boolean;
@@ -241,6 +242,7 @@ export function IngestionStudio({ state }: IngestionStudioProps) {
         consent,
         runId: runId.trim() || undefined,
         maxPagesPerBatch,
+        bypassDoclingCache,
       });
       setToast({
         kind: "ok",
@@ -779,7 +781,16 @@ export function IngestionStudio({ state }: IngestionStudioProps) {
                 </p>
               )}
             </div>
-            <div className="flex items-center gap-3">
+            <div className="flex flex-wrap items-center gap-3">
+              <label className="inline-flex cursor-pointer items-center gap-1.5 text-[11px] text-slate-400 hover:text-slate-200">
+                <input
+                  type="checkbox"
+                  checked={bypassDoclingCache}
+                  onChange={(e) => setBypassDoclingCache(e.target.checked)}
+                  className="rounded border-slate-700 bg-slate-950 accent-indigo-500"
+                />
+                Force re-convert (bypass cache)
+              </label>
               {runId && (
                 <button
                   type="button"

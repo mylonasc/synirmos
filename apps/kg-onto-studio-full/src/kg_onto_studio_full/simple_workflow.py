@@ -34,6 +34,7 @@ from synirmos.enrichment import Enricher
 from synirmos.extraction.profiles import allowlist_for_schema
 from synirmos.integrations.docling import (
     DEFAULT_DOCLING_URL,
+    DoclingConversionCache,
     DoclingConvertOptions,
     DoclingServeClient,
     DoclingServeConfig,
@@ -1448,6 +1449,7 @@ def ingest_pdf(
     consent: bool = False,
     run_id: str | None = None,
     max_pages_per_batch: int = 10,
+    bypass_docling_cache: bool = False,
     ontology: Ontology | None = None,
     extractor: Any = None,
     extractor_prepared: bool = False,
@@ -1501,8 +1503,13 @@ def ingest_pdf(
     )
 
     config = DoclingServeConfig(base_url=docling_url, max_file_bytes=MAX_PDF_BYTES)
+    docling_cache = (
+        None
+        if bypass_docling_cache
+        else DoclingConversionCache(_kb_dir(ws_root) / ".docling-cache")
+    )
     with (
-        DoclingServeClient(config, transport=transport) as docling,
+        DoclingServeClient(config, transport=transport, cache=docling_cache) as docling,
         _open_kb(ws_root, active_ontology) as kb,
     ):
         report = kb.ingest_docling_resumable(
@@ -1727,6 +1734,7 @@ class SimplePdfRunManager:
         consent: bool = False,
         run_id: str | None = None,
         max_pages_per_batch: int = 10,
+        bypass_docling_cache: bool = False,
         ontology: Ontology | None = None,
         extractor: Any = None,
         extractor_prepared: bool = False,
@@ -1841,9 +1849,14 @@ class SimplePdfRunManager:
                 max_file_bytes=MAX_PDF_BYTES,
                 timeout_seconds=300.0,
             )
+            docling_cache = (
+                None
+                if bypass_docling_cache
+                else DoclingConversionCache(_kb_dir(ws_root) / ".docling-cache")
+            )
             try:
                 with (
-                    DoclingServeClient(config, transport=transport) as docling,
+                    DoclingServeClient(config, transport=transport, cache=docling_cache) as docling,
                     _open_kb(ws_root, active_ontology) as kb,
                 ):
                     before_summary = _graph_summary(kb)

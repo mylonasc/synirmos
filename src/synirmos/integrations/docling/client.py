@@ -11,6 +11,7 @@ import httpx
 
 from ...core.contracts import content_digest
 from ...core.logging import get_logger, log_stage
+from .cache import DoclingConversionCache
 from .document import parse_docling_document
 from .models import (
     DOCLING_DOCKER_COMMAND,
@@ -61,11 +62,18 @@ class DoclingServeClient:
         *,
         client: httpx.Client | None = None,
         transport: httpx.BaseTransport | None = None,
+        cache: DoclingConversionCache | Path | str | None = None,
     ) -> None:
         if client is not None and transport is not None:
             raise ValueError("Pass either client or transport, not both")
         self._config = DoclingServeConfig() if config is None else config
         self._owns_client = client is None
+        self._cache: DoclingConversionCache | None = (
+            cache
+            if isinstance(cache, DoclingConversionCache) or cache is None
+            else DoclingConversionCache(cache)
+        )
+        self._last_conversion_cached = False
         self._client = (
             client
             if client is not None
@@ -81,6 +89,16 @@ class DoclingServeClient:
     def config(self) -> DoclingServeConfig:
         """Return the immutable server configuration."""
         return self._config
+
+    @property
+    def cache(self) -> DoclingConversionCache | None:
+        """Return the opt-in local conversion cache, if configured."""
+        return self._cache
+
+    @property
+    def last_conversion_cached(self) -> bool:
+        """Return ``True`` if the most recent conversion call was served from cache."""
+        return self._last_conversion_cached
 
     def __enter__(self) -> Self:
         return self
@@ -116,6 +134,7 @@ class DoclingServeClient:
         filename: str = "document.pdf",
         media_type: str | None = None,
         options: DoclingConvertOptions | None = None,
+        use_cache: bool = True,
     ) -> DoclingConversionResult:
         """Convert in-memory document bytes via ``POST /v1/convert/file``."""
         if not isinstance(data, bytes):
@@ -132,6 +151,19 @@ class DoclingServeClient:
         resolved_media = media_type or _guess_media_type(clean_name)
         digest = content_digest(data)
 
+        if self._cache is not None and use_cache:
+            cached = self._cache.get(digest, resolved_options, filename=clean_name)
+            if cached is not None:
+                self._last_conversion_cached = True
+                _LOGGER.info(
+                    "Docling conversion cache hit for %r (%d page(s), digest=%s)",
+                    clean_name,
+                    len(cached.pages),
+                    digest[:16],
+                )
+                return cached
+
+        self._last_conversion_cached = False
         with log_stage("integrations.docling", operation="convert_bytes", filename=clean_name):
             response = self._send(
                 "POST",
@@ -140,12 +172,15 @@ class DoclingServeClient:
                 files={"files": (clean_name, data, resolved_media)},
             )
             payload = _parse_json_object(response, operation="convert_bytes")
-            return _build_conversion_result(
+            result = _build_conversion_result(
                 payload,
                 fallback_filename=clean_name,
                 digest=digest,
                 options=resolved_options,
             )
+            if self._cache is not None:
+                self._cache.put(digest, resolved_options, result)
+            return result
 
     def convert_file(
         self,
@@ -153,6 +188,7 @@ class DoclingServeClient:
         *,
         media_type: str | None = None,
         options: DoclingConvertOptions | None = None,
+        use_cache: bool = True,
     ) -> DoclingConversionResult:
         """Read one explicit local file and convert it via ``POST /v1/convert/file``."""
         file_path, data = self._read_local_file(path)
@@ -161,6 +197,7 @@ class DoclingServeClient:
             filename=file_path.name,
             media_type=media_type or _guess_media_type(file_path.name),
             options=options,
+            use_cache=use_cache,
         )
 
     def pdf_to_markdown(
