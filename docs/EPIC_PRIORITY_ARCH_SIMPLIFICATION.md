@@ -34,6 +34,8 @@ and retire directly superseded code/docs in-slice as new paths reach parity.
 
 **Next:** merge S9 PR after review, close `#164`, and request user approval before closing epic `#154` and merging `priority-api-simplifications` into `main`.
 
+**Repository demo ([#213](https://github.com/mylonasc/synirmos/issues/213)):** [commit-pinned search, navigation, and exact lines](../examples/onto_kg/REPO_DEMO.md) verified on `tf_gnns@86e3c0db` (90 files, 632 passages) and three offline regressions. One workspace per commit isolates retrieval; shared-workspace Git membership remains in [#214](https://github.com/mylonasc/synirmos/issues/214). Next: full verification and review against the integration branch.
+
 ## Decision and motivation
 
 Synirmos should let a developer answer three questions with the same knowledge base:
