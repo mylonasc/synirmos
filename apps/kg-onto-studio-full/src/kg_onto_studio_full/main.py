@@ -22,7 +22,7 @@ from synirmos.processing.ontology.induction_review import TermDecision
 from synirmos.processing.ontology.models import OntologyClass, OntologyProperty
 from synirmos.storage.errors import GraphError
 
-from . import demo, indexed, logs, maintenance, models, rules, turtle, workflow
+from . import demo, indexed, logs, maintenance, models, rules, simple_workflow, turtle, workflow
 from . import jobs as jobs_module
 from .structure import passage_tags
 from .workspace import Missing, Workbench, Workspace, point
@@ -182,6 +182,56 @@ class PublishRules(Command):
     activation: Short | None = None
 
 
+class SimpleOntologyUpdate(Command):
+    ontology: dict
+    preset: Short | None = None
+
+
+class SimpleIngest(Command):
+    key: Short
+    text: str = Field(min_length=1, max_length=simple_workflow.MAX_TEXT_CHARS)
+    media_type: Literal["text/plain", "text/markdown"] = "text/plain"
+    metadata: dict[str, str | int | float | bool] | None = None
+    engine: Short = "demo"
+    provider_id: models.ProviderId | None = None
+    context_mode: Literal["none", "structural", "graph", "hybrid"] = "none"
+    consent: bool = False
+
+
+class SimpleReplace(SimpleIngest):
+    replacing: Short
+
+
+class SimpleIngestPdf(Command):
+    filename: Short
+    content_base64: str = Field(min_length=1, max_length=30_000_000)
+    key: Short | None = None
+    metadata: dict[str, str | int | float | bool] | None = None
+    docling_url: Short = simple_workflow.DEFAULT_DOCLING_URL
+    engine: Short = "demo"
+    provider_id: models.ProviderId | None = None
+    context_mode: Literal["none", "structural", "graph", "hybrid"] = "none"
+    consent: bool = False
+
+
+class SimpleDoclingCheck(Command):
+    docling_url: Short = simple_workflow.DEFAULT_DOCLING_URL
+
+
+class SimpleRetrieve(Command):
+    query: Rationale
+    mode: Literal["graph", "lexical", "vector", "hybrid"] = "graph"
+    filters: dict[str, str | int | float | bool] | None = None
+    entity_types: list[Short] | None = Field(default=None, max_length=32)
+    reasoning: bool = False
+    max_tokens: int = Field(1200, ge=64, le=16_000)
+    top_k: int = Field(8, ge=1, le=50)
+
+
+class SimpleCypher(Command):
+    query: str = Field(min_length=1, max_length=4000)
+
+
 def create_app(root: Path, *, env: Mapping[str, str] | None = None) -> FastAPI:
     log_buffer = logs.install_app_logging(env=env)
     workspace = Workspace(root, env=env)
@@ -252,6 +302,7 @@ def create_app(root: Path, *, env: Mapping[str, str] | None = None) -> FastAPI:
 
     register_build_routes(app, workbench, state_workbench, jobs_api)
     register_read_and_maintenance_routes(app, workbench)
+    register_simple_routes(app, workbench, workspace)
     register_model_routes(app, workbench)
     register_log_routes(app, log_buffer)
 
@@ -438,6 +489,58 @@ def register_build_routes(app, workbench, state_workbench, jobs_api):
     @app.post("/api/proposals/{handle}/publish")
     def publish(handle: str, w: W):
         return workflow.publish(w, handle)
+
+
+def register_simple_routes(app: FastAPI, workbench, workspace: Workspace) -> None:
+    W = Annotated[Workbench, Depends(workbench)]
+
+    @app.get("/api/simple/state")
+    def simple_state(w: W):
+        return simple_workflow.get_state(w)
+
+    @app.post("/api/simple/ontology")
+    def simple_set_ontology(data: SimpleOntologyUpdate, w: W):
+        return simple_workflow.set_ontology(w, ontology_dict=data.ontology, preset=data.preset)
+
+    @app.post("/api/simple/ingest", status_code=201)
+    def simple_ingest(data: SimpleIngest, w: W):
+        with log_stage("studio.simple.ingest", key=data.key, engine=data.engine):
+            return simple_workflow.ingest_text(w, **data.model_dump())
+
+    @app.post("/api/simple/replace", status_code=201)
+    def simple_replace(data: SimpleReplace, w: W):
+        with log_stage("studio.simple.replace", key=data.key, replacing=data.replacing):
+            return simple_workflow.replace_text(w, **data.model_dump())
+
+    @app.post("/api/simple/ingest-pdf", status_code=201)
+    def simple_ingest_pdf(data: SimpleIngestPdf, w: W):
+        with log_stage("studio.simple.ingest_pdf", filename=data.filename, engine=data.engine):
+            return simple_workflow.ingest_pdf(w, **data.model_dump())
+
+    @app.post("/api/simple/docling-check")
+    def simple_docling_check(data: SimpleDoclingCheck):
+        return simple_workflow.check_docling(docling_url=data.docling_url)
+
+    @app.post("/api/simple/sync-index")
+    def simple_sync_index(w: W):
+        with log_stage("studio.simple.sync_index"):
+            return simple_workflow.sync_index(w)
+
+    @app.post("/api/simple/retrieve")
+    def simple_retrieve(data: SimpleRetrieve, w: W):
+        with log_stage("studio.simple.retrieve", mode=data.mode):
+            return simple_workflow.retrieve(w, **data.model_dump())
+
+    @app.post("/api/simple/cypher")
+    def simple_cypher(data: SimpleCypher, w: W):
+        with log_stage("studio.simple.cypher"):
+            return simple_workflow.run_cypher(w, query=data.query)
+
+    @app.post("/api/simple/reset")
+    def simple_reset(w: W):
+        del w
+        with log_stage("studio.simple.reset"):
+            return simple_workflow.reset_simple_kb(workspace.root)
 
 
 def register_model_routes(app, workbench):
