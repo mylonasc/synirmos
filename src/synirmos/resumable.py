@@ -880,6 +880,7 @@ def start_docling_ingest(
             base_revision_id=base_revision_id,
             max_pages_per_batch=max_pages_per_batch,
         )
+        cache_hit = bool(getattr(client, "last_conversion_cached", False))
         resolved_source = batches[0].source_instance
         resolved_rev = (
             base_revision_id
@@ -906,9 +907,10 @@ def start_docling_ingest(
             "conversion_status": result.status,
             "conversion_error_count": len(result.errors),
             "conversion_errors": unique_errors[:5],
+            "conversion_cache_hit": cache_hit,
         }
         store.save_conversion(resolved_id, result, fingerprint=fp, meta=meta)
-        return batches, False, meta
+        return batches, cache_hit, meta
 
     handle._start(
         lambda: _execute_batches(

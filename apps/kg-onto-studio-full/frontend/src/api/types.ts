@@ -262,6 +262,7 @@ export interface SimplePdfIngestParams {
   consent?: boolean;
   runId?: string;
   maxPagesPerBatch?: number;
+  bypassDoclingCache?: boolean;
 }
 
 export interface DoclingCheckResponse {

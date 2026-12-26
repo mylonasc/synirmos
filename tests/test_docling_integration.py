@@ -728,3 +728,128 @@ def test_defensive_document_and_client_edge_cases():
             client.chunk_bytes(b"")
         with pytest.raises(ValueError, match="blank"):
             client.convert_bytes(SAMPLE_PDF, filename="   ")
+
+
+def test_docling_conversion_cache_keys_version_options_and_skips_partial(tmp_path: Path):
+    from synirmos import KnowledgeBase, Ontology, Pipeline
+    from synirmos.integrations.docling import (
+        DOCLING_WRAPPER_CACHE_VERSION,
+        DoclingConversionCache,
+        docling_conversion_cache_key,
+    )
+
+    cache_dir = tmp_path / "docling-cache"
+    calls = 0
+
+    def _ok_handler(_req: httpx.Request) -> httpx.Response:
+        nonlocal calls
+        calls += 1
+        return httpx.Response(200, json=_sample_convert_payload())
+
+    # 1) First call populates cache; second call (even with renamed file & offline transport) hits!
+    cache = DoclingConversionCache(cache_dir)
+    with DoclingServeClient(transport=httpx.MockTransport(_ok_handler), cache=cache) as client:
+        first = client.convert_bytes(SAMPLE_PDF, filename="paper.pdf")
+        assert calls == 1
+        assert client.last_conversion_cached is False
+        assert first.filename == "paper.pdf"
+
+    def _offline(_req: httpx.Request) -> httpx.Response:
+        raise httpx.ConnectError("docling offline")
+
+    with DoclingServeClient(transport=httpx.MockTransport(_offline), cache=cache) as offline_client:
+        second = offline_client.convert_bytes(SAMPLE_PDF, filename="renamed_paper.pdf")
+        assert offline_client.last_conversion_cached is True
+        assert second.filename == "renamed_paper.pdf"
+        assert second.content_digest == first.content_digest
+        assert len(second.sections) == len(first.sections)
+
+    # 2) Options change, wrapper_version bump, and server_version bump all miss cleanly
+    default_opts = DoclingConvertOptions()
+    accurate_opts = DoclingConvertOptions(table_mode="accurate")
+    assert first.content_digest is not None
+    k_default = docling_conversion_cache_key(first.content_digest, default_opts)
+    k_accurate = docling_conversion_cache_key(first.content_digest, accurate_opts)
+    k_v2 = docling_conversion_cache_key(
+        first.content_digest,
+        default_opts,
+        wrapper_version=f"{DOCLING_WRAPPER_CACHE_VERSION}.next",
+    )
+    k_srv = docling_conversion_cache_key(
+        first.content_digest, default_opts, server_version="v1.35.0-cpu"
+    )
+    assert len({k_default, k_accurate, k_v2, k_srv}) == 4
+
+    v2_cache = DoclingConversionCache(cache_dir, wrapper_version="2")
+    assert v2_cache.get(first.content_digest, default_opts) is None
+
+    # 3) use_cache=False forces a fresh conversion & refreshes the entry
+    with DoclingServeClient(transport=httpx.MockTransport(_ok_handler), cache=cache) as client:
+        client.convert_bytes(SAMPLE_PDF, filename="paper_v1.pdf", use_cache=False)
+        assert calls == 2
+        assert client.last_conversion_cached is False
+
+    # 4) partial_success / errors are NOT cached by default so broken conversions never poison cache
+    partial_dir = tmp_path / "partial-cache"
+    partial_payload = _sample_convert_payload()
+    partial_payload["status"] = "partial_success"
+    partial_payload["errors"] = [{"error_message": "CUDA out of memory on page 2"}]
+    partial_cache = DoclingConversionCache(partial_dir)
+    with DoclingServeClient(
+        transport=httpx.MockTransport(lambda _r: httpx.Response(200, json=partial_payload)),
+        cache=partial_cache,
+    ) as client:
+        partial_res = client.convert_bytes(SAMPLE_PDF, filename="partial.pdf")
+        assert partial_res.status == "partial_success"
+        assert partial_cache.stats()["entries"] == 0
+        assert partial_cache.stats()["skipped"] == 1
+
+    # 5) Corrupted cache JSON fails closed as a miss and self-heals on next write
+    entry_file = next(cache_dir.glob("*.json"))
+    entry_file.write_text("{not-valid-json", encoding="utf-8")
+    assert cache.get(first.content_digest, default_opts) is None
+    with DoclingServeClient(transport=httpx.MockTransport(_ok_handler), cache=cache) as client:
+        client.convert_bytes(SAMPLE_PDF, filename="healed.pdf")
+        assert calls == 3
+    assert cache.get(first.content_digest, default_opts) is not None
+
+    # 6) Across two distinct resumable run_ids and different batch sizes, KnowledgeBase reuses cache!
+    pdf_path = tmp_path / "titans.pdf"
+    pdf_path.write_bytes(SAMPLE_PDF)
+    ontology = Ontology.from_dict({"entities": {"Service": {}}, "relations": {}})
+    run_calls = 0
+
+    def _counting_handler(_req: httpx.Request) -> httpx.Response:
+        nonlocal run_calls
+        run_calls += 1
+        return httpx.Response(200, json=_sample_convert_payload())
+
+    kb_cache = DoclingConversionCache(tmp_path / "kb-docling-cache")
+    with (
+        KnowledgeBase.open(tmp_path / "kb", ontology=ontology) as kb,
+        DoclingServeClient(
+            transport=httpx.MockTransport(_counting_handler), cache=kb_cache
+        ) as client,
+    ):
+        r1 = kb.ingest_docling_resumable(
+            pdf_path,
+            client,
+            run_id="run-alpha",
+            base_revision_id="rev:alpha",
+            max_pages_per_batch=10,
+            pipeline=Pipeline(extractor=None),
+        )
+        r2 = kb.ingest_docling_resumable(
+            pdf_path,
+            client,
+            run_id="run-beta",
+            base_revision_id="rev:beta",
+            max_pages_per_batch=2,
+            pipeline=Pipeline(extractor=None),
+        )
+        assert run_calls == 1
+        assert r1.conversion_reused is False
+        assert r2.conversion_reused is True
+        assert kb_cache.stats()["hits"] >= 1
+        assert kb_cache.invalidate(first.content_digest, default_opts) is True
+        assert kb_cache.clear() == 0

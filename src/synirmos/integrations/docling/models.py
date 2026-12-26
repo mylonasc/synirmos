@@ -14,6 +14,9 @@ DEFAULT_DOCLING_URL = "http://127.0.0.1:5001"
 DOCLING_DOCKER_COMMAND = "docker run -p 5001:5001 ghcr.io/docling-project/docling-serve-cpu"
 DOCLING_ARTIFACT_IMPLEMENTATION = "synirmos.integrations.docling"
 DOCLING_ARTIFACT_VERSION = "docling-serve-v1"
+# Bump whenever parse_docling_document or DoclingConversionResult normalization changes
+# so content-addressed local caches invalidate cleanly.
+DOCLING_WRAPPER_CACHE_VERSION = "1"
 
 DoclingOutputFormat = Literal["md", "json", "html", "text", "doctags"]
 DoclingTableMode = Literal["fast", "accurate"]
@@ -25,6 +28,7 @@ __all__ = [
     "DOCLING_ARTIFACT_IMPLEMENTATION",
     "DOCLING_ARTIFACT_VERSION",
     "DOCLING_DOCKER_COMMAND",
+    "DOCLING_WRAPPER_CACHE_VERSION",
     "DoclingBoundingBox",
     "DoclingChunk",
     "DoclingChunkOptions",

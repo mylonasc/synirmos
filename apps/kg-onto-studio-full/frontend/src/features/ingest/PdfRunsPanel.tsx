@@ -155,7 +155,7 @@ export function PdfRunsPanel({
                   )}
                   {p.conversion_reused && (
                     <span className="rounded bg-cyan-500/15 px-1.5 py-0.5 text-[10px] font-medium text-cyan-300">
-                      Conversion reused
+                      Cached Docling
                     </span>
                   )}
                   {p.cached_passages > 0 && (
