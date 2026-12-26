@@ -223,6 +223,100 @@ export interface SimpleSourceDocument {
   metadata: Record<string, unknown>;
 }
 
+export type ContextMode = "none" | "structural" | "graph" | "hybrid";
+
+export interface SimpleIngestRequest {
+  key: string;
+  text: string;
+  media_type?: "text/plain" | "text/markdown";
+  metadata?: Record<string, string | number | boolean> | null;
+  engine?: string;
+  provider_id?: string | null;
+  context_mode?: ContextMode;
+  consent?: boolean;
+}
+
+export interface SimpleReplaceRequest extends SimpleIngestRequest {
+  replacing: string;
+}
+
+export interface SimpleIngestResponse {
+  document: SimpleDocumentRecord;
+  diagnostics: string[];
+  link_candidates?: unknown[];
+  graph: SimpleGraphSummary;
+  index: SimpleIndexStatus;
+}
+
+export interface SimplePdfIngestParams {
+  file: File;
+  key?: string;
+  metadata?: Record<string, string | number | boolean> | null;
+  doclingUrl?: string;
+  engine?: string;
+  providerId?: string | null;
+  contextMode?: ContextMode;
+  consent?: boolean;
+  runId?: string;
+  maxPagesPerBatch?: number;
+}
+
+export interface DoclingCheckResponse {
+  url: string;
+  available: boolean;
+}
+
+export interface IngestProgressSnapshot {
+  run_id: string;
+  status: string;
+  stage: string;
+  total_batches: number;
+  completed_batches: number;
+  total_passages: number;
+  completed_passages: number;
+  cached_passages: number;
+  conversion_reused: boolean;
+  entities: number;
+  relationships: number;
+  passages: number;
+  elapsed_ms: number;
+  message: string;
+  error: string | null;
+}
+
+export interface PdfIngestRunView {
+  run_id: string;
+  filename: string;
+  key: string;
+  status: string;
+  stage: string;
+  active: boolean;
+  can_cancel: boolean;
+  can_resume: boolean;
+  started_at: string | null;
+  updated_at: string | null;
+  error: string | null;
+  progress: IngestProgressSnapshot;
+  document: SimpleDocumentRecord | null;
+  report?: {
+    run_id: string;
+    batches: number;
+    batches_reused: number;
+    conversion_reused: boolean;
+    passages_cached: number;
+    passages_extracted: number;
+    entities: number;
+    relationships: number;
+    passages: number;
+    diagnostics: string[];
+    rejected: string[];
+  } | null;
+}
+
+export interface IngestRunsResponse {
+  runs: PdfIngestRunView[];
+}
+
 export type LogLevel = "DEBUG" | "INFO" | "WARNING" | "ERROR";
 
 export interface LogEntry {

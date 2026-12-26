@@ -1,9 +1,16 @@
 import type {
+  DoclingCheckResponse,
+  IngestRunsResponse,
   LogLevel,
   LogsResponse,
   OntologyDict,
+  PdfIngestRunView,
   SaveOntologyResponse,
   SimpleGraphPayload,
+  SimpleIngestRequest,
+  SimpleIngestResponse,
+  SimplePdfIngestParams,
+  SimpleReplaceRequest,
   SimpleSourceDocument,
   SimpleState,
   SyncIndexResponse,
@@ -101,6 +108,53 @@ export const simpleApi = {
       `/api/simple/sources/${encodeURIComponent(revisionId)}`,
       signal,
     ),
+
+  ingestText: (payload: SimpleIngestRequest) =>
+    postJson<SimpleIngestResponse>("/api/simple/ingest", payload),
+
+  replaceText: (payload: SimpleReplaceRequest) =>
+    postJson<SimpleIngestResponse>("/api/simple/replace", payload),
+
+  checkDocling: (doclingUrl: string) =>
+    postJson<DoclingCheckResponse>("/api/simple/docling-check", { docling_url: doclingUrl }),
+
+  startPdfIngestAsync: async (params: SimplePdfIngestParams): Promise<PdfIngestRunView> => {
+    const form = new FormData();
+    form.append("file", params.file, params.file.name);
+    if (params.key) form.append("key", params.key);
+    if (params.doclingUrl) form.append("docling_url", params.doclingUrl);
+    if (params.engine) form.append("engine", params.engine);
+    if (params.providerId) form.append("provider_id", params.providerId);
+    if (params.contextMode) form.append("context_mode", params.contextMode);
+    if (params.consent) form.append("consent", "true");
+    if (params.runId) form.append("run_id", params.runId);
+    if (params.maxPagesPerBatch) {
+      form.append("max_pages_per_batch", String(params.maxPagesPerBatch));
+    }
+    if (params.metadata && Object.keys(params.metadata).length > 0) {
+      form.append("metadata", JSON.stringify(params.metadata));
+    }
+    const res = await fetch("/api/simple/ingest-pdf-async", {
+      method: "POST",
+      headers: { Accept: "application/json" },
+      body: form,
+    });
+    if (res.status === 415 || res.status === 404) {
+      throw new ApiError(
+        res.status,
+        "Studio backend does not recognize /api/simple/ingest-pdf-async yet (HTTP " +
+          res.status +
+          "). Restart kg-onto-studio-full to load the updated backend routes.",
+      );
+    }
+    return parseResponse<PdfIngestRunView>(res);
+  },
+
+  listIngestRuns: (signal?: AbortSignal) =>
+    getJson<IngestRunsResponse>("/api/simple/ingest-runs", signal),
+
+  cancelIngestRun: (runId: string) =>
+    postJson<PdfIngestRunView>(`/api/simple/ingest-runs/${encodeURIComponent(runId)}/cancel`, {}),
 
   syncIndex: () => postJson<SyncIndexResponse>("/api/simple/sync-index", {}),
 

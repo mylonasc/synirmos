@@ -19,7 +19,9 @@ from datetime import UTC, datetime
 from functools import lru_cache
 from importlib.util import find_spec
 from pathlib import Path
+from threading import Event, Lock, Thread
 from typing import Any
+from uuid import uuid4
 
 from synirmos import KnowledgeBase, Ontology, Pipeline
 from synirmos.core.contracts import SourceKey
@@ -40,6 +42,12 @@ from synirmos.processing.agentic import JereExtractor, ProposerVocabulary
 from synirmos.processing.agentic.common import AgentCache
 from synirmos.processing.agentic.limits import JereLimits
 from synirmos.processing.ontology.rdf import RDFReadLimits, import_ontology_document
+from synirmos.resumable import (
+    IngestCancelledError,
+    IngestCheckpointStore,
+    IngestHandle,
+    IngestProgress,
+)
 from synirmos.sources.text_document import capture_binary, capture_text
 from synirmos.storage.local_replacement import lexical_projection
 
@@ -1546,6 +1554,360 @@ def ingest_pdf(
         "graph": summary,
         "index": idx,
     }
+
+
+def _record_pdf_document(
+    ws_root: Path,
+    *,
+    filename: str,
+    byte_length: int,
+    native_key: str,
+    document_id: str,
+    revision_id: str,
+    metadata: Mapping[str, Any] | None,
+    engine: str,
+    context_mode: str,
+    has_pipeline: bool,
+    at: datetime,
+    report: Any,
+) -> dict[str, Any]:
+    preview = (
+        f"PDF converted via Docling ({filename}, {byte_length} bytes, "
+        f"{report.batches} page batch(es))"
+    )
+    _save_source_text(ws_root, revision_id, preview)
+    record = {
+        "key": native_key,
+        "revision_id": revision_id,
+        "document_id": document_id,
+        "source_kind": "pdf",
+        "chunks": report.passages,
+        "sections": report.entities,
+        "metadata": dict(metadata) if metadata else {},
+        "engine": engine,
+        "context": context_mode if has_pipeline else "none",
+        "preview": preview,
+        "ingested_at": at.isoformat(),
+        "replaced_by": None,
+        "run_id": report.run_id,
+        "batches": report.batches,
+    }
+    meta = _load_meta(ws_root)
+    meta["documents"].append(record)
+    _save_meta(ws_root, meta)
+    return record
+
+
+def _checkpoint_to_run_view(raw: Mapping[str, Any]) -> dict[str, Any]:
+    completed_batches = raw.get("completed_batches")
+    completed_count = len(completed_batches) if isinstance(completed_batches, list) else 0
+    total_batches = int(raw.get("total_batches") or 0)
+    status = str(raw.get("status") or "unknown")
+    return {
+        "run_id": str(raw.get("run_id") or ""),
+        "filename": str(raw.get("filename") or raw.get("document_key") or ""),
+        "key": str(raw.get("document_key") or raw.get("filename") or ""),
+        "status": status,
+        "stage": status,
+        "active": False,
+        "can_cancel": False,
+        "can_resume": status in {"failed", "cancelled", "converting", "extracting", "committing"},
+        "started_at": raw.get("created_at") or raw.get("updated_at"),
+        "updated_at": raw.get("updated_at"),
+        "error": raw.get("error"),
+        "progress": {
+            "run_id": str(raw.get("run_id") or ""),
+            "status": status,
+            "stage": status,
+            "total_batches": total_batches,
+            "completed_batches": completed_count,
+            "total_passages": int(raw.get("total_passages") or 0),
+            "completed_passages": int(raw.get("completed_passages") or 0),
+            "cached_passages": int(raw.get("cached_passages") or 0),
+            "conversion_reused": bool(raw.get("conversion_reused", False)),
+            "entities": int(raw.get("entities") or 0),
+            "relationships": int(raw.get("relationships") or 0),
+            "passages": int(raw.get("passages") or 0),
+            "elapsed_ms": float(raw.get("elapsed_ms") or 0.0),
+            "message": "",
+            "error": raw.get("error"),
+        },
+        "document": None,
+    }
+
+
+class SimplePdfRunManager:
+    """Lightweight in-process tracker for async resumable PDF runs (no job queue)."""
+
+    def __init__(self) -> None:
+        self._lock = Lock()
+        self._runs: dict[str, dict[str, Any]] = {}
+        self._handles: dict[str, IngestHandle] = {}
+        self._cancel_flags: dict[str, Event] = {}
+        self._threads: dict[str, Thread] = {}
+
+    def _snapshot(self, run_id: str) -> dict[str, Any]:
+        entry = self._runs[run_id]
+        status = entry["status"]
+        active = status in {"pending", "converting", "extracting", "committing"}
+        return {
+            **entry,
+            "active": active,
+            "can_cancel": active,
+            "can_resume": status in {"failed", "cancelled"},
+        }
+
+    def start(
+        self,
+        ws_root: Path,
+        *,
+        filename: str,
+        content: bytes,
+        key: str | None = None,
+        metadata: Mapping[str, Any] | None = None,
+        docling_url: str = DEFAULT_DOCLING_URL,
+        engine: str = "demo",
+        provider_id: str | None = None,
+        context_mode: str = "none",
+        consent: bool = False,
+        run_id: str | None = None,
+        max_pages_per_batch: int = 10,
+        ontology: Ontology | None = None,
+        extractor: Any = None,
+        extractor_prepared: bool = False,
+        transport: Any = None,
+    ) -> dict[str, Any]:
+        del provider_id, consent
+        if not content:
+            raise ValueError("Uploaded PDF is empty")
+        if len(content) > MAX_PDF_BYTES:
+            raise ValueError(f"Uploaded PDF exceeds {MAX_PDF_BYTES} bytes")
+
+        meta = _load_meta(ws_root)
+        active_ontology = (
+            ontology if ontology is not None else _build_ontology(meta.get("ontology"))
+        )
+        if not extractor_prepared:
+            engine_kind, _ = _parse_engine_spec(engine, None)
+            if engine_kind == "none":
+                extractor = None
+            elif engine_kind == "demo":
+                extractor = _pattern_extractor(active_ontology)
+            else:
+                raise ValueError("Prepared extractor is required for non-demo engines")
+
+        resolved_run_id = (run_id or f"pdf-{uuid4().hex[:10]}").strip()
+        native_key = (key or filename).strip() or filename
+        clean_meta = dict(metadata) if metadata else None
+        started = datetime.now(UTC)
+
+        with self._lock:
+            existing = self._runs.get(resolved_run_id)
+            if existing and existing["status"] in {
+                "pending",
+                "converting",
+                "extracting",
+                "committing",
+            }:
+                raise ValueError(f"PDF ingest run {resolved_run_id!r} is already running")
+
+            cancel_event = Event()
+            self._cancel_flags[resolved_run_id] = cancel_event
+            self._runs[resolved_run_id] = {
+                "run_id": resolved_run_id,
+                "filename": filename,
+                "key": native_key,
+                "status": "pending",
+                "stage": "queued",
+                "started_at": started.isoformat(),
+                "updated_at": started.isoformat(),
+                "error": None,
+                "progress": IngestProgress(
+                    run_id=resolved_run_id,
+                    status="pending",
+                    stage="queued",
+                    message=f"Queued {filename} ({len(content)} bytes)",
+                ).to_dict(),
+                "document": None,
+                "report": None,
+            }
+            initial_view = self._snapshot(resolved_run_id)
+
+        def _on_progress(progress: IngestProgress) -> None:
+            now_iso = datetime.now(UTC).isoformat()
+            with self._lock:
+                rec = self._runs.get(resolved_run_id)
+                if rec is not None:
+                    rec["status"] = progress.status
+                    rec["stage"] = progress.stage
+                    rec["updated_at"] = now_iso
+                    rec["progress"] = progress.to_dict()
+                    if progress.error:
+                        rec["error"] = progress.error
+
+        def _worker() -> None:
+            pipeline = (
+                Pipeline(
+                    extractor=extractor,
+                    context=context_mode,  # type: ignore[arg-type]
+                    on_missing_index="degrade",
+                )
+                if extractor is not None
+                else None
+            )
+            at = datetime.now(UTC)
+            captured = capture_binary(
+                content,
+                document=TextDocument(
+                    key=SourceKey(source_instance="simple:pdf", native_key=native_key)
+                ),
+                media_type="application/pdf",
+                timing=RevisionTiming(
+                    valid=ValidInterval(start=at), observed_at=at, info_horizon=at
+                ),
+            )
+            config = DoclingServeConfig(
+                base_url=docling_url,
+                max_file_bytes=MAX_PDF_BYTES,
+                timeout_seconds=300.0,
+            )
+            try:
+                with (
+                    DoclingServeClient(config, transport=transport) as docling,
+                    _open_kb(ws_root, active_ontology) as kb,
+                ):
+                    handle = kb.ingest_docling_async(
+                        captured,
+                        docling,
+                        options=DoclingConvertOptions(to_formats=("md", "json")),
+                        max_pages_per_batch=max_pages_per_batch,
+                        run_id=resolved_run_id,
+                        pipeline=pipeline,
+                        metadata=clean_meta,
+                        on_progress=_on_progress,
+                    )
+                    with self._lock:
+                        self._handles[resolved_run_id] = handle
+                    if cancel_event.is_set():
+                        handle.cancel()
+                    report = handle.wait()
+
+                revision_id = report.base_revision_id or captured.revision.revision_id
+                doc_record = _record_pdf_document(
+                    ws_root,
+                    filename=filename,
+                    byte_length=len(content),
+                    native_key=native_key,
+                    document_id=captured.revision.document.document_id,
+                    revision_id=revision_id,
+                    metadata=clean_meta,
+                    engine=engine,
+                    context_mode=context_mode,
+                    has_pipeline=pipeline is not None,
+                    at=at,
+                    report=report,
+                )
+                with self._lock:
+                    rec = self._runs.get(resolved_run_id)
+                    if rec is not None:
+                        rec["status"] = "completed"
+                        rec["stage"] = "completed"
+                        rec["updated_at"] = datetime.now(UTC).isoformat()
+                        rec["document"] = doc_record
+                        rec["report"] = {
+                            "run_id": report.run_id,
+                            "batches": report.batches,
+                            "batches_reused": report.batches_reused,
+                            "conversion_reused": report.conversion_reused,
+                            "passages_cached": report.passages_cached,
+                            "passages_extracted": report.passages_extracted,
+                            "entities": report.entities,
+                            "relationships": report.relationships,
+                            "passages": report.passages,
+                            "diagnostics": list(report.diagnostics),
+                            "rejected": list(report.rejected),
+                        }
+            except IngestCancelledError:
+                with self._lock:
+                    rec = self._runs.get(resolved_run_id)
+                    if rec is not None:
+                        rec["status"] = "cancelled"
+                        rec["stage"] = "cancelled"
+                        rec["updated_at"] = datetime.now(UTC).isoformat()
+                        rec["error"] = "Cancelled by user"
+            except Exception as exc:
+                with self._lock:
+                    rec = self._runs.get(resolved_run_id)
+                    if rec is not None:
+                        rec["status"] = "failed"
+                        rec["stage"] = "failed"
+                        rec["updated_at"] = datetime.now(UTC).isoformat()
+                        rec["error"] = str(exc)
+            finally:
+                with self._lock:
+                    self._handles.pop(resolved_run_id, None)
+                    self._cancel_flags.pop(resolved_run_id, None)
+
+        thread = Thread(target=_worker, name=f"simple-pdf-{resolved_run_id}", daemon=True)
+        with self._lock:
+            self._threads[resolved_run_id] = thread
+        thread.start()
+        return initial_view
+
+    def list_runs(self, ws_root: Path) -> list[dict[str, Any]]:
+        store = IngestCheckpointStore(_kb_dir(ws_root) / ".ingest-checkpoints")
+        merged: dict[str, dict[str, Any]] = {}
+        for raw in store.list_runs():
+            view = _checkpoint_to_run_view(raw)
+            if view["run_id"]:
+                merged[view["run_id"]] = view
+        with self._lock:
+            for run_id in list(self._runs):
+                merged[run_id] = self._snapshot(run_id)
+        return sorted(
+            merged.values(),
+            key=lambda item: str(item.get("updated_at") or item.get("started_at") or ""),
+            reverse=True,
+        )
+
+    def get_run(self, ws_root: Path, run_id: str) -> dict[str, Any]:
+        with self._lock:
+            if run_id in self._runs:
+                return self._snapshot(run_id)
+        store = IngestCheckpointStore(_kb_dir(ws_root) / ".ingest-checkpoints")
+        raw = store.load_state(run_id)
+        if raw is None:
+            raise Missing(f"Unknown PDF ingest run: {run_id}")
+        return _checkpoint_to_run_view(raw)
+
+    def cancel(self, run_id: str) -> dict[str, Any]:
+        with self._lock:
+            if run_id not in self._runs:
+                raise Missing(f"No active PDF ingest run with id: {run_id}")
+            flag = self._cancel_flags.get(run_id)
+            if flag is not None:
+                flag.set()
+            handle = self._handles.get(run_id)
+            if handle is not None:
+                handle.cancel()
+            return self._snapshot(run_id)
+
+    def clear(self) -> None:
+        self.shutdown()
+        with self._lock:
+            self._runs.clear()
+            self._threads.clear()
+
+    def shutdown(self) -> None:
+        with self._lock:
+            for flag in self._cancel_flags.values():
+                flag.set()
+            for handle in self._handles.values():
+                handle.cancel()
+            threads = list(self._threads.values())
+        for thread in threads:
+            if thread.is_alive():
+                thread.join(timeout=2.0)
 
 
 def check_docling(

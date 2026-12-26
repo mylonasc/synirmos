@@ -2,6 +2,7 @@ import { useState } from "react";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { useSimpleState } from "./api/queries";
 import { AppShell, type NavSection } from "./components/layout/AppShell";
+import { IngestionStudio } from "./features/ingest/IngestionStudio";
 import { OntologyDesigner } from "./features/ontology/OntologyDesigner";
 
 const queryClient = new QueryClient({
@@ -14,20 +15,9 @@ const queryClient = new QueryClient({
 });
 
 const UPCOMING: Record<
-  Exclude<NavSection, "ontology">,
+  Exclude<NavSection, "ontology" | "ingest">,
   { slice: string; title: string; summary: string; capabilities: string[] }
 > = {
-  ingest: {
-    slice: "UI-2",
-    title: "Document & Multi-Page PDF Ingestion Studio",
-    summary:
-      "Stream multi-page PDFs (up to 50 MiB) via Docling with live batch/passage progress, durable checkpoint resume, plus Markdown/text notes and quick samples.",
-    capabilities: [
-      "Drag-and-drop multipart PDF streaming with Docling health check",
-      "Resumable async runs with live progress bar and one-click cancel/resume",
-      "Sample note loaders (Apollo, Hermes, Aurora 4-chapter report) & inline revision replace",
-    ],
-  },
   graph: {
     slice: "UI-3",
     title: "Interactive Graph Explorer & UTF-8 Evidence Reader",
@@ -76,8 +66,9 @@ export function WorkbenchApp() {
       error={error instanceof Error ? error : null}
     >
       {state && section === "ontology" && <OntologyDesigner state={state} />}
+      {state && section === "ingest" && <IngestionStudio state={state} />}
 
-      {state && section !== "ontology" && (
+      {state && section !== "ontology" && section !== "ingest" && (
         <div className="mx-auto max-w-3xl rounded-2xl border border-slate-800 bg-slate-900/60 p-8">
           <span className="rounded-md bg-indigo-500/15 px-2.5 py-1 text-xs font-semibold text-indigo-300 ring-1 ring-inset ring-indigo-500/30">
             Scheduled for {UPCOMING[section].slice}
