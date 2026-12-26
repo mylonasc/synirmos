@@ -4,15 +4,18 @@ from __future__ import annotations
 
 from collections.abc import Callable, Mapping
 from dataclasses import dataclass, field
+from threading import Event
 from time import perf_counter
 from typing import Any, Literal
 
 from .core.context import ExposureSet
 from .core.contracts import canonical_json, json_fingerprint
+from .core.documents import SourceSpan
 from .core.extraction import ExtractionLimits
 from .core.logging import get_logger, log_stage
 from .core.ports.extraction import Extractor
 from .extraction.prior_context import (
+    LinkMatch,
     LinkSuggestion,
     MissingIndexPolicy,
     PriorContextBundle,
@@ -20,6 +23,8 @@ from .extraction.prior_context import (
     suggest_links,
 )
 from .extraction.simple import (
+    ExtractedEntity,
+    ExtractedRelation,
     ExtractionResult,
     PassageInput,
     SchemaErrorPolicy,
@@ -79,6 +84,154 @@ class PipelineRun:
     effective_context: str
     exposure_fingerprint: str | None
     link_candidates: tuple[LinkSuggestion, ...]
+
+
+class IngestCancelledError(RuntimeError):
+    """Raised when an in-flight resumable ingestion is cooperatively cancelled."""
+
+
+def _encode_evidence(evidence: SourceSpan | str) -> dict[str, Any]:
+    if isinstance(evidence, SourceSpan):
+        return {"kind": "span", "value": evidence.model_dump(mode="json")}
+    return {"kind": "locator", "value": str(evidence)}
+
+
+def _decode_evidence(raw: Mapping[str, Any]) -> SourceSpan | str:
+    if raw.get("kind") == "span":
+        return SourceSpan.model_validate(raw["value"])
+    return str(raw["value"])
+
+
+@dataclass(frozen=True)
+class CachedPassageExtraction:
+    """Serializable per-passage extraction output used for durable resume checkpoints."""
+
+    result: ExtractionResult
+    reused_keys: tuple[tuple[str, str], ...]
+    link_candidates: tuple[LinkSuggestion, ...]
+    effective_strategy: str
+    exposure_fingerprint: str
+    prior_diagnostics: tuple[str, ...] = ()
+
+    def to_dict(self) -> dict[str, Any]:
+        return {
+            "entities": [
+                {
+                    "local_key": e.local_key,
+                    "name": e.name,
+                    "class_id": e.class_id,
+                    "label": e.label,
+                    "evidence": _encode_evidence(e.evidence),
+                    "quote": e.quote,
+                    "attributes": dict(e.attributes),
+                    "reuse_entity_id": e.reuse_entity_id,
+                    "source_id": e.source_id,
+                }
+                for e in self.result.entities
+            ],
+            "relations": [
+                {
+                    "local_key": r.local_key,
+                    "subject_key": r.subject_key,
+                    "predicate_id": r.predicate_id,
+                    "predicate": r.predicate,
+                    "object_key": r.object_key,
+                    "evidence": _encode_evidence(r.evidence),
+                    "quote": r.quote,
+                    "attributes": dict(r.attributes),
+                }
+                for r in self.result.relations
+            ],
+            "diagnostics": list(self.result.diagnostics),
+            "rejected": list(self.result.rejected),
+            "reused_keys": [[k, v] for k, v in self.reused_keys],
+            "link_candidates": [
+                {
+                    "mention_key": lc.mention_key,
+                    "mention_name": lc.mention_name,
+                    "mention_class": lc.mention_class,
+                    "status": lc.status,
+                    "exposure_fingerprint": lc.exposure_fingerprint,
+                    "candidates": [
+                        {
+                            "entity_id": m.entity_id,
+                            "name": m.name,
+                            "class_id": m.class_id,
+                            "score": m.score,
+                            "features": list(m.features),
+                        }
+                        for m in lc.candidates
+                    ],
+                }
+                for lc in self.link_candidates
+            ],
+            "effective_strategy": self.effective_strategy,
+            "exposure_fingerprint": self.exposure_fingerprint,
+            "prior_diagnostics": list(self.prior_diagnostics),
+        }
+
+    @classmethod
+    def from_dict(cls, data: Mapping[str, Any]) -> CachedPassageExtraction:
+        entities = tuple(
+            ExtractedEntity(
+                local_key=str(e["local_key"]),
+                name=str(e["name"]),
+                class_id=str(e["class_id"]),
+                label=str(e["label"]),
+                evidence=_decode_evidence(e["evidence"]),
+                quote=str(e["quote"]),
+                attributes=dict(e.get("attributes") or {}),
+                reuse_entity_id=e.get("reuse_entity_id"),
+                source_id=e.get("source_id"),
+            )
+            for e in data.get("entities", ())
+        )
+        relations = tuple(
+            ExtractedRelation(
+                local_key=str(r["local_key"]),
+                subject_key=str(r["subject_key"]),
+                predicate_id=str(r["predicate_id"]),
+                predicate=str(r["predicate"]),
+                object_key=str(r["object_key"]),
+                evidence=_decode_evidence(r["evidence"]),
+                quote=str(r["quote"]),
+                attributes=dict(r.get("attributes") or {}),
+            )
+            for r in data.get("relations", ())
+        )
+        links = tuple(
+            LinkSuggestion(
+                mention_key=str(lc["mention_key"]),
+                mention_name=str(lc["mention_name"]),
+                mention_class=str(lc["mention_class"]),
+                status=lc["status"],
+                exposure_fingerprint=str(lc["exposure_fingerprint"]),
+                candidates=tuple(
+                    LinkMatch(
+                        entity_id=str(m["entity_id"]),
+                        name=str(m["name"]),
+                        class_id=str(m["class_id"]),
+                        score=float(m["score"]),
+                        features=tuple(str(f) for f in m.get("features", ())),
+                    )
+                    for m in lc.get("candidates", ())
+                ),
+            )
+            for lc in data.get("link_candidates", ())
+        )
+        return cls(
+            result=ExtractionResult(
+                entities=entities,
+                relations=relations,
+                diagnostics=tuple(str(d) for d in data.get("diagnostics", ())),
+                rejected=tuple(str(r) for r in data.get("rejected", ())),
+            ),
+            reused_keys=tuple((str(k), str(v)) for k, v in data.get("reused_keys", ())),
+            link_candidates=links,
+            effective_strategy=str(data["effective_strategy"]),
+            exposure_fingerprint=str(data["exposure_fingerprint"]),
+            prior_diagnostics=tuple(str(d) for d in data.get("prior_diagnostics", ())),
+        )
 
 
 _LOGGER = get_logger(__name__)
@@ -152,6 +305,10 @@ def enrich_with_pipeline(
     pipeline: Pipeline,
     prior_provider: Callable[[str], PriorContextBundle] | None = None,
     observation_metadata: Mapping[str, Any] | None = None,
+    load_passage: Callable[[int, str], CachedPassageExtraction | None] | None = None,
+    save_passage: Callable[[int, str, CachedPassageExtraction], None] | None = None,
+    cancel_event: Event | None = None,
+    on_passage_done: Callable[[int, int, bool], None] | None = None,
 ) -> PipelineRun:
     """Run ``pipeline.extractor`` over already-emitted passages without re-parsing."""
     if pipeline.extractor is None or not batch.passages:
@@ -188,68 +345,139 @@ def enrich_with_pipeline(
         mention_counter = 0
         extracted_entities = 0
         extracted_relations = 0
+        cached_count = 0
 
         for idx, passage in enumerate(batch.passages):
+            if cancel_event is not None and cancel_event.is_set():
+                raise IngestCancelledError(
+                    f"Ingestion cancelled before passage {idx + 1}/{len(batch.passages)}"
+                )
             p_input = _passage_input(passage, capture)
-            owner_entity = entities_by_id.get(passage.owner)
-            owner_info = {
-                "id": passage.owner,
-                "label": owner_entity.label if owner_entity else None,
-                "key": owner_entity.key if owner_entity else None,
-                "metadata": owner_entity.metadata.to_dict() if owner_entity else {},
-            }
-            merged_p_meta = {
-                **(dict(observation_metadata) if observation_metadata else {}),
-                **dict(p_input.metadata),
-            }
-
-            prior_bundle: PriorContextBundle | None = None
-            exposure_set: ExposureSet | None = None
-            ctx: dict[str, Any] | None = None
-            if pipeline.context == "none":
-                effective_strategies.append("none")
-                exposure_fps.append(json_fingerprint(["none", passage.id]))
-            elif pipeline.context == "structural":
-                ctx = build_extractor_context(
-                    owner_info=owner_info,
-                    passage_metadata=merged_p_meta,
-                    prior=None,
-                    ontology_release=active_ontology._release,
-                )
-                effective_strategies.append("structural")
-                exposure_fps.append(ctx["exposure_fingerprint"])
-            else:
-                assert prior_provider is not None
-                prior_bundle = prior_provider(p_input.text)
-                for diag in prior_bundle.diagnostics:
+            passage_fp = json_fingerprint(
+                {
+                    "passage_id": passage.id,
+                    "text": p_input.text,
+                    "ontology": active_ontology.fingerprint,
+                    "context": pipeline.context,
+                    "on_schema_error": pipeline.on_schema_error,
+                }
+            )
+            cached = load_passage(idx, passage_fp) if load_passage is not None else None
+            from_cache = cached is not None
+            if cached is not None:
+                cached_count += 1
+                result = cached.result
+                reused_keys = dict(cached.reused_keys)
+                suggestions = list(cached.link_candidates)
+                effective_strategies.append(cached.effective_strategy)
+                exposure_fps.append(cached.exposure_fingerprint)
+                for diag in cached.prior_diagnostics:
                     out.note(diag)
-                ctx = build_extractor_context(
-                    owner_info=owner_info,
-                    passage_metadata=merged_p_meta,
-                    prior=prior_bundle,
-                    ontology_release=active_ontology._release,
+            else:
+                owner_entity = entities_by_id.get(passage.owner)
+                owner_info = {
+                    "id": passage.owner,
+                    "label": owner_entity.label if owner_entity else None,
+                    "key": owner_entity.key if owner_entity else None,
+                    "metadata": owner_entity.metadata.to_dict() if owner_entity else {},
+                }
+                merged_p_meta = {
+                    **(dict(observation_metadata) if observation_metadata else {}),
+                    **dict(p_input.metadata),
+                }
+
+                prior_bundle: PriorContextBundle | None = None
+                exposure_set: ExposureSet | None = None
+                ctx: dict[str, Any] | None = None
+                prior_diags: list[str] = []
+                if pipeline.context == "none":
+                    eff_strategy = "none"
+                    exp_fp = json_fingerprint(["none", passage.id])
+                elif pipeline.context == "structural":
+                    ctx = build_extractor_context(
+                        owner_info=owner_info,
+                        passage_metadata=merged_p_meta,
+                        prior=None,
+                        ontology_release=active_ontology._release,
+                    )
+                    eff_strategy = "structural"
+                    exp_fp = ctx["exposure_fingerprint"]
+                else:
+                    assert prior_provider is not None
+                    prior_bundle = prior_provider(p_input.text)
+                    prior_diags = list(prior_bundle.diagnostics)
+                    for diag in prior_diags:
+                        out.note(diag)
+                    ctx = build_extractor_context(
+                        owner_info=owner_info,
+                        passage_metadata=merged_p_meta,
+                        prior=prior_bundle,
+                        ontology_release=active_ontology._release,
+                    )
+                    eff_strategy = prior_bundle.effective_strategy
+                    exp_fp = prior_bundle.exposure_fingerprint
+                    if prior_bundle.scope is not None and prior_bundle.exposure_result is not None:
+                        exposure_set = ExposureSet(
+                            scope=prior_bundle.scope,
+                            contexts=(prior_bundle.exposure_result.exposure(),),
+                        )
+
+                effective_strategies.append(eff_strategy)
+                exposure_fps.append(exp_fp)
+
+                result = extract(
+                    p_input,
+                    active_ontology.schema,
+                    pipeline.extractor,
+                    context=ctx,
+                    exposure=exposure_set,
+                    on_schema_error=pipeline.on_schema_error,
+                    limits=pipeline.limits,
+                    ontology_release=active_ontology._release.version,
                 )
-                effective_strategies.append(prior_bundle.effective_strategy)
-                exposure_fps.append(prior_bundle.exposure_fingerprint)
-                if prior_bundle.scope is not None and prior_bundle.exposure_result is not None:
-                    exposure_set = ExposureSet(
-                        scope=prior_bundle.scope,
-                        contexts=(prior_bundle.exposure_result.exposure(),),
+
+                reused_keys = {}
+                suggestions = []
+                if prior_bundle is not None and result.entities:
+                    suggestions = list(
+                        suggest_links(
+                            result.entities,
+                            prior_bundle,
+                            ontology_release=active_ontology._release,
+                            passage_text=p_input.text,
+                            passage_metadata=merged_p_meta,
+                        )
+                    )
+                    prior_by_id = {e.entity_id: e for e in prior_bundle.entities}
+                    for sug in suggestions:
+                        if sug.status == "reused_exact_id" and sug.candidates:
+                            target_rec = prior_by_id.get(sug.candidates[0].entity_id)
+                            sk = (
+                                None
+                                if target_rec is None
+                                else target_rec.properties.to_dict().get("source_key")
+                            )
+                            if isinstance(sk, str) and sk:
+                                reused_keys[sug.mention_key] = sk
+
+                if save_passage is not None:
+                    save_passage(
+                        idx,
+                        passage_fp,
+                        CachedPassageExtraction(
+                            result=result,
+                            reused_keys=tuple(reused_keys.items()),
+                            link_candidates=tuple(suggestions),
+                            effective_strategy=eff_strategy,
+                            exposure_fingerprint=exp_fp,
+                            prior_diagnostics=tuple(prior_diags),
+                        ),
                     )
 
-            result: ExtractionResult = extract(
-                p_input,
-                active_ontology.schema,
-                pipeline.extractor,
-                context=ctx,
-                exposure=exposure_set,
-                on_schema_error=pipeline.on_schema_error,
-                limits=pipeline.limits,
-                ontology_release=active_ontology._release.version,
-            )
             for code in result.diagnostics:
                 out.note(code)
             rejected_messages.extend(result.rejected)
+            all_links.extend(suggestions)
             extracted_entities += len(result.entities)
             extracted_relations += len(result.relations)
             if result.rejected:
@@ -260,28 +488,6 @@ def enrich_with_pipeline(
                     len(result.rejected),
                     result.rejected[:3],
                 )
-
-            reused_keys: dict[str, str] = {}
-            if prior_bundle is not None and result.entities:
-                suggestions = suggest_links(
-                    result.entities,
-                    prior_bundle,
-                    ontology_release=active_ontology._release,
-                    passage_text=p_input.text,
-                    passage_metadata=merged_p_meta,
-                )
-                all_links.extend(suggestions)
-                prior_by_id = {e.entity_id: e for e in prior_bundle.entities}
-                for sug in suggestions:
-                    if sug.status == "reused_exact_id" and sug.candidates:
-                        target_rec = prior_by_id.get(sug.candidates[0].entity_id)
-                        sk = (
-                            None
-                            if target_rec is None
-                            else target_rec.properties.to_dict().get("source_key")
-                        )
-                        if isinstance(sk, str) and sk:
-                            reused_keys[sug.mention_key] = sk
 
             local_to_uid: dict[str, str] = {}
             for item in result.entities:
@@ -327,14 +533,18 @@ def enrich_with_pipeline(
                     },
                 )
 
+            if on_passage_done is not None:
+                on_passage_done(idx + 1, len(batch.passages), from_cache)
+
         effective = effective_strategies[-1] if effective_strategies else pipeline.context
         combined_fp = json_fingerprint(exposure_fps) if exposure_fps else None
         elapsed_ms = (perf_counter() - t_start) * 1000.0
         _LOGGER.info(
-            "Pipeline finished %d passage(s) in %.1fms (effective_context=%s): "
+            "Pipeline finished %d passage(s) in %.1fms (cached=%d effective_context=%s): "
             "entities=%d unique=%d relations=%d links=%d rejected=%d",
             len(batch.passages),
             elapsed_ms,
+            cached_count,
             effective,
             extracted_entities,
             len(declared_semantic),

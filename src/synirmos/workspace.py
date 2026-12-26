@@ -2,13 +2,14 @@
 
 from __future__ import annotations
 
-from collections.abc import Callable, Iterable, Iterator, Mapping
+from collections.abc import Callable, Iterable, Iterator, Mapping, Sequence
 from contextlib import contextmanager
 from dataclasses import dataclass, replace
 from datetime import UTC, datetime
 from pathlib import Path
+from threading import Event, RLock
 from time import perf_counter
-from typing import Any, Self, TypeVar
+from typing import TYPE_CHECKING, Any, Self, TypeVar
 from uuid import UUID, uuid4
 
 from .core.context import ContextRequest, KnowledgeQuery, ResultStatus
@@ -25,7 +26,20 @@ from .facade import KnowledgeStore, Synirmos, TrustedAccess
 from .ontology import Ontology
 from .parsing.enrichment import Enricher, Enrichment, parse_enriched
 from .parsing.registry import ParserRegistry
-from .pipeline import Pipeline, enrich_with_pipeline
+from .pipeline import (
+    CachedPassageExtraction,
+    IngestCancelledError,
+    Pipeline,
+    enrich_with_pipeline,
+)
+from .resumable import (
+    IngestCheckpointStore,
+    IngestHandle,
+    IngestProgress,
+    ResumableIngestReport,
+    start_batches_ingest,
+    start_docling_ingest,
+)
 from .retrieval.context import RetrievalContext, RetrievalMode
 from .retrieval.local import (
     local_index_status,
@@ -47,6 +61,10 @@ from .storage.local_supports import (
 from .storage.mappings.enrichment import OBSERVATION_LABEL, map_enrichment, observation_id
 from .storage.mappings.local_ontology import definition_id, definition_write, read_definition
 from .storage.write_policy import WritePolicy
+
+if TYPE_CHECKING:
+    from .integrations.docling.client import DoclingServeClient
+    from .integrations.docling.models import DoclingConvertOptions
 
 _Source = TypeVar("_Source")
 _LOGGER = get_logger(__name__)
@@ -145,6 +163,8 @@ class KnowledgeBase:
         self._embeddings = embeddings
         self._last_sync: SyncReport | None = None
         self._bound_ontologies: dict[str, datetime] = {}
+        self._write_lock = RLock()
+        self._sync_lock = RLock()
         self._source = f"local:{identity}"
         self._policy = WritePolicy(
             principal_id="local",
@@ -251,6 +271,35 @@ class KnowledgeBase:
                 parser_artifact=parser_artifact,
             )
             parse_ms = (perf_counter() - t_parse) * 1000.0
+        return self._ingest_enrichment(
+            batch,
+            capture=capture,
+            observed_at=observed_at,
+            pipeline=pipeline,
+            metadata=metadata,
+            limits=limits,
+            parse_ms=parse_ms,
+            t_start=t_start,
+        )
+
+    def _ingest_enrichment(
+        self,
+        batch: Enrichment,
+        *,
+        capture: CapturedDocument | None = None,
+        observed_at: datetime | None = None,
+        pipeline: Pipeline | None = None,
+        metadata: Mapping[str, Any] | None = None,
+        limits: WriteLimits | None = None,
+        parse_ms: float = 0.0,
+        t_start: float | None = None,
+        load_passage: Callable[[int, str], CachedPassageExtraction | None] | None = None,
+        save_passage: Callable[[int, str, CachedPassageExtraction], None] | None = None,
+        cancel_event: Event | None = None,
+        on_passage_done: Callable[[int, int, bool], None] | None = None,
+        on_commit_start: Callable[[], None] | None = None,
+    ) -> StructureReport:
+        t_start = perf_counter() if t_start is None else t_start
         if capture is not None:
             revision = capture.revision
             if (batch.source_instance, batch.revision_id) != (
@@ -332,6 +381,10 @@ class KnowledgeBase:
                     pipeline=pipeline,
                     prior_provider=prior_provider,
                     observation_metadata=metadata,
+                    load_passage=load_passage,
+                    save_passage=save_passage,
+                    cancel_event=cancel_event,
+                    on_passage_done=on_passage_done,
                 )
                 pipeline_ms = (perf_counter() - t_pipe) * 1000.0
                 batch = run.enrichment
@@ -339,61 +392,66 @@ class KnowledgeBase:
                 effective_context = run.effective_context
                 exposure_fingerprint = run.exposure_fingerprint
                 link_candidates = run.link_candidates
+            if cancel_event is not None and cancel_event.is_set():
+                raise IngestCancelledError("Ingestion cancelled before committing batch")
+            if on_commit_start is not None:
+                on_commit_start()
             effective_limits = limits if limits is not None else WriteLimits()
-            t_map = perf_counter()
-            ontology_fingerprint, definition = self._ontology_binding(
-                visibility, effective_limits, ontology=effective_ontology
-            )
-            profile, writes = map_enrichment(
-                batch,
-                capture=capture,
-                visibility=visibility,
-                run_id=self._graph.run_id,
-                limits=effective_limits,
-                ontology_fingerprint=ontology_fingerprint,
-                definition=definition,
-                observation_metadata=dict(metadata) if metadata is not None else None,
-            )
-            map_ms = (perf_counter() - t_map) * 1000.0
-            t_merge = perf_counter()
-            now = datetime.now(UTC)
-            evidenced_nodes = [row.entity_id for row in writes.entities if row.evidence_ids]
-            evidenced_edges = [
-                row.relationship_id for row in writes.relationships if row.evidence_ids
-            ]
-            present_nodes, present_edges = self._graph.existing_current_ids(
-                evidenced_nodes, evidenced_edges
-            )
-            if present_nodes or present_edges:
-                with self._read_at(now, limits=SUPPORT_READ_LIMITS) as reader:
+            with self._write_lock:
+                t_map = perf_counter()
+                ontology_fingerprint, definition = self._ontology_binding(
+                    visibility, effective_limits, ontology=effective_ontology
+                )
+                profile, writes = map_enrichment(
+                    batch,
+                    capture=capture,
+                    visibility=visibility,
+                    run_id=self._graph.run_id,
+                    limits=effective_limits,
+                    ontology_fingerprint=ontology_fingerprint,
+                    definition=definition,
+                    observation_metadata=dict(metadata) if metadata is not None else None,
+                )
+                map_ms = (perf_counter() - t_map) * 1000.0
+                t_merge = perf_counter()
+                now = datetime.now(UTC)
+                evidenced_nodes = [row.entity_id for row in writes.entities if row.evidence_ids]
+                evidenced_edges = [
+                    row.relationship_id for row in writes.relationships if row.evidence_ids
+                ]
+                present_nodes, present_edges = self._graph.existing_current_ids(
+                    evidenced_nodes, evidenced_edges
+                )
+                if present_nodes or present_edges:
+                    with self._read_at(now, limits=SUPPORT_READ_LIMITS) as reader:
+                        writes, supports = merge_supports(
+                            reader,
+                            writes,
+                            at=now,
+                            candidate_node_ids=present_nodes,
+                            candidate_edge_ids=present_edges,
+                        )
+                else:
                     writes, supports = merge_supports(
-                        reader,
+                        None,
                         writes,
                         at=now,
-                        candidate_node_ids=present_nodes,
-                        candidate_edge_ids=present_edges,
+                        candidate_node_ids=(),
+                        candidate_edge_ids=(),
                     )
-            else:
-                writes, supports = merge_supports(
-                    None,
-                    writes,
-                    at=now,
-                    candidate_node_ids=(),
-                    candidate_edge_ids=(),
-                )
-            merge_ms = (perf_counter() - t_merge) * 1000.0
-            t_write = perf_counter()
-            written_records = len(writes.entities) + len(writes.relationships)
-            if writes.entities or writes.relationships:
-                self._graph.writer(
-                    profile=profile, policy=self._policy, limits=effective_limits
-                ).write(writes)
-                self._graph.prepare_reads()
-            if ontology_fingerprint is not None:
-                prev_bound = self._bound_ontologies.get(ontology_fingerprint)
-                if prev_bound is None or timing.observed_at < prev_bound:
-                    self._bound_ontologies[ontology_fingerprint] = timing.observed_at
-            write_ms = (perf_counter() - t_write) * 1000.0
+                merge_ms = (perf_counter() - t_merge) * 1000.0
+                t_write = perf_counter()
+                written_records = len(writes.entities) + len(writes.relationships)
+                if writes.entities or writes.relationships:
+                    self._graph.writer(
+                        profile=profile, policy=self._policy, limits=effective_limits
+                    ).write(writes)
+                    self._graph.prepare_reads()
+                if ontology_fingerprint is not None:
+                    prev_bound = self._bound_ontologies.get(ontology_fingerprint)
+                    if prev_bound is None or timing.observed_at < prev_bound:
+                        self._bound_ontologies[ontology_fingerprint] = timing.observed_at
+                write_ms = (perf_counter() - t_write) * 1000.0
             total_ms = (perf_counter() - t_start) * 1000.0
             _LOGGER.info(
                 "Ingested observation in %.1fms (parse=%.1fms pipeline=%.1fms map=%.1fms "
@@ -588,24 +646,25 @@ class KnowledgeBase:
         limits = WriteLimits()
         t_start = perf_counter()
         with log_stage("kb.withdraw", revision_id=revision_id[:24]):
-            # Always authenticate active supports at write time (`now`) so a backdated
-            # timestamp can never hide a newer observation's independent support.
-            with self._read_at(now, limits=SUPPORT_READ_LIMITS) as reader:
-                planned = withdrawal(
-                    self._graph,
-                    reader,
-                    source_instance=source_instance,
-                    revision_id=revision_id,
-                    visibility=self._availability(instant),
-                    run_id=self._graph.run_id,
-                    limits=limits,
-                )
-            if planned is None:
-                _LOGGER.debug("No active observation found for withdrawal")
-                return None
-            profile, batch, stats = planned
-            self._graph.writer(profile=profile, policy=self._policy, limits=limits).write(batch)
-            self._graph.prepare_reads()
+            with self._write_lock:
+                # Always authenticate active supports at write time (`now`) so a backdated
+                # timestamp can never hide a newer observation's independent support.
+                with self._read_at(now, limits=SUPPORT_READ_LIMITS) as reader:
+                    planned = withdrawal(
+                        self._graph,
+                        reader,
+                        source_instance=source_instance,
+                        revision_id=revision_id,
+                        visibility=self._availability(instant),
+                        run_id=self._graph.run_id,
+                        limits=limits,
+                    )
+                if planned is None:
+                    _LOGGER.debug("No active observation found for withdrawal")
+                    return None
+                profile, batch, stats = planned
+                self._graph.writer(profile=profile, policy=self._policy, limits=limits).write(batch)
+                self._graph.prepare_reads()
             elapsed_ms = (perf_counter() - t_start) * 1000.0
             _LOGGER.info(
                 "Withdrew observation in %.1fms: supports=%d rows_retired=%d rows_reinforced=%d",
@@ -681,21 +740,22 @@ class KnowledgeBase:
         vector_search: VectorSearch = "exact",
     ) -> str:
         """Incrementally sync or rebuild a sealed LanceDB generation; returns generation_id."""
-        report = sync_local_index(
-            self._graph,
-            self._policy,
-            self._index_dir,
-            embedder=self._embeddings,
-            ontology_fingerprint=None if self._ontology is None else self._ontology.fingerprint,
-            as_of=as_of,
-            valid_time=valid_time,
-            info_horizon=info_horizon,
-            force_rebuild=force_rebuild,
-            retire_previous=retire_previous,
-            vector_search=vector_search,
-        )
-        self._last_sync = report
-        return report.generation_id
+        with self._sync_lock:
+            report = sync_local_index(
+                self._graph,
+                self._policy,
+                self._index_dir,
+                embedder=self._embeddings,
+                ontology_fingerprint=None if self._ontology is None else self._ontology.fingerprint,
+                as_of=as_of,
+                valid_time=valid_time,
+                info_horizon=info_horizon,
+                force_rebuild=force_rebuild,
+                retire_previous=retire_previous,
+                vector_search=vector_search,
+            )
+            self._last_sync = report
+            return report.generation_id
 
     def retrieve(
         self,
@@ -886,14 +946,15 @@ class KnowledgeBase:
             )
         t_start = perf_counter()
         with log_stage("kb.replace_text", key=key, replacing=replacing[:24]):
-            profile, batch, chunks, sections = replacement_batch(
-                captured, visibility, prior, run_id=self._graph.run_id, limits=effective_limits
-            )
-            self._graph.writer(profile=profile, policy=self._policy, limits=effective_limits).write(
-                batch
-            )
-            self._graph.prepare_reads()
-            self.withdraw_observation(self._source, replacing, at=now)
+            with self._write_lock:
+                profile, batch, chunks, sections = replacement_batch(
+                    captured, visibility, prior, run_id=self._graph.run_id, limits=effective_limits
+                )
+                self._graph.writer(
+                    profile=profile, policy=self._policy, limits=effective_limits
+                ).write(batch)
+                self._graph.prepare_reads()
+                self.withdraw_observation(self._source, replacing, at=now)
             elapsed_ms = (perf_counter() - t_start) * 1000.0
             _LOGGER.info(
                 "Replaced text key=%r in %.1fms: new_revision=%s chunks=%d sections=%d",
@@ -1013,17 +1074,18 @@ class KnowledgeBase:
                         diagnostics.append(code)
                 if text_limits is None:
                     text_limits = enrich_limits
-        doc = self._store.ingest_document(
-            key,
-            key,
-            text,
-            media_type=media_type,
-            source_instance=self._source,
-            policy=self._policy,
-            timing=timing,
-            limits=text_limits,
-            evidence_metadata=dict(metadata) if metadata is not None else None,
-        )
+        with self._write_lock:
+            doc = self._store.ingest_document(
+                key,
+                key,
+                text,
+                media_type=media_type,
+                source_instance=self._source,
+                policy=self._policy,
+                timing=timing,
+                limits=text_limits,
+                evidence_metadata=dict(metadata) if metadata is not None else None,
+            )
         revision = doc.revision
         if doc.parsed.truncated and "parse-truncated" not in diagnostics:
             diagnostics.insert(0, "parse-truncated")
@@ -1045,3 +1107,135 @@ class KnowledgeBase:
             link_candidates,
             self.index_ready,
         )
+
+    def ingest_batches_async(
+        self,
+        batches: Sequence[Enrichment],
+        *,
+        run_id: str | None = None,
+        pipeline: Pipeline | None = None,
+        metadata: Mapping[str, Any] | None = None,
+        limits: WriteLimits | None = None,
+        observed_at: datetime | None = None,
+        capture: CapturedDocument | None = None,
+        checkpoint_dir: Path | str | None = None,
+        on_progress: Callable[[IngestProgress], None] | None = None,
+    ) -> IngestHandle:
+        """Ingest pre-built enrichment batches in the background with durable resume checkpoints.
+
+        Per-passage extraction runs outside the write lock so concurrent ``retrieve()``
+        and ``cypher()`` reads remain non-blocking. Re-invoking with the same ``run_id``
+        after a transient failure or cancellation reuses already-checkpointed passages
+        and already-committed batches.
+        """
+        return start_batches_ingest(
+            self,
+            batches,
+            run_id=run_id,
+            pipeline=pipeline,
+            metadata=metadata,
+            limits=limits,
+            observed_at=observed_at,
+            capture=capture,
+            checkpoint_dir=checkpoint_dir,
+            on_progress=on_progress,
+        )
+
+    def ingest_docling_async(
+        self,
+        source: Any,
+        client: DoclingServeClient,
+        *,
+        options: DoclingConvertOptions | None = None,
+        document_key: str | None = None,
+        source_instance: str | None = None,
+        base_revision_id: str | None = None,
+        max_pages_per_batch: int = 10,
+        run_id: str | None = None,
+        pipeline: Pipeline | None = None,
+        metadata: Mapping[str, Any] | None = None,
+        limits: WriteLimits | None = None,
+        observed_at: datetime | None = None,
+        checkpoint_dir: Path | str | None = None,
+        on_progress: Callable[[IngestProgress], None] | None = None,
+    ) -> IngestHandle:
+        """Convert via Docling once, checkpoint locally, and ingest page batches asynchronously.
+
+        Conversion and per-passage extraction both execute without holding the write lock
+        and are durably checkpointed so retries never re-run Docling conversion or
+        already-completed passages.
+        """
+        return start_docling_ingest(
+            self,
+            source,
+            client,
+            options=options,
+            document_key=document_key,
+            source_instance=source_instance,
+            base_revision_id=base_revision_id,
+            max_pages_per_batch=max_pages_per_batch,
+            run_id=run_id,
+            pipeline=pipeline,
+            metadata=metadata,
+            limits=limits,
+            observed_at=observed_at,
+            checkpoint_dir=checkpoint_dir,
+            on_progress=on_progress,
+        )
+
+    def ingest_docling_resumable(
+        self,
+        source: Any,
+        client: DoclingServeClient,
+        *,
+        options: DoclingConvertOptions | None = None,
+        document_key: str | None = None,
+        source_instance: str | None = None,
+        base_revision_id: str | None = None,
+        max_pages_per_batch: int = 10,
+        run_id: str | None = None,
+        pipeline: Pipeline | None = None,
+        metadata: Mapping[str, Any] | None = None,
+        limits: WriteLimits | None = None,
+        observed_at: datetime | None = None,
+        checkpoint_dir: Path | str | None = None,
+        on_progress: Callable[[IngestProgress], None] | None = None,
+        timeout: float | None = None,
+    ) -> ResumableIngestReport:
+        """Synchronous convenience wrapper over :meth:`ingest_docling_async`."""
+        return self.ingest_docling_async(
+            source,
+            client,
+            options=options,
+            document_key=document_key,
+            source_instance=source_instance,
+            base_revision_id=base_revision_id,
+            max_pages_per_batch=max_pages_per_batch,
+            run_id=run_id,
+            pipeline=pipeline,
+            metadata=metadata,
+            limits=limits,
+            observed_at=observed_at,
+            checkpoint_dir=checkpoint_dir,
+            on_progress=on_progress,
+        ).wait(timeout=timeout)
+
+    def list_ingest_checkpoints(
+        self, *, checkpoint_dir: Path | str | None = None
+    ) -> list[dict[str, Any]]:
+        """List durable local ingest checkpoint states for this workspace."""
+        root = Path(checkpoint_dir) if checkpoint_dir is not None else self._root
+        if root is None:
+            return []
+        store_dir = root if checkpoint_dir is not None else root / ".ingest-checkpoints"
+        return IngestCheckpointStore(store_dir).list_runs()
+
+    def clear_ingest_checkpoint(
+        self, run_id: str, *, checkpoint_dir: Path | str | None = None
+    ) -> bool:
+        """Delete one durable local ingest checkpoint directory."""
+        root = Path(checkpoint_dir) if checkpoint_dir is not None else self._root
+        if root is None:
+            return False
+        store_dir = root if checkpoint_dir is not None else root / ".ingest-checkpoints"
+        return IngestCheckpointStore(store_dir).clear(run_id)

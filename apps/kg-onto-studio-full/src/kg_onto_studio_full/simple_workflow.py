@@ -9,7 +9,6 @@ All locally ingested facts stay ``proposed`` in an isolated ``simple_kb/`` store
 
 from __future__ import annotations
 
-import base64
 import hashlib
 import json
 import re
@@ -35,12 +34,11 @@ from synirmos.integrations.docling import (
     DoclingConvertOptions,
     DoclingServeClient,
     DoclingServeConfig,
-    docling_parser,
 )
 from synirmos.processing.agentic import JereExtractor, ProposerVocabulary
 from synirmos.processing.agentic.common import AgentCache
 from synirmos.processing.agentic.limits import JereLimits
-from synirmos.sources.text_document import capture_bytes, capture_text
+from synirmos.sources.text_document import capture_binary, capture_text
 from synirmos.storage.local_replacement import lexical_projection
 
 from . import demo, models
@@ -50,7 +48,7 @@ SIMPLE_DIR = "simple_kb"
 SIMPLE_SOURCES_DIR = "sources"
 SIMPLE_META = "simple_kb_meta.json"
 MAX_TEXT_CHARS = 48_000
-MAX_PDF_BYTES = 20 * 1024 * 1024
+MAX_PDF_BYTES = 50 * 1024 * 1024
 
 _INTERNAL_LABELS = frozenset({"Evidence", "EnrichmentObservation", "LocalOntologyDefinition"})
 _STRUCTURAL_LABELS = frozenset({"Document", "Section", "Chunk", "Note"})
@@ -1168,29 +1166,14 @@ def replace_text(
     }
 
 
-def ingest_pdf(
+def prepare_extractor(
     w: Workbench,
     *,
-    filename: str,
-    content_base64: str,
-    key: str | None = None,
-    metadata: Mapping[str, Any] | None = None,
-    docling_url: str = DEFAULT_DOCLING_URL,
     engine: str = "demo",
     provider_id: str | None = None,
-    context_mode: str = "none",
     consent: bool = False,
-    transport: Any = None,
-) -> dict[str, Any]:
-    try:
-        raw = base64.b64decode(content_base64, validate=True)
-    except ValueError as exc:
-        raise ValueError("Invalid base64 PDF payload") from exc
-    if not raw:
-        raise ValueError("Uploaded PDF is empty")
-    if len(raw) > MAX_PDF_BYTES:
-        raise ValueError(f"Uploaded PDF exceeds {MAX_PDF_BYTES} bytes")
-
+) -> tuple[Ontology, Any]:
+    """Resolve the active simple-KB ontology and extractor before releasing workspace locks."""
     meta = _load_meta(w.root)
     ontology = _build_ontology(meta.get("ontology"))
     engine_kind, resolved_provider = _parse_engine_spec(engine, provider_id)
@@ -1201,6 +1184,56 @@ def ingest_pdf(
         provider_id=resolved_provider,
         consent=consent,
     )
+    return ontology, extractor
+
+
+def ingest_pdf(
+    root: Path | Workbench,
+    *,
+    filename: str,
+    content: bytes,
+    key: str | None = None,
+    metadata: Mapping[str, Any] | None = None,
+    docling_url: str = DEFAULT_DOCLING_URL,
+    engine: str = "demo",
+    provider_id: str | None = None,
+    context_mode: str = "none",
+    consent: bool = False,
+    run_id: str | None = None,
+    max_pages_per_batch: int = 10,
+    ontology: Ontology | None = None,
+    extractor: Any = None,
+    extractor_prepared: bool = False,
+    transport: Any = None,
+) -> dict[str, Any]:
+    """Ingest raw streamed PDF bytes via Docling with page batching and durable resume."""
+    if not content:
+        raise ValueError("Uploaded PDF is empty")
+    if len(content) > MAX_PDF_BYTES:
+        raise ValueError(f"Uploaded PDF exceeds {MAX_PDF_BYTES} bytes")
+
+    ws_root = root.root if isinstance(root, Workbench) else Path(root)
+    meta = _load_meta(ws_root)
+    active_ontology = ontology if ontology is not None else _build_ontology(meta.get("ontology"))
+    if not extractor_prepared:
+        if not isinstance(root, Workbench):
+            engine_kind, _ = _parse_engine_spec(engine, provider_id)
+            if engine_kind == "none":
+                extractor = None
+            elif engine_kind == "demo":
+                extractor = _pattern_extractor(active_ontology)
+            else:
+                raise ValueError("Prepared extractor or Workbench is required for non-demo engines")
+        else:
+            engine_kind, resolved_provider = _parse_engine_spec(engine, provider_id)
+            extractor = _build_extractor(
+                root,
+                engine=engine_kind,
+                ontology=active_ontology,
+                provider_id=resolved_provider,
+                consent=consent,
+            )
+
     pipeline = (
         Pipeline(
             extractor=extractor,
@@ -1213,8 +1246,8 @@ def ingest_pdf(
     clean_meta = dict(metadata) if metadata else None
     native_key = (key or filename).strip() or filename
     at = datetime.now(UTC)
-    captured = capture_bytes(
-        raw,
+    captured = capture_binary(
+        content,
         document=TextDocument(key=SourceKey(source_instance="simple:pdf", native_key=native_key)),
         media_type="application/pdf",
         timing=RevisionTiming(valid=ValidInterval(start=at), observed_at=at, info_horizon=at),
@@ -1223,39 +1256,53 @@ def ingest_pdf(
     config = DoclingServeConfig(base_url=docling_url, max_file_bytes=MAX_PDF_BYTES)
     with (
         DoclingServeClient(config, transport=transport) as docling,
-        _open_kb(w.root, ontology) as kb,
+        _open_kb(ws_root, active_ontology) as kb,
     ):
-        report = kb.ingest(
+        report = kb.ingest_docling_resumable(
             captured,
-            parser=docling_parser(
-                docling, options=DoclingConvertOptions(to_formats=("md", "json"))
-            ),
+            docling,
+            options=DoclingConvertOptions(to_formats=("md", "json")),
+            max_pages_per_batch=max_pages_per_batch,
+            run_id=run_id,
             pipeline=pipeline,
             metadata=clean_meta,
         )
         summary = _graph_summary(kb)
         idx = _index_summary(kb)
 
-    preview = f"PDF converted via Docling ({filename}, {len(raw)} bytes)"
-    _save_source_text(w.root, report.revision_id, preview)
+    revision_id = report.base_revision_id or captured.revision.revision_id
+    preview = (
+        f"PDF converted via Docling ({filename}, {len(content)} bytes, "
+        f"{report.batches} page batch(es))"
+    )
+    _save_source_text(ws_root, revision_id, preview)
     record = {
         "key": native_key,
-        "revision_id": report.revision_id,
+        "revision_id": revision_id,
         "document_id": captured.revision.document.document_id,
         "source_kind": "pdf",
         "chunks": report.passages,
         "sections": report.entities,
         "metadata": clean_meta or {},
         "engine": engine,
-        "context": report.effective_context,
+        "context": context_mode if pipeline is not None else "none",
         "preview": preview,
         "ingested_at": at.isoformat(),
         "replaced_by": None,
+        "run_id": report.run_id,
+        "batches": report.batches,
     }
+    meta = _load_meta(ws_root)
     meta["documents"].append(record)
-    _save_meta(w.root, meta)
+    _save_meta(ws_root, meta)
     return {
         "document": record,
+        "run_id": report.run_id,
+        "batches": report.batches,
+        "batches_reused": report.batches_reused,
+        "conversion_reused": report.conversion_reused,
+        "passages_cached": report.passages_cached,
+        "passages_extracted": report.passages_extracted,
         "entities": report.entities,
         "relationships": report.relationships,
         "passages": report.passages,
@@ -1299,7 +1346,7 @@ def sync_index(w: Workbench) -> dict[str, Any]:
 
 
 def retrieve(
-    w: Workbench,
+    w: Workbench | Path,
     *,
     query: str,
     mode: str = "graph",
@@ -1309,9 +1356,10 @@ def retrieve(
     max_tokens: int = 1200,
     top_k: int = 8,
 ) -> dict[str, Any]:
-    meta = _load_meta(w.root)
+    root = w.root if isinstance(w, Workbench) else Path(w)
+    meta = _load_meta(root)
     ontology = _build_ontology(meta.get("ontology"))
-    with _open_kb(w.root, ontology) as kb:
+    with _open_kb(root, ontology) as kb:
         answer = kb.retrieve(
             query,
             mode=mode,  # type: ignore[arg-type]
@@ -1327,10 +1375,11 @@ def retrieve(
     }
 
 
-def run_cypher(w: Workbench, *, query: str) -> dict[str, Any]:
-    meta = _load_meta(w.root)
+def run_cypher(w: Workbench | Path, *, query: str) -> dict[str, Any]:
+    root = w.root if isinstance(w, Workbench) else Path(w)
+    meta = _load_meta(root)
     ontology = _build_ontology(meta.get("ontology"))
-    with _open_kb(w.root, ontology) as kb:
+    with _open_kb(root, ontology) as kb:
         result = kb.cypher(query)
         rows = list(result)
     return {

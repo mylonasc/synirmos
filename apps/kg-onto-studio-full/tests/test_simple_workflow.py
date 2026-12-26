@@ -2,12 +2,15 @@
 
 from __future__ import annotations
 
-import base64
+import asyncio
+import json
 
 import httpx
+import pytest
 from fastapi.testclient import TestClient
 from kg_onto_studio_full import simple_workflow
 from kg_onto_studio_full.main import create_app
+from kg_onto_studio_full.multipart import PayloadTooLargeError, parse_multipart_chunks
 
 
 def _client(root):
@@ -236,26 +239,101 @@ def test_simplified_docling_pdf_ingestion_offline(tmp_path, monkeypatch):
         assert health.status_code == 200
         assert health.json()["available"] is True
 
-        pdf_b64 = base64.b64encode(b"%PDF-1.7\n% synthetic\n%%EOF\n").decode("ascii")
+        pdf_bytes = b"%PDF-1.7\n% synthetic\n%%EOF\n"
         resp = c.post(
             "/api/simple/ingest-pdf",
-            json={
-                "filename": "architecture.pdf",
-                "content_base64": pdf_b64,
-                "metadata": {"project": "Apollo"},
+            files={"file": ("architecture.pdf", pdf_bytes, "application/pdf")},
+            data={
+                "metadata": json.dumps({"project": "Apollo"}),
                 "engine": "demo",
+                "run_id": "studio-pdf-resume-check",
             },
         )
         assert resp.status_code == 201, resp.text
         data = resp.json()
         assert data["document"]["source_kind"] == "pdf"
         assert data["passages"] >= 1
+        assert data["batches"] == 1
+        assert data["conversion_reused"] is False
+        assert data["run_id"] == "studio-pdf-resume-check"
+
+        # Re-submitting with the same run_id reuses the durable Docling conversion checkpoint.
+        retry = c.post(
+            "/api/simple/ingest-pdf",
+            files={"file": ("architecture.pdf", pdf_bytes, "application/pdf")},
+            data={
+                "metadata": json.dumps({"project": "Apollo"}),
+                "engine": "demo",
+                "run_id": "studio-pdf-resume-check",
+            },
+        )
+        assert retry.status_code == 201, retry.text
+        assert retry.json()["conversion_reused"] is True
+        assert retry.json()["batches_reused"] == 1
 
         cypher = c.post(
             "/api/simple/cypher",
             json={"query": "MATCH (a)-[:REQUIRES]->(b) RETURN a.name AS src, b.name AS dst"},
         )
         assert cypher.json()["rows"] == [{"src": "Gateway", "dst": "Keycloak"}]
+
+
+def test_streaming_multipart_parser_bounds_and_chunk_splits(tmp_path, monkeypatch):
+    boundary = "----SynirmosBoundary123"
+    body = (
+        f"--{boundary}\r\n"
+        'Content-Disposition: form-data; name="engine"\r\n\r\n'
+        "demo\r\n"
+        f"--{boundary}\r\n"
+        "Content-Disposition: form-data; name=\"file\"; filename*=UTF-8''rep%C3%B3rt.pdf\r\n"
+        "Content-Type: application/pdf\r\n\r\n"
+        "%PDF-1.7\r\n--not-a-boundary\r\n%%EOF\r\n"
+        f"\r\n--{boundary}--\r\n"
+    ).encode()
+
+    async def _tiny_chunks():
+        for i in range(0, len(body), 5):
+            yield body[i : i + 5]
+
+    parsed = asyncio.run(
+        parse_multipart_chunks(
+            _tiny_chunks(),
+            content_type=f'multipart/form-data; boundary="{boundary}"',
+            max_file_bytes=4096,
+        )
+    )
+    assert parsed.fields == {"engine": "demo"}
+    assert parsed.files["file"].filename == "repórt.pdf"
+    assert parsed.files["file"].data == b"%PDF-1.7\r\n--not-a-boundary\r\n%%EOF\r\n"
+
+    # Rejects oversized files mid-stream with PayloadTooLargeError -> HTTP 413.
+    with pytest.raises(PayloadTooLargeError):
+        asyncio.run(
+            parse_multipart_chunks(
+                _tiny_chunks(),
+                content_type=f"multipart/form-data; boundary={boundary}",
+                max_file_bytes=10,
+            )
+        )
+
+    monkeypatch.setattr(simple_workflow, "MAX_PDF_BYTES", 32)
+    with _client(tmp_path) as c:
+        too_big = c.post(
+            "/api/simple/ingest-pdf",
+            files={"file": ("huge.pdf", b"%PDF-" + b"x" * 128, "application/pdf")},
+            data={"engine": "demo"},
+        )
+        assert too_big.status_code == 413
+
+        wrong_ctype = c.post("/api/simple/ingest-pdf", json={"filename": "legacy.pdf"})
+        assert wrong_ctype.status_code == 415
+
+        missing_file = c.post(
+            "/api/simple/ingest-pdf",
+            data={"engine": "demo"},
+            files={"other": ("note.txt", b"hello", "text/plain")},
+        )
+        assert missing_file.status_code == 400
 
 
 def test_simplified_graph_viz_sources_incremental_sync_and_aurora(tmp_path):
