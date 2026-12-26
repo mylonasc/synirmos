@@ -5,6 +5,9 @@ edges, and **read** the exact lines behind a result. The CLI returns JSON and
 uses lexical ranking and bounded graph traversal. It does not need `tf_gnns`
 installed, a GPU, a model service, or GitHub credentials for the public clone.
 
+Prefer a browser? Open the same snapshot in the standalone
+[Repository Intelligence app](../../apps/repo_intelligence/README.md).
+
 ## Build one snapshot
 
 From the Synirmos checkout, with Git, `uv`, and `jq`:

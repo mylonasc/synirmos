@@ -1,0 +1,23 @@
+import { fileURLToPath, URL } from "node:url";
+import tailwindcss from "@tailwindcss/vite";
+import react from "@vitejs/plugin-react";
+import { defineConfig } from "vitest/config";
+
+const studio = fileURLToPath(new URL("../../kg-onto-studio-full/frontend", import.meta.url));
+
+export default defineConfig({
+  plugins: [react(), tailwindcss()],
+  resolve: {
+    alias: { "@studio-graph": `${studio}/src/features/graph` },
+    // Resolve shared renderer dependencies in this app, also when Studio has no node_modules.
+    dedupe: ["react", "react-dom", "lucide-react", "clsx", "tailwind-merge"],
+  },
+  server: {
+    host: "127.0.0.1",
+    port: 5180,
+    strictPort: true,
+    fs: { allow: [fileURLToPath(new URL(".", import.meta.url)), `${studio}/src`] },
+    proxy: { "/api": { target: "http://127.0.0.1:8780", changeOrigin: true } },
+  },
+  test: { environment: "jsdom" },
+});

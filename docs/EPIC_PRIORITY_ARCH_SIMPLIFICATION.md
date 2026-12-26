@@ -36,6 +36,8 @@ and retire directly superseded code/docs in-slice as new paths reach parity.
 
 **Repository demo ([#213](https://github.com/mylonasc/synirmos/issues/213), [draft PR #215](https://github.com/mylonasc/synirmos/pull/215)):** [commit-pinned search, navigation, and exact lines](../examples/onto_kg/REPO_DEMO.md) verified on `tf_gnns@86e3c0db` (90 files, 632 passages) and three offline regressions. Full local gate with `rag`: 1,257 tests passed, 90.88% library coverage, wheel smoke passed. One workspace per commit isolates retrieval; shared-workspace Git membership remains in [#214](https://github.com/mylonasc/synirmos/issues/214). Next: integration-branch review.
 
+**Repo Intelligence UI ([#216](https://github.com/mylonasc/synirmos/issues/216)):** [standalone React client](../apps/repo_intelligence/README.md) and loopback API reuse the pinned snapshot and Studio’s renderer without changing Studio. Verified in Chromium on `tf_gnns@86e3c0db`: model-doc graph links, exact directive and code lines, and mobile width. Clean npm build, two frontend tests, and four focused Python tests passed; standalone CI job added. Next: review in draft PR #215.
+
 ## Decision and motivation
 
 Synirmos should let a developer answer three questions with the same knowledge base:

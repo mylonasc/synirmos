@@ -61,3 +61,25 @@ jobs:
           python-version: "3.13"
       - name: Verify the durable graph lifecycle and scoped index
         run: uv run --locked --extra indexed pytest -q
+
+  repo-intelligence:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: "22"
+          cache: npm
+          cache-dependency-path: apps/repo_intelligence/frontend/package-lock.json
+      - uses: astral-sh/setup-uv@v6
+        with:
+          version: "0.12.21"
+          python-version: "3.11"
+      - name: Build and test the standalone browser app
+        working-directory: apps/repo_intelligence/frontend
+        run: |
+          npm ci
+          npm test
+          npm run build
+      - name: Verify the pinned snapshot HTTP API
+        run: uv run --locked --extra rag python -m pytest apps/repo_intelligence/tests -q

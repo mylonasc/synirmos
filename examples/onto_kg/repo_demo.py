@@ -171,6 +171,12 @@ def _load(workspace: Path) -> dict:
     return manifest
 
 
+def snapshot_info(workspace: Path) -> dict:
+    """Public summary for local clients; do not disclose the Git object store's path."""
+    manifest = _load(workspace)
+    return {key: manifest[key] for key in ("repository", "commit", "indexed_at", "counts", "gaps")}
+
+
 def _line_offsets(raw: bytes) -> list[int]:
     starts = [0, *(m.end() for m in re.finditer(rb"\r\n|\r|\n", raw))]
     return starts[:-1] if starts[-1] == len(raw) else starts
