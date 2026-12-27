@@ -44,6 +44,11 @@ if TYPE_CHECKING:
     )
     from .ontology import Ontology
     from .pipeline import IngestCancelledError, Pipeline
+    from .processing.agentic.loop_extractor import (
+        AgenticLoopExtractor,
+        AgenticLoopLimits,
+        AgenticLoopReport,
+    )
     from .processing.ontology.hybrid_index import (
         OntologyHybridIndex,
         OntologyIndexBuildReport,
@@ -62,6 +67,9 @@ if TYPE_CHECKING:
     from .workspace import KnowledgeBase
 
 __all__ = [
+    "AgenticLoopExtractor",
+    "AgenticLoopLimits",
+    "AgenticLoopReport",
     "Budgets",
     "ContentSettings",
     "CoverageGap",
@@ -110,6 +118,8 @@ __all__ = [
 
 
 def __getattr__(name: str):
+    if name in {"AgenticLoopExtractor", "AgenticLoopLimits", "AgenticLoopReport"}:
+        return getattr(import_module(".processing.agentic.loop_extractor", __name__), name)
     if name in {
         "FullOntologySelector",
         "HybridOntologySelector",
