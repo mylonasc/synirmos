@@ -226,6 +226,28 @@ export interface SimpleSourceDocument {
   metadata: Record<string, unknown>;
 }
 
+export interface EntityCitationPassage {
+  id: string;
+  kind: string;
+  title: string;
+  document_title: string | null;
+  pages: number[];
+  source_key: string | null;
+  revision_id: string | null;
+  span_start: number | null;
+  span_end: number | null;
+  text: string;
+  entities: SubgraphNode[];
+}
+
+export interface EntityCitationsResponse {
+  entity_id: string;
+  name: string;
+  labels: string[];
+  citations: SubgraphEvidence[];
+  passages: EntityCitationPassage[];
+}
+
 export type ContextMode = "none" | "structural" | "graph" | "hybrid";
 
 export interface SimpleIngestRequest {
@@ -473,4 +495,87 @@ export interface PruneIndexesResponse {
   orphaned_temp_dirs: number;
   skipped_active: string[];
   index: SimpleIndexStatus;
+}
+
+export type ProviderKind = "openai" | "ollama";
+
+export interface ProviderProfileView {
+  id: string;
+  name: string;
+  kind: ProviderKind;
+  base_url: string;
+  organization?: string | null;
+  chat_model: string;
+  embedding_model: string;
+  supports_chat: boolean;
+  supports_embeddings: boolean;
+  timeout: number;
+  num_gpu?: number | null;
+  keep_alive?: number | null;
+  max_retries: number;
+  check_embedding_ctx_length: boolean;
+  use_env_api_key: boolean;
+  has_api_key: boolean;
+  api_key_source: "saved" | "environment" | null;
+}
+
+export interface ProviderProfileSavePayload {
+  id: string;
+  name: string;
+  kind: ProviderKind;
+  base_url: string;
+  organization?: string | null;
+  chat_model: string;
+  embedding_model: string;
+  supports_chat: boolean;
+  supports_embeddings: boolean;
+  timeout?: number;
+  use_env_api_key?: boolean;
+  api_key?: string | null;
+  clear_api_key?: boolean;
+}
+
+export interface ProviderCatalogProbePayload {
+  kind: ProviderKind;
+  base_url: string;
+  api_key?: string | null;
+  organization?: string | null;
+  provider_id?: string | null;
+  timeout?: number;
+}
+
+export interface ModelCatalogItem {
+  id?: string;
+  name?: string;
+  model?: string;
+  [key: string]: unknown;
+}
+
+export interface ModelCapabilities {
+  gliner: boolean;
+  "gliner-relex": boolean;
+  ollama: boolean;
+  openai: boolean;
+}
+
+export interface ModelSettingsData {
+  gliner_checkpoint: string;
+  gliner_threshold: number;
+  jere: {
+    max_context_chars: number;
+    max_observation_chars: number;
+    max_tool_steps: number;
+    request_timeout_seconds: number;
+    inline_known_entities: number;
+    enable_graph_tools: boolean;
+    allow_repeated_entity_quotes: boolean;
+    max_attempts: number;
+  };
+  [key: string]: unknown;
+}
+
+export interface ModelsStateResponse {
+  settings: ModelSettingsData;
+  providers: ProviderProfileView[];
+  capabilities: ModelCapabilities;
 }

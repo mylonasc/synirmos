@@ -20,7 +20,7 @@ import type {
   SubgraphEvidence,
 } from "../../api/types";
 import { ApiError, simpleApi, type GraphQueryParams } from "../../api/client";
-import { useSimpleGraph } from "../../api/queries";
+import { useEntityCitations, useSimpleGraph } from "../../api/queries";
 import { classColor, cn } from "../../lib/utils";
 import { DefaultSvgGraphCanvas } from "./DefaultSvgGraphCanvas";
 import { EvidenceInspector } from "./EvidenceInspector";
@@ -174,10 +174,17 @@ export function GraphExplorer({
     [merged.supports, selectedEdgeId],
   );
 
-  const evidenceById = useMemo(
-    () => new Map(merged.evidence.map((ev) => [ev.evidence_id, ev])),
-    [merged.evidence],
-  );
+  // Direct GestaltDB citation lookup whenever a domain node (or edge source) is selected
+  const citationTargetId = selectedNode?.entity_id ?? selectedEdge?.source_id ?? null;
+  const entityCitationsQuery = useEntityCitations(citationTargetId);
+
+  const evidenceById = useMemo(() => {
+    const map = new Map(merged.evidence.map((ev) => [ev.evidence_id, ev]));
+    for (const ev of entityCitationsQuery.data?.citations ?? []) {
+      if (!map.has(ev.evidence_id)) map.set(ev.evidence_id, ev);
+    }
+    return map;
+  }, [merged.evidence, entityCitationsQuery.data]);
 
   function handleSelectNode(nodeId: string | null) {
     setSelectedNodeId(nodeId);
@@ -704,6 +711,8 @@ export function GraphExplorer({
               selectedEdge={selectedEdge}
               activeRevisionId={activeRevisionId}
               activeEvidenceId={activeEvidenceId}
+              entityCitations={entityCitationsQuery.data ?? null}
+              loadingCitations={entityCitationsQuery.isFetching}
               expanded={viewMode === "source"}
               onSelectNode={handleSelectNode}
               onSelectEdge={handleSelectEdge}
@@ -718,6 +727,7 @@ export function GraphExplorer({
               selectedStructureNode={selectedStructureNode}
               selectedEdge={selectedEdge}
               activeEvidenceId={activeEvidenceId}
+              extraCitations={entityCitationsQuery.data?.citations ?? []}
               onSelectNode={handleSelectNode}
               onSelectEdge={handleSelectEdge}
               onSelectEvidence={handleSelectEvidence}
