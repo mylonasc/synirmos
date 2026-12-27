@@ -95,6 +95,7 @@ _INTERNAL_LABELS: frozenset[str] = frozenset(
         "Evidence",
         "EnrichmentObservation",
         "LocalOntologyDefinition",
+        "LocalOntologyDefinitionChunk",
         "OntologyRelease",
         "OntologyClass",
         "OntologyProperty",

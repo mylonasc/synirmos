@@ -81,7 +81,13 @@ class ExtractionLimits(ContractModel):
 
 
 class ExtractionProfile(ContractModel):
-    """Exact versioned task/model/prompt/tools/schema identity, not a live model."""
+    """Exact versioned task/model/prompt/tools/schema identity, not a live model.
+
+    ``schema_fingerprint`` always binds the full authoritative ``ExtractionSchema``
+    used by downstream validation and governed publication. ``vocabulary_fingerprint``
+    optionally pins a narrower per-passage/per-loop ``OntologySlice`` (omitted when
+    ``None`` so existing profiles retain byte-identical fingerprints).
+    """
 
     task: ArtifactSpec
     model: ArtifactSpec
@@ -89,7 +95,15 @@ class ExtractionProfile(ContractModel):
     tools: ArtifactSpec
     schema_fingerprint: SHA256
     ontology_release: NonBlank | None = None
+    vocabulary_fingerprint: SHA256 | None = None
     limits: ExtractionLimits = Field(default_factory=ExtractionLimits)
+
+    @model_serializer(mode="wrap")
+    def preserve_default_profile_identity(self, handler):
+        fields = handler(self)
+        if self.vocabulary_fingerprint is None:
+            fields.pop("vocabulary_fingerprint", None)
+        return fields
 
     @property
     def fingerprint(self) -> str:

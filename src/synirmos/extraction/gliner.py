@@ -34,7 +34,7 @@ import re
 from collections.abc import Callable, Mapping
 from dataclasses import dataclass, field
 from importlib import metadata
-from typing import Any
+from typing import Any, Self
 
 from ..core.contracts import ArtifactSpec, json_fingerprint
 from ..core.documents import SourceSpan
@@ -230,6 +230,15 @@ class GlinerProposalReport:
     confidences: dict[str, float] = field(default_factory=dict)
 
 
+class _SharedBackendHolder:
+    """Mutable cell shared across weight-sharing ``.with_vocabulary()`` extractor views."""
+
+    __slots__ = ("backend",)
+
+    def __init__(self, backend: Any | None = None) -> None:
+        self.backend = backend
+
+
 class GlinerExtractor:
     """Grounded local GLiNER2.5 proposals for one neutral operation.
 
@@ -297,6 +306,9 @@ class GlinerExtractor:
         predicate_descriptions: Mapping[str, str] | None = None,
         backend: Any | None = None,
         loader: Callable[..., Any] | None = None,
+        authoritative_schema_fingerprint: str | None = None,
+        vocabulary_fingerprint: str | None = None,
+        _backend_holder: _SharedBackendHolder | None = None,
     ) -> None:
         if not isinstance(schema, ExtractionSchema):
             raise TypeError("GlinerExtractor requires an ExtractionSchema")
@@ -352,11 +364,24 @@ class GlinerExtractor:
         if unknown:
             raise ValueError(f"predicate_descriptions for predicates outside the schema: {unknown}")
         self._predicate_descriptions = predicate_descriptions
-        self._backend = backend
+        self._authoritative_schema_fingerprint = authoritative_schema_fingerprint
+        self._vocabulary_fingerprint = vocabulary_fingerprint
+        if _backend_holder is not None:
+            self._backend_holder = _backend_holder
+        else:
+            self._backend_holder = _SharedBackendHolder(backend)
         self._loader = loader or _default_loader
         self._report = GlinerProposalReport()
-        if backend is not None:
+        if backend is not None and _backend_holder is None:
             self._check_backend(backend)
+
+    @property
+    def _backend(self) -> Any | None:
+        return self._backend_holder.backend
+
+    @_backend.setter
+    def _backend(self, value: Any | None) -> None:
+        self._backend_holder.backend = value
 
     # -- profile identity ------------------------------------------------------
 
@@ -365,8 +390,83 @@ class GlinerExtractor:
         return self._schema
 
     @property
+    def authoritative_schema_fingerprint(self) -> str:
+        return self._authoritative_schema_fingerprint or self._schema.fingerprint
+
+    @property
+    def vocabulary_fingerprint(self) -> str | None:
+        return self._vocabulary_fingerprint
+
+    @property
     def report(self) -> GlinerProposalReport:
         return self._report
+
+    def _clone_base_kwargs(self) -> dict[str, Any]:
+        return {
+            "model_id": self.model_id,
+            "device": self.device,
+            "threshold": self.threshold,
+            "relation_threshold": self.relation_threshold,
+            "max_sentence_distance": self.max_sentence_distance,
+            "enforce_schema_endpoints": self.enforce_schema_endpoints,
+            "word_splitter": self.word_splitter,
+            "quantize": self.quantize,
+            "compile_model": self.compile_model,
+            "long_above_chars": self._long_above_chars,
+            "long_chunk_words": self._long_chunk_words,
+            "long_chunk_overlap": self._long_chunk_overlap,
+            "max_relation_evidence_chars": self._max_relation_evidence_chars,
+            "loader": self._loader,
+            "_backend_holder": self._backend_holder,
+        }
+
+    def with_vocabulary(
+        self,
+        slice_or_schema: Any,
+        *,
+        projected: bool = True,
+        descriptions: bool = True,
+        class_labels: Mapping[str, str] | None = None,
+        predicate_labels: Mapping[str, str] | None = None,
+        label_descriptions: Mapping[str, str] | None = None,
+        predicate_descriptions: Mapping[str, str] | None = None,
+        authoritative_schema_fingerprint: str | None = None,
+        vocabulary_fingerprint: str | None = None,
+    ) -> Self:
+        """Return a lightweight scoped view sharing loaded model weights (zero reload)."""
+        from ..processing.ontology.vocabulary import OntologySlice
+
+        if isinstance(slice_or_schema, OntologySlice):
+            sub_schema = slice_or_schema.sub_schema
+            opts = slice_or_schema.extractor_options(projected=projected, descriptions=descriptions)
+            if class_labels is not None:
+                opts["class_labels"] = class_labels
+            if predicate_labels is not None:
+                opts["predicate_labels"] = predicate_labels
+            if label_descriptions is not None:
+                opts["label_descriptions"] = label_descriptions
+            if predicate_descriptions is not None:
+                opts["predicate_descriptions"] = predicate_descriptions
+            auth_fp = authoritative_schema_fingerprint or slice_or_schema.parent_schema_fingerprint
+            vocab_fp = vocabulary_fingerprint or slice_or_schema.slice_fingerprint
+        elif isinstance(slice_or_schema, ExtractionSchema):
+            sub_schema = slice_or_schema
+            opts = {
+                "class_labels": class_labels,
+                "predicate_labels": predicate_labels,
+                "label_descriptions": label_descriptions,
+                "predicate_descriptions": predicate_descriptions,
+            }
+            auth_fp = authoritative_schema_fingerprint or self.authoritative_schema_fingerprint
+            vocab_fp = vocabulary_fingerprint or sub_schema.fingerprint
+        else:
+            raise TypeError("with_vocabulary expects an OntologySlice or ExtractionSchema")
+
+        kwargs = self._clone_base_kwargs()
+        kwargs.update(opts)
+        kwargs["authoritative_schema_fingerprint"] = auth_fp
+        kwargs["vocabulary_fingerprint"] = vocab_fp
+        return type(self)(sub_schema, **kwargs)
 
     @property
     def task_spec(self) -> ArtifactSpec:
@@ -400,6 +500,8 @@ class GlinerExtractor:
             config["max_sentence_distance"] = self.max_sentence_distance
         if self.enforce_schema_endpoints:
             config["enforce_schema_endpoints"] = True
+        if self._vocabulary_fingerprint is not None:
+            config["vocabulary_fingerprint"] = self._vocabulary_fingerprint
         return config
 
     @property
@@ -455,8 +557,13 @@ class GlinerExtractor:
 
         if not isinstance(run_id, str) or not run_id.strip():
             raise ValueError("propose requires a nonblank run_id")
-        if operation.profile.schema_fingerprint != self._schema.fingerprint:
+        if operation.profile.schema_fingerprint != self.authoritative_schema_fingerprint:
             raise ValueError("Extraction schema fingerprint mismatch; rebuild the operation")
+        if (
+            self._vocabulary_fingerprint is not None
+            and operation.profile.vocabulary_fingerprint not in (None, self._vocabulary_fingerprint)
+        ):
+            raise ValueError("Extraction vocabulary fingerprint mismatch; rebuild the operation")
         report = GlinerProposalReport()
         self._report = report
         subject = operation.subject

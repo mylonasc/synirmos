@@ -77,6 +77,7 @@ _NON_DOMAIN_NODE_LABELS: frozenset[str] = frozenset(
         "WorldAccessibility",
         "EnrichmentObservation",
         "LocalOntologyDefinition",
+        "LocalOntologyDefinitionChunk",
     }
 )
 _STRUCTURAL_PREDICATES: frozenset[str] = frozenset({"PART_OF", "NEXT_CHUNK"})

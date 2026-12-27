@@ -398,6 +398,7 @@ def enrich_with_pipeline(
                     f"Ingestion cancelled before passage {idx + 1}/{len(batch.passages)}"
                 )
             p_input = _passage_input(passage, capture)
+            vocab_fp = getattr(pipeline.extractor, "vocabulary_fingerprint", None)
             passage_fp = json_fingerprint(
                 {
                     "passage_id": passage.id,
@@ -406,6 +407,7 @@ def enrich_with_pipeline(
                     "extractor": extractor_desc,
                     "context": pipeline.context,
                     "on_schema_error": pipeline.on_schema_error,
+                    **({"vocabulary": vocab_fp} if vocab_fp is not None else {}),
                 }
             )
             cached = load_passage(idx, passage_fp) if load_passage is not None else None

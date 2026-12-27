@@ -1,6 +1,7 @@
 """Use ontology-guided extraction without authoring or publishing release artifacts."""
 
 import json
+from collections.abc import Iterable
 from dataclasses import dataclass
 from datetime import UTC, datetime
 from functools import cached_property
@@ -8,6 +9,7 @@ from pathlib import Path
 
 from pydantic import Field, JsonValue
 
+from .core.contracts import ArtifactSpec
 from .core.primitives import FrozenModel
 from .parsing.ontology import (
     StructuralPack,
@@ -27,7 +29,13 @@ from .processing.ontology.models import (
 from .processing.ontology.native import CompiledRelease, NativeOntologyCompiler
 from .processing.ontology.rdf import DEFAULT_BASE_IRI, RDFReadLimits, import_ontology_document
 from .processing.ontology.registry import OntologyRegistry
-from .processing.ontology.vocabulary import Vocabulary, natural_phrase_label
+from .processing.ontology.tbox import TBoxIndex, tbox_index_for
+from .processing.ontology.vocabulary import (
+    OntologySlice,
+    Vocabulary,
+    natural_phrase_label,
+    slice_release,
+)
 
 # Definition metadata only, never an assertion of source availability.
 _DEFINITION_TIME = datetime(1970, 1, 1, tzinfo=UTC)
@@ -230,6 +238,10 @@ class Ontology:
         return self._release.fingerprint
 
     @cached_property
+    def tbox(self) -> TBoxIndex:
+        return tbox_index_for(self._release)
+
+    @cached_property
     def compiled(self) -> CompiledRelease:
         return NativeOntologyCompiler().compile(self._release)
 
@@ -240,3 +252,34 @@ class Ontology:
     @cached_property
     def vocabulary(self) -> Vocabulary:
         return Vocabulary.from_release(self._release, self.schema)
+
+    def full_slice(self) -> OntologySlice:
+        """Return the unpruned working slice covering the full authoritative schema."""
+        return OntologySlice(
+            sub_schema=self.schema,
+            vocabulary=self.vocabulary,
+            parent_ontology_fingerprint=self.fingerprint,
+            parent_schema_fingerprint=self.schema.fingerprint,
+        )
+
+    def slice(
+        self,
+        *,
+        class_ids: Iterable[str] | None = None,
+        predicate_ids: Iterable[str] | None = None,
+        include_ancestors: bool = True,
+        include_domain_range_classes: bool = False,
+        selector_spec: ArtifactSpec | None = None,
+        diagnostics: tuple[str, ...] = (),
+    ) -> OntologySlice:
+        """Derive a bounded, self-consistent proposer slice from this ontology."""
+        return slice_release(
+            self._release,
+            self.schema,
+            class_ids=class_ids,
+            predicate_ids=predicate_ids,
+            include_ancestors=include_ancestors,
+            include_domain_range_classes=include_domain_range_classes,
+            selector_spec=selector_spec,
+            diagnostics=diagnostics,
+        )

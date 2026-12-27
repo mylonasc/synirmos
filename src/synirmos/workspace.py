@@ -72,7 +72,12 @@ from .storage.local_supports import (
     withdrawal,
 )
 from .storage.mappings.enrichment import OBSERVATION_LABEL, map_enrichment, observation_id
-from .storage.mappings.local_ontology import definition_id, definition_write, read_definition
+from .storage.mappings.local_ontology import (
+    chunk_ids_for,
+    definition_id,
+    definition_writes,
+    read_definition,
+)
 from .storage.write_policy import WritePolicy
 
 if TYPE_CHECKING:
@@ -604,6 +609,27 @@ class KnowledgeBase:
             index_ready=self.index_ready,
         )
 
+    def _read_definition_at(self, record, fingerprint: str, instant: datetime):
+        cids = chunk_ids_for(record)
+        if not cids:
+            return read_definition(record, fingerprint)
+        chunk_limits = ReadLimits(
+            max_results=max(4, len(cids) + 2),
+            max_output_bytes=max(WriteLimits().max_payload_bytes, len(cids) * 512 * 1024),
+        )
+        with self._read_at(instant, limits=chunk_limits) as reader:
+            result = reader.read(
+                ContextRequest(
+                    subject_id="local:ontology-chunks",
+                    scope=reader.scope,
+                    query=KnowledgeQuery(entity_ids=cids, relationship_ids=()),
+                )
+            )
+            if result.status != ResultStatus.COMPLETE or result.gaps:
+                raise ReadIntegrityError("Incomplete chunked local ontology definition read")
+            chunks_by_id = {entity.entity_id: entity for entity in result.entities}
+        return read_definition(record, fingerprint, chunks=chunks_by_id)
+
     def _ontology_binding(self, visibility, limits, *, ontology: Ontology | None = None):
         active = ontology if ontology is not None else self._ontology
         if active is None:
@@ -615,15 +641,15 @@ class KnowledgeBase:
             return fingerprint, None
         def_id = definition_id(fingerprint)
         if self._graph.current_node(def_id) is None:
-            return fingerprint, definition_write(active._release, visibility)
+            return fingerprint, definition_writes(active._release, visibility)
         with self._read_at(observed_at, limits=self._binding_limits(limits)) as reader:
             existing = self._record_at(def_id, reader)
         if existing is not None:
-            read_definition(existing, fingerprint)
+            self._read_definition_at(existing, fingerprint, observed_at)
             if bound_since is None or observed_at < bound_since:
                 self._bound_ontologies[fingerprint] = observed_at
             return fingerprint, None
-        return fingerprint, definition_write(active._release, visibility)
+        return fingerprint, definition_writes(active._release, visibility)
 
     @staticmethod
     def _binding_limits(limits):
@@ -647,10 +673,12 @@ class KnowledgeBase:
                     "Stored structural observation does not match its identity"
                 )
             fingerprint = props.get("ontology_fingerprint")
-            ontology = None
-            if fingerprint is not None:
-                record = self._record_at(definition_id(fingerprint), reader)
-                ontology = Ontology(read_definition(record, fingerprint))
+            record = self._record_at(definition_id(fingerprint), reader) if fingerprint else None
+        ontology = (
+            Ontology(self._read_definition_at(record, fingerprint, instant))
+            if fingerprint is not None
+            else None
+        )
         artifact = props.get("parser_artifact")
         return Observation(
             source_instance,

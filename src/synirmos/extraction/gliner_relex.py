@@ -383,6 +383,9 @@ class GlinerRelexExtractor(GlinerExtractor):
         predicate_descriptions: Mapping[str, str] | None = None,
         backend: Any | None = None,
         loader: Callable[..., Any] | None = None,
+        authoritative_schema_fingerprint: str | None = None,
+        vocabulary_fingerprint: str | None = None,
+        _backend_holder: Any | None = None,
     ) -> None:
         for gate, value in (
             ("relation_threshold", relation_threshold),
@@ -412,10 +415,19 @@ class GlinerRelexExtractor(GlinerExtractor):
             predicate_descriptions=predicate_descriptions,
             backend=None,
             loader=loader or _default_relex_loader,
+            authoritative_schema_fingerprint=authoritative_schema_fingerprint,
+            vocabulary_fingerprint=vocabulary_fingerprint,
+            _backend_holder=_backend_holder,
         )
         self.adjacency_threshold = adjacency_threshold
-        if backend is not None:
+        if backend is not None and _backend_holder is None:
             self._backend = self._as_backend(backend)
+
+    def _clone_base_kwargs(self) -> dict[str, Any]:
+        kwargs = super()._clone_base_kwargs()
+        kwargs.pop("word_splitter", None)
+        kwargs["adjacency_threshold"] = self.adjacency_threshold
+        return kwargs
 
     def _backend_threshold(self) -> float:
         """Relex receives ``relation_threshold`` separately, so entity threshold stays exact."""
