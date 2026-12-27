@@ -315,6 +315,8 @@ Stages are ordered **architecture-first**: unblock contracts and large-scale sto
 
 ## 7. Execution Ledger
 
+**Architecture walkthrough:** [Numbered system diagram](../LARGESCALE_ONTOKG_ARCHITECTURE.html) connects the implemented L1–L6 components to the existing ingestion, extraction, retrieval, and publication seams. It traces the live notebook example and distinguishes the L7 acceptance work. Diagram navigation and local links verified in desktop and mobile Chromium; 31 focused L1–L6 tests passed. This is documentation, not a new acceptance result.
+
 **L6 live OpenAI review ([#225](https://github.com/mylonasc/synirmos/issues/225), [PR #234](https://github.com/mylonasc/synirmos/pull/234)):** [Companion notebook](../../review-notebooks/L6_langchain_agentic_loops_openai.ipynb) verified with `gpt-4.1-mini` and `text-embedding-3-small` on the full cached OBO (1,659 active classes; 1,672 indexed terms) and the checked-in slice (176 active classes). Each run used one embedding for joint TBox+ABox search, then three agent tool calls to map petal, extract a grounded `develops_from` relation, and propose links without merging. This is a smoke test, not the corpus-level quality benchmark. The existing PR's Python quality checks are still failing independently of the notebook.
 
 | Stage | Status | Key PRs / Issues | Verification Evidence |
