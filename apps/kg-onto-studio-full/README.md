@@ -15,7 +15,17 @@ uv sync --locked
 CUDA_VISIBLE_DEVICES="" uv run --locked kg-onto-studio-full
 ```
 
-Open <http://127.0.0.1:8776>. To use a fresh workspace, pass `--data
+Open <http://127.0.0.1:8776>. To try the new React + TypeScript KB Construction
+UI (Epic #204), build `frontend/` once and open <http://127.0.0.1:8776/app>:
+
+```sh
+(cd frontend && npm ci && npm run build)
+```
+
+For frontend development with hot reload, keep the backend running on port 8776
+and start Vite on port 5174 (`cd frontend && npm run dev`).
+
+To use a fresh workspace, pass `--data
 /path/to/another-directory`; to change the port, use `--port`. By default,
 `.workspace/` holds the GestaltDB graph and its history, original text and UI
 catalog (SQLite), staging journal, local agent cache, and ontology artifacts.
@@ -34,7 +44,21 @@ optional `OPENAI_BASE_URL` / `OPENAI_API_BASE`, `OPENAI_CHAT_MODEL`, and
 `OPENAI_EMBEDDING_MODEL`) without writing the environment key to SQLite or
 probing the network at startup.
 
-Use the **Workflow map** to open any of the six stages and see their status.
+Use the top-level **Simplified workflow** tab for a zero-ceremony local
+`KnowledgeBase` walkthrough (`Ontology.from_dict` → `kb.ingest_text` /
+`kb.replace_text` / optional Docling PDF conversion via `docling-serve-cpu` →
+`kb.sync_index` → `kb.retrieve` & `kb.cypher`) without ontology releases,
+staging journals, review approvals, write policies, or job queues. It provides
+its own **Simplified workflow map**, visual ontology class/relation chips,
+multi-note **Apollo + Hermes** and **Aurora field report (4 chapters)** samples,
+the same interactive **Graph + Sources** visualizer (color-coded entities +
+synchronized UTF-8 source reader and minimap), filterable retrieval cards with
+bounded subclass/inverse reasoning, and tabular Cypher results. It stores its
+`proposed` facts in an isolated `simple_kb/` directory inside the workspace and
+shares configured LLM providers from **Model settings**.
+
+Use the **Workflow map** in the **Full governed workflow** tab to open any of
+the six governed stages and see their status.
 The map distinguishes processing handoffs, settings, and feedback. JERE can
 read approved individuals directly from the graph with consent. Search citations
 can guide manual passage selection for re-extraction or ontology suggestions.

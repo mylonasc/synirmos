@@ -161,6 +161,16 @@ class DocumentLimits(ContractModel):
     max_revisions: StrictInt = Field(default=128, ge=1)
     max_content_bytes: StrictInt = Field(default=2 * 1024 * 1024, ge=1)
 
+    @classmethod
+    def for_binary(
+        cls,
+        *,
+        max_content_bytes: int = 50 * 1024 * 1024,
+        max_revisions: int = 128,
+    ) -> DocumentLimits:
+        """Bounded capture limits sized for binary artifacts such as multi-page PDFs."""
+        return cls(max_revisions=max_revisions, max_content_bytes=max_content_bytes)
+
 
 class DocumentBatch(ContractModel):
     """Bounded source page. Gaps/continuation distinguish incomplete from empty.

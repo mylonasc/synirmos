@@ -34,12 +34,12 @@ def test_expected_notebooks_exist():
         "11_inferred_retrieval.ipynb",
         "12_reviewed_synthesis.ipynb",
         "13_discourse_context.ipynb",
+        "14_backend_scaling.ipynb",
         "D0_contracts.ipynb",
         "D1_graph_profiles.ipynb",
         "D2_text_sources.ipynb",
         "D3_context_providers.ipynb",
         "D4_extraction_profiles.ipynb",
-        "D5_standalone_and_composed.ipynb",
         "D6_integration.ipynb",
         "custom_parser.ipynb",
     } == {path.name for path in NOTEBOOKS}

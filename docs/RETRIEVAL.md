@@ -141,11 +141,81 @@ The `CandidateSession` port (`retrieval.indexed`) gains a required
 candidate sessions must supply it**; `storage.hybrid.ScopedGraphCandidates`
 does, mirroring the same positive world-state adjacency.
 
+## Unified local retrieval
+
+Local workspaces (`KnowledgeBase`) expose one request path (`kb.retrieve(...)`)
+returning a bounded, cited `RetrievalContext` (`passages`, `entities`,
+`relations`, `inferences`, `citations`, `diagnostics`, `.to_json()`,
+`.to_markdown()`):
+
+```python
+with KnowledgeBase.open(root, ontology=ontology, embeddings=embedder) as kb:
+    kb.sync_index()
+    ctx = kb.retrieve("How does Gateway authenticate?", mode="hybrid", hops=1, max_tokens=1500)
+    print(ctx.to_markdown())
+```
+
+| Mode | Requires `synirmos[rag]` & `sync_index()` | Requires `embeddings` | Query embed calls | Notes |
+| --- | --- | --- | --- | --- |
+| `graph` | No | No | `0` | Direct `entity_ids`/`relationship_ids`, `labels`, `predicates`, or query + bounded `hops`/`fanout` at any current or historical pin. |
+| `lexical` | Yes | No (if index already built) | `0` | LanceDB BM25 (`MatchQuery`) across `seed_kinds` + ID-hydrated graph expansion. Never falls back to a non-BM25 scorer. |
+| `vector` | Yes | Yes | `1` | LanceDB cosine similarity across `seed_kinds`; single query embedding reused across channels. |
+| `hybrid` | Yes | Yes | `1` | LanceDB BM25 + cosine RRF fusion across `seed_kinds`; single query embedding reused across channels. |
+
+- **Same-pin historical context:** pass `as_of=T` to pin both validity and
+  knowledge horizon to `T`, or pass `valid_time` and `info_horizon` separately.
+  Indexed historical queries require an explicit `kb.sync_index(as_of=T)` (or
+  matching `valid_time`/`info_horizon`); a missing historical generation raises
+  `StaleIndexError` and never falls back to current data.
+- **Fail closed:** any write/replacement/withdrawal, ontology change, or
+  embedder change invalidates the current pin (`StaleIndexError`) until
+  `kb.sync_index()` runs. `hops=0` permits seed-only retrieval. `diagnostics`
+  reports `metadata_scans`, `hydrated_records`, `embed_calls`, `token_budget`,
+  `estimated_tokens`, `truncated`, and `generation_id` separately.
+- **Metadata filters & SQL pushdown (S5):** pass `filters={...}` (constrains
+  seeds, traversal, and returned citations) and/or `seed_filters={...}` (narrows
+  starting points only so e.g. a Python seed can reach allowed project docs).
+  Supported operators: scalar equality, list membership, `$eq`, `$ne`, `$in`,
+  `$nin`, `$prefix`, `$gte`/`$gt`/`$lte`/`$lt`, `$exists`. Typed columns (`path`,
+  `project`, `repository`, `date`, `source_kind`, `language`, `author`,
+  `ontology_class`, `predicate`, `source_instance`, `labels`) push into safe
+  LanceDB SQL prefilters on both BM25 and vector channels before top-k (`0`
+  Python callback scans); extra metadata is preserved and filtered explicitly
+  before top-k (reported in `metadata_scans`). Invalid fields/operators fail
+  closed (`ValueError`). Shared multi-owner entities filter individual supports
+  so cross-project citations are never leaked.
+- **Bounded ontology reasoning (S5):** pass `entity_types=[...]`,
+  `include_subclasses=True`, `relations=[...]`, and `reasoning=True` (with
+  `max_inferences` / `max_reasoning_steps` bounds). Uses the S1 `Ontology` for
+  subclass expansion, subproperty, inverse, symmetric, cycle-guarded transitive,
+  and property-chain derivations over admitted positive edges only. Asserted
+  facts stay in `relations`; inferred facts appear only in `inferences` with
+  `derivation`, `base_relationship_ids`, and visible `citation_ids` (never
+  persisted or visible to ordinary `kb.cypher(...)`).
+- **Incremental sync, recovery & retirement (S7):** every write report exposes
+  `report.index_ready`, and `kb.index_status()` inspects readiness without
+  mutating files or invoking embeddings. `kb.sync_index()` incrementally diffs
+  against the previous sealed generation under matching `embedding_fingerprint`
+  (reusing vectors for unchanged and metadata-only items; `0` embeddings on
+  unchanged replay or deletions), stages atomically in a temporary directory,
+  and publishes `index/pins.json` only after verification so active pinned
+  readers stay consistent across crashes. Pass `force_rebuild=True` as the full
+  repair oracle, `retire_previous=True` or `kb.retire_index(generation_id)` for
+  durable logical retirement (files preserved on disk for backup/audit), and
+  `vector_search="ann"` to opt into IVF_FLAT ANN indexing (characterized
+  separately from exact cosine search). Older schema generations fail closed
+  (`StaleIndexError`) and require an explicit rebuild rather than silent
+  in-place migration.
+- Run `uv run --extra rag python -m examples.onto_kg.agent_context`,
+  `uv run --extra rag python -m examples.onto_kg.filtered_reasoning`, and
+  `uv run --extra rag python -m examples.onto_kg.incremental_sync` offline.
+
 ## Verification
 
-Tests: `tests/test_retrieval.py`, `tests/test_retrieval_policy.py`,
-`tests/test_inferred_retrieval.py` (opt-in inverse/subproperty/symmetric steps,
+Tests: `tests/test_s7_incremental_sync.py`, `tests/test_s5_filters_reasoning.py`,
+`tests/test_unified_retrieval.py`, `tests/test_retrieval.py`,
+`tests/test_retrieval_policy.py`, `tests/test_inferred_retrieval.py` (opt-in inverse/subproperty/symmetric steps,
 negative/unapproved non-grounding, observed-duplicate suppression, native
-point-reasoning conformance and indexed `incoming` parity).
-The approved extraction-to-citation vertical is exercised in
-`tests/test_publication.py` and `tests/test_final_demo.py`.
+point-reasoning conformance and indexed `incoming` parity). The approved
+extraction-to-citation vertical is exercised in `tests/test_publication.py` and
+`tests/test_final_demo.py`.

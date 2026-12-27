@@ -1,20 +1,22 @@
-"""Canonical end-to-end flow: author, publish, ingest, retrieve with citations.
+"""Governed end-to-end flow: author, publish, ingest, retrieve with citations.
 
-Offline demonstration of the simplified public API: no models, no network, no
-user data. The host supplies every trust input; the facade only composes.
+Offline demonstration of the governed ``synirmos.governance`` API: no models,
+no network, no user data. The host supplies every trust input; the facade only
+composes. For ordinary local ingestion without write policies or release
+administration, use ``KnowledgeBase`` (see ``local_workspace.py`` and
+``s0_migrated.py``).
 """
 
 from datetime import UTC, datetime
 from pathlib import Path
 from tempfile import TemporaryDirectory
 
-from synirmos import KnowledgeStore, Synirmos, TrustedAccess
 from synirmos.core.contracts import json_fingerprint
 from synirmos.core.graph import ApprovalStatus
 from synirmos.core.temporal import ReadPoint, RevisionTiming, ValidInterval
+from synirmos.governance import KnowledgeStore, Synirmos, TrustedAccess, WritePolicy
 from synirmos.processing.ontology.document import OntologyDocument
 from synirmos.processing.ontology.models import OntologyClass
-from synirmos.storage.write_policy import WritePolicy
 
 AT = datetime(2026, 11, 30, tzinfo=UTC)
 

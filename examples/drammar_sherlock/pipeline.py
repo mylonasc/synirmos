@@ -107,7 +107,6 @@ except ImportError:  # pragma: no cover - direct script execution
         write_explorer_html,
     )
 
-from synirmos import Synirmos, TrustedAccess
 from synirmos.core.contracts import ArtifactSpec, json_fingerprint
 from synirmos.core.documents import SourceSpan
 from synirmos.core.extraction import (
@@ -132,6 +131,7 @@ from synirmos.core.synthesis import SynthesisClaim, SynthesisDecision, Synthesis
 from synirmos.core.temporal import ReadPoint, RevisionTiming, ValidInterval
 from synirmos.extraction.gliner import CPU_TEST_MODEL_ID
 from synirmos.facade import IngestedDocument, KnowledgePublisher, KnowledgeStore
+from synirmos.governance import Synirmos, TrustedAccess
 from synirmos.parsing.chunking import ChunkingSettings, LangChainChunker
 from synirmos.parsing.text import TextParser
 from synirmos.processing.ontology.gliner import gliner_for_release

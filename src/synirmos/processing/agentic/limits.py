@@ -10,6 +10,8 @@ memory-time or wall-clock guarantees.
 
 from __future__ import annotations
 
+from typing import Literal
+
 from pydantic import Field
 
 from ...core.models import FrozenModel
@@ -31,4 +33,5 @@ class JereLimits(FrozenModel):
     request_timeout_seconds: float | None = Field(default=30.0, gt=0.0)
     inline_known_entities: int = Field(default=32, ge=0, le=200)
     enable_graph_tools: bool = Field(default=True)
+    enable_subject_tools: bool | Literal["auto"] = Field(default="auto")
     allow_repeated_entity_quotes: bool = Field(default=True)

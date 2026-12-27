@@ -298,9 +298,13 @@ def test_ungrounded_endpoints_abstain_without_caching(tmp_path):
     first = the_provider.propose(operation, run_id="run:1")
     second = the_provider.propose(operation, run_id="run:2")
 
-    assert first.entities == () and first.relations == ()
+    assert [e.name for e in first.entities] == ["Ada"]
+    assert first.relations == ()
+    assert len(the_provider.report.rejected) == 1
+    assert the_provider.report.rejected[0].kind == "relation"
+    assert the_provider.report.rejected[0].code == "dangling-endpoint"
     assert "topic:invented" in (the_provider.report.reason or "")
-    assert second.entities == ()
+    assert [e.name for e in second.entities] == ["Ada"] and second.relations == ()
     assert the_provider.report.cached is False
     assert the_provider.invocations == 2
 
@@ -654,7 +658,9 @@ def test_invalid_reply_retries_then_accepts(tmp_path, retry):
         AIMessage(content="not JSON") if retry else tool_call("search_entities", {"query": "Ada"})
     )
     model = fake_tool_model(first, AIMessage(content=valid_proposal()))
-    the_provider = provider(model, tmp_path, max_attempts=2)
+    the_provider = provider(
+        model, tmp_path, max_attempts=2, limits=JereLimits(enable_subject_tools=True)
+    )
 
     got = the_provider.propose(operation, run_id="run:1")
 
@@ -667,7 +673,9 @@ def test_invalid_reply_retries_then_accepts(tmp_path, retry):
 def test_attempts_bound_the_retry_loop(tmp_path):
     operation, _ = operation_for()
     model = fake_tool_model(AIMessage(content="not JSON"), AIMessage(content="still not JSON"))
-    the_provider = provider(model, tmp_path, max_attempts=2)
+    the_provider = provider(
+        model, tmp_path, max_attempts=2, limits=JereLimits(enable_subject_tools=True)
+    )
 
     got = the_provider.propose(operation, run_id="run:1")
 
@@ -904,14 +912,27 @@ def test_graph_tools_are_skipped_without_graph_context(tmp_path, monkeypatch):
 
     monkeypatch.setattr(jere_mod, "create_agent", spy_create_agent)
 
-    # Without known_entities/known_relationships, graph tools are omitted.
+    # Without known_entities/known_relationships and when subject fits in prompt,
+    # both graph tools and redundant subject-window tools are omitted by default.
+    auto_no_tools_provider = provider(
+        fake_tool_model(AIMessage(content=valid_proposal())),
+        tmp_path / "auto-no-tools",
+        limits=JereLimits(max_tool_steps=8),
+    )
+    assert auto_no_tools_provider.has_graph_context is False
+    got_auto = auto_no_tools_provider.propose(operation, run_id="run:auto")
+    assert [e.name for e in got_auto.entities] == ["Ada", "Acme"]
+    assert captured_tools[-1] == []
+    assert "No context tools are available" in captured_prompts[-1]
+
+    # When subject tools are explicitly enabled, only subject tools are bound without graph context.
     no_graph_provider = provider(
         fake_tool_model(
             tool_call("search_subject_text", {"query": "Ada"}),
             AIMessage(content=valid_proposal()),
         ),
         tmp_path / "no-graph",
-        limits=JereLimits(max_tool_steps=8),
+        limits=JereLimits(max_tool_steps=8, enable_subject_tools=True),
     )
     assert no_graph_provider.has_graph_context is False
     got = no_graph_provider.propose(operation, run_id="run:no-graph")
@@ -1142,8 +1163,7 @@ def test_inline_known_entities_respects_exposure_and_disable_graph_tools(tmp_pat
     assert got.entities[0].reuse_entity_id == "entity:ada"
     assert "entity:ada" in seen_humans[0]
     assert "entity:secret" not in seen_humans[0]
-    assert "search_entities" not in seen_tools[0]
-    assert set(seen_tools[0]) == {"get_subject_excerpt", "search_subject_text"}
+    assert seen_tools == []
 
     # Reused entities that omit name/class_id are hydrated from the verified exposed record,
     # and relation endpoints referencing {"reuse": ...} or the exposed ID normalize cleanly.

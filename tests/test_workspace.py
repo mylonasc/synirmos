@@ -4,8 +4,9 @@ from datetime import UTC, datetime, timedelta
 
 import pytest
 
-from synirmos import KnowledgeBase, Synirmos
+from synirmos import KnowledgeBase
 from synirmos.core.graph import ApprovalStatus
+from synirmos.governance import Synirmos
 from synirmos.storage.errors import GraphClosedError
 
 

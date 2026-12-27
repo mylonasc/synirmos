@@ -12,7 +12,7 @@ from kg_onto_studio_full import queued_passages, workspace
 from kg_onto_studio_full.main import create_app
 from kg_onto_studio_full.workspace import Workbench
 
-from synirmos.runtime.jobs import TaskProgress
+from synirmos.governance import TaskProgress
 
 JOBS = "/api/jobs"
 SUBMIT = JOBS + "/extract"

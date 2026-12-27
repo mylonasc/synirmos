@@ -36,34 +36,12 @@ from .core.models import (
 )
 
 if TYPE_CHECKING:
-    from .facade import (
-        IngestedDocument,
-        KnowledgePublisher,
-        KnowledgeStore,
-        OntologyGateway,
-        PublicationTrace,
-        PublishedRelease,
-        Session,
-        Synirmos,
-        TrustedAccess,
-        ValidatedProposal,
-    )
+    from .ontology import Ontology
+    from .pipeline import IngestCancelledError, Pipeline
+    from .resumable import IngestHandle, IngestProgress, ResumableIngestReport
+    from .retrieval.context import RetrievalContext
+    from .retrieval.subgraph import StaleSubgraphCursorError, SubgraphPage
     from .workspace import KnowledgeBase
-
-_FACADE_EXPORTS = frozenset(
-    {
-        "IngestedDocument",
-        "KnowledgePublisher",
-        "KnowledgeStore",
-        "OntologyGateway",
-        "PublicationTrace",
-        "PublishedRelease",
-        "Session",
-        "Synirmos",
-        "TrustedAccess",
-        "ValidatedProposal",
-    }
-)
 
 __all__ = [
     "Budgets",
@@ -74,25 +52,24 @@ __all__ = [
     "GitHubSettings",
     "GitSettings",
     "GraphSettings",
+    "IngestCancelledError",
     "IngestEvent",
-    "IngestedDocument",
+    "IngestHandle",
+    "IngestProgress",
     "KnowledgeBase",
-    "KnowledgePublisher",
-    "KnowledgeStore",
     "LOG_LEVEL_ENV",
     "LabelingSettings",
     "LinkingSettings",
-    "OntologyGateway",
+    "Ontology",
     "OrchestrationSettings",
-    "PublicationTrace",
-    "PublishedRelease",
+    "Pipeline",
     "RepositorySpec",
+    "ResumableIngestReport",
+    "RetrievalContext",
     "RuntimeConfig",
-    "Session",
-    "Synirmos",
+    "StaleSubgraphCursorError",
+    "SubgraphPage",
     "TimeWindow",
-    "TrustedAccess",
-    "ValidatedProposal",
     "configure_logging",
     "get_log_level",
     "get_logger",
@@ -103,10 +80,20 @@ __all__ = [
 
 
 def __getattr__(name: str):
+    if name == "Ontology":
+        return import_module(".ontology", __name__).Ontology
     if name == "KnowledgeBase":
         return import_module(".workspace", __name__).KnowledgeBase
-    if name in _FACADE_EXPORTS:
-        return getattr(import_module(".facade", __name__), name)
+    if name == "Pipeline":
+        return import_module(".pipeline", __name__).Pipeline
+    if name == "IngestCancelledError":
+        return import_module(".pipeline", __name__).IngestCancelledError
+    if name in {"IngestHandle", "IngestProgress", "ResumableIngestReport"}:
+        return getattr(import_module(".resumable", __name__), name)
+    if name == "RetrievalContext":
+        return import_module(".retrieval.context", __name__).RetrievalContext
+    if name in {"StaleSubgraphCursorError", "SubgraphPage"}:
+        return getattr(import_module(".retrieval.subgraph", __name__), name)
     raise AttributeError(f"module {__name__!r} has no attribute {name!r}")
 
 

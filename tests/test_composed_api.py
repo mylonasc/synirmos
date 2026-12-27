@@ -8,14 +8,6 @@ from time import perf_counter
 
 import pytest
 
-from synirmos import (
-    IngestedDocument,
-    KnowledgePublisher,
-    PublicationTrace,
-    Synirmos,
-    TrustedAccess,
-    ValidatedProposal,
-)
 from synirmos.core.context import ContextRequest
 from synirmos.core.contracts import ArtifactSpec, json_fingerprint
 from synirmos.core.documents import ChunkContent, ChunkOccurrence, ContentReference, SourceSpan
@@ -38,6 +30,14 @@ from synirmos.core.supports import PublishedSupportRef, ReviewedSupportChange
 from synirmos.core.temporal import ReadPoint, RevisionTiming, ValidInterval
 from synirmos.extraction.fakes import CapitalizedMentionFake
 from synirmos.extraction.profiles import profile_for_extractor
+from synirmos.governance import (
+    IngestedDocument,
+    KnowledgePublisher,
+    PublicationTrace,
+    Synirmos,
+    TrustedAccess,
+    ValidatedProposal,
+)
 from synirmos.parsing.chunking import ChunkingSettings, LangChainChunker
 from synirmos.parsing.text import decode_utf8
 from synirmos.processing.ontology.compiler import compile_schema
@@ -198,7 +198,7 @@ def _write_policy(*sources: str, include_resolved: bool = True) -> WritePolicy:
 
 
 def _collections(*sources: str, include_resolved: bool = True) -> tuple[str, ...]:
-    from synirmos import KnowledgeStore
+    from synirmos.governance import KnowledgeStore
 
     return KnowledgeStore.collections_for(*sources, include_resolved=include_resolved)
 

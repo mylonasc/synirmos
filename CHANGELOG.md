@@ -5,7 +5,67 @@ available on PyPI.
 
 ## [Unreleased]
 
+### Breaking Changes (Priority Architecture Simplification, Epic #154)
+
+- **Top-level governance exports moved to `synirmos.governance` (#163, #164):**
+  `Synirmos`, `KnowledgeStore`, `KnowledgePublisher`, `OntologyGateway`,
+  `Session`, `TrustedAccess`, `PublishedRelease`, `IngestedDocument`,
+  `ValidatedProposal`, and `PublicationTrace` are no longer exported from
+  top-level `synirmos`. Import them from `synirmos.governance` alongside
+  `WritePolicy`, `StagingStore`, `ReviewDecision`, `SqliteJobQueue`,
+  `JobDispatcher`, and `PassageArtifacts`. Top-level `synirmos` now exposes
+  the ordinary workflow (`KnowledgeBase`, `Ontology`, `Pipeline`,
+  `RetrievalContext`) plus neutral config/logging helpers. See
+  `docs/MIGRATION.md`.
+- **Store format & index schema boundaries (no silent conversion):**
+  Local workspaces created by `KnowledgeBase.open` carry a `.synirmos-local-v1`
+  marker and refuse governed `Synirmos.open` stores or non-empty directories
+  without modifying existing data. LanceDB hybrid generations use schema v4
+  (`graph-hybrid-v6`) with typed scalar/multi-owner metadata columns; older or
+  mismatched generations fail closed with `StaleIndexError` until explicitly
+  rebuilt via `kb.sync_index(force_rebuild=True)`.
+- **Removed superseded legacy repository/pipeline modules (#177, PR #178):**
+  Early phase-out retired legacy GitHub/repository crawling pipelines,
+  duplicate document/topic runners, and unused reporting helpers (`-8,849`
+  source LOC / `-8,053` test LOC / `-4,670` markdown LOC) in favor of the
+  source-neutral `Enricher` / `ParserRegistry` / `KnowledgeBase` stack.
+
 ### Added
+
+- **Ordinary local workspace & version-addressed enrichment (#156, #157, #158):**
+  `KnowledgeBase.open(path, ontology=..., embeddings=...)`, `ingest(...)`,
+  `ingest_many(...)`, `ingest_text(...)`, `replace_text(...)`,
+  `withdraw_observation(...)`, `observation(...)`, and read-only `cypher(...)`;
+  source- and language-agnostic `Enricher` / `parse_enriched` /
+  `ParserRegistry`, `Ontology.structural()` / `Ontology.compose(...)`,
+  version-addressed `FileVersion` identities, Python AST, TypeScript/JS,
+  Markdown, and two-parent Git change enrichers, plus `Pipeline` and
+  `extract(passage, schema, context=None)`.
+- **Unified retrieval, SQL filter pushdown & bounded ontology reasoning (#159, #160):**
+  `kb.retrieve(query, mode="hybrid"|"lexical"|"vector"|"graph", ...)` returning
+  `RetrievalContext` (`to_dict`, `to_json`, `to_markdown`, token budget
+  diagnostics, verified citations), validated LanceDB SQL prefilter pushdown
+  (`filters` vs `seed_filters`, support-level multi-owner isolation),
+  `entity_types` + `include_subclasses`, and explainable bounded reasoning
+  (inverse, symmetric, subproperty, cycle-guarded transitive, property chains)
+  with GestaltDB `DatalogEngine` parity.
+- **Context-assisted ingestion & incremental LanceDB sync (#161, #162):**
+  `Pipeline(context="none"|"structural"|"graph"|"hybrid")` with `ExposureSet`
+  delivery, conservative entity linking (#121: `reused_exact_id`, `candidate`,
+  `ambiguous`, `new`; never auto-merges), `kb.sync_index()` with incremental
+  vector reuse and crash-safe `pending.json` resume, `kb.index_ready`,
+  `kb.index_status()`, `kb.last_sync`, and `kb.retire_index(...)`.
+- **Explicit governance namespace & migration guide (#163, #164):**
+  Lazy `synirmos.governance` module separating application review journals and
+  SQLite job queues from ordinary `KnowledgeBase` imports/artifacts,
+  `docs/MIGRATION.md`, migrated S0 workloads (`examples/onto_kg/s0_migrated.py`),
+  and S0 vs S9 release evidence (`docs/S9_RELEASE_EVIDENCE.md`).
+
+- Direct `Ontology.from_dict` / local `Ontology.load` entry points with a shared
+  vocabulary, extraction schema and cached GestaltDB compilation (#156 / S1B).
+  No database activation or artifact export is required. GLiNER/Relex factories
+  reuse the same vocabulary projection; description-free model options are
+  explicit and fingerprinted. No stored data, approval or ID migration is implied.
 
 - Natural-phrase label projection for GLiNER-family extractors (#149, refs
   #119): `natural_phrase_label` in `synirmos.processing.ontology.gliner`

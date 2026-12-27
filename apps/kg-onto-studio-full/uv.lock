@@ -654,7 +654,7 @@ dependencies = [
     { name = "fastapi" },
     { name = "httpx" },
     { name = "langsmith" },
-    { name = "synirmos" },
+    { name = "synirmos", extra = ["ollama", "openai"] },
     { name = "uvicorn" },
 ]
 
@@ -685,10 +685,10 @@ requires-dist = [
     { name = "fastapi", specifier = ">=0.115,<1" },
     { name = "httpx", specifier = ">=0.29,<1" },
     { name = "langsmith", specifier = ">=0.3,<1" },
-    { name = "synirmos", editable = "../../" },
     { name = "synirmos", extras = ["gliner"], marker = "extra == 'gliner'", editable = "../../" },
     { name = "synirmos", extras = ["gliner-relex"], marker = "extra == 'gliner-relex'", editable = "../../" },
     { name = "synirmos", extras = ["ollama"], marker = "extra == 'ollama'", editable = "../../" },
+    { name = "synirmos", extras = ["ollama", "openai"], editable = "../../" },
     { name = "synirmos", extras = ["openai"], marker = "extra == 'openai'", editable = "../../" },
     { name = "synirmos", extras = ["rag"], marker = "extra == 'indexed'", editable = "../../" },
     { name = "uvicorn", specifier = ">=0.30,<1" },

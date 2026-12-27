@@ -1,14 +1,12 @@
 # Epic trackers
 
-Use the [guides](../README.md) for supported workflows. Record proposed changes, issue ownership and acceptance in the relevant tracker below. Use Git and PRs for checkpoint history.
+Use the [guides](../README.md) for supported workflows. Record proposed changes, issue ownership and acceptance in the active tracker below. Use Git and PRs for checkpoint history.
 
 | Scope | Tracker |
 | --- | --- |
-| **Priority architecture and delivery order** | [Architecture simplification #154](../EPIC_PRIORITY_ARCH_SIMPLIFICATION.md) — supersedes conflicting targets below |
-| Temporal reasoning and performance follow-ups | [Decoupling execution status](EPIC_DECOUPLING.md#execution-status--update-during-delivery) |
-| Parser and publication API review, shared document infrastructure, recovery and scale | [Decoupling](EPIC_DECOUPLING.md#documentation-and-api-review--pr-91) |
-| Document graph, ontology growth and retrieval | [ONTO-KG](EPIC_ONTO_KG.md) |
+| **Priority architecture and delivery order** | [Architecture simplification #154](../EPIC_PRIORITY_ARCH_SIMPLIFICATION.md) — primary active roadmap |
+| Document graph, ontology growth and retrieval (historical context) | [ONTO-KG](EPIC_ONTO_KG.md) |
 | Extraction agent, tools and evaluation | [JERE](EPIC_JERE.md) |
 | Git capture, language parsers and hosting providers | [Repository extensions](EPIC_REPOSITORY.md) |
 
-Historical records: [ontology simplification](EPIC_REFACTOR_ONTO.md), [original repository workload](EPIC_REPOSITORY_ORIGINAL.md), [PR 23 review](PR23_CORRECTNESS_REVIEW.md).
+Superseded historical trackers (`EPIC_DECOUPLING.md`, `EPIC_REFACTOR_ONTO.md`, `EPIC_REPOSITORY_ORIGINAL.md`, `PR23_CORRECTNESS_REVIEW.md`, `refactor_onto/`) were retired under [#177](https://github.com/mylonasc/synirmos/issues/177) and remain preserved in Git history (see tag/commit `a4be516`).

@@ -391,6 +391,16 @@ class WriteLimits(ContractModel):
     max_records: StrictInt = Field(default=256, ge=1)
     max_payload_bytes: StrictInt = Field(default=1024 * 1024, ge=1)
 
+    @classmethod
+    def for_large_document(
+        cls,
+        *,
+        max_records: int = 2048,
+        max_payload_bytes: int = 16 * 1024 * 1024,
+    ) -> WriteLimits:
+        """Bounded write limits sized for multi-chunk chapters or large single documents."""
+        return cls(max_records=max_records, max_payload_bytes=max_payload_bytes)
+
 
 class GraphWriteBatch(ContractModel):
     """One bounded intent batch, not a journal/DB atomicity promise.

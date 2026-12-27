@@ -13,10 +13,8 @@ from synirmos.core.ports.extraction import ExtractionActivity, observe_extractio
 from synirmos.extraction.correction import CorrectingExtractor
 from synirmos.extraction.fakes import CapitalizedMentionFake
 from synirmos.extraction.profiles import profile_for_extractor, propose_and_validate
-from synirmos.facade import PublishedRelease
+from synirmos.governance import PassageArtifact, PublishedRelease, TaskProgress
 from synirmos.processing.ontology.compiler import compile_schema, correction_policy_for_release
-from synirmos.runtime.extraction_jobs import PassageArtifact
-from synirmos.runtime.jobs import TaskProgress
 
 from . import models, workflow
 from .workspace import RESOLVED

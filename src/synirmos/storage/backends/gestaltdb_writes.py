@@ -231,6 +231,10 @@ class _Admission:
     destinations: dict[tuple[str, str], StoredWrite | None] = field(default_factory=dict)
     destination_versions: dict[tuple[str, str], list[Version]] = field(default_factory=dict)
     payload_bytes: int = 0
+    horizon: int = field(init=False)
+
+    def __post_init__(self) -> None:
+        self.horizon = self.db.temporal.sequence()[0]
 
     def audit(self, version: Version) -> StoredWrite:
         if version.version_id in self.audits:
@@ -267,18 +271,19 @@ class _Admission:
         key = (kind, logical_id)
         if key in self.destinations:
             return self.destinations[key]
-        versions = (
-            self.db.temporal.iter_node_versions(logical_id)
-            if kind == "node"
-            else self.db.temporal.iter_edge_versions(logical_id)
-        )
         latest = None
-        history = []
-        # Conservative: authority must cover all retained destination versions,
-        # not just an incoming record that claims a different source/collection.
-        for version in versions:
-            latest = self.audit(version)
-            history.append(version)
+        history: list[Version] = []
+        if self.horizon > 0:
+            versions = (
+                self.db.temporal.iter_node_versions(logical_id)
+                if kind == "node"
+                else self.db.temporal.iter_edge_versions(logical_id)
+            )
+            # Conservative: authority must cover all retained destination versions,
+            # not just an incoming record that claims a different source/collection.
+            for version in versions:
+                latest = self.audit(version)
+                history.append(version)
         current = self.db.get_node(logical_id) if kind == "node" else self.db.get_edge(logical_id)
         retract = latest is not None and latest.write.intent.operation == WriteOperation.RETRACT
         if latest is None or (retract and kind == "edge"):

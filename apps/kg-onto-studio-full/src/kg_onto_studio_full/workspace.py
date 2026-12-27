@@ -23,7 +23,13 @@ from synirmos.core.extraction import ExtractionSubject
 from synirmos.core.graph import ApprovalStatus, GraphScope
 from synirmos.core.limits import ReadLimits
 from synirmos.core.temporal import ReadPoint, RevisionTiming, ValidInterval
-from synirmos.facade import KnowledgeStore, PublishedRelease, Session, TrustedAccess
+from synirmos.governance import (
+    KnowledgeStore,
+    PublishedRelease,
+    Session,
+    TrustedAccess,
+    WritePolicy,
+)
 from synirmos.parsing.chunking import ChunkingSettings, LangChainChunker
 from synirmos.parsing.text import TextParser
 from synirmos.processing.ontology.document import OntologyDocument
@@ -35,7 +41,6 @@ from synirmos.storage.mappings.ontology import GraphOntologyContextProvider
 from synirmos.storage.mappings.rule_pack import RulePackMapper
 from synirmos.storage.ontology import ontology_bundle_profile
 from synirmos.storage.readers import GestaltReadSessionFactory
-from synirmos.storage.write_policy import WritePolicy
 
 from .structure import captured_sections
 
@@ -103,11 +108,16 @@ class Workspace:
                 raise GraphError(
                     "Workspace is busy; retry after the other request finishes"
                 ) from exc
-            for folder in ("graph", "index", "artifacts"):
+            for folder in ("graph", "index", "artifacts", "simple_kb"):
                 target = self.root / folder
                 if target.exists():
                     shutil.rmtree(target)
-            for filename in ("staging.jsonl", "agent-cache.json"):
+            for filename in (
+                "staging.jsonl",
+                "agent-cache.json",
+                "simple_kb_meta.json",
+                "simple-agent-cache.json",
+            ):
                 (self.root / filename).unlink(missing_ok=True)
             with closing(
                 sqlite3.connect(self.root / "catalog.sqlite3", check_same_thread=False)

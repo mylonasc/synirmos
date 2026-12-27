@@ -22,59 +22,13 @@ projection changes (Refs #149).
 
 from __future__ import annotations
 
-import re
 from typing import Any
 
 from ...extraction.gliner import GlinerExtractor
 from ...extraction.gliner_relex import GlinerRelexExtractor
 from .compiler import compile_schema
 from .models import OntologyRelease
-
-#: lower->Upper (``holdsAsset``) and acronym->word (``XMLParser``) boundaries.
-_CAMEL_BOUNDARY = re.compile(r"(?<=[a-z0-9])(?=[A-Z])|(?<=[A-Z])(?=[A-Z][a-z])")
-
-
-def natural_phrase_label(name: str) -> str:
-    """Project an ontology member name to a natural-phrase model label.
-
-    Deterministic and lossless for round-tripping back through the
-    extractor's casefolded reverse map: underscores become spaces, ASCII
-    camelCase boundaries are split, and words containing lowercase letters
-    are lowercased (``holdsAsset`` -> ``holds asset``, ``ConflictedAlly`` ->
-    ``conflicted ally``, ``works_for`` -> ``works for``, ``Person`` ->
-    ``person``). All-caps acronym runs are kept verbatim (``CCH`` stays
-    ``CCH``). Collision resolution happens in ``_projected_names`` before
-    any label reaches an extractor.
-    """
-
-    spaced = _CAMEL_BOUNDARY.sub(" ", name.replace("_", " "))
-    words = [word for word in spaced.split() if word]
-    words = [word if word.isupper() else word.lower() for word in words]
-    return " ".join(words)
-
-
-def _projected_names(names: dict[str, str]) -> dict[str, str]:
-    """Apply :func:`natural_phrase_label` with deterministic collision fallback.
-
-    IDs are processed in sorted order; an ID whose projected label would
-    collide with an earlier one keeps its raw name instead (a release with
-    both ``holdsAsset`` and ``holds_asset`` never silently merges their
-    model behaviour). Genuine collisions on the raw names stay a hard error
-    in the extractor's own collision-checked round trip.
-    """
-
-    projected: dict[str, str] = {}
-    taken: set[str] = set()
-    for entity_id in sorted(names):
-        raw = names[entity_id]
-        phrase = natural_phrase_label(raw)
-        if phrase.casefold() not in taken:
-            projected[entity_id] = phrase
-            taken.add(phrase.casefold())
-        else:
-            projected[entity_id] = raw
-            taken.add(raw.strip().casefold())
-    return projected
+from .vocabulary import Vocabulary, natural_phrase_label
 
 
 def gliner_for_release(
@@ -107,31 +61,10 @@ def relex_for_release(
 
 def _for_release(extractor, release, project_labels: bool, options: dict[str, Any]):
     schema = compile_schema(release)
-    classes = set(schema.allowed_classes)
-    predicates = set(schema.allowed_predicates)
-    class_names = {item.class_id: item.name for item in release.classes if item.class_id in classes}
-    predicate_names = {
-        item.property_id: item.name for item in release.properties if item.property_id in predicates
-    }
-    if project_labels:
-        class_names = _projected_names(class_names)
-        predicate_names = _projected_names(predicate_names)
-    return extractor(
-        schema,
-        class_labels=class_names,
-        predicate_labels=predicate_names,
-        label_descriptions={
-            item.class_id: item.definition
-            for item in release.classes
-            if item.class_id in classes and item.definition.strip()
-        },
-        predicate_descriptions={
-            item.property_id: item.definition
-            for item in release.properties
-            if item.property_id in predicates and item.definition.strip()
-        },
-        **options,
-    )
+    vocabulary = Vocabulary.from_release(release, schema)
+    projected = vocabulary.extractor_options(projected=project_labels)
+    projected.update(options)
+    return extractor(schema, **projected)
 
 
 __all__ = [

@@ -29,7 +29,7 @@ from contextvars import copy_context
 from dataclasses import dataclass
 from threading import Lock
 from time import perf_counter
-from typing import TYPE_CHECKING, Any, Self
+from typing import TYPE_CHECKING, Any, Literal, Self
 
 from langchain.agents import create_agent
 from langchain.agents.middleware import AgentMiddleware
@@ -63,7 +63,7 @@ from .common import (
     parse_json_object,
 )
 from .discourse import DiscourseWindow
-from .evidence_spans import evidence_span_for, evidence_spans_for
+from .evidence_spans import evidence_span_and_quote_for, evidence_spans_and_quotes_for
 from .limits import JERE_METHOD, JERE_METHOD_VERSION, JereLimits
 from .parsing_context import ExposureParsingContext
 from .prompts import (
@@ -75,7 +75,7 @@ from .prompts import (
 )
 from .vocabulary import ProposerVocabulary
 
-JERE_CACHE_NAMESPACE = "jere-neutral-v5"
+JERE_CACHE_NAMESPACE = "jere-neutral-v6"
 
 _LOGGER = get_logger(__name__)
 
@@ -112,6 +112,17 @@ class _AttemptActivity(AgentMiddleware):
 
 
 @dataclass(frozen=True)
+class RejectedCandidate:
+    """One candidate rejected during JERE translation, preserved for correction or audit."""
+
+    kind: Literal["entity", "relation"]
+    key: str
+    code: str
+    reason: str
+    raw: dict[str, Any]
+
+
+@dataclass(frozen=True)
 class ProposalReport:
     """Diagnostic outcome of the last proposal."""
 
@@ -119,6 +130,7 @@ class ProposalReport:
     tool_steps: int = 0
     abstained: bool = False
     reason: str | None = None
+    rejected: tuple[RejectedCandidate, ...] = ()
 
 
 class _SearchArgs(BaseModel):
@@ -435,11 +447,23 @@ class JereExtractor:
         """Return whether any graph entities or relationships are exposed to tools."""
         return bool(self._known_entities or self._known_relationships)
 
-    def _active_tool_signatures(self) -> tuple[tuple[str, str, type[BaseModel]], ...]:
+    def _active_tool_signatures(
+        self, *, include_subject_tools: bool | None = None
+    ) -> tuple[tuple[str, str, type[BaseModel]], ...]:
         if self._limits.max_tool_steps == 0:
             return ()
         use_graph = self.has_graph_context and self._limits.enable_graph_tools
-        return _TOOL_SIGNATURES if use_graph else _SUBJECT_TOOL_SIGNATURES
+        if include_subject_tools is None:
+            use_subject = self._limits.enable_subject_tools is not False
+        else:
+            use_subject = include_subject_tools
+        if use_graph and use_subject:
+            return _TOOL_SIGNATURES
+        if use_graph:
+            return _GRAPH_TOOL_SIGNATURES
+        if use_subject:
+            return _SUBJECT_TOOL_SIGNATURES
+        return ()
 
     @property
     def discourse(self) -> DiscourseWindow | None:
@@ -503,6 +527,7 @@ class JereExtractor:
             implementation_version=self.prompt_version,
             config_fingerprint=json_fingerprint(
                 {
+                    "subject_tools_mode": self._limits.enable_subject_tools,
                     "tools": [
                         {
                             "name": name,
@@ -510,7 +535,7 @@ class JereExtractor:
                             "params": sorted(schema.model_json_schema().get("properties", {})),
                         }
                         for name, description, schema in self._active_tool_signatures()
-                    ]
+                    ],
                 }
             ),
         )
@@ -638,11 +663,19 @@ class JereExtractor:
         max_relations: int,
         max_evidence: int,
     ) -> ExtractionCandidates:
+        subject = operation.subject
         use_graph_tools = self.has_graph_context and self._limits.enable_graph_tools
+        subject_mode = self._limits.enable_subject_tools
+        use_subject_tools = (
+            len(subject.text) > self._limits.max_context_chars
+            if subject_mode == "auto"
+            else bool(subject_mode)
+        )
         tools = _tools_for(
             context,
             self._limits,
             include_graph_tools=use_graph_tools,
+            include_subject_tools=use_subject_tools,
         )
         activity = current_extraction_activity()
         agent = (
@@ -650,7 +683,6 @@ class JereExtractor:
             if activity is None
             else None
         )
-        subject = operation.subject
         exposed_ids = set(operation.exposure.entity_ids)
         exposed_entities = tuple(e for e in self._known_entities if e.entity_id in exposed_ids)
         known_block = render_known_entities(
@@ -664,6 +696,8 @@ class JereExtractor:
         reason: str | None = None
         failure: str | None = None
         tool_steps = 0
+        best_partial: tuple[ExtractionCandidates, tuple[RejectedCandidate, ...], int] | None = None
+        last_rejected: tuple[RejectedCandidate, ...] = ()
         timeout = self._limits.request_timeout_seconds
         tool_names = [tool.name for tool in tools]
         with log_stage("extraction.jere", model=self.model_id, run_id=run_id):
@@ -772,7 +806,7 @@ class JereExtractor:
                     history.append(feedback_message(f"Invalid proposal: {reason}."))
                     continue
                 try:
-                    candidates = self._candidates_from_payload(
+                    candidates, rejected = self._translate_payload(
                         answer,
                         operation,
                         run_id,
@@ -791,6 +825,28 @@ class JereExtractor:
                     )
                     history.append(feedback_message(f"Invalid proposal: {reason}."))
                     continue
+                if rejected:
+                    last_rejected = rejected
+                    reason = "; ".join(item.reason for item in rejected[:3])
+                    failure = "jere-invalid-proposal"
+                    if candidates.entities or candidates.relations:
+                        best_partial = _pick_best_partial(
+                            best_partial, (candidates, rejected, tool_steps)
+                        )
+                    if attempt < self._settings.max_attempts:
+                        _LOGGER.warning(
+                            "JERE attempt %d/%d had %d rejected candidate(s) "
+                            "(kept %d entities, %d relations); requesting correction: %s",
+                            attempt,
+                            self._settings.max_attempts,
+                            len(rejected),
+                            len(candidates.entities),
+                            len(candidates.relations),
+                            reason,
+                        )
+                        history.append(feedback_message(_format_rejection_feedback(rejected)))
+                        continue
+                    break
                 if not candidates.entities and not candidates.relations:
                     reason = "model abstained"
                     failure = None
@@ -812,14 +868,37 @@ class JereExtractor:
                     tool_steps,
                 )
                 return candidates
+            if best_partial is not None:
+                kept, rejected_items, partial_steps = best_partial
+                summary = "; ".join(item.reason for item in rejected_items[:3])
+                self._report = ProposalReport(
+                    tool_steps=partial_steps,
+                    abstained=False,
+                    reason=summary,
+                    rejected=rejected_items,
+                )
+                _LOGGER.warning(
+                    "JERE accepted partial proposal: entities=%d relations=%d "
+                    "rejected=%d tool_steps=%d reason=%s",
+                    len(kept.entities),
+                    len(kept.relations),
+                    len(rejected_items),
+                    partial_steps,
+                    summary,
+                )
+                return kept
             self._report = ProposalReport(
-                tool_steps=tool_steps, abstained=True, reason=reason or "no attempts made"
+                tool_steps=tool_steps,
+                abstained=True,
+                reason=reason or "no attempts made",
+                rejected=last_rejected,
             )
             if activity is not None and failure is not None:
                 activity.fail(failure)
             _LOGGER.warning(
-                "JERE proposal abstained: reason=%s tool_steps=%d",
+                "JERE proposal abstained: reason=%s rejected=%d tool_steps=%d",
                 self._report.reason,
+                len(last_rejected),
                 tool_steps,
             )
             return ExtractionCandidates(operation=operation, run_id=run_id)
@@ -847,7 +926,7 @@ class JereExtractor:
 
     # -- proposal translation -------------------------------------------------
 
-    def _candidates_from_payload(
+    def _translate_payload(
         self,
         payload: dict[str, Any],
         operation: ExtractionOperation,
@@ -856,8 +935,8 @@ class JereExtractor:
         max_entities: int | None = None,
         max_relations: int | None = None,
         max_evidence: int | None = None,
-    ) -> ExtractionCandidates:
-        """Translate one model object into neutral candidates; fail closed."""
+    ) -> tuple[ExtractionCandidates, tuple[RejectedCandidate, ...]]:
+        """Translate one model object into valid candidates plus a rejected list."""
         entity_limit = self._limits.max_entities if max_entities is None else max_entities
         relation_limit = self._limits.max_relations if max_relations is None else max_relations
         evidence_limit = (
@@ -866,7 +945,7 @@ class JereExtractor:
         if not isinstance(payload, dict):
             raise ValueError("proposal must be a JSON object")
         if payload.get("abstained"):
-            return ExtractionCandidates(operation=operation, run_id=run_id)
+            return ExtractionCandidates(operation=operation, run_id=run_id), ()
         raw_entities = payload.get("entities", [])
         raw_relations = payload.get("relations", [])
         if not isinstance(raw_entities, list) or not isinstance(raw_relations, list):
@@ -879,7 +958,9 @@ class JereExtractor:
             raise ValueError(
                 f"proposal has {len(raw_relations)} relations; at most {relation_limit} allowed"
             )
+
         entities: list[EntityCandidate] = []
+        rejected: list[RejectedCandidate] = []
         keys: set[str] = set()
         reuse_to_key: dict[str, str] = {}
         exposed_by_id = {
@@ -887,99 +968,251 @@ class JereExtractor:
             for e in self._known_entities
             if e.entity_id in operation.exposure.entity_ids
         }
+        max_occ = max(1, min(8, evidence_limit))
         for index, item in enumerate(raw_entities):
-            if not isinstance(item, dict):
-                raise ValueError(f"entity {index} must be an object")
-            key = str(item.get("key", "")).strip() or f"e{index}"
-            if key in keys:
-                raise ValueError(f"duplicate entity key {key!r}")
-            keys.add(key)
-            reuse = item.get("reuse")
-            if reuse is not None:
-                if not isinstance(reuse, str) or reuse not in operation.exposure.entity_ids:
-                    raise ValueError(
-                        f"entity {key!r} reuses an entity that was not exposed: {reuse!r}"
-                    )
-                reuse_to_key.setdefault(reuse, key)
-            name, class_id = _hydrate_reused_entity(
-                item, exposed_by_id.get(reuse) if reuse else None
+            entity, err = self._translate_entity(
+                index,
+                item,
+                operation,
+                keys=keys,
+                reuse_to_key=reuse_to_key,
+                exposed_by_id=exposed_by_id,
+                max_occurrences=max_occ,
             )
-            if not isinstance(name, str) or not name.strip():
-                raise ValueError(f"entity {key!r} needs a nonblank name")
-            self._vocabulary.check_class(class_id)
-            quotes = item.get("evidence_quotes", [])
-            if not isinstance(quotes, list) or not quotes:
-                raise ValueError(f"entity {key!r} needs at least one evidence quote")
-            spans = self._verified_entity_spans(
-                operation, key, quotes, max_occurrences=max(1, min(8, evidence_limit))
-            )
-            entities.append(
-                EntityCandidate(
-                    operation_id=operation.operation_id,
-                    local_key=key,
-                    name=name,
-                    class_id=class_id,
-                    evidence=spans,
-                    reuse_entity_id=reuse,
-                    attributes=item.get("attributes", {}),
-                    valid_interval=item.get("valid_interval"),
-                )
-            )
+            if err is not None:
+                rejected.append(err)
+            elif entity is not None:
+                entities.append(entity)
+
         relations: list[RelationCandidate] = []
         for index, item in enumerate(raw_relations):
-            if not isinstance(item, dict):
-                raise ValueError(f"relation {index} must be an object")
-            key = str(item.get("key", "")).strip() or f"r{index}"
-            subject_key = _resolve_relation_endpoint(item.get("source"), keys, reuse_to_key)
-            object_key = _resolve_relation_endpoint(item.get("target"), keys, reuse_to_key)
-            predicate_id = str(item.get("predicate_id", item.get("relation", "")))
-            if subject_key not in keys or object_key not in keys:
-                missing = subject_key if subject_key not in keys else object_key
-                raise ValueError(
-                    f"relation {key!r} endpoint {missing!r} is not a declared entity key"
-                )
-            self._vocabulary.check_predicate(predicate_id)
-            polarity = str(item.get("polarity", "positive")).strip().lower()
-            if polarity not in ("positive", "negative"):
-                raise ValueError(f"relation {key!r} has unknown polarity {polarity!r}")
-            quotes = item.get("evidence_quotes", [])
-            if not isinstance(quotes, list) or not quotes:
-                raise ValueError(f"relation {key!r} needs at least one evidence quote")
-            spans = tuple(self._verified_span(operation, key, quote) for quote in quotes)
-            relations.append(
-                RelationCandidate(
-                    operation_id=operation.operation_id,
-                    local_key=key,
-                    subject_key=subject_key,
-                    predicate_id=predicate_id,
-                    object_key=object_key,
-                    polarity=ClaimPolarity(polarity),
-                    epistemic_world=item.get("epistemic_world", "world"),
-                    holder_agent_id=item.get("holder_agent_id"),
-                    attributes=item.get("attributes", {}),
-                    valid_interval=item.get("valid_interval"),
-                    evidence=spans,
-                )
+            relation, err = self._translate_relation(
+                index, item, operation, keys=keys, reuse_to_key=reuse_to_key
             )
+            if err is not None:
+                rejected.append(err)
+            elif relation is not None:
+                relations.append(relation)
+
         total_evidence = sum(len(item.evidence) for item in (*entities, *relations))
         if total_evidence > evidence_limit:
             raise ValueError(
                 f"proposal has {total_evidence} evidence spans; at most {evidence_limit} allowed"
             )
-        return ExtractionCandidates(
-            operation=operation, run_id=run_id, entities=tuple(entities), relations=tuple(relations)
+        return (
+            ExtractionCandidates(
+                operation=operation,
+                run_id=run_id,
+                entities=tuple(entities),
+                relations=tuple(relations),
+            ),
+            tuple(rejected),
         )
+
+    def _translate_entity(
+        self,
+        index: int,
+        item: Any,
+        operation: ExtractionOperation,
+        *,
+        keys: set[str],
+        reuse_to_key: dict[str, str],
+        exposed_by_id: dict[str, EntityRecord],
+        max_occurrences: int,
+    ) -> tuple[EntityCandidate | None, RejectedCandidate | None]:
+        if not isinstance(item, dict):
+            return None, RejectedCandidate(
+                kind="entity",
+                key=f"e{index}",
+                code="invalid-candidate",
+                reason=f"entity {index} must be an object",
+                raw={"value": repr(item)},
+            )
+        key = str(item.get("key", "")).strip() or f"e{index}"
+        if key in keys:
+            return None, RejectedCandidate(
+                kind="entity",
+                key=key,
+                code="duplicate-key",
+                reason=f"duplicate entity key {key!r}",
+                raw=dict(item),
+            )
+        reuse = item.get("reuse")
+        if reuse is not None and (
+            not isinstance(reuse, str) or reuse not in operation.exposure.entity_ids
+        ):
+            return None, RejectedCandidate(
+                kind="entity",
+                key=key,
+                code="invalid-reuse",
+                reason=f"entity {key!r} reuses an entity that was not exposed: {reuse!r}",
+                raw=dict(item),
+            )
+        name, class_id = _hydrate_reused_entity(
+            item, exposed_by_id.get(reuse) if isinstance(reuse, str) else None
+        )
+        if not isinstance(name, str) or not name.strip():
+            return None, RejectedCandidate(
+                kind="entity",
+                key=key,
+                code="invalid-candidate",
+                reason=f"entity {key!r} needs a nonblank name",
+                raw=dict(item),
+            )
+        try:
+            self._vocabulary.check_class(class_id)
+        except ValueError as exc:
+            return None, RejectedCandidate(
+                kind="entity", key=key, code="unknown-class", reason=str(exc), raw=dict(item)
+            )
+        quotes = item.get("evidence_quotes", [])
+        if not isinstance(quotes, list) or not quotes:
+            return None, RejectedCandidate(
+                kind="entity",
+                key=key,
+                code="missing-quote",
+                reason=f"entity {key!r} needs at least one evidence quote",
+                raw=dict(item),
+            )
+        try:
+            spans = self._verified_entity_spans(
+                operation, key, quotes, max_occurrences=max_occurrences
+            )
+            candidate = EntityCandidate(
+                operation_id=operation.operation_id,
+                local_key=key,
+                name=name,
+                class_id=class_id,
+                evidence=spans,
+                reuse_entity_id=reuse,
+                attributes=item.get("attributes", {}),
+                valid_interval=item.get("valid_interval"),
+            )
+        except ValueError as exc:
+            return None, RejectedCandidate(
+                kind="entity",
+                key=key,
+                code=_rejection_code(str(exc)),
+                reason=str(exc),
+                raw=dict(item),
+            )
+        keys.add(key)
+        if isinstance(reuse, str):
+            reuse_to_key.setdefault(reuse, key)
+        return candidate, None
+
+    def _translate_relation(
+        self,
+        index: int,
+        item: Any,
+        operation: ExtractionOperation,
+        *,
+        keys: set[str],
+        reuse_to_key: dict[str, str],
+    ) -> tuple[RelationCandidate | None, RejectedCandidate | None]:
+        if not isinstance(item, dict):
+            return None, RejectedCandidate(
+                kind="relation",
+                key=f"r{index}",
+                code="invalid-candidate",
+                reason=f"relation {index} must be an object",
+                raw={"value": repr(item)},
+            )
+        key = str(item.get("key", "")).strip() or f"r{index}"
+        subject_key = _resolve_relation_endpoint(item.get("source"), keys, reuse_to_key)
+        object_key = _resolve_relation_endpoint(item.get("target"), keys, reuse_to_key)
+        if subject_key not in keys or object_key not in keys:
+            missing = subject_key if subject_key not in keys else object_key
+            return None, RejectedCandidate(
+                kind="relation",
+                key=key,
+                code="dangling-endpoint",
+                reason=f"relation {key!r} endpoint {missing!r} is not a declared entity key",
+                raw=dict(item),
+            )
+        predicate_id = str(item.get("predicate_id", item.get("relation", "")))
+        try:
+            self._vocabulary.check_predicate(predicate_id)
+        except ValueError as exc:
+            return None, RejectedCandidate(
+                kind="relation", key=key, code="unknown-predicate", reason=str(exc), raw=dict(item)
+            )
+        polarity = str(item.get("polarity", "positive")).strip().lower()
+        if polarity not in ("positive", "negative"):
+            return None, RejectedCandidate(
+                kind="relation",
+                key=key,
+                code="invalid-candidate",
+                reason=f"relation {key!r} has unknown polarity {polarity!r}",
+                raw=dict(item),
+            )
+        quotes = item.get("evidence_quotes", [])
+        if not isinstance(quotes, list) or not quotes:
+            return None, RejectedCandidate(
+                kind="relation",
+                key=key,
+                code="missing-quote",
+                reason=f"relation {key!r} needs at least one evidence quote",
+                raw=dict(item),
+            )
+        try:
+            spans = tuple(self._verified_span(operation, key, quote) for quote in quotes)
+            candidate = RelationCandidate(
+                operation_id=operation.operation_id,
+                local_key=key,
+                subject_key=subject_key,
+                predicate_id=predicate_id,
+                object_key=object_key,
+                polarity=ClaimPolarity(polarity),
+                epistemic_world=item.get("epistemic_world", "world"),
+                holder_agent_id=item.get("holder_agent_id"),
+                attributes=item.get("attributes", {}),
+                valid_interval=item.get("valid_interval"),
+                evidence=spans,
+            )
+        except ValueError as exc:
+            return None, RejectedCandidate(
+                kind="relation",
+                key=key,
+                code=_rejection_code(str(exc)),
+                reason=str(exc),
+                raw=dict(item),
+            )
+        return candidate, None
+
+    def _candidates_from_payload(
+        self,
+        payload: dict[str, Any],
+        operation: ExtractionOperation,
+        run_id: str,
+        *,
+        max_entities: int | None = None,
+        max_relations: int | None = None,
+        max_evidence: int | None = None,
+    ) -> ExtractionCandidates:
+        """Translate one model object into neutral candidates (strict helper)."""
+        candidates, rejected = self._translate_payload(
+            payload,
+            operation,
+            run_id,
+            max_entities=max_entities,
+            max_relations=max_relations,
+            max_evidence=max_evidence,
+        )
+        if rejected:
+            raise ValueError(rejected[0].reason)
+        return candidates
 
     def _verified_span(self, operation: ExtractionOperation, key: str, quote: Any) -> EvidenceSpan:
         if not isinstance(quote, str) or not quote:
             raise ValueError(f"candidate {key!r} needs nonblank evidence quotes")
         try:
-            span = evidence_span_for(operation.subject, quote)
+            span, verbatim = evidence_span_and_quote_for(operation.subject, quote)
         except LookupError as exc:
             raise ValueError(f"candidate {key!r} evidence is not grounded: {exc}") from exc
         except ContentMismatchError as exc:
             raise ValueError(f"candidate {key!r} evidence mismatch: {exc}") from exc
-        return EvidenceSpan(span=span, quote=quote, encoding=operation.subject.revision.encoding)
+        return EvidenceSpan(span=span, quote=verbatim, encoding=operation.subject.revision.encoding)
 
     def _verified_entity_spans(
         self,
@@ -998,24 +1231,56 @@ class JereExtractor:
             if not isinstance(quote, str) or not quote:
                 raise ValueError(f"candidate {key!r} needs nonblank evidence quotes")
             try:
-                spans = evidence_spans_for(
+                pairs = evidence_spans_and_quotes_for(
                     operation.subject, quote, max_occurrences=max_occurrences
                 )
             except LookupError as exc:
                 raise ValueError(f"candidate {key!r} evidence is not grounded: {exc}") from exc
             except ContentMismatchError as exc:
                 raise ValueError(f"candidate {key!r} evidence mismatch: {exc}") from exc
-            for span in spans:
+            for span, verbatim in pairs:
                 bounds = (span.start, span.end)
                 if bounds not in seen:
                     seen.add(bounds)
-                    collected.append(EvidenceSpan(span=span, quote=quote, encoding=encoding))
+                    collected.append(EvidenceSpan(span=span, quote=verbatim, encoding=encoding))
         return tuple(collected)
 
 
 # ---------------------------------------------------------------------------
 # Prompt and rendering helpers (pure; no I/O, no model calls)
 # ---------------------------------------------------------------------------
+
+
+def _rejection_code(reason: str) -> str:
+    lowered = reason.lower()
+    if "ambiguous" in lowered:
+        return "ambiguous-quote"
+    if "not grounded" in lowered or "evidence mismatch" in lowered:
+        return "ungrounded-quote"
+    return "invalid-candidate"
+
+
+def _pick_best_partial(
+    current: tuple[ExtractionCandidates, tuple[RejectedCandidate, ...], int] | None,
+    challenger: tuple[ExtractionCandidates, tuple[RejectedCandidate, ...], int],
+) -> tuple[ExtractionCandidates, tuple[RejectedCandidate, ...], int]:
+    if current is None:
+        return challenger
+    cur_c, cur_r, _ = current
+    new_c, new_r, _ = challenger
+    cur_score = (len(cur_c.entities) + len(cur_c.relations), -len(cur_r))
+    new_score = (len(new_c.entities) + len(new_c.relations), -len(new_r))
+    return challenger if new_score >= cur_score else current
+
+
+def _format_rejection_feedback(rejected: Sequence[RejectedCandidate]) -> str:
+    lines = [
+        "Some candidates were rejected (fix their quotes/classes/endpoints or omit them, "
+        "and return the complete corrected JSON proposal):"
+    ]
+    for item in rejected[:8]:
+        lines.append(f"- {item.kind} {item.key} ({item.code}): {item.reason}")
+    return "\n".join(lines)
 
 
 def _hydrate_reused_entity(item: dict[str, Any], known: EntityRecord | None) -> tuple[Any, Any]:
@@ -1078,8 +1343,9 @@ def _tools_for(
     limits: JereLimits,
     *,
     include_graph_tools: bool = True,
+    include_subject_tools: bool = True,
 ) -> list[StructuredTool]:
-    if limits.max_tool_steps == 0:
+    if limits.max_tool_steps == 0 or (not include_graph_tools and not include_subject_tools):
         return []
 
     def search_entities(query: str, limit: int = 20) -> str:
@@ -1194,25 +1460,29 @@ def _tools_for(
             )
             return rendered
 
-    subject_tools = [
-        StructuredTool.from_function(
-            func=get_subject_excerpt,
-            name="get_subject_excerpt",
-            description="Read an exact subject-text window by character offset and length.",
-            args_schema=_ExcerptArgs,
-            handle_tool_errors=True,
-        ),
-        StructuredTool.from_function(
-            func=search_subject_text,
-            name="search_subject_text",
-            description=(
-                "Search the subject text for an exact quote and return offsets with "
-                "adjacent context for grounding."
+    subject_tools = (
+        [
+            StructuredTool.from_function(
+                func=get_subject_excerpt,
+                name="get_subject_excerpt",
+                description="Read an exact subject-text window by character offset and length.",
+                args_schema=_ExcerptArgs,
+                handle_tool_errors=True,
             ),
-            args_schema=_SearchTextArgs,
-            handle_tool_errors=True,
-        ),
-    ]
+            StructuredTool.from_function(
+                func=search_subject_text,
+                name="search_subject_text",
+                description=(
+                    "Search the subject text for an exact quote and return offsets with "
+                    "adjacent context for grounding."
+                ),
+                args_schema=_SearchTextArgs,
+                handle_tool_errors=True,
+            ),
+        ]
+        if include_subject_tools
+        else []
+    )
     if not include_graph_tools:
         return subject_tools
 

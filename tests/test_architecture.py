@@ -24,7 +24,6 @@ MODULES = {
     "paging": "core",
     "parsing": "core",
     "primitives": "core",
-    "protocols": "core",
     "temporal": "core",
     "context": "core",
     "limits": "core",
@@ -34,31 +33,31 @@ MODULES = {
     "ports.knowledge": "core",
     "ports.extraction": "core",
     "git": "sources",
-    "github": "sources",
     "text_document": "sources",
-    "projections": "sources",
     "chunking": "parsing",
+    "enrichment": "parsing",
     "markdown": "parsing",
+    "python": "parsing",
+    "registry": "parsing",
+    "structural": "parsing",
     "text": "parsing",
+    "typescript": "parsing",
     "providers": "context",
     "fakes": "extraction",
+    "prior_context": "extraction",
     "subjects": "extraction",
     "schema": "extraction",
+    "simple": "extraction",
     "validation": "extraction",
-    "repository.content": "processing",
-    "enrichment": "processing",
-    "labeling": "processing",
     "linking": "processing",
-    "repository.linking": "processing",
     "document": "storage",
     "mappings.document": "storage",
+    "mappings.enrichment": "storage",
     "evidence": "storage",
+    "index_sync": "storage",
     "mappings.evidence": "storage",
-    "mappings.repository": "storage",
-    "repository": "storage",
     "readers": "storage",
     "backends.gestaltdb": "storage",
-    "capabilities": "storage",
     "ontology": "storage",
     "mappings.ontology": "storage",
     "compiler": "processing.ontology",
@@ -69,17 +68,14 @@ MODULES = {
     "map": "resolution",
     "resolved": "storage.mappings",
     "common": "retrieval",
+    "filters": "retrieval",
+    "local": "retrieval",
+    "reasoning": "retrieval",
     "retriever": "retrieval",
     "hash": "embeddings",
     "index": "embeddings",
     "amendments": "runtime",
-    "orchestration": "runtime",
-    "document_jobs": "runtime",
-    "worker": "runtime",
     "publication": "runtime",
-    "repository.inspection": "reporting",
-    "viz": "reporting",
-    "evaluate": "reporting",
 }
 ROOT = Path(__file__).resolve().parents[1]
 
@@ -229,9 +225,7 @@ def test_agent_model_factory_has_a_single_shared_owner():
     assert owners == [("src/synirmos/processing/agentic/models.py", "synirmos.processing.agentic")]
 
 
-def test_enrichment_does_not_reintroduce_the_model_factory():
-    enrichment = importlib.import_module("synirmos.processing.enrichment")
-    assert not hasattr(enrichment, "build_chat_model")
+def test_agent_model_factory_is_importable():
     assert importlib.import_module("synirmos.processing.agentic").build_chat_model is not None
 
 
@@ -255,9 +249,16 @@ def test_metrics_count_methods_once(tmp_path):
     module = tmp_path / "src/synirmos/core/example.py"
     module.parent.mkdir(parents=True)
     module.write_text("def top():\n    pass\nclass A:\n    def method(self):\n        pass\n")
+    (tmp_path / "tests").mkdir()
+    (tmp_path / "tests/test_example.py").write_text("def test_ok():\n    assert True\n")
+    (tmp_path / "docs").mkdir()
+    (tmp_path / "docs/NOTE.md").write_text("# Note\n\nBody.\n")
     report = measure(tmp_path)
     assert report["summary"]["functions"] == 2
     assert report["summary"]["maximum_complexity"] == 1
+    assert report["summary"]["physical_source_lines"] == 5
+    assert report["summary"]["test_lines"] == 2
+    assert report["summary"]["docs_markdown_lines"] == 3
 
 
 def test_metrics_include_nested_integrations(tmp_path):
@@ -280,17 +281,27 @@ def test_project_name_matches_the_default_uv_module_layout():
     assert not (ROOT / "src/repo_history").exists()
 
 
-def test_top_level_package_lazily_exports_facade_and_resolution_is_measured(tmp_path):
+def test_top_level_package_lazily_exports_ordinary_api_and_retires_governance(tmp_path):
     code = """
 import sys
 import synirmos
 for name in sys.modules:
     assert not name.startswith((
-        'gestaltdb', 'pygit2', 'langchain', 'synirmos.storage', 'synirmos.facade',
+        'gestaltdb', 'lancedb', 'pyarrow', 'pygit2', 'langchain',
+        'synirmos.storage', 'synirmos.facade', 'synirmos.governance',
+        'synirmos.staging', 'synirmos.runtime',
     )), name
-assert 'Synirmos' in dir(synirmos)
-assert 'TrustedAccess' in synirmos.__all__
-from synirmos import KnowledgeStore, OntologyGateway, PublishedRelease, Session, Synirmos, TrustedAccess
+assert {'KnowledgeBase', 'Ontology', 'Pipeline', 'RetrievalContext'} <= set(synirmos.__all__)
+assert 'Synirmos' not in synirmos.__all__
+assert 'TrustedAccess' not in dir(synirmos)
+from synirmos.governance import (
+    KnowledgeStore,
+    OntologyGateway,
+    PublishedRelease,
+    Session,
+    Synirmos,
+    TrustedAccess,
+)
 from synirmos.facade import Synirmos as FacadeSynirmos
 assert Synirmos is FacadeSynirmos
 assert all(
@@ -305,9 +316,40 @@ assert all(
         check=True,
     )
     with pytest.raises(AttributeError):
+        _ = importlib.import_module("synirmos").Synirmos
+    with pytest.raises(AttributeError):
         _ = importlib.import_module("synirmos").NoSuchExport
     report = measure(ROOT)
     assert "src/synirmos/resolution/map.py" in report["modules"]
+
+
+def test_ordinary_workspace_and_governance_queue_have_clean_import_boundaries(tmp_path):
+    ordinary_code = """
+import sys
+from synirmos import KnowledgeBase, Ontology, Pipeline, RetrievalContext
+from synirmos.enrichment import parse_enriched
+for name in sys.modules:
+    assert not name.startswith((
+        'lancedb', 'pyarrow', 'synirmos.governance', 'synirmos.staging',
+        'synirmos.runtime.jobs', 'synirmos.runtime.job_worker',
+        'synirmos.runtime.extraction_jobs',
+    )), name
+assert all(obj is not None for obj in (KnowledgeBase, Ontology, Pipeline, RetrievalContext, parse_enriched))
+"""
+    queue_code = """
+import sys
+from synirmos.governance import JobDispatcher, SqliteJobQueue, TaskSpec
+for name in sys.modules:
+    assert not name.startswith(('gestaltdb', 'lancedb', 'pyarrow', 'synirmos.facade')), name
+assert all(obj is not None for obj in (JobDispatcher, SqliteJobQueue, TaskSpec))
+"""
+    for script in (ordinary_code, queue_code):
+        subprocess.run(
+            [sys.executable, "-c", script],
+            cwd=tmp_path,
+            env={**os.environ, "PYTHONPATH": str(ROOT / "src")},
+            check=True,
+        )
 
 
 def test_storage_does_not_import_context_providers():

@@ -3,7 +3,7 @@
 from pathlib import Path
 from tempfile import TemporaryDirectory
 
-from synirmos.runtime.jobs import Dependency, JobSpec, SqliteJobQueue, TaskResult, TaskSpec
+from synirmos.governance import Dependency, JobSpec, SqliteJobQueue, TaskResult, TaskSpec
 
 
 def main() -> None:

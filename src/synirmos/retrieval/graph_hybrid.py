@@ -26,12 +26,39 @@ from ..embeddings.hybrid import (
 from .ranking import humanize_term
 
 GraphRecord = EntityRecord | RelationshipRecord
-_PROJECTION = "graph-hybrid-v5"
+_PROJECTION = "graph-hybrid-v6"
 DEFAULT_PROJECTION = ArtifactSpec(
     implementation="synirmos.retrieval.graph_hybrid:default",
-    implementation_version="5",
+    implementation_version="6",
     config_fingerprint=json_fingerprint({}),
 )
+_RESERVED_META_KEYS: frozenset[str] = frozenset(
+    {
+        "record_type",
+        "graph_id",
+        "graph_version",
+        "labels",
+        "evidence_ids",
+        "source_id",
+        "target_id",
+        "predicate_id",
+        "polarity",
+        "epistemic_world",
+        "holder_agent_id",
+        "owner_id",
+        "class_id",
+        "equivalent_ids",
+        "identity_decision_ids",
+        "text",
+        "quote",
+        "locator",
+        "revision_id",
+        "text_origin",
+        "encoding",
+    }
+)
+_MULTI_VALUE_KEYS: tuple[str, ...] = ("project", "repository")
+_SCALAR_PROPAGATED_KEYS: tuple[str, ...] = ("path", "language", "author", "source_kind", "date")
 
 _NON_DOMAIN_NODE_LABELS: frozenset[str] = frozenset(
     {
@@ -48,6 +75,8 @@ _NON_DOMAIN_NODE_LABELS: frozenset[str] = frozenset(
         "ReviewedSynthesis",
         "RulePack",
         "WorldAccessibility",
+        "EnrichmentObservation",
+        "LocalOntologyDefinition",
     }
 )
 _STRUCTURAL_PREDICATES: frozenset[str] = frozenset({"PART_OF", "NEXT_CHUNK"})
@@ -116,9 +145,9 @@ class GraphHybridUnavailable(RuntimeError):
         super().__init__("hybrid indexing requires a complete, gap-free graph selection")
 
 
-def _read(reader: KnowledgeReader) -> ContextResult:
+def _read(reader: KnowledgeReader, *, allow_proposed: bool = False) -> ContextResult:
     scope = reader.scope
-    if scope.approvals != (ApprovalStatus.APPROVED,):
+    if not allow_proposed and scope.approvals != (ApprovalStatus.APPROVED,):
         raise ValueError("graph hybrid retrieval requires an approved-only scope")
     request = ContextRequest(subject_id=_PROJECTION, scope=scope)
     result = reader.read(request)
@@ -186,9 +215,171 @@ def _same_as_groups(
     return peers, decision_ids
 
 
+def _add_multi(target: set[str], value: object) -> None:
+    if isinstance(value, str) and value.strip():
+        target.add(value)
+    elif isinstance(value, (list, tuple, set)):
+        for item in value:
+            if isinstance(item, str) and item.strip():
+                target.add(item)
+
+
+def _first_scalar(sources: list[dict], *keys: str) -> str | None:
+    for src in sources:
+        for key in keys:
+            val = src.get(key)
+            if isinstance(val, str) and val.strip():
+                return val
+    return None
+
+
+def _owner_property_chain(
+    record_id: str,
+    props_by_id: dict[str, dict],
+    parent_by_child: dict[str, str],
+) -> list[dict]:
+    chain: list[dict] = []
+    seen: set[str] = set()
+    curr = parent_by_child.get(record_id)
+    while curr and curr not in seen and len(chain) < 6:
+        seen.add(curr)
+        props = props_by_id.get(curr)
+        if props is None:
+            break
+        chain.append(props)
+        curr = parent_by_child.get(curr)
+    return chain
+
+
+def record_filter_metadata(
+    record: GraphRecord,
+    evidence_by_id: dict[str, EvidenceRecord],
+    *,
+    owner_props: list[dict] | None = None,
+    record_props: dict | None = None,
+    evidence_props_by_id: dict[str, dict] | None = None,
+) -> dict[str, object]:
+    """Compute unified filterable metadata for a graph entity, chunk, or relationship."""
+    props = record.properties.to_dict() if record_props is None else record_props
+    if evidence_props_by_id is not None:
+        ev_props = [
+            ep
+            for ev_id in record.evidence_ids
+            if (ep := evidence_props_by_id.get(ev_id)) is not None
+        ]
+    else:
+        ev_props = [
+            ev.properties.to_dict()
+            for ev_id in record.evidence_ids
+            if (ev := evidence_by_id.get(ev_id)) is not None
+        ]
+    sources = [props, *(owner_props or ()), *ev_props]
+    meta: dict[str, object] = {}
+
+    # Preserve extra metadata from record & evidence without clobbering reserved fields.
+    for src in reversed(sources):
+        for key, val in src.items():
+            if key not in _RESERVED_META_KEYS and key not in _MULTI_VALUE_KEYS:
+                if isinstance(val, (str, int, float, bool)) or (
+                    isinstance(val, list)
+                    and all(isinstance(x, (str, int, float, bool)) for x in val)
+                ):
+                    meta[key] = val
+
+    # Multi-owner list fields (e.g. shared entities across Apollo + Hermes).
+    for field in _MULTI_VALUE_KEYS:
+        vals: set[str] = set()
+        for src in sources:
+            _add_multi(vals, src.get(field))
+        if vals:
+            meta[field] = sorted(vals)
+
+    # Scalar typed fields.
+    if (path := _first_scalar(sources, "path")) is not None:
+        meta["path"] = path
+    if (lang := _first_scalar(sources, "language")) is not None:
+        meta["language"] = lang
+    if (author := _first_scalar(sources, "author")) is not None:
+        meta["author"] = author
+    if (sk := _first_scalar(sources, "source_kind", "kind")) is not None:
+        meta["source_kind"] = sk
+    date_val = _first_scalar(sources, "date") or record.visibility.timing.valid.start.isoformat()
+    meta["date"] = date_val
+
+    ev_sources = {
+        s for ep in ev_props if isinstance(s := ep.get("source_instance"), str) and s.strip()
+    }
+    meta["source_instance"] = (
+        next(iter(ev_sources)) if len(ev_sources) == 1 else record.visibility.source_instance
+    )
+
+    if isinstance(record, EntityRecord):
+        meta["labels"] = list(record.labels)
+        ont_cls = props.get("ontology_class") or props.get("class_id")
+        if isinstance(ont_cls, str) and ont_cls.strip():
+            meta["ontology_class"] = ont_cls
+    else:
+        meta["predicate"] = record.predicate_id
+    return meta
+
+
+def evidence_filter_metadata(
+    evidence: EvidenceRecord,
+    *,
+    owner_props: dict | None = None,
+) -> dict[str, object]:
+    """Compute filterable metadata for one individual EvidenceRecord (support-level isolation)."""
+    props = evidence.properties.to_dict()
+    sources = [props, *((owner_props,) if owner_props else ())]
+    meta: dict[str, object] = {}
+    for src in reversed(sources):
+        for key, val in src.items():
+            if key not in _RESERVED_META_KEYS and key not in _MULTI_VALUE_KEYS:
+                if isinstance(val, (str, int, float, bool)) or (
+                    isinstance(val, list)
+                    and all(isinstance(x, (str, int, float, bool)) for x in val)
+                ):
+                    meta[key] = val
+    for field in _MULTI_VALUE_KEYS:
+        vals: set[str] = set()
+        for src in sources:
+            _add_multi(vals, src.get(field))
+        if vals:
+            meta[field] = sorted(vals)
+    if (path := _first_scalar(sources, "path")) is not None:
+        meta["path"] = path
+    if (lang := _first_scalar(sources, "language")) is not None:
+        meta["language"] = lang
+    if (author := _first_scalar(sources, "author")) is not None:
+        meta["author"] = author
+    if (sk := _first_scalar(sources, "source_kind", "kind")) is not None:
+        meta["source_kind"] = sk
+    meta["date"] = (
+        _first_scalar(sources, "date") or evidence.visibility.timing.valid.start.isoformat()
+    )
+    meta["source_instance"] = str(
+        props.get("source_instance") or evidence.visibility.source_instance
+    )
+    return meta
+
+
 def _project(context: ContextResult) -> dict[str, tuple[IndexItem, GraphRecord]]:
     entities = {entity.entity_id: entity for entity in context.entities}
+    props_by_id = {entity.entity_id: entity.properties.to_dict() for entity in context.entities}
+    evidence_by_id = {ev.evidence_id: ev for ev in context.evidence}
+    ev_props_by_id = {ev.evidence_id: ev.properties.to_dict() for ev in context.evidence}
     same_as_peers, same_as_decisions = _same_as_groups(context.entities)
+    parent_by_child: dict[str, str] = {}
+    for entity in context.entities:
+        owner = props_by_id[entity.entity_id].get("owner")
+        if isinstance(owner, str) and owner in entities:
+            parent_by_child[entity.entity_id] = owner
+    for edge in context.relationships:
+        if edge.predicate_id in {"DEFINES", "CONTAINS"} and edge.target_id not in parent_by_child:
+            parent_by_child[edge.target_id] = edge.source_id
+        elif edge.predicate_id in {"PART_OF", "OF_FILE"} and edge.source_id not in parent_by_child:
+            parent_by_child[edge.source_id] = edge.target_id
+
     projected: dict[str, tuple[IndexItem, GraphRecord]] = {}
     projected_node_ids: set[str] = set()
 
@@ -197,22 +388,38 @@ def _project(context: ContextResult) -> dict[str, tuple[IndexItem, GraphRecord]]
         if not is_chunk and any(label in _NON_DOMAIN_NODE_LABELS for label in entity.labels):
             continue
         kind = "chunk" if is_chunk else "entity"
-        fields = (
-            _text_fields(entity, "text")
+        e_props = props_by_id[entity.entity_id]
+        field_names = (
+            ("text",)
             if kind == "chunk"
-            else _text_fields(entity, "name", "class_id", "description")
+            else ("name", "qualname", "path", "class_id", "description")
         )
+        fields = [
+            val for fn in field_names if isinstance(val := e_props.get(fn), str) and val.strip()
+        ]
         peers = same_as_peers.get(entity.entity_id, ())
         key = contract_id("hybrid-item", "node", entity.entity_id)
+        owner_chain = _owner_property_chain(entity.entity_id, props_by_id, parent_by_child)
         metadata: dict[str, object] = {
+            **record_filter_metadata(
+                entity,
+                evidence_by_id,
+                owner_props=owner_chain,
+                record_props=e_props,
+                evidence_props_by_id=ev_props_by_id,
+            ),
             "record_type": kind,
             "graph_id": entity.entity_id,
             "graph_version": entity.version_id,
             "labels": list(entity.labels),
             "evidence_ids": list(entity.evidence_ids),
         }
+        if kind == "chunk":
+            owner = e_props.get("owner")
+            if isinstance(owner, str) and owner:
+                metadata["owner_id"] = owner
         if kind == "entity":
-            class_id = entity.properties.to_dict().get("class_id")
+            class_id = e_props.get("class_id")
             if isinstance(class_id, str) and class_id:
                 metadata["class_id"] = class_id
                 class_label = humanize_term(class_id)
@@ -234,27 +441,56 @@ def _project(context: ContextResult) -> dict[str, tuple[IndexItem, GraphRecord]]
             continue
         source = entities[edge.source_id]
         target = entities[edge.target_id]
-        source_label = (_text_fields(source, "name") or [source.entity_id])[0]
-        target_label = (_text_fields(target, "name") or [target.entity_id])[0]
+        src_props = props_by_id[edge.source_id]
+        tgt_props = props_by_id[edge.target_id]
+        source_label = next(
+            (
+                v
+                for k in ("name", "qualname", "path")
+                if isinstance(v := src_props.get(k), str) and v.strip()
+            ),
+            source.entity_id,
+        )
+        target_label = next(
+            (
+                v
+                for k in ("name", "qualname", "path")
+                if isinstance(v := tgt_props.get(k), str) and v.strip()
+            ),
+            target.entity_id,
+        )
         pred_label = humanize_term(edge.predicate_id) or edge.predicate_id
         key = contract_id("hybrid-item", "edge", edge.relationship_id)
+        edge_props = edge.properties.to_dict()
         metadata = {
+            **record_filter_metadata(
+                edge,
+                evidence_by_id,
+                record_props=edge_props,
+                evidence_props_by_id=ev_props_by_id,
+            ),
             "record_type": "relation",
             "graph_id": edge.relationship_id,
             "graph_version": edge.version_id,
             "predicate_id": edge.predicate_id,
+            "predicate": edge.predicate_id,
             "source_id": edge.source_id,
             "target_id": edge.target_id,
-            "polarity": edge.properties.to_dict().get("polarity", ClaimPolarity.POSITIVE.value),
-            "epistemic_world": edge.properties.to_dict().get("epistemic_world", "world"),
-            "holder_agent_id": edge.properties.to_dict().get("holder_agent_id"),
+            "polarity": edge_props.get("polarity", ClaimPolarity.POSITIVE.value),
+            "epistemic_world": edge_props.get("epistemic_world", "world"),
+            "holder_agent_id": edge_props.get("holder_agent_id"),
             "evidence_ids": list(edge.evidence_ids),
         }
+        extra_edge_fields = [
+            v
+            for k in ("polarity", "description")
+            if isinstance(v := edge_props.get(k), str) and v.strip()
+        ]
         text = "\n".join(
             [
                 f"{source_label} {pred_label} {target_label}",
                 edge.predicate_id,
-                *_text_fields(edge, "polarity", "description"),
+                *extra_edge_fields,
             ]
         )
         projected[key] = (
@@ -306,6 +542,7 @@ class GraphHybridIndexer:
     backend: type[HybridIndex]
     embedder: EmbeddingModel
     text_projection: GraphTextProjection | None = None
+    allow_proposed: bool = False
 
     def __post_init__(self) -> None:
         if (self.config.projection == DEFAULT_PROJECTION) != (self.text_projection is None):
@@ -314,7 +551,7 @@ class GraphHybridIndexer:
             )
 
     def prepare(self, reader: KnowledgeReader) -> PreparedGraphIndex:
-        context = _read(reader)
+        context = _read(reader, allow_proposed=self.allow_proposed)
         projected = _project_with_text(context, self.text_projection)
         identity = IndexIdentity(
             scope_fingerprint=context.request.scope.fingerprint,
@@ -332,13 +569,22 @@ class GraphHybridIndexer:
         )
         return PreparedGraphIndex(identity, projected, {r.evidence_id: r for r in context.evidence})
 
-    def build(self, path: Path, prepared: PreparedGraphIndex, ledger: BudgetLedger) -> None:
+    def build(
+        self,
+        path: Path,
+        prepared: PreparedGraphIndex,
+        ledger: BudgetLedger,
+        *,
+        precomputed_vectors: dict[str, list[float]] | None = None,
+    ) -> None:
         self._check(prepared)
+        kwargs = {"precomputed_vectors": precomputed_vectors} if precomputed_vectors else {}
         self.backend.build(
             path,
             prepared.identity,
             [item for item, _ in prepared.projected.values()],
             BudgetedEmbeddings(self.embedder, ledger),
+            **kwargs,
         )
 
     def open(self, path: Path, prepared: PreparedGraphIndex, ledger: BudgetLedger) -> HybridIndex:

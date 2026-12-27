@@ -18,29 +18,32 @@ const edges = [
   ["graph", "rules", [.5, 1], [.5, 0]],
 ];
 
-export function connectWorkflow(map) {
-  const buttons = [...map.querySelectorAll("[data-pane]")];
-  const group = map.querySelector("#workflow-edges");
-  const lines = edges.map(([from, to, , , kind]) => {
+export function connectWorkflow(map, customEdges = edges, groupId = "workflow-edges", tipId = "workflow-tip") {
+  const buttons = [...map.querySelectorAll("[data-pane], [data-simple-pane]")];
+  const group = map.querySelector(`#${groupId}`);
+  const keyOf = (button) => button.dataset.pane || button.dataset.simplePane;
+  const lines = customEdges.map(([from, to, , , kind]) => {
     const line = document.createElementNS("http://www.w3.org/2000/svg", "polyline");
     line.dataset.from = from;
     line.dataset.to = to;
     if (kind) line.classList.add(kind);
-    line.setAttribute("marker-end", "url(#workflow-tip)");
+    line.setAttribute("marker-end", `url(#${tipId})`);
     group.append(line);
     return line;
   });
 
   const observer = new ResizeObserver(() => {
-    const {left, top} = map.getBoundingClientRect();
-    const bounds = Object.fromEntries(buttons.map((button) => [button.dataset.pane, button.getBoundingClientRect()]));
+    const {left, top, width, height} = map.getBoundingClientRect();
+    if (!width || !height) return;
+    const bounds = Object.fromEntries(buttons.map((button) => [keyOf(button), button.getBoundingClientRect()]));
     function port(id, [x, y]) {
       const box = bounds[id];
+      if (!box) return [0, 0];
       // Leave a small gap between the arrow tip and the destination border.
       return [box.left - left + x * box.width + (x === 0 ? -3 : x === 1 ? 3 : 0),
         box.top - top + y * box.height + (y === 0 ? -3 : y === 1 ? 3 : 0)];
     }
-    edges.forEach(([from, to, start, end, , via], i) => {
+    customEdges.forEach(([from, to, start, end, , via], i) => {
       const first = port(from, start);
       const last = port(to, end);
       const points = [first, ...(via ? via(first, last) : []), last];
@@ -50,3 +53,12 @@ export function connectWorkflow(map) {
   observer.observe(map);
   buttons.forEach((button) => observer.observe(button));
 }
+
+export const SIMPLE_WORKFLOW_EDGES = [
+  ["simple-ontology", "simple-ingest", [1, .5], [0, .5]],
+  ["simple-models", "simple-ingest", [0, .5], [1, .5], "configuration"],
+  ["simple-ingest", "simple-explore", [.4, 1], [.4, 0]],
+  ["simple-explore", "simple-ingest", [.68, 0], [.68, 1], "context"],
+  ["simple-index", "simple-explore", [1, .5], [0, .5], "configuration"],
+  ["simple-explore", "simple-cypher", [1, .5], [0, .5]],
+];

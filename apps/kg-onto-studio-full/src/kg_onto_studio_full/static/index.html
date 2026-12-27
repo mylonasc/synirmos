@@ -4,16 +4,26 @@
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
   <title>KG Onto Studio Full</title>
-  <link rel="stylesheet" href="/static/studio.css?v=15">
-  <script type="module" src="/static/studio.js?v=19"></script>
+  <link rel="stylesheet" href="/static/studio.css?v=17">
+  <script type="module" src="/static/studio.js?v=21"></script>
 </head>
 <body>
   <header>
     <div class="eyebrow">SYNIRMOS / WORKFLOW DEMO</div>
     <h1>KG Onto Studio Full</h1>
-    <p>From ontology and source evidence to a reviewed, queryable graph.</p>
+    <p id="header-subtitle">From ontology and source evidence to a reviewed, queryable graph.</p>
     <div class="toolbar"><span class="tag">Local workspace</span><label>Working release <select id="release"></select></label><button type="button" id="full-reset" class="danger" data-tip="Wipes all extracted entities, relation supports, staged proposals, captured sources, saved pins, LanceDB indexes, and ontology releases from this demo workspace while keeping configured LLM providers and model settings.">Full reset</button></div>
   </header>
+  <div class="mode-tabs" role="tablist" aria-label="Workspace mode">
+    <button type="button" id="tab-governed" class="mode-tab" role="tab" aria-selected="true" data-mode="governed" data-tip="Switch to the full governed Synirmos workflow with immutable RDFS/OWL releases, staging journals, entity-linking review, bitemporal snapshot pins, and Horn rule packs.">
+      <span>Full governed workflow</span>
+      <small>Ontology releases · staging &amp; review · snapshot pins · rule packs</small>
+    </button>
+    <a href="/" id="tab-simple" class="mode-tab" data-tip="Open the modular React + TypeScript KB Studio UI for the zero-ceremony local KnowledgeBase workflow.">
+      <span>Simplified KB Studio (React) →</span>
+      <small>Direct KnowledgeBase · Ontology · PDF Ingestion · Graph + Source View · Retrieve &amp; Cypher</small>
+    </a>
+  </div>
   <nav class="workflow" aria-labelledby="workflow-title" aria-describedby="workflow-description">
     <div class="workflow-header">
       <h2 id="workflow-title">Workflow map</h2>
@@ -87,6 +97,7 @@
       <h2>Propose, validate, then review</h2>
       <p>Run a local model on your documents or choose a labeled demo fixture. Every candidate is schema-validated, evidence-checked against verbatim source bytes, and passed through pipeline Entity Linking. Keep <strong>Auto-approve &amp; publish</strong> checked for fast demo iteration with progressive cross-chapter context, or uncheck it to inspect and review every staged proposal manually. A <strong>resumable extraction job</strong> processes one passage at a time within its budget and shows live progress below. Two independent jobs can run at once. Stop and Resume work on the job selected below.</p>
       <button type="button" id="open-models" data-tip="Opens Model & provider settings to configure OpenAI-compatible (Strata, OpenAI), Ollama, or local CPU GLiNER extractors and JERE limits.">Configure extractors</button>
+      <p id="proposer-hint" hidden></p>
       <form id="propose">
         <div class="toolbar">
           <label>Source<select id="extract-source" required></select></label><label>Chunk<select id="chunk" required></select></label>
@@ -199,6 +210,10 @@
       </div>
     </section>
     <section id="models" class="pane" hidden>
+      <div id="models-return-simple" class="simple-return-bar" hidden>
+        <span>You opened <strong>Model settings</strong> from the <strong>Simplified workflow</strong>. Saved LLM providers are shared automatically.</span>
+        <button type="button" id="models-back-simple" class="primary" data-tip="Return directly to the Simplified workflow tab with your updated LLM provider and extractor settings.">← Return to Simplified workflow</button>
+      </div>
       <h2>Model and provider settings</h2>
       <p>Settings are saved in this workspace. Nothing is downloaded, probed or sent until you explicitly request it. API keys are stored separately and are never returned in API responses or index manifests.</p>
       <details open>

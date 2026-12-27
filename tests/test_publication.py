@@ -327,21 +327,26 @@ def publish_corpus(
 
 def test_docstring_publication_quotes_address_original_python_bytes(tmp_path):
     from synirmos.core.context import ContextRequest
-    from synirmos.processing.repository.content import ContentExtractor
-    from synirmos.sources.projections import docstrings_from_content
-    from tests.repository_fixtures import commit, git_index, ids, selection
+    from synirmos.core.contracts import SourceKey
+    from synirmos.core.documents import TextDocument
+    from synirmos.enrichment import parse_enriched
+    from synirmos.parsing.python import enrich_python
+    from synirmos.sources.text_document import capture_bytes
 
     blob = 'def π(): "Ada works at Acme"'.encode()
-    index = git_index(selection((commit("a" * 40),)))
-    parsed = ContentExtractor(lambda _: blob, ids()).extract(index)
-    (doc,) = docstrings_from_content(
-        parsed.snapshots[0],
-        parsed.contents[0],
-        data=blob,
-        source_instance="pub:test",
+    captured_py = capture_bytes(
+        blob,
+        document=TextDocument(key=SourceKey(source_instance="pub:test", native_key="src/mod.py")),
         timing=TIMING,
     )
-    start = int(doc.revision.document.origin.field.split(":")[-2])
+    enriched = parse_enriched(captured_py, enrich_python)
+    (passage,) = enriched.passages
+    doc = capture_bytes(
+        passage.span.extract(blob),
+        document=TextDocument(key=SourceKey(source_instance="pub:test", native_key="src/mod.py")),
+        timing=TIMING,
+    )
+    start = passage.span.start
     for store, receipt, *_, mappers in publish_corpus(tmp_path, captured=doc):
         scope = _scope(store, mappers)
         with GestaltReadSessionFactory(store).open(scope) as session:

@@ -16,9 +16,10 @@ from datetime import datetime
 from pathlib import Path
 from tempfile import TemporaryDirectory
 from types import MappingProxyType
+from typing import TYPE_CHECKING
 
-from .core.context import EvidenceRecord, ExposureSet
-from .core.contracts import SourceKey, contract_id, json_fingerprint
+from .core.context import ExposureSet
+from .core.contracts import SourceKey, json_fingerprint
 from .core.documents import ChunkOccurrence, DocumentRevision, SourceSpan, TextDocument
 from .core.extraction import (
     ExtractionCandidates,
@@ -29,7 +30,6 @@ from .core.extraction import (
 )
 from .core.graph import (
     ApprovalStatus,
-    Properties,
     ScopeGrant,
     ScopeRequest,
     Visibility,
@@ -58,14 +58,16 @@ from .processing.ontology.rdf import import_ontology_document
 from .processing.ontology.registry import OntologyRegistry
 from .resolution import ResolutionMap
 from .retrieval.retriever import retrieve
-from .runtime.publication import PublicationReceipt, publish_approved
 from .sources.text_document import capture_bytes, capture_text
-from .staging.store import StagingStore
 from .storage.batches import MappingItem, iter_write_batches
 from .storage.composition import open_graph_store, publish_items, scoped_session
-from .storage.mappings.document import DocumentMapper
+from .storage.mappings.document import DocumentMapper, chunk_evidence_ids, project_chunk_evidence
 from .storage.mappings.evidence import EvidenceMapper
 from .storage.write_policy import WritePolicy
+
+if TYPE_CHECKING:
+    from .runtime.publication import PublicationReceipt
+    from .staging.store import StagingStore
 
 __all__ = [
     "IngestedDocument",
@@ -221,6 +223,8 @@ class KnowledgePublisher:
         self._evidence_writer = store.writer(
             profile=self._evidence.profile, policy=policy, limits=limits
         )
+        from .staging.store import StagingStore
+
         self._staging = StagingStore(staging_path)
         self._resolution = resolution if resolution is not None else ResolutionMap()
 
@@ -339,6 +343,8 @@ class KnowledgePublisher:
             raise TypeError("target must be a ValidatedProposal or staged_id")
         staged = self.review(staged_id, decision)
         revision_id = staged["candidates"].operation.subject.revision.revision_id
+        from .runtime.publication import publish_approved
+
         receipt = publish_approved(
             staging=self._staging,
             staged_id=staged_id,
@@ -730,6 +736,7 @@ class KnowledgeStore:
         media_type: str = "text/markdown",
         limits: WriteLimits | None = None,
         prepare_reads: bool = True,
+        evidence_metadata: Mapping[str, object] | None = None,
     ) -> IngestedDocument:
         """Capture, parse, chunk and stream one document with byte-backed evidence.
 
@@ -774,32 +781,12 @@ class KnowledgeStore:
         parsed = active_parser.parse(captured.revision, captured.data)
         chunks = tuple(active_chunker.chunk(captured.revision, captured.data))
         evidence_mapper = EvidenceMapper()
-        evidence_ids = {
-            chunk.occurrence_id: (contract_id("evidence", chunk.occurrence_id),) for chunk in chunks
-        }
+        evidence_ids = chunk_evidence_ids(chunks)
         revision_id = captured.revision.revision_id
         effective_run_id = run_id or self._run_id
         doc_stream = mapper.project(
             captured.revision, parsed, chunks, captured.data, chunk_evidence_ids=evidence_ids
         )
-
-        def evidence_stream():
-            for chunk in chunks:
-                evidence_id = evidence_ids[chunk.occurrence_id][0]
-                record = EvidenceRecord(
-                    evidence_id=evidence_id,
-                    version_id=contract_id("capture", chunk.occurrence_id, approval.value),
-                    visibility=visibility,
-                    span=chunk.span,
-                    properties=Properties(
-                        {
-                            "quote": chunk.span.extract(captured.data).decode(
-                                captured.revision.encoding
-                            )
-                        }
-                    ),
-                )
-                yield evidence_mapper.project(record)
 
         evidence_writer = self._store.writer(
             profile=evidence_mapper.profile, policy=policy, limits=limits
@@ -807,7 +794,14 @@ class KnowledgeStore:
         doc_writer = self._store.writer(profile=mapper.profile, policy=policy, limits=limits)
         batches_written = 0
         for batch in iter_write_batches(
-            evidence_stream(),
+            project_chunk_evidence(
+                captured.revision,
+                chunks,
+                captured.data,
+                visibility,
+                evidence_ids,
+                metadata=evidence_metadata,
+            ),
             context=evidence_mapper.context(run_id=effective_run_id, operation_id=revision_id),
             payload_size=evidence_writer.encoded_payload_bytes,
             limits=limits,

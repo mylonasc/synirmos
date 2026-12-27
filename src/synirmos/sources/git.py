@@ -139,7 +139,7 @@ class FileChangeRecord(FrozenModel):
     change_id: str
     commit_sha: str
     parent_sha: str | None
-    comparison: Literal["first-parent", "root-empty-tree"]
+    comparison: Literal["first-parent", "other-parent", "explicit-base", "root-empty-tree"]
     path: str
     old_path: str | None = None
     status: ChangeStatus
@@ -521,7 +521,13 @@ class GitHistory:
                 old_tree = self.repository[parent_sha].peel(pygit2.Commit).tree
             except (KeyError, pygit2.GitError) as error:
                 raise MissingParentObject(parent_sha) from error
-            comparison = "first-parent"
+            parents = tuple(str(parent) for parent in commit.parent_ids)
+            if parents and parent_sha == parents[0]:
+                comparison = "first-parent"
+            elif parent_sha in parents:
+                comparison = "other-parent"
+            else:
+                comparison = "explicit-base"
             diff = old_tree.diff_to_tree(
                 commit.tree, flags=pygit2.enums.DiffOption.INCLUDE_TYPECHANGE
             )
