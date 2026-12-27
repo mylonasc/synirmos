@@ -11,7 +11,7 @@
 >   - Expose both TBox and ABox through one unified read-only hybrid (Dense+BM25) + graph search API (`KnowledgeSearchService`) for ontology mapping and conservative entity disambiguation/linking; eliminate remaining ABox full-graph scans (L4).
 >   - Refactor JERE/extraction+linking into simple, bounded **LangChain (`langchain` / `langgraph` `>=1.0,<2`)** agentic loops implementing the neutral `Extractor` port, reusing weight-sharing GLiNER / GLiNER-Relex views (`.with_vocabulary()`). Agents propose only (`ApprovalStatus.PROPOSED`); never auto-merge on name similarity.
 > - **Plant Ontology Corpus Hygiene:** Download full Planteome Plant Ontology (`po.obo`/`po.owl`), Wikipedia articles, and PMC papers only via the explicit `examples/plant_ontology/fetch_corpus.py` script into a git-ignored cache; commit only compact, license-clean deterministic fixtures under `tests/fixtures/plant_ontology/`.
-> - **Gates & Tracking:** Run `uv run ruff check .`, `uv run ruff format --check .`, and focused `uv run pytest` per checkpoint; run `uv run python scripts/check.py` before stage PRs; update the execution ledger in `docs/epics/EPIC_LARGESCALE_ONTOKG.md` and the corresponding `#219`–`#226` checklist on every milestone.
+> - **Gates & Tracking:** Run `uv run ruff check .`, `uv run ruff format --check .`, and focused `uv run pytest` per checkpoint; run `uv run python scripts/check.py` before stage PRs; add a slice review notebook under `review-notebooks/` showcasing the new features and a mini-benchmark comparison whenever measurable results apply; update the execution ledger in `docs/epics/EPIC_LARGESCALE_ONTOKG.md` and the corresponding `#219`–`#226` checklist on every milestone.
 <!-- TEMP-LARGESCALE-ONTOKG-INTEGRATION-END -->
 
 # Agent notes
