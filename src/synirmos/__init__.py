@@ -36,6 +36,12 @@ from .core.models import (
 )
 
 if TYPE_CHECKING:
+    from .extraction.ontology_selection import (
+        FullOntologySelector,
+        HybridOntologySelector,
+        OntologySelector,
+        TwoPassSlicedExtractor,
+    )
     from .ontology import Ontology
     from .pipeline import IngestCancelledError, Pipeline
     from .processing.ontology.hybrid_index import (
@@ -61,10 +67,12 @@ __all__ = [
     "CoverageGap",
     "CoverageStatus",
     "EventKind",
+    "FullOntologySelector",
     "GitHubSettings",
     "GitSettings",
     "GraphEntityCard",
     "GraphSettings",
+    "HybridOntologySelector",
     "IngestCancelledError",
     "IngestEvent",
     "IngestHandle",
@@ -78,6 +86,7 @@ __all__ = [
     "OntologyHybridIndex",
     "OntologyIndexBuildReport",
     "OntologySearchHit",
+    "OntologySelector",
     "OntologyTermCard",
     "OrchestrationSettings",
     "Pipeline",
@@ -89,6 +98,7 @@ __all__ = [
     "SubgraphPage",
     "TBoxExposureReceipt",
     "TimeWindow",
+    "TwoPassSlicedExtractor",
     "UnifiedContextResult",
     "configure_logging",
     "get_log_level",
@@ -100,6 +110,13 @@ __all__ = [
 
 
 def __getattr__(name: str):
+    if name in {
+        "FullOntologySelector",
+        "HybridOntologySelector",
+        "OntologySelector",
+        "TwoPassSlicedExtractor",
+    }:
+        return getattr(import_module(".extraction.ontology_selection", __name__), name)
     if name == "Ontology":
         return import_module(".ontology", __name__).Ontology
     if name in {

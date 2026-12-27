@@ -14,6 +14,7 @@ from .core.documents import SourceSpan
 from .core.extraction import ExtractionLimits
 from .core.logging import get_logger, log_stage
 from .core.ports.extraction import Extractor
+from .extraction.ontology_selection import OntologySelector
 from .extraction.prior_context import (
     LinkMatch,
     LinkSuggestion,
@@ -33,6 +34,7 @@ from .extraction.simple import (
 )
 from .ontology import Ontology
 from .parsing.enrichment import Enricher, Enrichment, NativePassage
+from .processing.ontology.vocabulary import OntologySlice
 from .sources.text_document import CapturedDocument
 
 ContextStrategy = Literal["none", "structural", "graph", "hybrid"]
@@ -47,6 +49,7 @@ class Pipeline:
     on_schema_error: SchemaErrorPolicy = "report"
     limits: ExtractionLimits = field(default_factory=ExtractionLimits)
     ontology: Ontology | None = None
+    ontology_selector: OntologySelector | None = None
     context_filters: Mapping[str, Any] | None = None
     context_top_k: int = 5
     context_hops: int = 1
@@ -63,6 +66,12 @@ class Pipeline:
             raise ValueError("on_missing_index must be 'error' or 'degrade'")
         if self.ontology is not None and not isinstance(self.ontology, Ontology):
             raise TypeError("Pipeline.ontology must be an Ontology instance")
+        if self.ontology_selector is not None and not isinstance(
+            self.ontology_selector, OntologySelector
+        ):
+            raise TypeError(
+                "Pipeline.ontology_selector must implement the OntologySelector protocol"
+            )
         if self.extractor is not None and not (
             isinstance(self.extractor, Extractor) or callable(self.extractor)
         ):
@@ -112,9 +121,10 @@ class CachedPassageExtraction:
     effective_strategy: str
     exposure_fingerprint: str
     prior_diagnostics: tuple[str, ...] = ()
+    vocabulary_fingerprint: str | None = None
 
     def to_dict(self) -> dict[str, Any]:
-        return {
+        payload: dict[str, Any] = {
             "entities": [
                 {
                     "local_key": e.local_key,
@@ -169,6 +179,9 @@ class CachedPassageExtraction:
             "exposure_fingerprint": self.exposure_fingerprint,
             "prior_diagnostics": list(self.prior_diagnostics),
         }
+        if self.vocabulary_fingerprint is not None:
+            payload["vocabulary_fingerprint"] = self.vocabulary_fingerprint
+        return payload
 
     @classmethod
     def from_dict(cls, data: Mapping[str, Any]) -> CachedPassageExtraction:
@@ -231,6 +244,7 @@ class CachedPassageExtraction:
             effective_strategy=str(data["effective_strategy"]),
             exposure_fingerprint=str(data["exposure_fingerprint"]),
             prior_diagnostics=tuple(str(d) for d in data.get("prior_diagnostics", ())),
+            vocabulary_fingerprint=data.get("vocabulary_fingerprint"),
         )
 
 
@@ -398,6 +412,22 @@ def enrich_with_pipeline(
                     f"Ingestion cancelled before passage {idx + 1}/{len(batch.passages)}"
                 )
             p_input = _passage_input(passage, capture)
+            owner_entity = entities_by_id.get(passage.owner)
+            owner_info = {
+                "id": passage.owner,
+                "label": owner_entity.label if owner_entity else None,
+                "key": owner_entity.key if owner_entity else None,
+                "metadata": owner_entity.metadata.to_dict() if owner_entity else {},
+            }
+            merged_p_meta = {
+                **(dict(observation_metadata) if observation_metadata else {}),
+                **dict(p_input.metadata),
+            }
+            selector_fp = (
+                pipeline.ontology_selector.selector_spec.fingerprint
+                if pipeline.ontology_selector is not None
+                else None
+            )
             vocab_fp = getattr(pipeline.extractor, "vocabulary_fingerprint", None)
             passage_fp = json_fingerprint(
                 {
@@ -408,6 +438,7 @@ def enrich_with_pipeline(
                     "context": pipeline.context,
                     "on_schema_error": pipeline.on_schema_error,
                     **({"vocabulary": vocab_fp} if vocab_fp is not None else {}),
+                    **({"ontology_selector": selector_fp} if selector_fp is not None else {}),
                 }
             )
             cached = load_passage(idx, passage_fp) if load_passage is not None else None
@@ -422,18 +453,6 @@ def enrich_with_pipeline(
                 for diag in cached.prior_diagnostics:
                     out.note(diag)
             else:
-                owner_entity = entities_by_id.get(passage.owner)
-                owner_info = {
-                    "id": passage.owner,
-                    "label": owner_entity.label if owner_entity else None,
-                    "key": owner_entity.key if owner_entity else None,
-                    "metadata": owner_entity.metadata.to_dict() if owner_entity else {},
-                }
-                merged_p_meta = {
-                    **(dict(observation_metadata) if observation_metadata else {}),
-                    **dict(p_input.metadata),
-                }
-
                 prior_bundle: PriorContextBundle | None = None
                 exposure_set: ExposureSet | None = None
                 ctx: dict[str, Any] | None = None
@@ -472,6 +491,24 @@ def enrich_with_pipeline(
                             contexts=(prior_bundle.exposure_result.exposure(),),
                         )
 
+                active_slice: OntologySlice | None = None
+                if pipeline.ontology_selector is not None:
+                    prior_class_ids: list[str] = []
+                    if prior_bundle is not None:
+                        for ent in prior_bundle.entities:
+                            props = ent.properties.to_dict()
+                            raw_cid = props.get("ontology_class") or props.get("class_id")
+                            if isinstance(raw_cid, str) and raw_cid.strip():
+                                prior_class_ids.append(raw_cid.strip())
+                            elif ent.labels:
+                                prior_class_ids.append(ent.labels[0])
+                    active_slice = pipeline.ontology_selector.select(
+                        p_input.text,
+                        active_ontology,
+                        metadata=merged_p_meta,
+                        prior_class_ids=prior_class_ids,
+                    )
+
                 effective_strategies.append(eff_strategy)
                 exposure_fps.append(exp_fp)
 
@@ -485,6 +522,7 @@ def enrich_with_pipeline(
                     on_schema_error=pipeline.on_schema_error,
                     limits=pipeline.limits,
                     ontology_release=active_ontology._release.version,
+                    vocabulary_slice=active_slice,
                 )
                 extract_total_ms += (perf_counter() - t_ext) * 1000.0
 
@@ -523,6 +561,11 @@ def enrich_with_pipeline(
                             effective_strategy=eff_strategy,
                             exposure_fingerprint=exp_fp,
                             prior_diagnostics=tuple(prior_diags),
+                            vocabulary_fingerprint=(
+                                active_slice.slice_fingerprint
+                                if active_slice is not None
+                                else vocab_fp
+                            ),
                         ),
                     )
 
