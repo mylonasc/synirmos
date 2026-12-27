@@ -228,6 +228,7 @@ def _build_operation(
         prompt=_default_spec("prompt", extractor),
         tools=_default_spec("tools", extractor),
         limits=limits,
+        vocabulary_fingerprint=getattr(extractor, "vocabulary_fingerprint", None),
     )
     return (
         ExtractionOperation(

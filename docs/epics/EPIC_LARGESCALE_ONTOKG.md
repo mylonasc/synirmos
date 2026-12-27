@@ -151,17 +151,17 @@ Stages are ordered **architecture-first**: unblock contracts and large-scale sto
 **Goal:** Remove every structural coupling that blocks large ontologies and dynamic per-passage/per-loop vocabularies, without breaking existing ordinary or governed workflows.
 
 **Work items:**
-- [ ] **Decouple Authoritative Schema vs. Proposer Working Vocabulary:**
-  - Define immutable `OntologySlice` (`sub_schema: ExtractionSchema`, `vocabulary: Vocabulary`, `parent_ontology_fingerprint: str`, `selector_spec: ArtifactSpec`, `slice_fingerprint: SHA256`).
+- [x] **Decouple Authoritative Schema vs. Proposer Working Vocabulary:**
+  - Define immutable `OntologySlice` (`sub_schema: ExtractionSchema`, `vocabulary: Vocabulary`, `parent_ontology_fingerprint: str`, `parent_schema_fingerprint: str`, `selector_spec: ArtifactSpec`, `slice_fingerprint: SHA256`) plus `Ontology.slice()` and `Ontology.full_slice()`.
   - Keep `ExtractionProfile.schema_fingerprint` bound to the **full authoritative `ExtractionSchema`** so `validate_proposal()` ([validation.py](file:///home/charilaos/Workspace/synirmos/src/synirmos/extraction/validation.py)) and governed `publish_approved()` ([publication.py](file:///home/charilaos/Workspace/synirmos/src/synirmos/runtime/publication.py)) never fail on per-passage slices or tool-discovered ontology terms.
-  - Add optional `vocabulary_fingerprint: SHA256 | None = None` on `ExtractionProfile` (omitted when full schema is used so existing fingerprints stay byte-identical!) and include `slice_fingerprint` in `CachedPassageExtraction` and `JereExtractor` cache keys.
-- [ ] **O(|C| + |P|) Ontology Compilation & Cached TBox Graph / Reasoning Index:**
-  - Replace repeated `subclasses_of()` traversals in `OntologyRegistry.allowed_classes_for()` with a single cached descendant/ancestor adjacency index.
-  - Cache `TBoxGraph` (parent/child maps, relation edges, synonym lookup table, descendant sets) and `ReasoningPlan` on `Ontology` so `retrieval/reasoning.py` never re-runs full `validate_release()` per `kb.retrieve()` call.
-- [ ] **Chunked Local Ontology Persistence:**
-  - Update `storage/mappings/local_ontology.py` to support chunked content-addressed storage (reusing `_split_utf8_chunks` from `ontology_bundle.py`) when serialized definitions exceed 256 KiB, preserving backwards compatibility for existing small `LocalOntologyDefinition` nodes.
-- [ ] **Weight-Sharing Scoped Extractor Views:**
-  - Add `.with_vocabulary(slice_or_schema, **label_options)` on `GlinerExtractor`, `GlinerRelexExtractor`, and `JereExtractor` that shares the underlying loaded `_backend` / `_model` / `_cache` while swapping lightweight label/vocabulary maps and `task_spec`.
+  - Add optional `vocabulary_fingerprint: SHA256 | None = None` on `ExtractionProfile` (omitted when full schema is used so existing fingerprints stay byte-identical!) and include `vocabulary_fingerprint` in `CachedPassageExtraction` and `JereExtractor` cache keys.
+- [x] **O(|C| + |P|) Ontology Compilation & Cached TBox Graph / Reasoning Index:**
+  - Implement `TBoxIndex` (`src/synirmos/processing/ontology/tbox.py`) with O(1) `weakref`-backed lookup, memoized descendants/ancestors, and cached sorted subclass closures.
+  - Wire `compile_schema()` and `retrieval/reasoning.py` (`resolve_entity_types`, `compile_reasoning_plan`) to `tbox_index_for(release)`, eliminating redundant `validate_release()` per query.
+- [x] **Chunked Local Ontology Persistence:**
+  - Update `storage/mappings/local_ontology.py`, `storage/mappings/enrichment.py`, and `workspace.py` to chunk definitions exceeding 256 KiB into SHA-256-verified `LocalOntologyDefinitionChunk` records while preserving full backward compatibility for small inline `LocalOntologyDefinition` nodes and excluding chunks from ABox indexes.
+- [x] **Weight-Sharing Scoped Extractor Views:**
+  - Add `.with_vocabulary(slice_or_schema, ...)` on `GlinerExtractor`, `GlinerRelexExtractor`, and `JereExtractor` sharing loaded `_backend` / `_model` / `_cache` while swapping lightweight label/vocabulary maps and `task_spec`.
   - Allow `propose()` to validate against either the slice or the full authoritative `schema_fingerprint` when `vocabulary_fingerprint` is bound.
 
 **Exit milestones (measurable):**
@@ -338,8 +338,8 @@ Stages are ordered **architecture-first**: unblock contracts and large-scale sto
 
 | Stage | Status | Key PRs / Issues | Verification Evidence |
 | --- | --- | --- | --- |
-| **L0** — Plant Ontology corpus & baselines | Implemented (PR pending) | [#219](https://github.com/mylonasc/synirmos/issues/219) | `fetch_corpus.py` (14/14 verified), 176-term CI fixture, `docs/L0_LARGESCALE_BASELINES.md`, `review-notebooks/L0_plant_ontology_baselines.ipynb`, `tests/test_l0_plant_ontology_baselines.py` |
-| **L1** — Architectural decouplings | Planned | [#220](https://github.com/mylonasc/synirmos/issues/220) | — |
+| **L0** — Plant Ontology corpus & baselines | PR #227 open (`feat/l0-plant-ontology-baselines` → `largescale-ontokg`) | [#219](https://github.com/mylonasc/synirmos/issues/219), [PR #227](https://github.com/mylonasc/synirmos/pull/227) | `fetch_corpus.py` (14/14 verified), 176-term CI fixture, `docs/L0_LARGESCALE_BASELINES.md`, `review-notebooks/L0_plant_ontology_baselines.ipynb`, 4/4 tests passing |
+| **L1** — Architectural decouplings | Implemented (stacked PR pending) | [#220](https://github.com/mylonasc/synirmos/issues/220) | `TBoxIndex` (476× query speedup at 2k cls, 10k compile 426ms, warm query 0.004ms), `OntologySlice` + governed `publish_approved` parity, `.with_vocabulary()` (100 switches in 6.1ms, 0 reloads), chunked `LocalOntologyDefinition`, `review-notebooks/L1_architectural_decouplings.ipynb` |
 | **L2** — Large-ontology ingestion (OBO 1.4 / OWL) | Planned | [#221](https://github.com/mylonasc/synirmos/issues/221) | — |
 | **L3** — Generalized LanceDB & `OntologyHybridIndex` | Planned | [#222](https://github.com/mylonasc/synirmos/issues/222) | — |
 | **L4** — Unified TBox+ABox search & ABox scale fixes | Planned | [#223](https://github.com/mylonasc/synirmos/issues/223) | — |
