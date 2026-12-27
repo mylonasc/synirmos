@@ -315,6 +315,8 @@ Stages are ordered **architecture-first**: unblock contracts and large-scale sto
 
 ## 7. Execution Ledger
 
+**L6 live OpenAI review ([#225](https://github.com/mylonasc/synirmos/issues/225), [PR #234](https://github.com/mylonasc/synirmos/pull/234)):** [Companion notebook](../../review-notebooks/L6_langchain_agentic_loops_openai.ipynb) verified with `gpt-4.1-mini` and `text-embedding-3-small` on the full cached OBO (1,659 active classes; 1,672 indexed terms) and the checked-in slice (176 active classes). Each run used one embedding for joint TBox+ABox search, then three agent tool calls to map petal, extract a grounded `develops_from` relation, and propose links without merging. This is a smoke test, not the corpus-level quality benchmark. The existing PR's Python quality checks are still failing independently of the notebook.
+
 | Stage | Status | Key PRs / Issues | Verification Evidence |
 | --- | --- | --- | --- |
 | **L0** — Plant Ontology corpus & baselines | PR #227 open (`feat/l0-plant-ontology-baselines` → `largescale-ontokg`) | [#219](https://github.com/mylonasc/synirmos/issues/219), [PR #227](https://github.com/mylonasc/synirmos/pull/227) | `fetch_corpus.py` (14/14 verified), 176-term CI fixture, `docs/L0_LARGESCALE_BASELINES.md`, `review-notebooks/L0_plant_ontology_baselines.ipynb`, 4/4 tests passing |
