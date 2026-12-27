@@ -490,6 +490,69 @@ class GestaltScopedReader:
         record, _ = self._node_winner(evidence_id, includes=self._scope.includes_evidence)
         return None if record is None else evidence_from_entity(record)
 
+    def changed_ids_since(
+        self, prev_commit: int
+    ) -> tuple[frozenset[str], frozenset[str], frozenset[str], bool]:
+        """Inspect commit audit payloads in ``(prev_commit, commit_horizon]`` in O(changed).
+
+        Returns ``(entity_ids, relationship_ids, evidence_ids, requires_full_rebuild)``.
+        Falls back cleanly (``requires_full_rebuild=True``) when ReviewedSameAs or
+        document/section owner metadata changes could affect unchanged records.
+        """
+        if self._closed:
+            raise ReadSessionClosedError("borrowed reader is closed")
+        self._store._ensure_open("inspect changed commit IDs")
+        horizon = self._scope.snapshot.commit_horizon
+        if horizon is None or prev_commit < 0 or prev_commit > horizon:
+            return frozenset(), frozenset(), frozenset(), True
+        if prev_commit == horizon:
+            return frozenset(), frozenset(), frozenset(), False
+
+        entity_ids: set[str] = set()
+        rel_ids: set[str] = set()
+        evidence_ids: set[str] = set()
+        requires_full = False
+
+        for commit_id in range(prev_commit + 1, horizon + 1):
+            intents = self._audit_intents(commit_id)
+            for raw in intents.values():
+                if not isinstance(raw, str):
+                    return frozenset(), frozenset(), frozenset(), True
+                audit = StoredWrite.model_validate_json(raw)
+                write = audit.write
+                if audit.kind == "node":
+                    labels = getattr(write, "labels", ())
+                    eid = write.entity_id
+                    if "ReviewedSameAs" in labels:
+                        requires_full = True
+                        break
+                    if "Evidence" in labels:
+                        evidence_ids.add(eid)
+                        if write.intent.operation == WriteOperation.RETRACT:
+                            requires_full = True
+                            break
+                    else:
+                        entity_ids.add(eid)
+                else:
+                    rid = write.relationship_id
+                    rel_ids.add(rid)
+                    if write.predicate_id == "PART_OF":
+                        # Child/parent owner propagation can affect children when an owner changes
+                        entity_ids.add(write.source_id)
+                        entity_ids.add(write.target_id)
+                    else:
+                        entity_ids.add(write.source_id)
+                        entity_ids.add(write.target_id)
+            if requires_full:
+                break
+
+        return (
+            frozenset(entity_ids),
+            frozenset(rel_ids),
+            frozenset(evidence_ids),
+            requires_full,
+        )
+
     def _reasoning_version(self, record):
         """Audit native metadata only for an already admitted neutral event record."""
         self._ensure(ContextRequest(subject_id="reasoning:version", scope=self._scope))

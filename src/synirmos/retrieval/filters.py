@@ -26,6 +26,8 @@ SCALAR_COLUMNS: dict[str, str] = {
     "ontology_class": "col_ontology_class",
     "predicate": "col_predicate",
     "source_instance": "col_source_instance",
+    "source_id": "col_source_id",
+    "target_id": "col_target_id",
 }
 LIST_COLUMNS: dict[str, str] = {
     "project": "col_project",
