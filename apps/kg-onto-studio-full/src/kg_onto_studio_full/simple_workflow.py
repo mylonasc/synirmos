@@ -2085,6 +2085,9 @@ class SimplePdfRunManager:
             initial_view = self._snapshot(resolved_run_id)
 
         def _on_progress(progress: IngestProgress) -> None:
+            # Core completion precedes app finalization. Publish it with the result below.
+            if progress.status == "completed":
+                return
             now_iso = datetime.now(UTC).isoformat()
             with self._lock:
                 rec = self._runs.get(resolved_run_id)
@@ -2151,6 +2154,7 @@ class SimplePdfRunManager:
                     if cancel_event.is_set():
                         handle.cancel()
                     report = handle.wait()
+                    final_progress = handle.progress.to_dict()
                     after_summary = _graph_summary(kb)
                 domain_entities_added = max(
                     0, after_summary["entity_count"] - before_summary["entity_count"]
@@ -2191,6 +2195,7 @@ class SimplePdfRunManager:
                         rec["status"] = "completed"
                         rec["stage"] = "completed"
                         rec["updated_at"] = datetime.now(UTC).isoformat()
+                        rec["progress"] = final_progress
                         rec["partial_conversion"] = partial_conv
                         rec["conversion_error_count"] = conv_err_count
                         rec["conversion_errors"] = conv_errs
