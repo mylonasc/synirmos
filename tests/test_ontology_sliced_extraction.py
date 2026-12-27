@@ -1,4 +1,4 @@
-"""L5 (#224): OntologySelector seam, sliced GLiNER-Relex & 2-pass local extraction tests."""
+"""Thematic tests for weight-sharing .with_vocabulary() views, OntologySelector, and sliced GLiNER/JERE extraction."""
 
 from __future__ import annotations
 
@@ -10,6 +10,8 @@ from time import perf_counter
 from typing import Any
 
 import pytest
+from langchain_core.language_models.fake_chat_models import GenericFakeChatModel
+from langchain_core.messages import AIMessage
 
 from synirmos import (
     FullOntologySelector,
@@ -20,28 +22,87 @@ from synirmos import (
     Pipeline,
     TwoPassSlicedExtractor,
 )
-from synirmos.core.contracts import SourceKey
+from synirmos.core.context import ExposureSet
+from synirmos.core.contracts import SourceKey, json_fingerprint
 from synirmos.core.documents import SourceSpan, TextDocument
-from synirmos.core.temporal import RevisionTiming, ValidInterval
+from synirmos.core.extraction import ExtractionOperation, ReviewDecision
+from synirmos.core.graph import ApprovalStatus, ScopeGrant, ScopeRequest, SnapshotPin, Visibility
+from synirmos.core.models import LLMSettings
+from synirmos.core.temporal import ReadPoint, RevisionTiming, ValidInterval
 from synirmos.embeddings.hash import HashEmbeddings
 from synirmos.extraction.gliner_relex import GlinerRelexExtractor
 from synirmos.extraction.ontology_selection import select_upper_branch_classes
+from synirmos.extraction.profiles import profile_for_extractor, propose_and_validate
 from synirmos.extraction.simple import extract
+from synirmos.extraction.subjects import subject_for_span
+from synirmos.governance import Synirmos
 from synirmos.parsing.enrichment import Enricher, parse_enriched
 from synirmos.pipeline import CachedPassageExtraction, enrich_with_pipeline
+from synirmos.processing.agentic.common import AgentCache
+from synirmos.processing.agentic.jere_extractor import JereExtractor
+from synirmos.processing.agentic.prompts import system_message
+from synirmos.processing.agentic.vocabulary import ProposerVocabulary
 from synirmos.processing.ontology.obo import OntologyReadLimits
+from synirmos.resolution import ResolutionMap
+from synirmos.runtime.publication import publish_approved
 from synirmos.sources.text_document import capture_text
+from synirmos.staging.store import StagingStore
+from synirmos.storage.mappings.evidence import EvidenceMapper
+from synirmos.storage.mappings.resolved import ResolvedMapper
+from synirmos.storage.write_policy import WritePolicy
 
 FIXTURE_DIR = Path(__file__).parent / "fixtures" / "plant_ontology"
 
 
-class _WindowCappedRelexModel:
-    """Realistic GLiNER-Relex v1 mock enforcing a 1,024-token encoder label+text budget.
+class _FakeGlinerSchema:
+    def __init__(self) -> None:
+        self.entity_labels: dict[str, str] = {}
+        self.relation_labels: dict[str, str] = {}
 
-    Collapses (returns empty) when label tokens exceed the encoder window (as real
-    DeBERTa-v3-base does on 1,600+ full Plant Ontology classes), and extracts verbatim
-    entity spans + sentence-local relations when conditioned on a compact OntologySlice.
-    """
+    def entities(self, mapping: dict[str, str]) -> _FakeGlinerSchema:
+        self.entity_labels.update(mapping)
+        return self
+
+    def relations(self, mapping: dict[str, str]) -> _FakeGlinerSchema:
+        self.relation_labels.update(mapping)
+        return self
+
+
+class _RecordingGlinerBackend:
+    def __init__(self) -> None:
+        self.calls: list[dict[str, Any]] = []
+
+    def create_schema(self) -> _FakeGlinerSchema:
+        return _FakeGlinerSchema()
+
+    def extract(
+        self,
+        text: str,
+        schema: _FakeGlinerSchema,
+        *,
+        threshold: float,
+        include_spans: bool = True,
+        include_confidence: bool = True,
+    ) -> dict[str, Any]:
+        del threshold, include_spans, include_confidence
+        self.calls.append(
+            {
+                "entity_labels": sorted(schema.entity_labels),
+                "relation_labels": sorted(schema.relation_labels),
+            }
+        )
+        entities: dict[str, list[dict[str, Any]]] = {}
+        for label in schema.entity_labels:
+            idx = text.lower().find(label.lower())
+            if idx >= 0:
+                entities.setdefault(label, []).append(
+                    {"text": text[idx : idx + len(label)], "start": idx, "end": idx + len(label)}
+                )
+        return {"entities": entities, "relation_extraction": {}}
+
+
+class _WindowCappedRelexModel:
+    """Mock GLiNER-Relex v1 enforcing a 1,024-token label+text budget."""
 
     def __init__(self, *, max_window_tokens: int = 1024) -> None:
         self.max_window_tokens = max_window_tokens
@@ -62,41 +123,28 @@ class _WindowCappedRelexModel:
         del flat_ner, threshold, adjacency_threshold, relation_threshold, return_relations
         self.calls += 1
         text = texts[0]
-        # Approximate DeBERTa token budget: each label + description + text words
         label_tokens = sum(
             len(lbl.split()) + min(12, len(desc.split())) for lbl, desc in labels.items()
         )
         rel_tokens = sum(len(r.split()) + 1 for r in relations)
-        total_tokens = len(text.split()) + label_tokens + rel_tokens
-        if total_tokens > self.max_window_tokens:
-            # Encoder truncation collapse on full un-sliced ontology!
+        if len(text.split()) + label_tokens + rel_tokens > self.max_window_tokens:
             return [[]], [[]]
 
-        # Match longest label surfaces verbatim in text (case-insensitive word boundaries)
         found: list[dict[str, Any]] = []
         used_ranges: list[tuple[int, int]] = []
-        sorted_labels = sorted(labels.keys(), key=lambda s: (-len(s), s))
-        for lbl in sorted_labels:
+        for lbl in sorted(labels.keys(), key=lambda s: (-len(s), s)):
             if len(lbl) < 3:
                 continue
-            pattern = re.compile(rf"\b{re.escape(lbl)}s?\b", re.I)
-            for match in pattern.finditer(text):
+            for match in re.finditer(rf"\b{re.escape(lbl)}s?\b", text, re.I):
                 lo, hi = match.start(), match.end()
                 if any(not (hi <= u_lo or lo >= u_hi) for u_lo, u_hi in used_ranges):
                     continue
                 used_ranges.append((lo, hi))
                 found.append(
-                    {
-                        "label": lbl,
-                        "start": lo,
-                        "end": hi,
-                        "text": text[lo:hi],
-                        "score": 0.92,
-                    }
+                    {"label": lbl, "start": lo, "end": hi, "text": text[lo:hi], "score": 0.92}
                 )
         found.sort(key=lambda item: item["start"])
 
-        # Extract relations whose cue phrases appear between adjacent entities in the same sentence
         rels_out: list[dict[str, Any]] = []
         rel_set = {r.casefold(): r for r in relations}
         cue_map = {
@@ -128,16 +176,9 @@ class _WindowCappedRelexModel:
                 low_between = between.casefold()
                 for canonical_rel, cues in cue_map.items():
                     actual_rel = rel_set.get(canonical_rel)
-                    if actual_rel is None:
-                        continue
-                    if any(cue in low_between for cue in cues):
+                    if actual_rel is not None and any(cue in low_between for cue in cues):
                         rels_out.append(
-                            {
-                                "relation": actual_rel,
-                                "head": head,
-                                "tail": tail,
-                                "score": 0.85,
-                            }
+                            {"relation": actual_rel, "head": head, "tail": tail, "score": 0.85}
                         )
                         break
         return [found], [rels_out]
@@ -148,24 +189,220 @@ def po_slice() -> Ontology:
     return Ontology.load(FIXTURE_DIR / "po_slice.obo", limits=OntologyReadLimits.large())
 
 
+def test_weight_sharing_gliner_and_governed_publication_parity(
+    tmp_path: Path, po_slice: Ontology
+) -> None:
+    full_schema = po_slice.schema
+    load_count = 0
+    recording_backend = _RecordingGlinerBackend()
+
+    def _loader(*_args: Any, **_kwargs: Any) -> _RecordingGlinerBackend:
+        nonlocal load_count
+        load_count += 1
+        return recording_backend
+
+    parent = GlinerRelexExtractor(
+        full_schema,
+        device="cpu",
+        loader=_loader,
+        **po_slice.vocabulary.extractor_options(descriptions=False),
+    )
+
+    slice_a = po_slice.slice(
+        class_ids=["onto:po_0000229", "onto:po_0000230"],
+        predicate_ids=["onto:develops_from"],
+        include_ancestors=False,
+    )
+    slice_b = po_slice.slice(
+        class_ids=["onto:po_0020148", "onto:po_0020147"],
+        predicate_ids=["onto:part_of"],
+        include_ancestors=False,
+    )
+
+    t0 = perf_counter()
+    views = [parent.with_vocabulary(slice_a if i % 2 == 0 else slice_b) for i in range(100)]
+    switch_ms = (perf_counter() - t0) * 1000.0
+    assert load_count == 0 and switch_ms < 200.0
+
+    view_a, view_b = views[0], views[1]
+    assert view_a.vocabulary_fingerprint == slice_a.slice_fingerprint
+    assert view_b.vocabulary_fingerprint == slice_b.slice_fingerprint
+    assert view_a.task_spec != view_b.task_spec
+
+    text = "The floral meristem develops from the inflorescence meristem."
+    res_a = extract(text, full_schema, view_a)
+    res_b = extract(
+        "The shoot apical meristem is distinct from root apical meristem.", full_schema, view_b
+    )
+    assert load_count == 1
+    assert {e.class_id for e in res_a.entities} == {"onto:po_0000229", "onto:po_0000230"}
+    assert {e.class_id for e in res_b.entities} == {"onto:po_0020148", "onto:po_0020147"}
+    assert recording_backend.calls[0]["entity_labels"] == [
+        "floral meristem",
+        "inflorescence meristem",
+    ]
+    assert recording_backend.calls[1]["entity_labels"] == [
+        "root apical meristem",
+        "shoot apical meristem",
+    ]
+
+    now = datetime(2026, 6, 1, 12, 0, tzinfo=UTC)
+    captured = capture_text(
+        text,
+        document=TextDocument(key=SourceKey(source_instance="pmc:test", native_key="doc1")),
+        timing=RevisionTiming(valid=ValidInterval(start=now), observed_at=now, info_horizon=now),
+    )
+    vis = Visibility(
+        source_instance="pmc:test",
+        collection_ids=("col:test",),
+        approval=ApprovalStatus.APPROVED,
+        timing=captured.revision.timing,
+    )
+    span = SourceSpan(
+        revision_id=captured.revision.revision_id,
+        content=captured.revision.content,
+        start=0,
+        end=len(captured.data),
+    )
+    subject = subject_for_span(captured.revision, span, text, vis)
+    point = ReadPoint(valid_time=now, info_horizon=now)
+    pin = SnapshotPin(
+        database_id="db:test",
+        snapshot_id="s:1",
+        provenance_fingerprint=json_fingerprint("p1"),
+        graph_profile_fingerprint=json_fingerprint("gp1"),
+        point=point,
+        ontology_release="po-v1",
+    )
+    scope = ScopeGrant(
+        principal_id="reviewer",
+        authorization_fingerprint=json_fingerprint("auth"),
+        snapshot=pin,
+        collection_ids=("col:test",),
+        source_instances=("pmc:test",),
+        approvals=(ApprovalStatus.APPROVED,),
+    ).restrict(ScopeRequest(point=point, approvals=(ApprovalStatus.APPROVED,)))
+    profile = profile_for_extractor(view_a, full_schema, ontology_release="po-v1")
+    assert profile.schema_fingerprint == full_schema.fingerprint
+    assert profile.vocabulary_fingerprint == slice_a.slice_fingerprint
+
+    op = ExtractionOperation(subject=subject, profile=profile, exposure=ExposureSet(scope=scope))
+    admitted, gaps = propose_and_validate(op, view_a, full_schema, captured.data, run_id="run-1")
+    assert gaps == () and len(admitted.entities) == 2
+
+    wrong_profile = profile.model_copy(update={"vocabulary_fingerprint": slice_b.slice_fingerprint})
+    with pytest.raises(ValueError, match="vocabulary fingerprint mismatch"):
+        view_a.propose(
+            ExtractionOperation(
+                subject=subject, profile=wrong_profile, exposure=ExposureSet(scope=scope)
+            ),
+            run_id="run-bad",
+        )
+
+    staging = StagingStore(tmp_path / "staging.sqlite")
+    staged_id = staging.stage(admitted)
+    staging.review(
+        staged_id,
+        ReviewDecision(
+            decision_id="dec:1",
+            actor_id="curator",
+            decided_at=now,
+            status=ApprovalStatus.APPROVED,
+            rationale="Verified floral meristem extraction",
+        ),
+    )
+    with Synirmos.open(tmp_path / "gov_graph", run_id="gov") as kg:
+        gstore = kg._store
+        ev_mapper, res_mapper = EvidenceMapper(), ResolvedMapper()
+        ev_policy = WritePolicy(
+            principal_id="curator",
+            authorization_fingerprint=json_fingerprint("gov-auth"),
+            source_instances=("pmc:test",),
+            collection_ids=("col:test",),
+            approvals=(ApprovalStatus.APPROVED,),
+        )
+        res_policy = WritePolicy(
+            principal_id="curator",
+            authorization_fingerprint=json_fingerprint("gov-auth"),
+            source_instances=(res_mapper.source_instance,),
+            collection_ids=(res_mapper.collection_id,),
+            approvals=(ApprovalStatus.APPROVED,),
+        )
+        receipt = publish_approved(
+            staging=staging,
+            staged_id=staged_id,
+            resolution=ResolutionMap(),
+            mapper=res_mapper,
+            evidence_mapper=ev_mapper,
+            resolved_writer=gstore.writer(profile=res_mapper.profile, policy=res_policy),
+            evidence_writer=gstore.writer(profile=ev_mapper.profile, policy=ev_policy),
+            schema=full_schema,
+            reads={captured.revision.revision_id: captured.data},
+            run_id="gov",
+        )
+        assert len(receipt.entity_ids) == 2
+
+
+def test_weight_sharing_jere_with_vocabulary(tmp_path: Path, po_slice: Ontology) -> None:
+    full_schema = po_slice.schema
+    reply = json.dumps(
+        {
+            "entities": [
+                {
+                    "key": "e0",
+                    "name": "floral meristem",
+                    "class_id": "onto:po_0000229",
+                    "evidence_quotes": ["floral meristem"],
+                }
+            ],
+            "relations": [],
+            "abstained": False,
+            "rationale": "Exact match",
+        }
+    )
+    parent = JereExtractor(
+        GenericFakeChatModel(messages=iter([AIMessage(content=reply)])),
+        LLMSettings(provider="fake", model="fake-chat", temperature=0.0),
+        cache=AgentCache(tmp_path / "jere_cache.json"),
+        vocabulary=ProposerVocabulary(
+            allowed_classes=full_schema.allowed_classes,
+            allowed_predicates=full_schema.allowed_predicates,
+        ),
+        schema_fingerprint=full_schema.fingerprint,
+    )
+
+    small_slice = po_slice.slice(
+        class_ids=["onto:po_0000229", "onto:po_0000230"],
+        predicate_ids=["onto:develops_from"],
+        include_ancestors=False,
+    )
+    sliced = parent.with_vocabulary(small_slice)
+    assert sliced._model is parent._model
+    assert sliced._cache is parent._cache
+    assert sliced.schema_fingerprint == full_schema.fingerprint
+    assert sliced.vocabulary_fingerprint == small_slice.slice_fingerprint
+
+    full_prompt = system_message(parent.vocabulary, tools=(), max_entities=16, max_relations=16)
+    sliced_prompt = system_message(sliced.vocabulary, tools=(), max_entities=16, max_relations=16)
+    assert len(sliced_prompt) < len(full_prompt) * 0.5
+
+    res = extract("The floral meristem develops from the apex.", full_schema, sliced)
+    assert len(res.entities) == 1 and res.entities[0].class_id == "onto:po_0000229"
+
+
 def test_full_and_hybrid_ontology_selector_contracts(tmp_path: Path, po_slice: Ontology) -> None:
     full_sel = FullOntologySelector()
     full = full_sel.select("anything", po_slice)
     assert len(full.vocabulary.classes) == len(po_slice.tbox.active_classes)
     assert full_sel.selector_spec == full.selector_spec
 
-    emb = HashEmbeddings(dimension=32)
-    tbox_idx, _ = OntologyHybridIndex.sync(tmp_path / "tbox", po_slice, embeddings=emb)
+    tbox_idx, _ = OntologyHybridIndex.sync(
+        tmp_path / "tbox", po_slice, embeddings=HashEmbeddings(dimension=32)
+    )
     selector = HybridOntologySelector(
-        tbox_idx,
-        max_classes=15,
-        max_predicates=6,
-        top_k=10,
-        hops=1,
-        mode="hybrid",
+        tbox_idx, max_classes=15, max_predicates=6, top_k=10, hops=1, mode="hybrid"
     )
 
-    # Deterministic CURIE, metadata, prior_class_ids, and exact glossary phrase seeding
     sl = selector.select(
         "The petal (PO:0009032) develops from the floral meristem during flowering.",
         po_slice,
@@ -175,16 +412,13 @@ def test_full_and_hybrid_ontology_selector_contracts(tmp_path: Path, po_slice: O
     assert len(sl.vocabulary.classes) <= 15
     assert len(sl.vocabulary.properties) <= 6
     assert sl.parent_schema_fingerprint == po_slice.schema.fingerprint
-    allowed = set(sl.sub_schema.allowed_classes)
     assert {"onto:po_0009032", "onto:po_0009031", "onto:po_0020148", "onto:po_0000229"}.issubset(
-        allowed
+        set(sl.sub_schema.allowed_classes)
     )
 
-    # Second call reuses phrase lookup cache cleanly
     sl2 = selector.select("The root cap shields the root apical meristem.", po_slice)
     assert "onto:po_0020123" in sl2.sub_schema.allowed_classes
 
-    # Validation guards
     with pytest.raises(ValueError, match="max_classes"):
         HybridOntologySelector(tbox_idx, max_classes=0)
     with pytest.raises(ValueError, match="max_predicates"):
@@ -207,11 +441,11 @@ def test_pipeline_sliced_gliner_relex_beats_full_po_with_zero_reloads(
     excerpts = json.loads((FIXTURE_DIR / "excerpts.json").read_text(encoding="utf-8"))["excerpts"]
     gold = json.loads((FIXTURE_DIR / "gold.json").read_text(encoding="utf-8"))
 
-    emb = HashEmbeddings(dimension=32)
-    tbox_idx, _ = OntologyHybridIndex.sync(tmp_path / "tbox", po_slice, embeddings=emb)
+    tbox_idx, _ = OntologyHybridIndex.sync(
+        tmp_path / "tbox", po_slice, embeddings=HashEmbeddings(dimension=32)
+    )
     selector = HybridOntologySelector(tbox_idx, max_classes=20, max_predicates=8, mode="lexical")
 
-    # Track checkpoint loads: MUST stay strictly 1 across all 12 passages!
     loader_calls = 0
 
     def _loader(*_args, **_kwargs):
@@ -227,15 +461,12 @@ def test_pipeline_sliced_gliner_relex_beats_full_po_with_zero_reloads(
         threshold=0.5,
     )
 
-    # 1. Baseline: Full un-sliced ontology overflows encoder window -> 0 entities/relations
-    full_entities = 0
-    for ex in excerpts[:3]:
-        res_full = extract(ex["text"], po_slice.schema, base_relex)
-        full_entities += len(res_full.entities)
-    assert full_entities == 0
+    assert (
+        sum(len(extract(ex["text"], po_slice.schema, base_relex).entities) for ex in excerpts[:3])
+        == 0
+    )
     assert loader_calls == 1
 
-    # 2. Sliced Pipeline via HybridOntologySelector across all 12 curated Plant Ontology excerpts
     gold_entity_classes_by_ex: dict[str, set[str]] = {}
     for row in gold["entity_linking"]:
         gold_entity_classes_by_ex.setdefault(row["excerpt_id"], set()).add(row["class_po"])
@@ -248,8 +479,7 @@ def test_pipeline_sliced_gliner_relex_beats_full_po_with_zero_reloads(
             (row["subject"], row["object"])
         )
 
-    tp_e = fp_e = fn_e = 0
-    tp_r = fp_r = fn_r = 0
+    tp_e = fp_e = fn_e = tp_r = 0
     select_ms_list: list[float] = []
     id_to_ext = {c.class_id: c.external_id for c in po_slice.tbox.active_classes.values()}
 
@@ -275,26 +505,20 @@ def test_pipeline_sliced_gliner_relex_beats_full_po_with_zero_reloads(
             )
             for r in res.relations
         }
-        gold_rels = gold_rels_by_ex.get(ex["excerpt_id"], set())
-        tp_r += len(pred_rels & gold_rels)
-        fp_r += len(pred_rels - gold_rels)
-        fn_r += len(gold_rels - pred_rels)
+        tp_r += len(pred_rels & gold_rels_by_ex.get(ex["excerpt_id"], set()))
 
-    # Zero checkpoint reloads across all passages!
     assert loader_calls == 1
-    # Selection overhead well within <= 25ms/passage target
     select_ms_list.sort()
     assert select_ms_list[len(select_ms_list) // 2] <= 25.0
-
-    # High entity-typing recall/F1 on sliced vocabulary
     ent_prec = tp_e / max(1, tp_e + fp_e)
     ent_rec = tp_e / max(1, tp_e + fn_e)
-    ent_f1 = 2 * ent_prec * ent_rec / max(1e-9, ent_prec + ent_rec)
-    assert ent_f1 >= 0.65
+    assert (2 * ent_prec * ent_rec / max(1e-9, ent_prec + ent_rec)) >= 0.65
     assert tp_r > 0
 
 
-def test_pipeline_integration_and_cache_invalidation(tmp_path: Path, po_slice: Ontology) -> None:
+def test_pipeline_selector_integration_and_cache_invalidation(
+    tmp_path: Path, po_slice: Ontology
+) -> None:
     emb = HashEmbeddings(dimension=32)
     t1 = datetime(2026, 4, 1, 12, 0, tzinfo=UTC)
 
@@ -302,7 +526,6 @@ def test_pipeline_integration_and_cache_invalidation(tmp_path: Path, po_slice: O
         kb.sync_ontology_index()
         svc = kb.search_service()
 
-        # Verify Pipeline.ontology_selector type guard
         with pytest.raises(TypeError, match="OntologySelector"):
             Pipeline(ontology_selector="not-a-selector")  # type: ignore[arg-type]
 
@@ -311,7 +534,6 @@ def test_pipeline_integration_and_cache_invalidation(tmp_path: Path, po_slice: O
         def _callable_extractor(passage, schema, context):
             del context
             seen_schema_sizes.append(len(schema.allowed_classes))
-            # Emit a petal entity grounded verbatim
             if "petal" in passage.text.lower():
                 return {
                     "entities": [
@@ -353,10 +575,9 @@ def test_pipeline_integration_and_cache_invalidation(tmp_path: Path, po_slice: O
             return cache_store.get((idx, fp))
 
         def _save(idx: int, fp: str, item: CachedPassageExtraction) -> None:
-            # Verify CachedPassageExtraction round-trips vocabulary_fingerprint!
-            roundtripped = CachedPassageExtraction.from_dict(item.to_dict())
-            assert roundtripped.vocabulary_fingerprint is not None
-            cache_store[(idx, fp)] = roundtripped
+            rt = CachedPassageExtraction.from_dict(item.to_dict())
+            assert rt.vocabulary_fingerprint is not None
+            cache_store[(idx, fp)] = rt
 
         run1 = enrich_with_pipeline(
             batch,
@@ -372,7 +593,6 @@ def test_pipeline_integration_and_cache_invalidation(tmp_path: Path, po_slice: O
             for e in run1.enrichment.entities
         )
 
-        # Identical run hits cache (extractor NOT called again!)
         enrich_with_pipeline(
             batch,
             capture=cap,
@@ -383,7 +603,6 @@ def test_pipeline_integration_and_cache_invalidation(tmp_path: Path, po_slice: O
         )
         assert len(seen_schema_sizes) == 1
 
-        # Changing selector budget (max_classes=12) MUST invalidate passage cache!
         sel_12 = HybridOntologySelector(svc, max_classes=12, max_predicates=4, mode="hybrid")
         pipe_12 = Pipeline(extractor=_callable_extractor, ontology_selector=sel_12)
         enrich_with_pipeline(
@@ -396,7 +615,6 @@ def test_pipeline_integration_and_cache_invalidation(tmp_path: Path, po_slice: O
         )
         assert len(seen_schema_sizes) == 2 and seen_schema_sizes[1] <= 12
 
-        # End-to-end kb.ingest(..., pipeline=pipe_12) persists extracted entity cleanly
         report = kb.ingest(cap, parser=_parse, pipeline=pipe_12)
         assert report.entities >= 2
 
@@ -404,10 +622,10 @@ def test_pipeline_integration_and_cache_invalidation(tmp_path: Path, po_slice: O
 def test_two_pass_sliced_extractor_broad_to_leaf_refinement(
     tmp_path: Path, po_slice: Ontology
 ) -> None:
-    emb = HashEmbeddings(dimension=32)
-    tbox_idx, _ = OntologyHybridIndex.sync(tmp_path / "tbox", po_slice, embeddings=emb)
+    tbox_idx, _ = OntologyHybridIndex.sync(
+        tmp_path / "tbox", po_slice, embeddings=HashEmbeddings(dimension=32)
+    )
     selector = HybridOntologySelector(tbox_idx, max_classes=16, max_predicates=6, mode="lexical")
-
     broad = select_upper_branch_classes(po_slice, max_classes=10)
     assert 1 <= len(broad) <= 10
 
@@ -425,7 +643,6 @@ def test_two_pass_sliced_extractor_broad_to_leaf_refinement(
         **po_slice.vocabulary.extractor_options(),
         threshold=0.5,
     )
-
     two_pass = TwoPassSlicedExtractor(base, po_slice, selector, broad_max_classes=10, span_top_k=3)
     assert two_pass.vocabulary_fingerprint == selector.selector_spec.fingerprint
     sl = selector.select("petal", po_slice)
@@ -437,7 +654,7 @@ def test_two_pass_sliced_extractor_broad_to_leaf_refinement(
         po_slice.schema,
         cloned,
     )
-    assert loader_calls == 1  # Zero weight reloads across Pass 1 + Pass 2!
+    assert loader_calls == 1
     assert cloned.last_report.pass1_classes <= 10
     assert cloned.last_report.pass2_classes <= 16
     assert cloned.last_report.slice_fingerprint is not None

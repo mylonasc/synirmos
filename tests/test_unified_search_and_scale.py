@@ -1,4 +1,4 @@
-"""L4 (#223): Unified TBox+ABox search API & large-graph ABox scaling tests."""
+"""Unified TBox+ABox KnowledgeSearchService, SQL endpoint adjacency, and delta sync scaling."""
 
 from __future__ import annotations
 
@@ -21,7 +21,7 @@ FIXTURE_DIR = Path(__file__).parent / "fixtures" / "plant_ontology"
 
 class _CountingEmbedder:
     provider = "synirmos.test"
-    model = "counting-l4"
+    model = "counting-unified-search"
     model_revision = "1"
 
     def __init__(self, dimension: int = 32) -> None:

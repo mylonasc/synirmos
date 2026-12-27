@@ -1,4 +1,4 @@
-"""S6 tests: context-assisted ingestion, conservative linking (#121), feedback safety, and strategy comparison."""
+"""Context-assisted ingestion, conservative entity linking, feedback safety, and strategy replay."""
 
 from __future__ import annotations
 

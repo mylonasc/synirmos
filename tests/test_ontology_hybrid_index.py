@@ -1,4 +1,4 @@
-"""L3 (#222): Generalized LanceDB engine & standalone OntologyHybridIndex tests."""
+"""Standalone TBox OntologyHybridIndex build, SQL prefilters, expansion, and hybrid benchmark."""
 
 from __future__ import annotations
 

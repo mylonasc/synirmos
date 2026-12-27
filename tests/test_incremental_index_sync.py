@@ -1,4 +1,4 @@
-"""S7 tests: incremental GestaltDB/LanceDB sync, vector reuse, crash recovery, parity, and S6+S7 flow."""
+"""Incremental GestaltDB-to-LanceDB sync, vector reuse, crash recovery, and rebuild parity."""
 
 from __future__ import annotations
 
@@ -309,8 +309,8 @@ def test_crash_injection_recovery_old_reader_consistency_and_retirement(tmp_path
                 pass
 
 
-def test_s6_s7_end_to_end_reopen_correction_and_replay(tmp_path):
-    """S8 integration fixture: A -> sync -> B (context='hybrid') -> withdraw A -> sync -> reopen -> retrieve."""
+def test_context_sync_reopen_correction_and_replay(tmp_path):
+    """Integrated lifecycle fixture: A -> sync -> B (context='hybrid') -> withdraw A -> sync -> reopen -> retrieve."""
     ontology = Ontology.compose(
         Ontology.structural(),
         Ontology.from_dict(

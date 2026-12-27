@@ -1,4 +1,4 @@
-"""Tests for L0 Plant Ontology fixtures, corpus fetcher, baselines, and review notebook (#219)."""
+"""Offline verification for the Plant Ontology example fixtures, corpus fetcher, showcase, and benchmark."""
 
 from __future__ import annotations
 
@@ -24,12 +24,11 @@ from examples.plant_ontology.fetch_corpus import (
     parse_wikipedia_api_json,
     verify_cache,
 )
+from examples.plant_ontology.run_showcase import run_showcase
+from scripts.benchmark_largescale_ontokg import run_benchmark
 
-REPO_ROOT = Path(__file__).resolve().parents[1]
-L0_NOTEBOOK = REPO_ROOT / "review-notebooks" / "L0_plant_ontology_baselines.ipynb"
 
-
-def test_ci_fixture_integrity_and_gold_counts() -> None:
+def test_plant_ontology_ci_fixture_and_gold_counts() -> None:
     fixture = load_ci_fixture(FIXTURE_DIR)
     po_slice = fixture["po_slice"]
     ontology = fixture["ontology"]
@@ -44,13 +43,11 @@ def test_ci_fixture_integrity_and_gold_counts() -> None:
     assert len(gold["relations"]) == 40
     assert len(gold["entity_linking"]) == 30
 
-    # Verify term-mapping gold split: 20 exact, 20 synonym, 20 paraphrase
     kinds = [item["kind"] for item in gold["term_mapping"]]
     assert kinds.count("exact") == 20
     assert kinds.count("synonym") == 20
     assert kinds.count("paraphrase") == 20
 
-    # Verify every relation gold quote is verbatim inside its excerpt
     excerpts_by_id = {e["excerpt_id"]: e["text"] for e in excerpts}
     po_ids = {t["po_id"] for t in po_slice["terms"]}
     for rel in gold["relations"]:
@@ -58,14 +55,12 @@ def test_ci_fixture_integrity_and_gold_counts() -> None:
         assert rel["subject"] in po_ids
         assert rel["object"] in po_ids
 
-    # Verify linking gold covers new, exact_reuse, alias_link, and intentional ambiguity
     statuses = {item["expected_status"] for item in gold["entity_linking"]}
     assert {"new", "exact_reuse", "alias_link", "ambiguous"} <= statuses
     for link in gold["entity_linking"]:
         assert link["mention"] in excerpts_by_id[link["excerpt_id"]]
         assert link["class_po"] in po_ids
 
-    # Verify matching OBO 1.4 fixture exists and has expected stanza counts
     obo_stats = inspect_cached_obo(fixture["obo_path"])
     assert obo_stats is not None
     assert obo_stats["terms_active"] == len(po_slice["terms"])
@@ -74,7 +69,7 @@ def test_ci_fixture_integrity_and_gold_counts() -> None:
     assert obo_stats["develops_from_edges"] > 0
 
 
-def test_fetch_corpus_offline_mock_and_sha256_verification(tmp_path: Path) -> None:
+def test_plant_ontology_corpus_fetch_and_sha256_verification(tmp_path: Path) -> None:
     sample_obo = b"format-version: 1.2\n\n[Term]\nid: PO:0009046\nname: flower\n"
     sample_owl = b"<rdf:RDF xmlns:rdf='http://www.w3.org/1999/02/22-rdf-syntax-ns#'/>"
     sample_wiki = json.dumps(
@@ -119,7 +114,6 @@ def test_fetch_corpus_offline_mock_and_sha256_verification(tmp_path: Path) -> No
     assert ok is True
     assert errors == []
 
-    # Verify parsers produce clean Markdown
     wiki_md, links = parse_wikipedia_api_json(sample_wiki, title="Meristem")
     assert "# Meristem" in wiki_md
     assert links == ["Flower", "Plant anatomy"]
@@ -127,14 +121,13 @@ def test_fetch_corpus_offline_mock_and_sha256_verification(tmp_path: Path) -> No
     assert "# Arabidopsis Floral Meristem Study" in pmc_md
     assert "## Introduction" in pmc_md
 
-    # Tamper detection fails closed
     (tmp_path / "ontology" / "po.obo").write_bytes(b"corrupted")
     ok_after, errors_after = verify_cache(tmp_path)
     assert ok_after is False
     assert any("sha256 mismatch" in err for err in errors_after)
 
 
-def test_l0_baseline_probes_capture_expected_current_limits(tmp_path: Path) -> None:
+def test_plant_ontology_baseline_probes_and_synthetic_builder(tmp_path: Path) -> None:
     ingestion = probe_ingestion_failures(fixture_dir=FIXTURE_DIR, cache_dir=tmp_path)
     by_case = {row.case: row for row in ingestion}
     assert by_case["po_slice.obo (OBO 1.4)"].succeeded is True
@@ -148,7 +141,7 @@ def test_l0_baseline_probes_capture_expected_current_limits(tmp_path: Path) -> N
 
     ext = benchmark_extractor_scaling(sizes=(20, 500))
     assert ext[0].relex_window_pct < 20.0
-    assert ext[1].relex_window_pct > 100.0  # 500 classes overflows 1024-word Relex window!
+    assert ext[1].relex_window_pct > 100.0
     assert ext[1].jere_est_tokens > ext[0].jere_est_tokens * 3
 
     abox = benchmark_abox_scaling(entity_counts=(50,))
@@ -160,12 +153,29 @@ def test_l0_baseline_probes_capture_expected_current_limits(tmp_path: Path) -> N
         build_synthetic_po_dict(2)
 
 
-def test_l0_review_notebook_executes_cleanly() -> None:
-    assert L0_NOTEBOOK.is_file()
-    notebook = json.loads(L0_NOTEBOOK.read_text(encoding="utf-8"))
-    namespace: dict = {}
-    code_cells = [c for c in notebook["cells"] if c.get("cell_type") == "code"]
-    assert len(code_cells) >= 4
-    for idx, cell in enumerate(code_cells):
-        source = "".join(cell.get("source", ()))
-        exec(compile(source, f"{L0_NOTEBOOK.name}#cell-{idx}", "exec"), namespace)
+def test_plant_ontology_showcase_runs_end_to_end_offline() -> None:
+    report = run_showcase(offline=True)
+    assert report.active_classes == 176
+    assert report.ontology_reopen_reused is True
+    assert report.wiki_passages == 3
+    assert report.wiki_entities > 0
+    assert report.gliner_loads == 1
+    assert report.pmc_entities >= 4
+    assert report.pmc_relations >= 2
+    assert report.agentic_tool_steps == 4
+    assert report.agentic_link_suggestions >= 1
+    assert report.delta_sync_mode == "incremental"
+    assert report.delta_sync_scanned_rows <= 15
+    assert report.unified_search_embeds == 1
+    assert report.subclass_retrieval_entities >= 2
+    assert report.cypher_floral_hits >= 2
+
+
+def test_largescale_benchmark_quick_profile() -> None:
+    summary = run_benchmark(quick=True)
+    assert summary.po_classes == 176
+    assert summary.synth_tbox_vector_search == "ann"
+    assert summary.synth_tbox_query_p50_ms < 50.0
+    assert summary.abox_1hop_metadata_scans < 25
+    assert summary.abox_delta_scanned_rows <= 10
+    assert summary.abox_delta_embedded_items <= 5

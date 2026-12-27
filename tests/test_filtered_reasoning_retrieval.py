@@ -1,4 +1,4 @@
-"""S5 tests: metadata SQL pushdown, seed vs global filters, support isolation, and ontology reasoning."""
+"""Metadata SQL pushdown, seed vs global filters, support isolation, and ontology reasoning."""
 
 from __future__ import annotations
 
