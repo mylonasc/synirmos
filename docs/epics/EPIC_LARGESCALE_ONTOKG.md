@@ -1,0 +1,348 @@
+# Epic: Large-Scale Ontologies, Hybrid TBox+ABox Search & Agentic Extraction Loops
+
+**Parent:** [#218](https://github.com/mylonasc/synirmos/issues/218) · `epic` · `area:architecture` · `onto`  
+**Integration branch:** `largescale-ontokg` (branched from `main` at `53c3650`, following merged [#154](../EPIC_PRIORITY_ARCH_SIMPLIFICATION.md))  
+**Running domain benchmark:** [Plant Ontology (Planteome/plant-ontology)](https://github.com/Planteome/plant-ontology) (~2,027 classes) + open-access plant biology literature (PMC + Wikipedia)
+
+---
+
+## 1. Problem Statement & Core Constraints
+
+Synirmos's `#154` architecture cleanly separates ordinary local workflows (`KnowledgeBase`, `Ontology`, `Pipeline`, `RetrievalContext`) from governed workflows (`synirmos.governance`). However, **large open-world ontologies (1,000s–50,000+ classes/properties)** and **large ingested knowledge graphs (100,000+ entities/relations/passages)** expose hard structural bottlenecks across four layers:
+
+| Layer | Current Bottleneck | Affected Files |
+| --- | --- | --- |
+| **Ontology ingestion & storage** | `Ontology.load()` caps at 1 MiB / 10k triples; `RDF` rejects OWL existential restrictions (`ObjectSomeValuesFrom`) used by OBO/OWL ontologies; no OBO 1.4 parser; `LocalOntologyDefinition` packs the full release JSON into one node | `ontology.py`, `processing/ontology/rdf.py`, `storage/mappings/local_ontology.py` |
+| **Compilation & retrieval overhead** | `OntologyRegistry.allowed_classes_for()` recomputes `subclasses_of()` per property; `retrieval/reasoning.py` re-runs full `validate_release()` on every query | `processing/ontology/registry.py`, `processing/ontology/compiler.py`, `retrieval/reasoning.py` |
+| **Monolithic extractor binding** | `Pipeline` passes the entire `ExtractionSchema` per passage; `GlinerExtractor`/`GlinerRelexExtractor` bind all labels in `__init__` (swamping the 1024-word window); `JereExtractor` flattens all class/predicate IDs into the system prompt with no definitions and zero ontology tools; `validate_proposal()` / `publish_approved()` tie admissibility strictly to one monolithic `schema_fingerprint` | `pipeline.py`, `extraction/gliner.py`, `extraction/gliner_relex.py`, `extraction/validation.py`, `processing/agentic/jere_extractor.py`, `processing/agentic/prompts.py`, `runtime/publication.py` |
+| **Large-graph ABox & hybrid index limits** | `LanceDBHybridIndex` hardcodes ABox-only `ItemKind` (`entity`/`relation`/`chunk`) and `_MAX_ITEMS = 100_000`; `graph_hybrid.py` excludes all `Ontology*` nodes; `prior_context.py` (`context="graph"`) does full-graph reads; `ScopedGraphCandidates._ensure_adjacency()` loads all `relation_metadata()` into Python dicts; `run_incremental_sync()` re-projects the full graph via `indexer.prepare()` | `embeddings/hybrid.py`, `integrations/lancedb.py`, `retrieval/graph_hybrid.py`, `extraction/prior_context.py`, `storage/hybrid.py`, `storage/index_sync.py` |
+
+### Binding Design Principles
+
+All changes preserve the core Synirmos invariants in `AGENTS.md`:
+
+1. **Prioritize architectural decoupling first:** Fix blocking contracts (authoritative schema vs. working vocabulary, weight-sharing extractors, generalized hybrid index, non-scanning ABox reads) before building agentic loops on top.
+2. **Reuse what exists; avoid parallel pipelines (`#177`):** Reuse `LanceDBHybridIndex` (BM25 + dense vector + RRF + IVF_FLAT ANN), `GestaltDB`, `GlinerExtractor`, `GlinerRelexExtractor`, and `ExtractionCandidates` / `validate_proposal`. Retire superseded one-off scaffolding once replacements reach parity.
+3. **Strict separation of TBox vs. ABox authority:** The ontology index is an immutable, rebuildable sidecar keyed by `(ontology.fingerprint, embedding_fingerprint, projection_spec)` — usable standalone without GestaltDB commits. The ABox index remains commit- and scope-pinned. Neither LanceDB index is authoritative identity or approval.
+4. **Deterministic structure & ontology first:** Parser-emitted structure (`Enricher`), exact glossary/CURIE hits, and prior-linked entity classes seed search and constrain loops before spending LLM or encoder tokens.
+5. **Simple, bounded LangChain agentic loops:** Replace monolithic single-shot extraction + separate post-hoc linking with small, bounded LangChain (`langchain` / `langgraph` `>=1.0,<2`) loops over a unified hybrid + graph search tool. Agents propose and link conservatively (`ApprovalStatus.PROPOSED`); byte grounding, full-ontology schema validation, and governed publication remain deterministic downstream gates.
+6. **Zero overhead for small local workflows:** Default `FullOntologySelector` and model-free deterministic ingestion remain unchanged — no embeddings or ontology index required unless opted in.
+
+---
+
+## 2. Target Architecture
+
+```mermaid
+flowchart TD
+    subgraph TBox["Ontology Layer (Immutable per ontology.fingerprint)"]
+        O["Ontology (OBO 1.4 / OWL-RDF / JSON / Dict)"] --> AUTH["Authoritative Schema & Cached TBox Graph / Reasoning Index"]
+        O --> TIDX["Optional OntologyHybridIndex (LanceDB: BM25 + Dense + TBox Facets)"]
+    end
+
+    subgraph ABox["Knowledge Graph Layer (Commit- & Scope-Pinned)"]
+        G[("GestaltDB (Authoritative Graph + Delta Cursor)")] --> GIDX["ABox LanceDB Index (Incremental Delta Sync + ANN)"]
+    end
+
+    subgraph Unified["Unified Hybrid + Graph Search API (Read-Only + Exposure Receipts)"]
+        TIDX --> UAPI["KnowledgeSearchService"]
+        AUTH --> UAPI
+        GIDX --> UAPI
+        G --> UAPI
+    end
+
+    subgraph Ingestion["Acquisition & Agentic Extraction / Linking"]
+        SRC["Sources (Docs, PMC Papers, Wiki, Code)"] --> ENR["Enricher (Deterministic Structure + Hints)"]
+        ENR --> SEL["OntologySelector (Deterministic Seeds + Hybrid TBox Search + Closure)"]
+        UAPI --> SEL
+        SEL -->|"OntologySlice (bounded sub-schema + vocab)"| FAST["GLiNER / GLiNER-Relex (.with_vocabulary, shared weights)"]
+        ENR --> LOOP["LangChain Agentic Loop (Extract + Map Ontology + Disambiguate/Link)"]
+        FAST -.->|"Optional fast span proposals"| LOOP
+        UAPI <-->|"search_ontology / get_ontology_term / search_graph / get_graph_entity"| LOOP
+        LOOP -->|"ExtractionCandidates + LinkSuggestions"| VAL["Deterministic Gate: Byte Grounding + Full Authoritative Schema + Exposure Check"]
+        AUTH --> VAL
+        VAL -->|"Repair feedback (bounded retries)"| LOOP
+        VAL -->|"Admitted PROPOSED facts + supports"| G
+    end
+```
+
+### Unified Hybrid + Graph Search API Contract
+
+Both **ontology mapping** (TBox) and **entity disambiguation / linking** (ABox) consume one coherent, read-only search service — directly usable in Python and exposed verbatim as bounded LangChain `StructuredTool`s:
+
+| Method / Tool | Target | Mechanism | Returns |
+| --- | --- | --- | --- |
+| `search_ontology(query, *, mode="hybrid", term_kinds=..., branches=..., hops=1, relations=("is_a","part_of","develops_from"), top_k=10)` | TBox | BM25 (name, synonyms, natural phrases) + Cosine vector (definitions, hierarchy) + bounded TBox graph expansion | Ranked ontology terms (canonical ID, CURIE/xref, name, synonyms, definition) + TBox neighborhood + optional self-consistent `OntologySlice` |
+| `get_ontology_term(term_id, *, ancestors=True, children=False, relations=True)` | TBox | O(1) indexed lookup on `Ontology` / TBox graph | Exact term record, hierarchy path, domain/range/attributes, and OBO/RO links |
+| `search_graph(query, *, mode="hybrid", entity_types=..., include_subclasses=True, filters=..., hops=1, top_k=10)` | ABox | Pinned LanceDB hybrid search + SQL filter pushdown + bounded native/indexed adjacency expansion + ID hydration | Scoped ABox entities, relations, passages, aliases, and citations |
+| `get_graph_entity(entity_id, *, hops=1, predicates=...)` | ABox | Exact pinned ID read + bounded neighbor lookup | Entity properties, aliases, types, supporting citations, and local neighborhood for disambiguation |
+| `search_context(query, *, ontology_top_k=10, graph_top_k=5, ...)` | Both | Computes **one** query embedding, searches TBox + ABox in parallel, cross-seeds TBox with retrieved ABox entity classes | Joint `UnifiedSearchResult` + explicit `ExposureReceipt` (TBox slice + ABox versions) |
+
+---
+
+## 3. Running Example & Benchmark: Plant Ontology + Plant Biology Corpus
+
+To validate real-world scale (~2,000+ ontology classes, deep hierarchies, synonym richness, and cross-document entity/term disambiguation), every stage from L0 onward builds against one concrete benchmark under `examples/plant_ontology/`:
+
+### 3.1 Ontology Source
+- **Repository:** [https://github.com/Planteome/plant-ontology](https://github.com/Planteome/plant-ontology)
+- **Official Release PURLs (pinned by release tag + SHA-256 in the fetch script):**
+  - Primary (OBO 1.4): `http://purl.obolibrary.org/obo/po.obo` (~2,027 classes across *Plant Anatomical Entity* and *Plant Structure Development Stage*, rich `EXACT`/`RELATED`/`NARROW`/`BROAD` synonyms, definitions, and OBO RO relations: `is_a`, `part_of` [`BFO:0000050`], `develops_from` [`RO:0002202`], `has_part`, `participates_in`, `adjacent_to`)
+  - Parity target (OWL): `http://purl.obolibrary.org/obo/po.owl`
+  - Compact subset: `http://purl.obolibrary.org/obo/po/subsets/po-basic.obo`
+- **Synthetic Scale Extension (Stress Probe):** Programmatic composition of PO + deterministic synthetic branches at **25,000–50,000 classes** to prove O(log N) / sub-linear indexing, loading, and search behavior beyond PO's ~2k terms.
+
+### 3.2 Document Corpus (Explicit Fetch, Offline-Cacheable, Never Hidden Crawling)
+An explicit acquisition script (`examples/plant_ontology/fetch_corpus.py`) downloads pinned snapshots into a local `.cache/` directory (ignored by Git), while a compact, license-clean frozen subset lives in `tests/fixtures/plant_ontology/` for deterministic offline CI:
+
+1. **Tier 1 — Wikipedia Articles (CC BY-SA 4.0, Markdown + internal wikilinks for structural enrichment):**
+   - `Plant_anatomy`, `Plant_morphology`, `Meristem`, `Vascular_tissue`, `Flower`, `Leaf`, `Root`, `Arabidopsis_thaliana`
+   - Tests deterministic section/wikilink structure alongside prose containing ambiguous anatomical terms (*floral meristem* vs. *inflorescence meristem*, *vascular cambium* vs. *procambium*, *pericarp* / *endocarp* / *carpel* `part_of` *flower*).
+2. **Tier 2 — Open-Access PubMed Central Papers (PMC OA full text / JATS XML / PDF via Docling):**
+   - **`PMC3583023`** — Cooper et al. (2013), *"The Plant Ontology as a Tool for Comparative Plant Anatomy and Genomic Analyses"*, *Plant and Cell Physiology* (DOI `10.1093/pcp/pcs163`) — gold-standard PO term-mapping anchor across species and developmental stages.
+   - **`PMC159928`** — Smyth, Bowman, & Meyerowitz (1990), *"Early flower development in Arabidopsis"*, *The Plant Cell* — 12-stage floral anatomy & primordium-to-organ `develops_from` / `part_of` progressions.
+   - **`PMC7216077`** — *"Regulation of Shoot Apical Meristem and Axillary Meristem Development in Plants"* — dense gene/hormone/meristem relations testing cross-entity disambiguation.
+   - **`PMC11878784`** — *"Modeling Arabidopsis root growth and development"* — fine-grained root apical meristem zoning (*quiescent center*, *meristematic*, *elongation*, *differentiation* zones).
+
+---
+
+## 4. Stage Dependencies & Delivery Roadmap
+
+Stages are ordered **architecture-first**: unblock contracts and large-scale storage/indexing before adding search tools and agentic loops. Each stage ships focused tests, measurable evidence, and an incremental update to the Plant Ontology running example.
+
+| Stage | Prerequisites | Focus | Primary Deliverable |
+| --- | --- | --- | --- |
+| **L0** [#219](https://github.com/mylonasc/synirmos/issues/219) | None | Plant Ontology corpus, gold fixtures & scale baselines | `examples/plant_ontology/fetch_corpus.py`, CI fixture subset, baseline failure & cost report |
+| **L1** [#220](https://github.com/mylonasc/synirmos/issues/220) | L0 ([#219](https://github.com/mylonasc/synirmos/issues/219)) | **Architectural decouplings** (contracts, caching, storage, extractor weights) | Decoupled `OntologySlice` vs. authoritative schema, O(N) compiler/cached reasoning, chunked local ontology store, weight-sharing `.with_vocabulary()` |
+| **L2** [#221](https://github.com/mylonasc/synirmos/issues/221) | L1 ([#220](https://github.com/mylonasc/synirmos/issues/220)) | **Large-ontology ingestion** (OBO 1.4 + streaming OWL/RDF) | `processing/ontology/obo.py`, OWL existential relation extraction, full `po.obo` / `po.owl` ingestion into `Ontology` & `KnowledgeBase` |
+| **L3** [#222](https://github.com/mylonasc/synirmos/issues/222) | L1 ([#220](https://github.com/mylonasc/synirmos/issues/220)), L2 ([#221](https://github.com/mylonasc/synirmos/issues/221)) | **Generalized LanceDB engine & `OntologyHybridIndex`** | Multi-profile `LanceDBHybridIndex`, standalone content-addressed TBox hybrid index over Plant Ontology |
+| **L4** [#223](https://github.com/mylonasc/synirmos/issues/223) | L3 ([#222](https://github.com/mylonasc/synirmos/issues/222)) | **Unified TBox+ABox Hybrid+Graph Search API & ABox scale fixes** | `KnowledgeSearchService` (TBox+ABox), delta-based ABox `sync_index()`, indexed adjacency & non-scanning prior context |
+| **L5** [#224](https://github.com/mylonasc/synirmos/issues/224) | L3 ([#222](https://github.com/mylonasc/synirmos/issues/222)), L4 ([#223](https://github.com/mylonasc/synirmos/issues/223)) | **`OntologySelector` seam & sliced GLiNER / GLiNER-Relex** | `HybridOntologySelector` in `Pipeline`, per-passage sliced GLiNER/Relex on Plant Ontology corpus |
+| **L6** [#225](https://github.com/mylonasc/synirmos/issues/225) | L4 ([#223](https://github.com/mylonasc/synirmos/issues/223)), L5 ([#224](https://github.com/mylonasc/synirmos/issues/224)) | **Simple LangChain agentic loops** (extraction + ontology mapping + linking) | Composable LangChain/LangGraph loop over unified search tools + optional GLiNER pre-pass + deterministic validate/repair gate |
+| **L7** [#226](https://github.com/mylonasc/synirmos/issues/226) | L6 ([#225](https://github.com/mylonasc/synirmos/issues/225)) | **End-to-end Plant Ontology showcase, scale gates & `#177` cleanup** | Runnable notebook/CLI demo, 25k-TBox / 100k-ABox stress suite, retire superseded monolithic paths |
+
+---
+
+## 5. Detailed Stage Plans & Measurable Milestones
+
+### L0 — Plant Ontology Corpus, Gold Set & Scale Baselines
+
+**Goal:** Establish reproducible offline + full-scale Plant Ontology benchmarks and record current failure modes before modifying architecture.
+
+**Work items:**
+- [ ] Write explicit acquisition script `examples/plant_ontology/fetch_corpus.py` downloading pinned `po.obo`, `po.owl`, the 8 Wikipedia articles (via MediaWiki API / Markdown), and the 4 PMC OA papers (via NCBI/EuropePMC OA API) with SHA-256 verification into a git-ignored local cache.
+- [ ] Curate a compact deterministic offline CI fixture (`tests/fixtures/plant_ontology/`):
+  - ~150-term connected Plant Ontology slice (floral, root, leaf, meristem, vascular subtrees) + 12 annotated excerpts with ground-truth:
+    1. **Ontology term mapping gold:** 60 mention → `PO:*` mappings (exact, synonym, and paraphrased mentions).
+    2. **Relation extraction gold:** 40 grounded `(subject, predicate, object)` triples (`part_of`, `develops_from`, `is_a`, `participates_in`).
+    3. **Cross-document entity linking gold:** 30 mentions across Wikipedia + PMC excerpts testing exact reuse, alias linking, and intentional ambiguity preservation.
+- [ ] Record baseline measurements in `docs/L0_LARGESCALE_BASELINES.md`:
+  - `Ontology.load(po.owl)` failure mode (size/triple cap + OWL restriction rejection).
+  - Compilation time & memory for 200 / 2,000 / 20,000 synthetic classes.
+  - GLiNER-Relex and JERE prompt/window failure curve at 20 / 100 / 500 / 2,000 classes.
+  - ABox `prior_context` (`context="graph"` vs. `"hybrid"`) and `sync_index()` scaling at 1k / 10k / 50k items.
+
+**Exit milestone (measurable):**
+- Fetch script reproduces pinned PO + corpus deterministically; offline CI fixture passes lint/tests; baseline table documents exact pre-refactor latency, RSS, and failure thresholds.
+
+---
+
+### L1 — Architectural Decouplings (Priority Foundation)
+
+**Goal:** Remove every structural coupling that blocks large ontologies and dynamic per-passage/per-loop vocabularies, without breaking existing ordinary or governed workflows.
+
+**Work items:**
+- [ ] **Decouple Authoritative Schema vs. Proposer Working Vocabulary:**
+  - Define immutable `OntologySlice` (`sub_schema: ExtractionSchema`, `vocabulary: Vocabulary`, `parent_ontology_fingerprint: str`, `selector_spec: ArtifactSpec`, `slice_fingerprint: SHA256`).
+  - Keep `ExtractionProfile.schema_fingerprint` bound to the **full authoritative `ExtractionSchema`** so `validate_proposal()` ([validation.py](file:///home/charilaos/Workspace/synirmos/src/synirmos/extraction/validation.py)) and governed `publish_approved()` ([publication.py](file:///home/charilaos/Workspace/synirmos/src/synirmos/runtime/publication.py)) never fail on per-passage slices or tool-discovered ontology terms.
+  - Add optional `vocabulary_fingerprint: SHA256 | None = None` on `ExtractionProfile` (omitted when full schema is used so existing fingerprints stay byte-identical!) and include `slice_fingerprint` in `CachedPassageExtraction` and `JereExtractor` cache keys.
+- [ ] **O(|C| + |P|) Ontology Compilation & Cached TBox Graph / Reasoning Index:**
+  - Replace repeated `subclasses_of()` traversals in `OntologyRegistry.allowed_classes_for()` with a single cached descendant/ancestor adjacency index.
+  - Cache `TBoxGraph` (parent/child maps, relation edges, synonym lookup table, descendant sets) and `ReasoningPlan` on `Ontology` so `retrieval/reasoning.py` never re-runs full `validate_release()` per `kb.retrieve()` call.
+- [ ] **Chunked Local Ontology Persistence:**
+  - Update `storage/mappings/local_ontology.py` to support chunked content-addressed storage (reusing `_split_utf8_chunks` from `ontology_bundle.py`) when serialized definitions exceed 256 KiB, preserving backwards compatibility for existing small `LocalOntologyDefinition` nodes.
+- [ ] **Weight-Sharing Scoped Extractor Views:**
+  - Add `.with_vocabulary(slice_or_schema, **label_options)` on `GlinerExtractor`, `GlinerRelexExtractor`, and `JereExtractor` that shares the underlying loaded `_backend` / `_model` / `_cache` while swapping lightweight label/vocabulary maps and `task_spec`.
+  - Allow `propose()` to validate against either the slice or the full authoritative `schema_fingerprint` when `vocabulary_fingerprint` is bound.
+
+**Exit milestones (measurable):**
+- `compile_schema()` + `Ontology.compiled` on a **10,000-class** synthetic ontology completes in **< 1.0 s** (down from quadratic blowup).
+- Repeated `kb.retrieve(..., entity_types=..., reasoning=True)` on a 2,000-class ontology adds **< 1 ms** ontology overhead per query (zero redundant `validate_release()` calls).
+- Switching `GlinerRelexExtractor.with_vocabulary(slice)` across 100 distinct slices executes in **< 5 ms total** with **0 model reloads** and **100% existing test suite green** (including governed `publish_approved` and `PassageJobHandlers`).
+
+---
+
+### L2 — Large-Ontology Ingestion (OBO 1.4 + Streaming OWL/RDF) & Plant Ontology Proof
+
+**Goal:** Ingest real-world multi-thousand-term ontologies (starting with Planteome's Plant Ontology) cleanly, deterministically, and without silent axiom loss.
+
+**Work items:**
+- [ ] **Explicit `OntologyReadLimits`:** Parameterize `Ontology.load(path, *, limits=OntologyReadLimits(...))` with explicit opt-in presets (e.g., default safe 1 MiB / 10k triples; `OntologyReadLimits.large()` up to e.g. 64 MiB / 500k triples), keeping bounded offline reads and zero implicit remote imports.
+- [ ] **Deterministic OBO 1.4 Parser (`processing/ontology/obo.py`):**
+  - Stream-parse `[Term]` and `[Typedef]` stanzas: `id` (preserving external CURIE e.g. `PO:0009046` in structured `external_id` / `xrefs` metadata while mapping deterministically to canonical `onto:po_0009046`), `name`, `def`, `synonym` (retaining scope `EXACT`/`RELATED`/`NARROW`/`BROAD` as weighted aliases), `is_a`, `relationship:` (`part_of`, `develops_from`, `has_part`, `participates_in`, `adjacent_to`), `subset`, `alt_id`, and `is_obsolete: true` → `OntologyStatus.RETIRED`.
+  - Handle alias collisions gracefully for real-world ontologies (explicit disambiguation policy: strict vs. record-and-scope non-`EXACT` synonyms so broad/related biological synonyms don't abort import while exact collisions stay explicit).
+- [ ] **Streaming OWL/RDF Extension (`processing/ontology/rdf.py`):**
+  - Support `.owl` (RDF/XML) and `.ttl` existential class-level relations (`SubClassOf(C, ObjectSomeValuesFrom(R, D))` — how `po.owl` encodes `part_of` and `develops_from`), capturing them as first-class TBox relation edges on `OntologyClass` (separate from ABox `domains`/`ranges` extraction constraints) with explicit `ImportReport` accounting for any unsupported OWL-DL constructs.
+- [ ] **TBox Structural Relations Representation:**
+  - Extend `OntologyClass` (backward-compatible serialized layout when empty!) with optional `relations: tuple[OntologyClassRelation, ...]` (e.g., `(predicate_id="onto:part_of", target_class_id="onto:po_0009046")`) so TBox graph expansion traverses `is_a`, `part_of`, and `develops_from` natively.
+
+**Exit milestones (measurable):**
+- `Ontology.load("po.obo")` ingests the full Plant Ontology (**~2,027 classes**, all `is_a` / `part_of` / `develops_from` links, definitions, and synonyms) in **< 2.0 s** and **< 150 MiB** peak RSS with 100% deterministic fingerprint across runs.
+- `Ontology.load("po.owl")` achieves ≥ 99% term & core-relation parity with `po.obo`, with every unsupported OWL construct surfaced explicitly in `ImportReport`.
+- Full PO persists to and reloads from a local `KnowledgeBase` workspace cleanly with zero payload-limit failures.
+
+---
+
+### L3 — Generalized Hybrid Engine & Standalone `OntologyHybridIndex`
+
+**Goal:** Reuse Synirmos's LanceDB BM25 + Dense + ANN engine to build an optional, immutable, high-recall hybrid index over large ontologies.
+
+**Work items:**
+- [ ] **Generalize `LanceDBHybridIndex` & `embeddings/hybrid.py`:**
+  - Extend `ItemKind` (or introduce pluggable `IndexSchemaProfile`: `"abox"` vs. `"tbox"`) so `LanceDBHybridIndex` supports both ABox items (`entity`, `relation`, `chunk`) and TBox items (`ontology_class`, `ontology_property`) with profile-specific typed SQL filter columns (`col_term_kind`, `col_branch`, `col_subset`, `col_status`, `col_external_id`).
+  - Make `_MAX_ITEMS` and `_MAX_PAYLOAD_BYTES` configurable via `IndexerConfig` (with explicit safety defaults) and support `vector_search="auto"` (`exact` below threshold, `IVF_FLAT` ANN above) for both TBox and ABox.
+- [ ] **Implement `OntologyHybridIndex` (`processing/ontology/index.py` or `retrieval/ontology_hybrid.py`):**
+  - Content-addressed generation keyed strictly by `(ontology.fingerprint, embedding_fingerprint, projection_spec)` — **zero dependency on GestaltDB or ABox commits**.
+  - Dual text projection using `IndexItem.text` + `IndexItem.embedding_text`:
+    - `text` (BM25): canonical name, natural phrase, CURIE/external ID, `EXACT` + `RELATED` synonyms, immediate parent names.
+    - `embedding_text` (Dense): structured semantic card (`"{name} ({external_id}); synonyms: ...; is_a: ...; part_of: ...; definition: ..."`).
+  - Explicit workspace convenience: `kb.sync_ontology_index()` (stored under `<workspace>/ontology_index/<fingerprint>/`) and standalone `OntologyHybridIndex.build(path, ontology, embeddings=embedder)`. Opening a workspace never invokes embeddings.
+- [ ] **Deterministic TBox Graph Expansion:**
+  - Given top-$k$ hybrid hits, expand $h$ hops along configured TBox edges (`is_a` ancestors/children, `part_of`, `develops_from`, and property `domains`/`ranges`/attributes) under an explicit term budget (`max_classes`, `max_predicates`) to produce a self-consistent `OntologySlice`.
+
+**Exit milestones (measurable):**
+- Indexing full Plant Ontology (~2,027 terms) completes in **< 5 s** (with local hash/fast embedder) or bounded batched calls (`_EMBED_BATCH_SIZE=32`) with real embedders, and **0 embed calls** on reopen/unchanged fingerprint.
+- **Plant Ontology Term-Mapping Benchmark (60 gold queries: exact, synonym, and paraphrased anatomical descriptions from Cooper et al. `PMC3583023` & Wikipedia):**
+  - Hybrid (`BM25 + Dense`) achieves **Recall@10 ≥ 0.90** and **MRR ≥ 0.70**, outperforming BM25-only on paraphrased queries and Dense-only on exact/CURIE/synonym queries.
+  - Warm query latency **p50 < 15 ms** on full PO (2k terms) and **p50 < 30 ms** on 25k synthetic TBox (ANN).
+
+---
+
+### L4 — Unified Hybrid + Graph Search API (TBox + ABox) & Large-Graph ABox Scaling
+
+**Goal:** Expose one coherent hybrid (Dense+BM25) + graph search API over both ontology and KG, and remove remaining ABox full-scan bottlenecks so the KG scales to 100k+ records.
+
+**Work items:**
+- [ ] **Implement `KnowledgeSearchService` (`retrieval/unified_search.py`):**
+  - Exposes `search_ontology`, `get_ontology_term`, `search_graph`, `get_graph_entity`, and `search_context` (computing **one** query vector when searching both TBox and ABox).
+  - Cross-seeding: `search_context` uses types of top ABox hits to boost/seed TBox retrieval and uses TBox subclass expansion (`include_subclasses=True`) to filter/expand ABox queries.
+  - Emits exact, auditable exposure receipts (`TBoxExposureReceipt` + `ContextExposure`) for every item returned, enforcing strict scope/pin/horizon isolation on ABox reads.
+- [ ] **Fix Large-Graph ABox Bottlenecks:**
+  - **Eliminate full-graph scan in `prior_context.py`:** Replace `_load_graph_prior_snapshot()` full `reader.read(...)` with bounded indexed/native candidate lookup (lexical/token or LanceDB) + selective ID hydration.
+  - **Eliminate full `relation_metadata()` load in `storage/hybrid.py`:** Replace `ScopedGraphCandidates._ensure_adjacency()` eager scan of all edges with selective LanceDB SQL-filtered endpoint queries (`source_id IN (...)` / `target_id IN (...)` using indexed scalar columns `col_source_id`, `col_target_id`) or native GestaltDB bounded adjacency reads.
+  - **True delta-based incremental ABox `sync_index()`:** Use commit-range / changed-ID tracking from GestaltDB commits to project only changed/added/withdrawn records instead of calling `indexer.prepare()` over the entire graph, while keeping full rebuild as the crash/repair oracle and preserving immutable sealed-generation isolation for active readers.
+
+**Exit milestones (measurable):**
+- On a **100,000-item synthetic ABox graph** + full Plant Ontology (2k TBox):
+  - `search_context(query, mode="hybrid", hops=1)` runs in **< 50 ms p50** with **1 query embedding call** and **0 full-graph scans**.
+  - Ingesting 1 new document (10 records) and calling `kb.sync_index()` projects **O(changed records)** (not O(100,000)) and issues **≤ 10 embedding calls** (0 re-embeddings of unchanged records).
+  - Scope/horizon/withdrawal isolation tests pass 100% (no leaked cross-project or future records across unified search).
+
+---
+
+### L5 — `OntologySelector` Seam & Sliced GLiNER / GLiNER-Relex Integration
+
+**Goal:** Plug `OntologySelector` into `Pipeline` so fast local neural extractors (`GlinerExtractor`, `GlinerRelexExtractor`) work accurately over multi-thousand-term ontologies by conditioning each passage on a tight, relevant `OntologySlice`.
+
+**Work items:**
+- [ ] **Introduce `OntologySelector` Protocol & `Pipeline` Integration (`pipeline.py`, `extraction/ontology_selection.py`):**
+  - `FullOntologySelector` (default, zero overhead for small ontologies).
+  - `HybridOntologySelector(search_service, *, max_classes=20, max_predicates=8, include_ancestors=True, include_descriptions=True)`:
+    1. Extracts deterministic seeds from passage structural metadata (`owner_info`, `language`, `section`, glossary/CURIE exact matches) and `prior_context` entity classes.
+    2. Queries `search_ontology(passage.text, mode="hybrid", ...)` for semantic/lexical TBox candidates.
+    3. Performs deterministic TBox closure and budgets the resulting `OntologySlice`.
+- [ ] **Wire Weight-Sharing Slicing into `extract()` & `Pipeline`:**
+  - When `pipeline.ontology_selector` produces an `OntologySlice`, bind `extractor.with_vocabulary(slice)` without reloading model weights, run `propose()`, and validate against the full authoritative `active_ontology.schema` while recording `slice.slice_fingerprint` in `CachedPassageExtraction` and `ExtractionProfile.vocabulary_fingerprint`.
+- [ ] **Adaptive Multi-Pass Option (Optional for High-Recall Local Extraction):**
+  - Support a bounded 2-pass local strategy when configured: pass 1 uses broad upper-level branch classes (e.g., *plant organ*, *plant tissue*, *developmental stage*); pass 2 refines spotted spans via `search_ontology(span_text)` + `with_vocabulary(refined_slice)` to assign fine-grained leaf PO classes (e.g., `PO:0009032` *petal*, `PO:0000229` *floral organ*).
+
+**Exit milestones (measurable):**
+- On the Plant Ontology Wikipedia + PMC benchmark (against full 2,027-class PO):
+  - **GLiNER-Relex (Full PO):** document baseline collapse (window overflow / near-zero F1).
+  - **GLiNER-Relex + `HybridOntologySelector` (20-class / 8-relation slice):** achieves **≥ 0.65 entity-typing F1** and **≥ 0.50 relation F1** on the curated offline fixture (and recorded live checkpoint run), with **zero checkpoint reloads** across passages and **≤ 25 ms/passage** selection overhead.
+  - Cache invalidation test proves changing the ontology index or selector budget cleanly invalidates cached passage extractions.
+
+---
+
+### L6 — Simple LangChain Agentic Loops for Joint Extraction, Ontology Mapping & Entity Disambiguation
+
+**Goal:** Replace monolithic one-off extraction + separate post-hoc linking with small, composable, bounded **LangChain (`langchain` / `langgraph` `>=1.0,<2`) agentic loops** that use the unified hybrid + graph search tools for both **ontology mapping** and **entity disambiguation / linking**.
+
+**Work items:**
+- [ ] **Expose `KnowledgeSearchService` as Bounded LangChain `StructuredTool`s (`processing/agentic/search_tools.py`):**
+  - Tools: `search_ontology`, `get_ontology_term`, `search_graph`, `get_graph_entity`, plus existing subject grounding tools (`search_subject_text`, `get_subject_excerpt`) and an **optional local span-proposal tool** (`propose_spans_gliner`, invoking `GlinerRelexExtractor.with_vocabulary(...)` so the LLM can delegate bulk span detection and spend reasoning tokens on ontology mapping & entity disambiguation).
+  - Every tool call enforces character/item observation caps and appends exact returned IDs to the run's `ExposureAccumulator` (TBox terms + ABox versions).
+- [ ] **Simple Composable LangChain / LangGraph Extraction & Linking Loop (`processing/agentic/loop_extractor.py`):**
+  - Implement the neutral `Extractor` port so it plugs directly into `Pipeline`, `KnowledgeBase.ingest()`, and governed `PassageJobHandlers` with zero parallel pipeline!
+  - **Bounded 4-node state graph (explicit `max_tool_steps`, `max_repairs`, `recursion_limit`, `timeout`):**
+    1. **`seed_context`**: Deterministic structural hints + optional `HybridOntologySelector` seed slice + optional fast GLiNER/Relex candidate spans (presented as unverified hints, never truth).
+    2. **`agent_extract_and_link`**: LangChain `create_agent` over the unified TBox+ABox search tools:
+       - Maps mentions to exact ontology classes & relations (navigating the 2,000+ PO hierarchy via `search_ontology` / `get_ontology_term`, with compact definitions & domain/range cards only for retrieved terms).
+       - Disambiguates mentions against the existing KG via `search_graph` / `get_graph_entity`, emitting explicit `reuse_entity_id` (only for exposed IDs!) or conservative `LinkSuggestion` with rationale and ambiguity flags — **never auto-merging by name similarity**.
+    3. **`validate_and_check`**: Deterministic trust gate running `validate_proposal()` against full authoritative `ExtractionSchema`, exact byte-span grounding (`verify(original)`), and exposure-receipt verification (every emitted `class_id`/`predicate_id` must be in the seed slice or a tool-returned TBox receipt; every `reuse_entity_id` must be in an ABox receipt).
+    4. **`repair_or_abstain`**: On validation errors, appends concise structured diagnostics (e.g., domain/range mismatch, ungrounded quote, unexposed ID) and loops back up to `max_repairs` (default 2); otherwise emits `ExtractionCandidates` + `LinkSuggestion` (`ApprovalStatus.PROPOSED`) or abstains cleanly with `ProposalReport`.
+- [ ] **Prompt & Cache Honesty:**
+  - Versioned prompt builders (`processing/agentic/prompts.py`) rendering only the compact seed slice (with definitions + domain/range) and unified tool instructions — eliminating the flat dump of all ontology IDs.
+  - Cache key binds `(operation_id, model_spec, prompt_version, ontology_fingerprint, selector_spec, search_generation_ids, limits)` and records deterministic tool traces for offline replay tests.
+- [ ] **Compatibility with `Pipeline`:**
+  - `Pipeline` supports `mode="single_pass"` (fast GLiNER/Relex with `OntologySelector`) and `mode="agentic"` (or passing the new LangChain `AgenticExtractor` directly as `Pipeline(extractor=...)`), keeping one unified `kb.ingest(..., pipeline=pipeline)` UX.
+
+**Exit milestones (measurable):**
+- **Prompt Token Reduction:** ≥ **80% reduction** in schema prompt tokens on full Plant Ontology (~2,027 classes) compared to full-ontology inline prompting (typical system prompt < 1,500 tokens vs. > 25,000 tokens).
+- **Plant Ontology Joint Extraction + Mapping + Linking Benchmark (recorded LLM + live Ollama/OpenAI evaluation):**
+  - Ontology-mapping accuracy (exact or 1-hop valid ancestor PO class): **≥ 0.80 F1** on the curated Wikipedia + PMC gold set (`PMC3583023`, `PMC159928`, `PMC7216077`, `PMC11878784`).
+  - Cross-document entity disambiguation & linking: **≥ 0.85 precision / ≥ 0.75 recall** on unambiguous reuses, and **100% ambiguity preservation** (zero false auto-merges on homonyms/ambiguous mentions).
+  - **100% byte-grounding & schema-admissibility compliance** (zero ungrounded spans or off-schema facts admitted; repair loop recovers ≥ 50% of first-attempt schema/quote errors within 2 retries).
+  - Offline CI suite passes with recorded deterministic tool/LLM fixtures and zero network/credentials.
+
+---
+
+### L7 — End-to-End Plant Ontology Showcase, Scale Verification & Anti-Bloat Cleanup
+
+**Goal:** Deliver a complete, runnable Plant Ontology demonstration, prove large-scale invariants under CI/benchmark gates, and retire superseded legacy code per `#177`.
+
+**Work items:**
+- [ ] **End-to-End Plant Ontology Example & Notebook (`examples/plant_ontology/`):**
+  - Executable script + Jupyter notebook demonstrating:
+    1. Ingesting `po.obo` (~2,027 terms) and indexing it with `OntologyHybridIndex`.
+    2. Ingesting Wikipedia plant anatomy articles (deterministic Markdown sections + wikilinks + sliced GLiNER-Relex extraction).
+    3. Incrementally ingesting PMC papers (`PMC3583023`, `PMC159928`, `PMC7216077`, `PMC11878784`) using the LangChain agentic loop with unified TBox+ABox hybrid search for ontology mapping + cross-paper entity disambiguation.
+    4. Querying the resulting graph via `kb.retrieve(..., entity_types=["PO:0009046"], include_subclasses=True, reasoning=True)` and Cypher (e.g., *"Which structures develop from floral meristem across the ingested Arabidopsis papers, with exact citations?"*).
+  - Supports both `--offline` (CI-verified deterministic fake/recorded models) and `--live` (Ollama / OpenAI opt-in with explicit token/call budgets).
+- [ ] **Scale & Regression Verification:**
+  - Automated scale benchmark script (`scripts/benchmark_largescale_ontokg.py`) verifying 2k PO + 25k synthetic TBox and 100k synthetic ABox against L1–L6 latency/memory/embedding-call budgets.
+  - Full quality gates: `uv run python scripts/check.py` (ruff lint/format, pytest with ≥ 90% coverage floor, example regressions, `scripts/metrics.py` LOC ledger, build, wheel smoke).
+- [ ] **Anti-Bloat Retirement (`#177`):**
+  - Consolidate/retire legacy single-shot JERE prompt/tool plumbing and full-graph scan paths superseded by L4/L6 so only one extraction/search architecture is maintained.
+  - Update `docs/ONTOLOGY_API.md`, `docs/EXTRACTION_BOUNDARY.md`, `docs/RETRIEVAL.md`, and `docs/epics/EPIC_JERE.md`.
+
+**Exit milestones (measurable):**
+- `examples/plant_ontology/` runs cleanly end-to-end offline in CI and live with a configured provider.
+- `uv run python scripts/check.py` passes with ≥ 90% coverage and net LOC tracked in the execution ledger.
+- All L0–L7 numerical milestones met or explicitly adjudicated with linked `[techdebt]` issues.
+
+---
+
+## 6. Key Risks & Mitigations
+
+| Risk | Impact | Mitigation |
+| --- | --- | --- |
+| **Synonym & homonym collisions in OBO ontologies** (e.g., PO `RELATED`/`BROAD` synonyms shared across terms) | Strict `validate_release()` alias-uniqueness check rejects real-world OBO imports | Preserve strict uniqueness on `class_id` and `EXACT` canonical labels; store `RELATED`/`BROAD`/`NARROW` synonyms in scoped search metadata indexed by BM25/vector without breaking canonical ID bijection |
+| **Agentic loop cost / runaway tool calls** | High latency or token spend on large document corpora | Default to deterministic `Enricher` + fast sliced GLiNER/Relex (`L5`); invoke LangChain agentic loop (`L6`) selectively or with strict `max_tool_steps`, `max_repairs`, and GLiNER pre-seeding; cache aggressively by full exposure/slice fingerprint |
+| **Governed publication drift** | Staged proposals extracted with a per-passage `OntologySlice` fail `publish_approved()` re-validation | L1 pins `ExtractionProfile.schema_fingerprint` to the full authoritative `ExtractionSchema` and tracks `vocabulary_fingerprint` separately |
+| **ABox/TBox cross-contamination** | Ontology definitions leaked as domain facts in agent answers or Cypher | Separate immutable TBox LanceDB index from commit-pinned ABox LanceDB index; `UnifiedSearchService` keeps TBox and ABox results in distinct typed fields |
+| **Incremental ABox sync complexity** | Drift between delta-synced LanceDB generation and authoritative GestaltDB state | Keep full rebuild as deterministic verification oracle; test crash recovery, withdrawal, and replay equivalence on every L4 PR |
+
+---
+
+## 7. Execution Ledger
+
+| Stage | Status | Key PRs / Issues | Verification Evidence |
+| --- | --- | --- | --- |
+| **L0** — Plant Ontology corpus & baselines | Planned | [#219](https://github.com/mylonasc/synirmos/issues/219) | — |
+| **L1** — Architectural decouplings | Planned | [#220](https://github.com/mylonasc/synirmos/issues/220) | — |
+| **L2** — Large-ontology ingestion (OBO 1.4 / OWL) | Planned | [#221](https://github.com/mylonasc/synirmos/issues/221) | — |
+| **L3** — Generalized LanceDB & `OntologyHybridIndex` | Planned | [#222](https://github.com/mylonasc/synirmos/issues/222) | — |
+| **L4** — Unified TBox+ABox search & ABox scale fixes | Planned | [#223](https://github.com/mylonasc/synirmos/issues/223) | — |
+| **L5** — `OntologySelector` & sliced GLiNER/Relex | Planned | [#224](https://github.com/mylonasc/synirmos/issues/224) | — |
+| **L6** — LangChain agentic extraction/mapping/linking loops | Planned | [#225](https://github.com/mylonasc/synirmos/issues/225) | — |
+| **L7** — Plant Ontology showcase, scale gates & `#177` cleanup | Planned | [#226](https://github.com/mylonasc/synirmos/issues/226) | — |

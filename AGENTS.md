@@ -1,3 +1,19 @@
+<!-- TEMP-LARGESCALE-ONTOKG-INTEGRATION-START -->
+> **TEMPORARY INTEGRATION-BRANCH INSTRUCTIONS — Epic [#218](https://github.com/mylonasc/synirmos/issues/218) (`largescale-ontokg`)**
+>
+> **CLEANUP REQUIREMENT:** Delete this entire tag-demarcated block (`<!-- TEMP-LARGESCALE-ONTOKG-INTEGRATION-START -->` through `<!-- TEMP-LARGESCALE-ONTOKG-INTEGRATION-END -->`) once the user explicitly approves merging `largescale-ontokg` into `main` (before or as the final step of the merge PR into `main`).
+>
+> - **PR & Branch Target:** All slice branches for Epic `#218` MUST start from `largescale-ontokg` and open PRs targeting **`largescale-ontokg`** (NOT `main`). Never auto-merge PRs, and never merge `largescale-ontokg` into `main` without explicit user approval.
+> - **Tracker & Stage Order:** Follow [docs/epics/EPIC_LARGESCALE_ONTOKG.md](docs/epics/EPIC_LARGESCALE_ONTOKG.md) and child issues `#219` (L0) → `#220` (L1) → `#221` (L2) → `#222` (L3) → `#223` (L4) → `#224` (L5) → `#225` (L6) → `#226` (L7). Prioritize **L1 architectural decouplings** before building search/agentic stages on top.
+> - **Binding Technical Rules for `#218`:**
+>   - Pin `ExtractionProfile.schema_fingerprint` to the **full authoritative `ExtractionSchema`** (preserving `validate_proposal` and governed `publish_approved`); track per-passage/per-loop slices via `vocabulary_fingerprint` and explicit exposure receipts.
+>   - Keep `OntologyHybridIndex` (TBox, immutable per `ontology.fingerprint`) separate from commit-pinned ABox LanceDB generations while reusing the shared `LanceDBHybridIndex` engine.
+>   - Expose both TBox and ABox through one unified read-only hybrid (Dense+BM25) + graph search API (`KnowledgeSearchService`) for ontology mapping and conservative entity disambiguation/linking; eliminate remaining ABox full-graph scans (L4).
+>   - Refactor JERE/extraction+linking into simple, bounded **LangChain (`langchain` / `langgraph` `>=1.0,<2`)** agentic loops implementing the neutral `Extractor` port, reusing weight-sharing GLiNER / GLiNER-Relex views (`.with_vocabulary()`). Agents propose only (`ApprovalStatus.PROPOSED`); never auto-merge on name similarity.
+> - **Plant Ontology Corpus Hygiene:** Download full Planteome Plant Ontology (`po.obo`/`po.owl`), Wikipedia articles, and PMC papers only via the explicit `examples/plant_ontology/fetch_corpus.py` script into a git-ignored cache; commit only compact, license-clean deterministic fixtures under `tests/fixtures/plant_ontology/`.
+> - **Gates & Tracking:** Run `uv run ruff check .`, `uv run ruff format --check .`, and focused `uv run pytest` per checkpoint; run `uv run python scripts/check.py` before stage PRs; update the execution ledger in `docs/epics/EPIC_LARGESCALE_ONTOKG.md` and the corresponding `#219`–`#226` checklist on every milestone.
+<!-- TEMP-LARGESCALE-ONTOKG-INTEGRATION-END -->
+
 # Agent notes
 
 ## Architecture and API boundaries
