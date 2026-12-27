@@ -221,6 +221,7 @@ def test_pipeline_sliced_gliner_relex_beats_full_po_with_zero_reloads(
 
     base_relex = GlinerRelexExtractor(
         po_slice.schema,
+        device="cpu",
         loader=_loader,
         **po_slice.vocabulary.extractor_options(),
         threshold=0.5,
@@ -419,6 +420,7 @@ def test_two_pass_sliced_extractor_broad_to_leaf_refinement(
 
     base = GlinerRelexExtractor(
         po_slice.schema,
+        device="cpu",
         loader=_loader,
         **po_slice.vocabulary.extractor_options(),
         threshold=0.5,

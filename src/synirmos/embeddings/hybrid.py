@@ -16,6 +16,8 @@ ItemKind = Literal["entity", "relation", "chunk", "ontology_class", "ontology_pr
 IndexProfile = Literal["abox", "tbox"]
 SearchMode = Literal["lexical", "vector", "hybrid"]
 VectorSearch = Literal["exact", "ann"]
+VectorSearchPolicy = Literal["exact", "ann", "auto"]
+ANN_AUTO_THRESHOLD = 10_000
 MetadataFilter = Callable[[Mapping[str, JsonValue]], bool]
 VectorDimension = Annotated[int, Field(strict=True, gt=0, le=16384)]
 
