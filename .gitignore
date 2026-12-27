@@ -19,3 +19,6 @@ examples/tf_gnns/output/
 # Default output of examples/onto_kg/document_hybrid_search.py; regenerated on
 # every example-test run, never committed.
 rag-neighborhood.html
+# Downloaded Plant Ontology & plant biology corpus cache (fetched explicitly via
+# examples/plant_ontology/fetch_corpus.py; never committed).
+examples/plant_ontology/.cache/

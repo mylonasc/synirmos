@@ -1,0 +1,1442 @@
+format-version: 1.2
+ontology: po
+remark: Deterministic 150-term Plant Ontology slice for Synirmos L0-L7 CI tests
+
+[Term]
+id: PO:0025131
+name: plant anatomical entity
+def: "An anatomical entity that is or was part of a plant." [PO:curators]
+synonym: "botanical entity" EXACT []
+
+[Term]
+id: PO:0009011
+name: plant structure
+def: "A plant anatomical entity that is a material entity of a plant." [PO:curators]
+synonym: "botanical structure" EXACT []
+is_a: PO:0025131 ! plant anatomical entity
+
+[Term]
+id: PO:0000003
+name: whole plant
+def: "A plant structure that is a whole organism." [PO:curators]
+synonym: "plant body" EXACT []
+synonym: "individual plant" EXACT []
+is_a: PO:0009011 ! plant structure
+
+[Term]
+id: PO:0025022
+name: collective plant organ structure
+def: "A plant structure that is a proper part of a whole plant and consists of two or more organs." [PO:curators]
+synonym: "organ system" EXACT []
+is_a: PO:0009011 ! plant structure
+
+[Term]
+id: PO:0009006
+name: shoot system
+def: "A collective plant organ structure that produces shoot-borne organs and stems." [PO:curators]
+synonym: "aerial shoot" EXACT []
+synonym: "plant shoot" EXACT []
+is_a: PO:0025022 ! collective plant organ structure
+relationship: part_of PO:0000003 ! whole plant
+
+[Term]
+id: PO:0025025
+name: root system
+def: "A collective plant organ structure composed of all roots of a plant." [PO:curators]
+synonym: "root network" EXACT []
+is_a: PO:0025022 ! collective plant organ structure
+relationship: part_of PO:0000003 ! whole plant
+
+[Term]
+id: PO:0009008
+name: plant organ
+def: "A multi-tissue plant structure that is a functional unit such as a leaf, root, or flower." [PO:curators]
+synonym: "botanical organ" EXACT []
+is_a: PO:0009011 ! plant structure
+
+[Term]
+id: PO:0006001
+name: phyllome
+def: "A lateral plant organ produced by a shoot apical meristem." [PO:curators]
+synonym: "foliar organ" EXACT []
+is_a: PO:0009008 ! plant organ
+relationship: part_of PO:0009006 ! shoot system
+
+[Term]
+id: PO:0025034
+name: leaf
+def: "A phyllome that is typically flattened and specialized for photosynthesis." [PO:curators]
+synonym: "foliage leaf" EXACT []
+is_a: PO:0006001 ! phyllome
+relationship: part_of PO:0009006 ! shoot system
+relationship: develops_from PO:0000017 ! leaf primordium
+
+[Term]
+id: PO:0009025
+name: vascular leaf
+def: "A leaf that contains vascular tissue." [PO:curators]
+synonym: "true leaf" EXACT []
+is_a: PO:0025034 ! leaf
+
+[Term]
+id: PO:0009047
+name: stem
+def: "A shoot axis plant organ that bears leaves and buds." [PO:curators]
+synonym: "shoot stem" EXACT []
+is_a: PO:0009008 ! plant organ
+relationship: part_of PO:0009006 ! shoot system
+
+[Term]
+id: PO:0025029
+name: shoot axis
+def: "A plant organ that is the axial part of a shoot system." [PO:curators]
+synonym: "cauline axis" EXACT []
+is_a: PO:0009008 ! plant organ
+relationship: part_of PO:0009006 ! shoot system
+
+[Term]
+id: PO:0020142
+name: stem internode
+def: "A portion of stem between two consecutive nodes." [PO:curators]
+synonym: "internode" EXACT []
+is_a: PO:0009011 ! plant structure
+relationship: part_of PO:0009047 ! stem
+
+[Term]
+id: PO:0005004
+name: stem node
+def: "A portion of stem where one or more leaves or buds attach." [PO:curators]
+synonym: "node" EXACT []
+is_a: PO:0009011 ! plant structure
+relationship: part_of PO:0009047 ! stem
+
+[Term]
+id: PO:0000055
+name: bud
+def: "An undeveloped shoot consisting of a meristem and primordia." [PO:curators]
+synonym: "shoot bud" EXACT []
+is_a: PO:0009011 ! plant structure
+relationship: part_of PO:0009006 ! shoot system
+
+[Term]
+id: PO:0004709
+name: axillary bud
+def: "A bud located in the axil of a leaf." [PO:curators]
+synonym: "lateral bud" EXACT []
+is_a: PO:0000055 ! bud
+relationship: develops_from PO:0000232 ! axillary meristem
+
+[Term]
+id: PO:0000056
+name: flower bud
+def: "An unopened bud that will develop into a flower." [PO:curators]
+synonym: "floral bud" EXACT []
+is_a: PO:0000055 ! bud
+relationship: develops_from PO:0000229 ! floral meristem
+
+[Term]
+id: PO:0009005
+name: root
+def: "A plant organ that typically anchors the plant and absorbs water and nutrients." [PO:curators]
+synonym: "plant root" EXACT []
+is_a: PO:0009008 ! plant organ
+relationship: part_of PO:0025025 ! root system
+
+[Term]
+id: PO:0020127
+name: primary root
+def: "A root that develops directly from the embryonic radicle." [PO:curators]
+synonym: "taproot" EXACT []
+synonym: "radicle root" EXACT []
+is_a: PO:0009005 ! root
+relationship: develops_from PO:0020031 ! radicle
+
+[Term]
+id: PO:0020121
+name: lateral root
+def: "A root that branches from a preexisting root pericycle." [PO:curators]
+synonym: "secondary root" EXACT []
+is_a: PO:0009005 ! root
+relationship: part_of PO:0025025 ! root system
+
+[Term]
+id: PO:0000042
+name: adventitious root
+def: "A root arising from a non-root organ such as a stem or leaf." [PO:curators]
+synonym: "shoot-borne root" EXACT []
+is_a: PO:0009005 ! root
+relationship: part_of PO:0025025 ! root system
+
+[Term]
+id: PO:0020123
+name: root cap
+def: "A protective thimble-shaped tissue covering the root apical meristem." [PO:curators]
+synonym: "calyptra" EXACT []
+is_a: PO:0009011 ! plant structure
+relationship: part_of PO:0009005 ! root
+relationship: adjacent_to PO:0020147 ! root apical meristem
+
+[Term]
+id: PO:0000256
+name: root hair
+def: "A tubular epidermal cell outgrowth of a root that increases absorption surface." [PO:curators]
+synonym: "trichoblast outgrowth" EXACT []
+is_a: PO:0009002 ! plant cell
+relationship: part_of PO:0009005 ! root
+
+[Term]
+id: PO:0009013
+name: meristem
+def: "A portion of plant tissue composed of undifferentiated dividing cells giving rise to organs." [PO:curators]
+synonym: "meristematic tissue" EXACT []
+synonym: "plant stem cell tissue" EXACT []
+is_a: PO:0009007 ! portion of plant tissue
+
+[Term]
+id: PO:0020144
+name: apical meristem
+def: "A meristem located at the growing apex of a shoot or root." [PO:curators]
+synonym: "terminal meristem" EXACT []
+is_a: PO:0009013 ! meristem
+
+[Term]
+id: PO:0020148
+name: shoot apical meristem
+def: "An apical meristem at the tip of a shoot producing leaves, stems, and flowers." [PO:curators]
+synonym: "SAM" EXACT []
+synonym: "shoot apex meristem" EXACT []
+is_a: PO:0020144 ! apical meristem
+relationship: part_of PO:0009006 ! shoot system
+
+[Term]
+id: PO:0020147
+name: root apical meristem
+def: "An apical meristem at the tip of a root driving primary root growth." [PO:curators]
+synonym: "RAM" EXACT []
+synonym: "root apex meristem" EXACT []
+is_a: PO:0020144 ! apical meristem
+relationship: part_of PO:0009005 ! root
+
+[Term]
+id: PO:0000229
+name: floral meristem
+def: "A determinate apical meristem that gives rise to all organs of a flower." [PO:curators]
+synonym: "flower meristem" EXACT []
+synonym: "FM" EXACT []
+is_a: PO:0020144 ! apical meristem
+relationship: develops_from PO:0000230 ! inflorescence meristem
+relationship: part_of PO:0009049 ! inflorescence
+
+[Term]
+id: PO:0000230
+name: inflorescence meristem
+def: "An apical meristem producing an inflorescence and floral meristems on its flanks." [PO:curators]
+synonym: "IM" EXACT []
+synonym: "reproductive shoot meristem" EXACT []
+is_a: PO:0020144 ! apical meristem
+relationship: develops_from PO:0020148 ! shoot apical meristem
+
+[Term]
+id: PO:0000232
+name: axillary meristem
+def: "A meristem formed in the axil of a leaf that produces axillary buds and branches." [PO:curators]
+synonym: "AM" EXACT []
+synonym: "lateral shoot meristem" EXACT []
+is_a: PO:0009013 ! meristem
+relationship: part_of PO:0009006 ! shoot system
+
+[Term]
+id: PO:0005045
+name: lateral meristem
+def: "A meristem arranged parallel to the sides of an organ that drives secondary thickening." [PO:curators]
+synonym: "secondary meristem" EXACT []
+is_a: PO:0009013 ! meristem
+
+[Term]
+id: PO:0005598
+name: vascular cambium
+def: "A lateral meristem producing secondary xylem inward and secondary phloem outward." [PO:curators]
+synonym: "secondary vascular meristem" EXACT []
+is_a: PO:0005045 ! lateral meristem
+relationship: develops_from PO:0025275 ! procambium
+
+[Term]
+id: PO:0025275
+name: procambium
+def: "A primary meristem that differentiates into primary xylem, primary phloem, and cambium." [PO:curators]
+synonym: "provascular tissue" EXACT []
+is_a: PO:0009013 ! meristem
+relationship: develops_from PO:0020144 ! apical meristem
+
+[Term]
+id: PO:0005599
+name: cork cambium
+def: "A lateral meristem producing protective periderm cork cells." [PO:curators]
+synonym: "phellogen" EXACT []
+is_a: PO:0005045 ! lateral meristem
+
+[Term]
+id: PO:0000231
+name: intercalary meristem
+def: "A meristem located between regions of mature tissue such as grass stem nodes." [PO:curators]
+synonym: "internodal meristem" EXACT []
+is_a: PO:0009013 ! meristem
+relationship: part_of PO:0020142 ! stem internode
+
+[Term]
+id: PO:0025431
+name: marginal meristem
+def: "A transient meristematic region along the edge of a developing leaf driving blade outgrowth." [PO:curators]
+synonym: "leaf margin meristem" EXACT []
+is_a: PO:0009013 ! meristem
+relationship: part_of PO:0025034 ! leaf
+
+[Term]
+id: PO:0025432
+name: plate meristem
+def: "A meristematic zone of anticlinal cell divisions driving flat leaf blade expansion." [PO:curators]
+synonym: "lamina plate meristem" EXACT []
+is_a: PO:0009013 ! meristem
+relationship: part_of PO:0025034 ! leaf
+
+[Term]
+id: PO:0000226
+name: rib meristem
+def: "The central basal meristematic region beneath the shoot central zone forming pith." [PO:curators]
+synonym: "rib zone" EXACT []
+is_a: PO:0009013 ! meristem
+relationship: part_of PO:0020148 ! shoot apical meristem
+
+[Term]
+id: PO:0000225
+name: peripheral zone
+def: "The outer ring of rapidly dividing cells in the shoot apical meristem where primordia initiate." [PO:curators]
+synonym: "PZ" EXACT []
+synonym: "flank meristem" EXACT []
+is_a: PO:0009011 ! plant structure
+relationship: part_of PO:0020148 ! shoot apical meristem
+
+[Term]
+id: PO:0000224
+name: central zone
+def: "The slowly dividing stem cell pool at the summit of the shoot apical meristem." [PO:curators]
+synonym: "CZ" EXACT []
+synonym: "apical stem cell zone" EXACT []
+is_a: PO:0009011 ! plant structure
+relationship: part_of PO:0020148 ! shoot apical meristem
+
+[Term]
+id: PO:0025290
+name: quiescent center
+def: "A small group of slowly dividing organizing cells at the center of the root apical meristem." [PO:curators]
+synonym: "QC" EXACT []
+synonym: "root organizing center" EXACT []
+is_a: PO:0009011 ! plant structure
+relationship: part_of PO:0020147 ! root apical meristem
+
+[Term]
+id: PO:0025291
+name: root stem cell niche
+def: "The microenvironment surrounding the quiescent center that maintains root initials." [PO:curators]
+synonym: "RAM stem cell niche" EXACT []
+is_a: PO:0009011 ! plant structure
+relationship: part_of PO:0020147 ! root apical meristem
+
+[Term]
+id: PO:0025292
+name: root meristematic zone
+def: "The distal root zone of active cell division adjacent to the quiescent center." [PO:curators]
+synonym: "root proliferation zone" EXACT []
+is_a: PO:0009011 ! plant structure
+relationship: part_of PO:0009005 ! root
+
+[Term]
+id: PO:0020125
+name: root elongation zone
+def: "The root zone proximal to the meristem where cells rapidly expand longitudinally." [PO:curators]
+synonym: "elongation zone" EXACT []
+is_a: PO:0009011 ! plant structure
+relationship: part_of PO:0009005 ! root
+relationship: adjacent_to PO:0025292 ! root meristematic zone
+
+[Term]
+id: PO:0020135
+name: root differentiation zone
+def: "The proximal root zone where cells mature and root hairs emerge." [PO:curators]
+synonym: "root maturation zone" EXACT []
+is_a: PO:0009011 ! plant structure
+relationship: part_of PO:0009005 ! root
+relationship: adjacent_to PO:0020125 ! root elongation zone
+
+[Term]
+id: PO:0009049
+name: inflorescence
+def: "A reproductive shoot system bearing one or more flowers." [PO:curators]
+synonym: "flower cluster" EXACT []
+is_a: PO:0025022 ! collective plant organ structure
+relationship: part_of PO:0009006 ! shoot system
+relationship: develops_from PO:0000230 ! inflorescence meristem
+
+[Term]
+id: PO:0009046
+name: flower
+def: "A determinate reproductive shoot bearing sepals, petals, stamens, and carpels." [PO:curators]
+synonym: "blossom" EXACT []
+synonym: "angiosperm flower" EXACT []
+is_a: PO:0009008 ! plant organ
+relationship: part_of PO:0009049 ! inflorescence
+relationship: develops_from PO:0000229 ! floral meristem
+
+[Term]
+id: PO:0009058
+name: perianth
+def: "The non-reproductive outer whorls of a flower comprising calyx and corolla." [PO:curators]
+synonym: "floral envelope" EXACT []
+is_a: PO:0025022 ! collective plant organ structure
+relationship: part_of PO:0009046 ! flower
+
+[Term]
+id: PO:0009060
+name: calyx
+def: "The outermost whorl of a flower formed collectively by all sepals." [PO:curators]
+synonym: "sepal whorl" EXACT []
+is_a: PO:0025022 ! collective plant organ structure
+relationship: part_of PO:0009058 ! perianth
+
+[Term]
+id: PO:0009059
+name: corolla
+def: "The inner perianth whorl of a flower formed collectively by all petals." [PO:curators]
+synonym: "petal whorl" EXACT []
+is_a: PO:0025022 ! collective plant organ structure
+relationship: part_of PO:0009058 ! perianth
+
+[Term]
+id: PO:0009031
+name: sepal
+def: "A sterile outer floral phyllome that encloses and protects the flower bud." [PO:curators]
+synonym: "calyx leaf" EXACT []
+is_a: PO:0006001 ! phyllome
+relationship: part_of PO:0009060 ! calyx
+relationship: develops_from PO:0004704 ! sepal primordium
+
+[Term]
+id: PO:0009032
+name: petal
+def: "A sterile second-whorl floral phyllome often colored to attract pollinators." [PO:curators]
+synonym: "corolla leaf" EXACT []
+is_a: PO:0006001 ! phyllome
+relationship: part_of PO:0009059 ! corolla
+relationship: develops_from PO:0000021 ! petal primordium
+
+[Term]
+id: PO:0009033
+name: tepal
+def: "A perianth phyllome when sepals and petals are morphologically indistinguishable." [PO:curators]
+synonym: "undifferentiated perianth organ" EXACT []
+is_a: PO:0006001 ! phyllome
+relationship: part_of PO:0009058 ! perianth
+
+[Term]
+id: PO:0009061
+name: androecium
+def: "The collective male reproductive whorl of stamens in a flower." [PO:curators]
+synonym: "stamen whorl" EXACT []
+is_a: PO:0025022 ! collective plant organ structure
+relationship: part_of PO:0009046 ! flower
+
+[Term]
+id: PO:0009029
+name: stamen
+def: "A pollen-producing floral organ consisting of a filament and anther." [PO:curators]
+synonym: "microsporophyll" EXACT []
+synonym: "male floral organ" EXACT []
+is_a: PO:0006001 ! phyllome
+relationship: part_of PO:0009061 ! androecium
+relationship: develops_from PO:0004705 ! stamen primordium
+
+[Term]
+id: PO:0009066
+name: anther
+def: "The terminal pollen-producing portion of a stamen containing locules." [PO:curators]
+synonym: "pollen-bearing head" EXACT []
+is_a: PO:0009011 ! plant structure
+relationship: part_of PO:0009029 ! stamen
+
+[Term]
+id: PO:0009067
+name: stamen filament
+def: "The slender stalk of a stamen supporting the anther." [PO:curators]
+synonym: "filament stalk" EXACT []
+is_a: PO:0009011 ! plant structure
+relationship: part_of PO:0009029 ! stamen
+
+[Term]
+id: PO:0025277
+name: pollen sac
+def: "A chamber within an anther in which pollen grains develop." [PO:curators]
+synonym: "anther locule" EXACT []
+synonym: "microsporangium" EXACT []
+is_a: PO:0009011 ! plant structure
+relationship: part_of PO:0009066 ! anther
+
+[Term]
+id: PO:0009062
+name: gynoecium
+def: "The innermost female reproductive whorl of a flower composed of one or more carpels." [PO:curators]
+synonym: "pistil" EXACT []
+synonym: "carpel whorl" EXACT []
+is_a: PO:0025022 ! collective plant organ structure
+relationship: part_of PO:0009046 ! flower
+
+[Term]
+id: PO:0009030
+name: carpel
+def: "An ovule-enclosing floral organ forming part or all of the gynoecium." [PO:curators]
+synonym: "megasporophyll" EXACT []
+synonym: "female floral organ" EXACT []
+is_a: PO:0006001 ! phyllome
+relationship: part_of PO:0009062 ! gynoecium
+relationship: develops_from PO:0004703 ! carpel primordium
+
+[Term]
+id: PO:0009072
+name: plant ovary
+def: "The enlarged basal portion of a carpel or gynoecium containing ovules." [PO:curators]
+synonym: "carpel ovary" EXACT []
+is_a: PO:0009011 ! plant structure
+relationship: part_of PO:0009062 ! gynoecium
+
+[Term]
+id: PO:0020003
+name: plant ovule
+def: "A structure within the ovary that contains the female gametophyte and develops into a seed." [PO:curators]
+synonym: "megasporangium structure" EXACT []
+is_a: PO:0009011 ! plant structure
+relationship: part_of PO:0009072 ! plant ovary
+
+[Term]
+id: PO:0009073
+name: stigma
+def: "The apical receptive surface of a carpel where pollen germinates." [PO:curators]
+synonym: "pollen-receptive tip" EXACT []
+is_a: PO:0009011 ! plant structure
+relationship: part_of PO:0009062 ! gynoecium
+
+[Term]
+id: PO:0009074
+name: style
+def: "The elongated portion of a carpel connecting the ovary to the stigma." [PO:curators]
+synonym: "gynoecial neck" EXACT []
+is_a: PO:0009011 ! plant structure
+relationship: part_of PO:0009062 ! gynoecium
+
+[Term]
+id: PO:0025165
+name: stigmatic papilla
+def: "A specialized epidermal cell projecting from the stigma that captures pollen." [PO:curators]
+synonym: "stigma papilla cell" EXACT []
+is_a: PO:0009002 ! plant cell
+relationship: part_of PO:0009073 ! stigma
+
+[Term]
+id: PO:0009064
+name: receptacle
+def: "The expanded apical stem axis bearing the floral organs." [PO:curators]
+synonym: "torus" EXACT []
+is_a: PO:0009011 ! plant structure
+relationship: part_of PO:0009046 ! flower
+
+[Term]
+id: PO:0009052
+name: pedicel
+def: "The stalk supporting an individual flower in an inflorescence." [PO:curators]
+synonym: "flower stalk" EXACT []
+is_a: PO:0025029 ! shoot axis
+relationship: part_of PO:0009049 ! inflorescence
+
+[Term]
+id: PO:0009053
+name: peduncle
+def: "The primary stalk supporting an entire inflorescence." [PO:curators]
+synonym: "inflorescence stalk" EXACT []
+is_a: PO:0025029 ! shoot axis
+relationship: part_of PO:0009049 ! inflorescence
+
+[Term]
+id: PO:0009055
+name: bract
+def: "A specialized leaf associated with an inflorescence or flower." [PO:curators]
+synonym: "floral bract" EXACT []
+is_a: PO:0006001 ! phyllome
+relationship: part_of PO:0009049 ! inflorescence
+
+[Term]
+id: PO:0025127
+name: primordium
+def: "A nascent plant structure consisting of meristematic cells initiating an organ." [PO:curators]
+synonym: "organ primordium" EXACT []
+is_a: PO:0009011 ! plant structure
+
+[Term]
+id: PO:0000017
+name: leaf primordium
+def: "A primordium on the flank of a shoot apical meristem that develops into a leaf." [PO:curators]
+synonym: "foliar primordium" EXACT []
+is_a: PO:0025127 ! primordium
+relationship: develops_from PO:0000225 ! peripheral zone
+
+[Term]
+id: PO:0000228
+name: flower primordium
+def: "A primordium on the inflorescence meristem flank that develops into a flower." [PO:curators]
+synonym: "floral primordium" EXACT []
+synonym: "floral buttress" EXACT []
+is_a: PO:0025127 ! primordium
+relationship: develops_from PO:0000230 ! inflorescence meristem
+
+[Term]
+id: PO:0004704
+name: sepal primordium
+def: "A primordium on the floral meristem that develops into a sepal." [PO:curators]
+synonym: "calyx primordium" EXACT []
+is_a: PO:0025127 ! primordium
+relationship: develops_from PO:0000229 ! floral meristem
+
+[Term]
+id: PO:0000021
+name: petal primordium
+def: "A primordium on the floral meristem that develops into a petal." [PO:curators]
+synonym: "corolla primordium" EXACT []
+is_a: PO:0025127 ! primordium
+relationship: develops_from PO:0000229 ! floral meristem
+
+[Term]
+id: PO:0004705
+name: stamen primordium
+def: "A primordium on the floral meristem that develops into a stamen." [PO:curators]
+synonym: "androecial primordium" EXACT []
+is_a: PO:0025127 ! primordium
+relationship: develops_from PO:0000229 ! floral meristem
+
+[Term]
+id: PO:0004703
+name: carpel primordium
+def: "A primordium at the center of the floral meristem that develops into a carpel." [PO:curators]
+synonym: "gynoecial primordium" EXACT []
+is_a: PO:0025127 ! primordium
+relationship: develops_from PO:0000229 ! floral meristem
+
+[Term]
+id: PO:0009001
+name: fruit
+def: "A mature fertilized ovary or carpel enclosing seeds." [PO:curators]
+synonym: "seed-bearing fruit" EXACT []
+is_a: PO:0009008 ! plant organ
+relationship: develops_from PO:0009072 ! plant ovary
+
+[Term]
+id: PO:0009084
+name: pericarp
+def: "The wall of a ripened fruit developed from the ovary wall." [PO:curators]
+synonym: "fruit wall" EXACT []
+is_a: PO:0009011 ! plant structure
+relationship: part_of PO:0009001 ! fruit
+
+[Term]
+id: PO:0009085
+name: exocarp
+def: "The outermost tissue layer of a pericarp." [PO:curators]
+synonym: "epicarp" EXACT []
+synonym: "outer fruit skin" EXACT []
+is_a: PO:0009011 ! plant structure
+relationship: part_of PO:0009084 ! pericarp
+
+[Term]
+id: PO:0009087
+name: mesocarp
+def: "The middle fleshy or fibrous tissue layer of a pericarp." [PO:curators]
+synonym: "middle fruit layer" EXACT []
+is_a: PO:0009011 ! plant structure
+relationship: part_of PO:0009084 ! pericarp
+
+[Term]
+id: PO:0009086
+name: endocarp
+def: "The innermost tissue layer of a pericarp surrounding the seed." [PO:curators]
+synonym: "inner fruit layer" EXACT []
+is_a: PO:0009011 ! plant structure
+relationship: part_of PO:0009084 ! pericarp
+
+[Term]
+id: PO:0030104
+name: silique
+def: "A dry dehiscent two-carpel fruit characteristic of Arabidopsis and Brassicaceae." [PO:curators]
+synonym: "Brassicaceae pod" EXACT []
+is_a: PO:0009001 ! fruit
+
+[Term]
+id: PO:0030106
+name: caryopsis
+def: "A dry indehiscent fruit in grasses where the pericarp is fused to the seed coat." [PO:curators]
+synonym: "cereal grain" EXACT []
+is_a: PO:0009001 ! fruit
+
+[Term]
+id: PO:0030103
+name: achene
+def: "A small dry indehiscent fruit containing a single seed." [PO:curators]
+synonym: "dry single-seeded fruit" EXACT []
+is_a: PO:0009001 ! fruit
+
+[Term]
+id: PO:0009010
+name: seed
+def: "A mature fertilized ovule containing an embryo, endosperm, and seed coat." [PO:curators]
+synonym: "plant seed" EXACT []
+is_a: PO:0009008 ! plant organ
+relationship: part_of PO:0009001 ! fruit
+relationship: develops_from PO:0020003 ! plant ovule
+
+[Term]
+id: PO:0009088
+name: seed coat
+def: "The protective outer covering of a seed derived from ovule integuments." [PO:curators]
+synonym: "testa" EXACT []
+is_a: PO:0009011 ! plant structure
+relationship: part_of PO:0009010 ! seed
+
+[Term]
+id: PO:0009089
+name: endosperm
+def: "A triploid nutritive tissue inside an angiosperm seed nourishing the embryo." [PO:curators]
+synonym: "nutritive seed tissue" EXACT []
+is_a: PO:0009007 ! portion of plant tissue
+relationship: part_of PO:0009010 ! seed
+
+[Term]
+id: PO:0009009
+name: plant embryo
+def: "A young sporophyte within a seed prior to germination." [PO:curators]
+synonym: "seed embryo" EXACT []
+is_a: PO:0009011 ! plant structure
+relationship: part_of PO:0009010 ! seed
+
+[Term]
+id: PO:0020030
+name: cotyledon
+def: "An embryonic leaf inside a seed that stores or absorbs nutrients." [PO:curators]
+synonym: "seed leaf" EXACT []
+is_a: PO:0006001 ! phyllome
+relationship: part_of PO:0009009 ! plant embryo
+
+[Term]
+id: PO:0020031
+name: radicle
+def: "The embryonic root axis that emerges first during seed germination." [PO:curators]
+synonym: "embryonic root" EXACT []
+is_a: PO:0009011 ! plant structure
+relationship: part_of PO:0009009 ! plant embryo
+
+[Term]
+id: PO:0020100
+name: hypocotyl
+def: "The embryonic stem axis between the radicle and the cotyledons." [PO:curators]
+synonym: "embryonic stem below cotyledons" EXACT []
+is_a: PO:0009011 ! plant structure
+relationship: part_of PO:0009009 ! plant embryo
+
+[Term]
+id: PO:0020035
+name: epicotyl
+def: "The embryonic shoot axis above the cotyledons bearing the plumule." [PO:curators]
+synonym: "embryonic shoot above cotyledons" EXACT []
+is_a: PO:0009011 ! plant structure
+relationship: part_of PO:0009009 ! plant embryo
+
+[Term]
+id: PO:0020032
+name: plumule
+def: "The embryonic shoot tip consisting of the epicotyl and young leaves." [PO:curators]
+synonym: "embryonic shoot bud" EXACT []
+is_a: PO:0000055 ! bud
+relationship: part_of PO:0009009 ! plant embryo
+
+[Term]
+id: PO:0009007
+name: portion of plant tissue
+def: "A cohesive group of plant cells performing a shared structural or physiological function." [PO:curators]
+synonym: "plant tissue" EXACT []
+is_a: PO:0009011 ! plant structure
+
+[Term]
+id: PO:0009015
+name: vascular tissue
+def: "Complex plant tissue specialized for internal transport of water, minerals, and photosynthates." [PO:curators]
+synonym: "conducting tissue" EXACT []
+is_a: PO:0009007 ! portion of plant tissue
+relationship: develops_from PO:0025275 ! procambium
+
+[Term]
+id: PO:0005352
+name: xylem
+def: "Vascular tissue that transports water and dissolved minerals upward from roots." [PO:curators]
+synonym: "water-conducting tissue" EXACT []
+is_a: PO:0009015 ! vascular tissue
+relationship: part_of PO:0009015 ! vascular tissue
+
+[Term]
+id: PO:0005849
+name: primary xylem
+def: "Xylem formed during primary growth from the procambium." [PO:curators]
+synonym: "procambial xylem" EXACT []
+is_a: PO:0005352 ! xylem
+relationship: develops_from PO:0025275 ! procambium
+
+[Term]
+id: PO:0005848
+name: secondary xylem
+def: "Xylem produced during secondary growth by the vascular cambium." [PO:curators]
+synonym: "wood tissue" EXACT []
+is_a: PO:0005352 ! xylem
+relationship: develops_from PO:0005598 ! vascular cambium
+
+[Term]
+id: PO:0000272
+name: protoxylem
+def: "The first-formed primary xylem differentiating while the organ is still elongating." [PO:curators]
+synonym: "early primary xylem" EXACT []
+is_a: PO:0005849 ! primary xylem
+
+[Term]
+id: PO:0000372
+name: metaxylem
+def: "Primary xylem that matures after elongation ceases, with wider vessels." [PO:curators]
+synonym: "late primary xylem" EXACT []
+is_a: PO:0005849 ! primary xylem
+
+[Term]
+id: PO:0000290
+name: tracheary element
+def: "A lignified water-conducting cell of the xylem." [PO:curators]
+synonym: "xylem conducting cell" EXACT []
+is_a: PO:0009002 ! plant cell
+relationship: part_of PO:0005352 ! xylem
+
+[Term]
+id: PO:0002003
+name: vessel element
+def: "A perforated tracheary element joined end-to-end into xylem vessels." [PO:curators]
+synonym: "xylem vessel member" EXACT []
+is_a: PO:0000290 ! tracheary element
+
+[Term]
+id: PO:0000301
+name: tracheid
+def: "An elongated tapering lignified xylem cell with pits." [PO:curators]
+synonym: "imperforate tracheary cell" EXACT []
+is_a: PO:0000290 ! tracheary element
+
+[Term]
+id: PO:0005417
+name: phloem
+def: "Vascular tissue that translocates sugars and signaling molecules throughout the plant." [PO:curators]
+synonym: "sugar-conducting tissue" EXACT []
+synonym: "bast tissue" EXACT []
+is_a: PO:0009015 ! vascular tissue
+relationship: part_of PO:0009015 ! vascular tissue
+
+[Term]
+id: PO:0006075
+name: primary phloem
+def: "Phloem formed during primary growth from the procambium." [PO:curators]
+synonym: "procambial phloem" EXACT []
+is_a: PO:0005417 ! phloem
+relationship: develops_from PO:0025275 ! procambium
+
+[Term]
+id: PO:0005043
+name: secondary phloem
+def: "Phloem produced outward during secondary growth by the vascular cambium." [PO:curators]
+synonym: "inner bark phloem" EXACT []
+is_a: PO:0005417 ! phloem
+relationship: develops_from PO:0005598 ! vascular cambium
+
+[Term]
+id: PO:0025406
+name: sieve element
+def: "A specialized living conducting cell of the phloem." [PO:curators]
+synonym: "phloem conducting cell" EXACT []
+is_a: PO:0009002 ! plant cell
+relationship: part_of PO:0005417 ! phloem
+
+[Term]
+id: PO:0000289
+name: sieve tube element
+def: "An angiosperm sieve element with end-wall sieve plates." [PO:curators]
+synonym: "sieve tube member" EXACT []
+is_a: PO:0025406 ! sieve element
+
+[Term]
+id: PO:0000071
+name: companion cell
+def: "A nucleated parenchyma cell metabolically supporting an adjacent sieve tube element." [PO:curators]
+synonym: "phloem companion cell" EXACT []
+is_a: PO:0009002 ! plant cell
+relationship: part_of PO:0005417 ! phloem
+relationship: adjacent_to PO:0000289 ! sieve tube element
+
+[Term]
+id: PO:0005020
+name: vascular bundle
+def: "A discrete strand of xylem and phloem embedded in ground tissue." [PO:curators]
+synonym: "fascicle" EXACT []
+is_a: PO:0009015 ! vascular tissue
+relationship: part_of PO:0009047 ! stem
+
+[Term]
+id: PO:0025197
+name: stele
+def: "The central vascular core of a root or stem surrounded by the endodermis." [PO:curators]
+synonym: "vascular cylinder" EXACT []
+is_a: PO:0009015 ! vascular tissue
+relationship: part_of PO:0009005 ! root
+
+[Term]
+id: PO:0006203
+name: pericycle
+def: "The outermost cell layer of the stele from which lateral roots initiate." [PO:curators]
+synonym: "root pericycle" EXACT []
+is_a: PO:0009007 ! portion of plant tissue
+relationship: part_of PO:0025197 ! stele
+
+[Term]
+id: PO:0005679
+name: epidermis
+def: "The outermost protective cell layer covering leaves, stems, and roots." [PO:curators]
+synonym: "dermal tissue" EXACT []
+synonym: "outer skin layer" EXACT []
+is_a: PO:0009007 ! portion of plant tissue
+
+[Term]
+id: PO:0000022
+name: plant cuticle
+def: "A hydrophobic lipid layer secreted over aerial plant epidermis." [PO:curators]
+synonym: "waxy cuticle" EXACT []
+is_a: PO:0025131 ! plant anatomical entity
+relationship: adjacent_to PO:0005679 ! epidermis
+
+[Term]
+id: PO:0002000
+name: stomatal complex
+def: "A regulated epidermal pore bordered by two guard cells controlling gas exchange." [PO:curators]
+synonym: "stoma" EXACT []
+synonym: "stomate" EXACT []
+is_a: PO:0009011 ! plant structure
+relationship: part_of PO:0005679 ! epidermis
+
+[Term]
+id: PO:0000293
+name: guard cell
+def: "One of a pair of specialized epidermal cells controlling stomatal aperture." [PO:curators]
+synonym: "stomatal guard cell" EXACT []
+is_a: PO:0009002 ! plant cell
+relationship: part_of PO:0002000 ! stomatal complex
+
+[Term]
+id: PO:0000282
+name: trichome
+def: "An epidermal appendage projecting from aerial plant surfaces." [PO:curators]
+synonym: "plant hair" EXACT []
+is_a: PO:0009011 ! plant structure
+relationship: part_of PO:0005679 ! epidermis
+
+[Term]
+id: PO:0025059
+name: ground tissue
+def: "Non-dermal, non-vascular tissue providing photosynthesis, storage, and support." [PO:curators]
+synonym: "fundamental tissue" EXACT []
+is_a: PO:0009007 ! portion of plant tissue
+
+[Term]
+id: PO:0005421
+name: parenchyma
+def: "Thin-walled living ground tissue active in metabolism, storage, and wound repair." [PO:curators]
+synonym: "parenchymatous tissue" EXACT []
+is_a: PO:0025059 ! ground tissue
+
+[Term]
+id: PO:0005423
+name: collenchyma
+def: "Living ground tissue with unevenly thickened primary cell walls supporting growing shoots." [PO:curators]
+synonym: "flexible support tissue" EXACT []
+is_a: PO:0025059 ! ground tissue
+
+[Term]
+id: PO:0005422
+name: sclerenchyma
+def: "Thick-walled lignified mechanical support tissue." [PO:curators]
+synonym: "lignified support tissue" EXACT []
+is_a: PO:0025059 ! ground tissue
+
+[Term]
+id: PO:0006070
+name: mesophyll
+def: "Chloroplast-rich ground tissue between upper and lower leaf epidermis." [PO:curators]
+synonym: "leaf photosynthetic tissue" EXACT []
+is_a: PO:0005421 ! parenchyma
+relationship: part_of PO:0025034 ! leaf
+
+[Term]
+id: PO:0005648
+name: palisade mesophyll
+def: "Columnar tightly packed upper mesophyll optimized for light capture." [PO:curators]
+synonym: "palisade parenchyma" EXACT []
+is_a: PO:0006070 ! mesophyll
+relationship: part_of PO:0006070 ! mesophyll
+
+[Term]
+id: PO:0005647
+name: spongy mesophyll
+def: "Loosely arranged lower mesophyll with intercellular air spaces for CO2 diffusion." [PO:curators]
+synonym: "spongy parenchyma" EXACT []
+is_a: PO:0006070 ! mesophyll
+relationship: part_of PO:0006070 ! mesophyll
+
+[Term]
+id: PO:0005708
+name: cortex
+def: "Ground tissue located between the epidermis and the vascular cylinder." [PO:curators]
+synonym: "cortical ground tissue" EXACT []
+is_a: PO:0025059 ! ground tissue
+
+[Term]
+id: PO:0000252
+name: endodermis
+def: "The innermost cortical cell layer regulating radial transport into the root stele." [PO:curators]
+synonym: "Casparian strip layer" EXACT []
+is_a: PO:0009007 ! portion of plant tissue
+relationship: part_of PO:0009005 ! root
+relationship: adjacent_to PO:0025197 ! stele
+
+[Term]
+id: PO:0006109
+name: pith
+def: "Central parenchymatous ground tissue inside a stem." [PO:curators]
+synonym: "medulla" EXACT []
+is_a: PO:0025059 ! ground tissue
+relationship: part_of PO:0009047 ! stem
+
+[Term]
+id: PO:0020039
+name: leaf lamina
+def: "The flattened expanded photosynthetic portion of a leaf." [PO:curators]
+synonym: "leaf blade" EXACT []
+is_a: PO:0009011 ! plant structure
+relationship: part_of PO:0025034 ! leaf
+
+[Term]
+id: PO:0020038
+name: petiole
+def: "The stalk attaching a leaf lamina to a stem node." [PO:curators]
+synonym: "leaf stalk" EXACT []
+is_a: PO:0009011 ! plant structure
+relationship: part_of PO:0025034 ! leaf
+
+[Term]
+id: PO:0020128
+name: leaf margin
+def: "The outer boundary perimeter of a leaf lamina." [PO:curators]
+synonym: "blade edge" EXACT []
+is_a: PO:0009011 ! plant structure
+relationship: part_of PO:0020039 ! leaf lamina
+
+[Term]
+id: PO:0020137
+name: leaf apex
+def: "The distal tip of a leaf lamina." [PO:curators]
+synonym: "leaf tip" EXACT []
+is_a: PO:0009011 ! plant structure
+relationship: part_of PO:0020039 ! leaf lamina
+
+[Term]
+id: PO:0020040
+name: leaf base
+def: "The proximal region of a leaf lamina where it joins the petiole." [PO:curators]
+synonym: "lamina base" EXACT []
+is_a: PO:0009011 ! plant structure
+relationship: part_of PO:0020039 ! leaf lamina
+
+[Term]
+id: PO:0020041
+name: stipule
+def: "A paired lateral outgrowth at the base of a leaf petiole." [PO:curators]
+synonym: "basal leaf appendage" EXACT []
+is_a: PO:0009011 ! plant structure
+relationship: part_of PO:0025034 ! leaf
+
+[Term]
+id: PO:0020139
+name: midrib
+def: "The prominent primary central vascular rib running along a leaf lamina." [PO:curators]
+synonym: "central leaf vein" EXACT []
+is_a: PO:0020138 ! leaf vein
+relationship: part_of PO:0020039 ! leaf lamina
+
+[Term]
+id: PO:0020138
+name: leaf vein
+def: "A vascular strand branching through a leaf lamina." [PO:curators]
+synonym: "foliar vascular bundle" EXACT []
+is_a: PO:0005020 ! vascular bundle
+relationship: part_of PO:0020039 ! leaf lamina
+
+[Term]
+id: PO:0009002
+name: plant cell
+def: "The fundamental cellular unit of a plant enclosed by a cell wall." [PO:curators]
+synonym: "botanical cell" EXACT []
+is_a: PO:0025131 ! plant anatomical entity
+
+[Term]
+id: PO:0004010
+name: meristematic cell
+def: "An undifferentiated dividing cell residing in a plant meristem." [PO:curators]
+synonym: "plant stem cell" EXACT []
+synonym: "initial cell" EXACT []
+is_a: PO:0009002 ! plant cell
+relationship: part_of PO:0009013 ! meristem
+
+[Term]
+id: PO:0000074
+name: parenchyma cell
+def: "A thin-walled living plant cell forming parenchyma tissue." [PO:curators]
+synonym: "ground parenchyma cell" EXACT []
+is_a: PO:0009002 ! plant cell
+relationship: part_of PO:0005421 ! parenchyma
+
+[Term]
+id: PO:0004013
+name: epidermal cell
+def: "A cell forming the outer protective plant epidermis." [PO:curators]
+synonym: "pavement cell" EXACT []
+is_a: PO:0009002 ! plant cell
+relationship: part_of PO:0005679 ! epidermis
+
+[Term]
+id: PO:0009012
+name: plant structure development stage
+def: "A stage in the life cycle or morphogenesis of a plant or plant structure." [PO:curators]
+synonym: "plant developmental stage" EXACT []
+
+[Term]
+id: PO:0007033
+name: whole plant development stage
+def: "A development stage spanning the whole plant organism." [PO:curators]
+synonym: "plant life cycle stage" EXACT []
+is_a: PO:0009012 ! plant structure development stage
+
+[Term]
+id: PO:0007057
+name: seed germination stage
+def: "The stage during which a dormant seed imbibes water and the radicle emerges." [PO:curators]
+synonym: "germination" EXACT []
+is_a: PO:0007033 ! whole plant development stage
+
+[Term]
+id: PO:0007134
+name: vegetative growth stage
+def: "Whole plant growth focused on roots, stems, and leaves prior to flowering." [PO:curators]
+synonym: "vegetative phase" EXACT []
+is_a: PO:0007033 ! whole plant development stage
+relationship: preceded_by PO:0007057 ! seed germination stage
+
+[Term]
+id: PO:0007112
+name: juvenile vegetative stage
+def: "Early vegetative phase when the shoot apex is incompetent to flower." [PO:curators]
+synonym: "juvenile phase" EXACT []
+is_a: PO:0007134 ! vegetative growth stage
+
+[Term]
+id: PO:0007113
+name: adult vegetative stage
+def: "Mature vegetative phase competent to respond to floral induction signals." [PO:curators]
+synonym: "adult vegetative phase" EXACT []
+is_a: PO:0007134 ! vegetative growth stage
+relationship: preceded_by PO:0007112 ! juvenile vegetative stage
+
+[Term]
+id: PO:0007130
+name: reproductive growth stage
+def: "Whole plant development after floral transition through fruit and seed maturation." [PO:curators]
+synonym: "reproductive phase" EXACT []
+is_a: PO:0007033 ! whole plant development stage
+relationship: preceded_by PO:0007134 ! vegetative growth stage
+
+[Term]
+id: PO:0007016
+name: whole plant flowering stage
+def: "The reproductive stage when open flowers are present on the plant." [PO:curators]
+synonym: "flowering phase" EXACT []
+synonym: "bloom stage" EXACT []
+is_a: PO:0007130 ! reproductive growth stage
+
+[Term]
+id: PO:0007042
+name: whole plant fruit formation stage
+def: "The reproductive stage during which fertilized ovaries expand into fruits." [PO:curators]
+synonym: "fruiting stage" EXACT []
+is_a: PO:0007130 ! reproductive growth stage
+relationship: preceded_by PO:0007016 ! whole plant flowering stage
+
+[Term]
+id: PO:0007010
+name: whole plant fruit ripening stage
+def: "The stage when fruits complete physiological ripening." [PO:curators]
+synonym: "fruit maturation stage" EXACT []
+is_a: PO:0007130 ! reproductive growth stage
+relationship: preceded_by PO:0007042 ! whole plant fruit formation stage
+
+[Term]
+id: PO:0007017
+name: senescence stage
+def: "The final developmental stage of controlled nutrient remobilization and aging." [PO:curators]
+synonym: "plant senescence" EXACT []
+is_a: PO:0007033 ! whole plant development stage
+relationship: preceded_by PO:0007010 ! whole plant fruit ripening stage
+
+[Term]
+id: PO:0007615
+name: flower development stage
+def: "A developmental stage of an individual flower from meristem initiation to anthesis." [PO:curators]
+synonym: "floral development stage" EXACT []
+is_a: PO:0009012 ! plant structure development stage
+
+[Term]
+id: PO:0007600
+name: floral organ initiation stage
+def: "Early flower development during which organ primordia initiate on the floral meristem." [PO:curators]
+synonym: "floral patterning stage" EXACT []
+is_a: PO:0007615 ! flower development stage
+
+[Term]
+id: PO:0007601
+name: flower meristem initiation stage
+def: "Stage 1 of Arabidopsis flower development when the floral buttress arises on the IM flank." [PO:curators]
+synonym: "Smyth stage 1" EXACT []
+synonym: "floral buttress stage" EXACT []
+is_a: PO:0007600 ! floral organ initiation stage
+
+[Term]
+id: PO:0007602
+name: flower primordium separation stage
+def: "Stage 2 when the flower primordium separates from the inflorescence meristem." [PO:curators]
+synonym: "Smyth stage 2" EXACT []
+is_a: PO:0007600 ! floral organ initiation stage
+relationship: preceded_by PO:0007601 ! flower meristem initiation stage
+
+[Term]
+id: PO:0007603
+name: sepal primordium initiation stage
+def: "Stage 3 when four sepal primordia arise on the flanks of the floral meristem." [PO:curators]
+synonym: "Smyth stage 3" EXACT []
+is_a: PO:0007600 ! floral organ initiation stage
+relationship: preceded_by PO:0007602 ! flower primordium separation stage
+
+[Term]
+id: PO:0007604
+name: sepal enclosure stage
+def: "Stage 4 when sepals grow to overlie the floral meristem dome." [PO:curators]
+synonym: "Smyth stage 4" EXACT []
+is_a: PO:0007600 ! floral organ initiation stage
+relationship: preceded_by PO:0007603 ! sepal primordium initiation stage
+
+[Term]
+id: PO:0007605
+name: petal and stamen primordia initiation stage
+def: "Stage 5 when petal and stamen primordia arise inside the calyx." [PO:curators]
+synonym: "Smyth stage 5" EXACT []
+is_a: PO:0007600 ! floral organ initiation stage
+relationship: preceded_by PO:0007604 ! sepal enclosure stage
+
+[Term]
+id: PO:0007606
+name: gynoecium initiation stage
+def: "Stage 6 when sepals enclose the bud and the central gynoecium begins as an open tube." [PO:curators]
+synonym: "Smyth stage 6" EXACT []
+is_a: PO:0007600 ! floral organ initiation stage
+relationship: preceded_by PO:0007605 ! petal and stamen primordia initiation stage
+
+[Term]
+id: PO:0007607
+name: stamen stalk formation stage
+def: "Stage 7 when medial stamens elongate and become stalked at their base." [PO:curators]
+synonym: "Smyth stage 7" EXACT []
+is_a: PO:0007615 ! flower development stage
+relationship: preceded_by PO:0007606 ! gynoecium initiation stage
+
+[Term]
+id: PO:0007608
+name: anther locule formation stage
+def: "Stage 8 when four locules become visible inside developing long anthers." [PO:curators]
+synonym: "Smyth stage 8" EXACT []
+is_a: PO:0007615 ! flower development stage
+relationship: preceded_by PO:0007607 ! stamen stalk formation stage
+
+[Term]
+id: PO:0007609
+name: petal elongation stage
+def: "Stage 9 when petal primordia become stalked and all floral organs rapidly elongate." [PO:curators]
+synonym: "Smyth stage 9" EXACT []
+is_a: PO:0007615 ! flower development stage
+relationship: preceded_by PO:0007608 ! anther locule formation stage
+
+[Term]
+id: PO:0007610
+name: petal level with stamens stage
+def: "Stage 10 when elongating petals reach the length of the lateral stamens." [PO:curators]
+synonym: "Smyth stage 10" EXACT []
+is_a: PO:0007615 ! flower development stage
+relationship: preceded_by PO:0007609 ! petal elongation stage
+
+[Term]
+id: PO:0007611
+name: stigmatic papilla appearance stage
+def: "Stage 11 when stigmatic papillae appear on the tip of the gynoecium." [PO:curators]
+synonym: "Smyth stage 11" EXACT []
+is_a: PO:0007615 ! flower development stage
+relationship: preceded_by PO:0007610 ! petal level with stamens stage
+
+[Term]
+id: PO:0007616
+name: anthesis stage
+def: "Stage 12 when petals reach sepal length and the mature flower bud opens." [PO:curators]
+synonym: "Smyth stage 12" EXACT []
+synonym: "flower opening stage" EXACT []
+is_a: PO:0007615 ! flower development stage
+relationship: preceded_by PO:0007611 ! stigmatic papilla appearance stage
+
+[Term]
+id: PO:0001050
+name: leaf development stage
+def: "A development stage of an individual leaf from initiation to senescence." [PO:curators]
+synonym: "foliar development stage" EXACT []
+is_a: PO:0009012 ! plant structure development stage
+
+[Term]
+id: PO:0001051
+name: leaf initiation stage
+def: "The stage when founder cells on the SAM flank form a leaf primordium." [PO:curators]
+synonym: "leaf primordium emergence stage" EXACT []
+is_a: PO:0001050 ! leaf development stage
+
+[Term]
+id: PO:0001052
+name: leaf expansion stage
+def: "The stage of rapid cell proliferation and plate/marginal meristem expansion." [PO:curators]
+synonym: "blade morphogenesis stage" EXACT []
+is_a: PO:0001050 ! leaf development stage
+relationship: preceded_by PO:0001051 ! leaf initiation stage
+
+[Term]
+id: PO:0001054
+name: leaf senescence stage
+def: "The terminal stage of leaf chlorophyll breakdown and nutrient export." [PO:curators]
+synonym: "foliar senescence" EXACT []
+is_a: PO:0001050 ! leaf development stage
+relationship: preceded_by PO:0001052 ! leaf expansion stage
+
+[Term]
+id: PO:0007520
+name: root development stage
+def: "A developmental stage of a root from emergence through maturation." [PO:curators]
+synonym: "root morphogenesis stage" EXACT []
+is_a: PO:0009012 ! plant structure development stage
+
+[Term]
+id: PO:0007521
+name: primary root emergence stage
+def: "The stage when the embryonic radicle breaks through the seed coat." [PO:curators]
+synonym: "radicle protrusion stage" EXACT []
+is_a: PO:0007520 ! root development stage
+
+[Term]
+id: PO:0007522
+name: lateral root initiation stage
+def: "The stage when root pericycle cells divide to form a lateral root primordium." [PO:curators]
+synonym: "pericycle founder stage" EXACT []
+is_a: PO:0007520 ! root development stage
+relationship: preceded_by PO:0007521 ! primary root emergence stage
+
+[Term]
+id: PO:0001002
+name: fruit development stage
+def: "The stage spanning ovary fertilization through pericarp maturation." [PO:curators]
+synonym: "carpel maturation stage" EXACT []
+is_a: PO:0009012 ! plant structure development stage
+
+[Term]
+id: PO:0001170
+name: seed development stage
+def: "The stage spanning ovule fertilization through mature dry seed formation." [PO:curators]
+synonym: "seed maturation stage" EXACT []
+is_a: PO:0009012 ! plant structure development stage
+
+[Term]
+id: PO:0007631
+name: embryo development stage
+def: "The stage spanning zygote division through mature plant embryo formation." [PO:curators]
+synonym: "embryogenesis" EXACT []
+is_a: PO:0009012 ! plant structure development stage
+
+[Term]
+id: PO:0025500
+name: vascular tissue differentiation stage
+def: "The stage when procambium differentiates into xylem and phloem elements." [PO:curators]
+synonym: "xylogenesis and phloemogenesis" EXACT []
+is_a: PO:0009012 ! plant structure development stage
+
+[Term]
+id: PO:0001007
+name: pollen maturation stage
+def: "The stage when microspores inside anther locules mature into pollen grains." [PO:curators]
+synonym: "microgametogenesis" EXACT []
+is_a: PO:0009012 ! plant structure development stage
+
+[Typedef]
+id: part_of
+name: part of
+xref: BFO:0000050
+is_transitive: true
+inverse_of: has_part
+
+[Typedef]
+id: has_part
+name: has part
+xref: BFO:0000051
+is_transitive: true
+inverse_of: part_of
+
+[Typedef]
+id: develops_from
+name: develops from
+xref: RO:0002202
+is_transitive: true
+
+[Typedef]
+id: participates_in
+name: participates in
+xref: RO:0000056
+
+[Typedef]
+id: adjacent_to
+name: adjacent to
+xref: RO:0002220
+is_symmetric: true
+
+[Typedef]
+id: preceded_by
+name: preceded by
+xref: BFO:0000062
+is_transitive: true

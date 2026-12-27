@@ -99,7 +99,7 @@ An explicit acquisition script (`examples/plant_ontology/fetch_corpus.py`) downl
    - Tests deterministic section/wikilink structure alongside prose containing ambiguous anatomical terms (*floral meristem* vs. *inflorescence meristem*, *vascular cambium* vs. *procambium*, *pericarp* / *endocarp* / *carpel* `part_of` *flower*).
 2. **Tier 2 — Open-Access PubMed Central Papers (PMC OA full text / JATS XML / PDF via Docling):**
    - **`PMC3583023`** — Cooper et al. (2013), *"The Plant Ontology as a Tool for Comparative Plant Anatomy and Genomic Analyses"*, *Plant and Cell Physiology* (DOI `10.1093/pcp/pcs163`) — gold-standard PO term-mapping anchor across species and developmental stages.
-   - **`PMC159928`** — Smyth, Bowman, & Meyerowitz (1990), *"Early flower development in Arabidopsis"*, *The Plant Cell* — 12-stage floral anatomy & primordium-to-organ `develops_from` / `part_of` progressions.
+   - **`PMC11062442`** — *"Reflections on the ABC model of flower development"* (2024, PMC Open Access JATS XML) — floral meristem identity, sepal/petal/stamen/carpel whorls, and `develops_from` / `part_of` progressions (replacing scanned 1990 `PMC159928` which lacks OA JATS XML).
    - **`PMC7216077`** — *"Regulation of Shoot Apical Meristem and Axillary Meristem Development in Plants"* — dense gene/hormone/meristem relations testing cross-entity disambiguation.
    - **`PMC11878784`** — *"Modeling Arabidopsis root growth and development"* — fine-grained root apical meristem zoning (*quiescent center*, *meristematic*, *elongation*, *differentiation* zones).
 
@@ -129,17 +129,17 @@ Stages are ordered **architecture-first**: unblock contracts and large-scale sto
 **Goal:** Establish reproducible offline + full-scale Plant Ontology benchmarks and record current failure modes before modifying architecture.
 
 **Work items:**
-- [ ] Write explicit acquisition script `examples/plant_ontology/fetch_corpus.py` downloading pinned `po.obo`, `po.owl`, the 8 Wikipedia articles (via MediaWiki API / Markdown), and the 4 PMC OA papers (via NCBI/EuropePMC OA API) with SHA-256 verification into a git-ignored local cache.
-- [ ] Curate a compact deterministic offline CI fixture (`tests/fixtures/plant_ontology/`):
-  - ~150-term connected Plant Ontology slice (floral, root, leaf, meristem, vascular subtrees) + 12 annotated excerpts with ground-truth:
-    1. **Ontology term mapping gold:** 60 mention → `PO:*` mappings (exact, synonym, and paraphrased mentions).
-    2. **Relation extraction gold:** 40 grounded `(subject, predicate, object)` triples (`part_of`, `develops_from`, `is_a`, `participates_in`).
-    3. **Cross-document entity linking gold:** 30 mentions across Wikipedia + PMC excerpts testing exact reuse, alias linking, and intentional ambiguity preservation.
-- [ ] Record baseline measurements in `docs/L0_LARGESCALE_BASELINES.md`:
-  - `Ontology.load(po.owl)` failure mode (size/triple cap + OWL restriction rejection).
-  - Compilation time & memory for 200 / 2,000 / 20,000 synthetic classes.
-  - GLiNER-Relex and JERE prompt/window failure curve at 20 / 100 / 500 / 2,000 classes.
-  - ABox `prior_context` (`context="graph"` vs. `"hybrid"`) and `sync_index()` scaling at 1k / 10k / 50k items.
+- [x] Write explicit acquisition script `examples/plant_ontology/fetch_corpus.py` downloading pinned `po.obo`, `po.owl`, the 8 Wikipedia articles (via MediaWiki API / Markdown), and the 4 PMC OA papers (via EuropePMC OA JATS XML API) with SHA-256 verification into a git-ignored local cache.
+- [x] Curate a compact deterministic offline CI fixture (`tests/fixtures/plant_ontology/`):
+  - 176-term connected Plant Ontology slice (`po_slice.json` & `po_slice.obo`) + 12 annotated excerpts (`excerpts.json`) with ground truth (`gold.json`):
+    1. **Ontology term mapping gold:** 60 mention → `PO:*` mappings (20 exact, 20 synonym, 20 paraphrased).
+    2. **Relation extraction gold:** 40 grounded `(subject, predicate, object)` triples (`part_of`, `develops_from`, `participates_in`, `adjacent_to`) with verbatim quotes.
+    3. **Cross-document entity linking gold:** 30 mentions across excerpts testing new, exact reuse, alias linking, and intentional ambiguity preservation.
+- [x] Record baseline measurements in `docs/L0_LARGESCALE_BASELINES.md` and interactive mini-benchmarks in `review-notebooks/L0_plant_ontology_baselines.ipynb`:
+  - `Ontology.load(po.obo / po.owl)` failure modes + OWL `ObjectSomeValuesFrom` rejection + `>1 MiB` refusal.
+  - Compilation time & memory + per-query reasoning overhead at 50 / 200 / 1,000 / 2,000 classes.
+  - GLiNER-Relex window saturation (8.9% → 782.3%) and JERE prompt blowup (544 → 8,464 est. tokens) at 20 / 100 / 500 / 2,000 classes.
+  - ABox `prior_context` (`graph` vs. `hybrid`), `ScopedGraphCandidates` full edge scans, and 1-doc `sync_index()` scaling at 100 / 400 / 1,000 entities.
 
 **Exit milestone (measurable):**
 - Fetch script reproduces pinned PO + corpus deterministically; offline CI fixture passes lint/tests; baseline table documents exact pre-refactor latency, RSS, and failure thresholds.
@@ -289,7 +289,7 @@ Stages are ordered **architecture-first**: unblock contracts and large-scale sto
 **Exit milestones (measurable):**
 - **Prompt Token Reduction:** ≥ **80% reduction** in schema prompt tokens on full Plant Ontology (~2,027 classes) compared to full-ontology inline prompting (typical system prompt < 1,500 tokens vs. > 25,000 tokens).
 - **Plant Ontology Joint Extraction + Mapping + Linking Benchmark (recorded LLM + live Ollama/OpenAI evaluation):**
-  - Ontology-mapping accuracy (exact or 1-hop valid ancestor PO class): **≥ 0.80 F1** on the curated Wikipedia + PMC gold set (`PMC3583023`, `PMC159928`, `PMC7216077`, `PMC11878784`).
+  - Ontology-mapping accuracy (exact or 1-hop valid ancestor PO class): **≥ 0.80 F1** on the curated Wikipedia + PMC gold set (`PMC3583023`, `PMC11062442`, `PMC7216077`, `PMC11878784`).
   - Cross-document entity disambiguation & linking: **≥ 0.85 precision / ≥ 0.75 recall** on unambiguous reuses, and **100% ambiguity preservation** (zero false auto-merges on homonyms/ambiguous mentions).
   - **100% byte-grounding & schema-admissibility compliance** (zero ungrounded spans or off-schema facts admitted; repair loop recovers ≥ 50% of first-attempt schema/quote errors within 2 retries).
   - Offline CI suite passes with recorded deterministic tool/LLM fixtures and zero network/credentials.
@@ -305,7 +305,7 @@ Stages are ordered **architecture-first**: unblock contracts and large-scale sto
   - Executable script + Jupyter notebook demonstrating:
     1. Ingesting `po.obo` (~2,027 terms) and indexing it with `OntologyHybridIndex`.
     2. Ingesting Wikipedia plant anatomy articles (deterministic Markdown sections + wikilinks + sliced GLiNER-Relex extraction).
-    3. Incrementally ingesting PMC papers (`PMC3583023`, `PMC159928`, `PMC7216077`, `PMC11878784`) using the LangChain agentic loop with unified TBox+ABox hybrid search for ontology mapping + cross-paper entity disambiguation.
+    3. Incrementally ingesting PMC papers (`PMC3583023`, `PMC11062442`, `PMC7216077`, `PMC11878784`) using the LangChain agentic loop with unified TBox+ABox hybrid search for ontology mapping + cross-paper entity disambiguation.
     4. Querying the resulting graph via `kb.retrieve(..., entity_types=["PO:0009046"], include_subclasses=True, reasoning=True)` and Cypher (e.g., *"Which structures develop from floral meristem across the ingested Arabidopsis papers, with exact citations?"*).
   - Supports both `--offline` (CI-verified deterministic fake/recorded models) and `--live` (Ollama / OpenAI opt-in with explicit token/call budgets).
 - [ ] **Scale & Regression Verification:**
@@ -338,7 +338,7 @@ Stages are ordered **architecture-first**: unblock contracts and large-scale sto
 
 | Stage | Status | Key PRs / Issues | Verification Evidence |
 | --- | --- | --- | --- |
-| **L0** — Plant Ontology corpus & baselines | Planned | [#219](https://github.com/mylonasc/synirmos/issues/219) | — |
+| **L0** — Plant Ontology corpus & baselines | Implemented (PR pending) | [#219](https://github.com/mylonasc/synirmos/issues/219) | `fetch_corpus.py` (14/14 verified), 176-term CI fixture, `docs/L0_LARGESCALE_BASELINES.md`, `review-notebooks/L0_plant_ontology_baselines.ipynb`, `tests/test_l0_plant_ontology_baselines.py` |
 | **L1** — Architectural decouplings | Planned | [#220](https://github.com/mylonasc/synirmos/issues/220) | — |
 | **L2** — Large-ontology ingestion (OBO 1.4 / OWL) | Planned | [#221](https://github.com/mylonasc/synirmos/issues/221) | — |
 | **L3** — Generalized LanceDB & `OntologyHybridIndex` | Planned | [#222](https://github.com/mylonasc/synirmos/issues/222) | — |
