@@ -422,6 +422,16 @@ class KnowledgeBase:
                 ontology_fingerprint, definition = self._ontology_binding(
                     visibility, effective_limits, ontology=effective_ontology
                 )
+                # Write chunked large ontology definitions in bounded sub-batches (chunks
+                # first, manifest last) so multi-MiB ontologies never exceed single-batch
+                # max_payload_bytes; keep single inline definitions in the observation batch.
+                if definition is not None and isinstance(definition, tuple) and len(definition) > 1:
+                    self._write_chunked_definition(
+                        definition,
+                        fingerprint=ontology_fingerprint,
+                        limits=effective_limits,
+                    )
+                    definition = None
                 profile, writes = map_enrichment(
                     batch,
                     capture=capture,
@@ -608,6 +618,43 @@ class KnowledgeBase:
             link_candidates=tuple(links),
             index_ready=self.index_ready,
         )
+
+    def _write_chunked_definition(
+        self,
+        def_writes: tuple,
+        *,
+        fingerprint: str | None,
+        limits: WriteLimits,
+    ) -> None:
+        from .core.contracts import contract_id
+        from .core.graph import GraphProfile, WriteContext
+        from .storage.mappings.enrichment import _MAPPING
+        from .storage.mappings.local_ontology import CHUNK_LABEL, LABEL
+
+        profile = GraphProfile(
+            profile_id="local-ontology-definition",
+            version="1",
+            identity_version="local-ontology-v2",
+            mapping=_MAPPING,
+            labels=(LABEL, CHUNK_LABEL),
+            predicates=(),
+        )
+        context = WriteContext(
+            operation_id=contract_id("local-ontology-write", fingerprint or "unbound"),
+            run_id=self._graph.run_id,
+            mapping=_MAPPING,
+            profile_fingerprint=profile.fingerprint,
+        )
+        writer = self._graph.writer(profile=profile, policy=self._policy, limits=limits)
+        for sub_batch in iter_write_batches(
+            def_writes,
+            context=context,
+            limits=limits,
+            payload_size=writer.encoded_payload_bytes,
+        ):
+            if isinstance(sub_batch, GraphWriteBatch):
+                writer.write(sub_batch)
+        self._graph.prepare_reads()
 
     def _read_definition_at(self, record, fingerprint: str, instant: datetime):
         cids = chunk_ids_for(record)

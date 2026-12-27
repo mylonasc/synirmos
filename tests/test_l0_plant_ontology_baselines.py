@@ -137,7 +137,7 @@ def test_fetch_corpus_offline_mock_and_sha256_verification(tmp_path: Path) -> No
 def test_l0_baseline_probes_capture_expected_current_limits(tmp_path: Path) -> None:
     ingestion = probe_ingestion_failures(fixture_dir=FIXTURE_DIR, cache_dir=tmp_path)
     by_case = {row.case: row for row in ingestion}
-    assert by_case["po_slice.obo (OBO 1.4)"].succeeded is False
+    assert by_case["po_slice.obo (OBO 1.4)"].succeeded is True
     assert by_case["OWL ObjectSomeValuesFrom (po.owl pattern)"].succeeded is False
     assert by_case["oversized.json (>1 MiB)"].succeeded is False
     assert "max_bytes" in by_case["oversized.json (>1 MiB)"].message

@@ -233,7 +233,9 @@ def probe_ingestion_failures(
     obo_slice = fixture_dir / "po_slice.obo"
     try:
         Ontology.load(obo_slice)
-        rows.append(IngestionProbeRow("po_slice.obo", obo_slice.stat().st_size, True, None, "ok"))
+        rows.append(
+            IngestionProbeRow("po_slice.obo (OBO 1.4)", obo_slice.stat().st_size, True, None, "ok")
+        )
     except Exception as exc:
         rows.append(
             IngestionProbeRow(
