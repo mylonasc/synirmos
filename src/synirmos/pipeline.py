@@ -353,6 +353,31 @@ def describe_extractor(extractor: Any) -> dict[str, str | None]:
     return {"extractor": str(fn_name), "provider": "callable", "model": None, "label": str(fn_name)}
 
 
+def _merge_agent_link_suggestions(
+    suggestions: list[LinkSuggestion],
+    extractor: Any,
+) -> None:
+    """Merge tool-discovered LinkSuggestions from an agentic extractor into pipeline suggestions."""
+    agent_report = getattr(extractor, "last_report", None)
+    agent_links = getattr(agent_report, "link_suggestions", ())
+    if not agent_links:
+        return
+    existing_by_key = {s.mention_key: i for i, s in enumerate(suggestions)}
+    for alink in agent_links:
+        if not isinstance(alink, LinkSuggestion):
+            continue
+        prev_idx = existing_by_key.get(alink.mention_key)
+        if prev_idx is None:
+            existing_by_key[alink.mention_key] = len(suggestions)
+            suggestions.append(alink)
+        elif (
+            suggestions[prev_idx].status == "new"
+            and alink.status in ("candidate", "ambiguous")
+            and alink.candidates
+        ):
+            suggestions[prev_idx] = alink
+
+
 def enrich_with_pipeline(
     batch: Enrichment,
     *,
@@ -549,6 +574,7 @@ def enrich_with_pipeline(
                             )
                             if isinstance(sk, str) and sk:
                                 reused_keys[sug.mention_key] = sk
+                _merge_agent_link_suggestions(suggestions, pipeline.extractor)
 
                 if save_passage is not None:
                     save_passage(

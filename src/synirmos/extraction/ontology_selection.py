@@ -20,8 +20,9 @@ from ..processing.ontology.tbox import TBoxIndex
 from ..processing.ontology.vocabulary import FULL_ONTOLOGY_SELECTOR_SPEC, OntologySlice
 
 if TYPE_CHECKING:
-    from ..ontology import Ontology
     from ..retrieval.unified_search import KnowledgeSearchService
+
+OntologyLike = Any
 
 _CURIE_RE = re.compile(r"\b[A-Za-z][A-Za-z0-9_]{1,12}:[0-9]{4,10}\b")
 _WORD_RE = re.compile(r"[a-zA-Z][a-zA-Z0-9_-]{1,}")
@@ -39,7 +40,7 @@ class OntologySelector(Protocol):
     def select(
         self,
         passage_text: str,
-        ontology: Ontology,
+        ontology: OntologyLike,
         *,
         metadata: Mapping[str, Any] | None = None,
         prior_class_ids: Sequence[str] = (),
@@ -56,7 +57,7 @@ class FullOntologySelector:
     def select(
         self,
         passage_text: str,
-        ontology: Ontology,
+        ontology: OntologyLike,
         *,
         metadata: Mapping[str, Any] | None = None,
         prior_class_ids: Sequence[str] = (),
@@ -204,7 +205,7 @@ class HybridOntologySelector:
             return self._search_source
         return self._search_source._require_ontology_index()
 
-    def _phrase_lookup_for(self, ontology: Ontology) -> dict[str, tuple[str, ...]]:
+    def _phrase_lookup_for(self, ontology: OntologyLike) -> dict[str, tuple[str, ...]]:
         if self._phrase_cache is not None and self._phrase_cache[0] == ontology.fingerprint:
             return self._phrase_cache[1]
         lookup = _build_phrase_lookup(ontology.tbox)
@@ -254,7 +255,7 @@ class HybridOntologySelector:
     def select(
         self,
         passage_text: str,
-        ontology: Ontology,
+        ontology: OntologyLike,
         *,
         metadata: Mapping[str, Any] | None = None,
         prior_class_ids: Sequence[str] = (),
@@ -302,7 +303,9 @@ class HybridOntologySelector:
         )
 
 
-def select_upper_branch_classes(ontology: Ontology, *, max_classes: int = 16) -> tuple[str, ...]:
+def select_upper_branch_classes(
+    ontology: OntologyLike, *, max_classes: int = 16
+) -> tuple[str, ...]:
     """Select broad upper-level branch classes (roots + depth-1 children) for Pass 1 spotting."""
     tbox = ontology.tbox
     roots = sorted(
@@ -353,7 +356,7 @@ class TwoPassSlicedExtractor(Extractor):
     def __init__(
         self,
         base_extractor: Extractor,
-        ontology: Ontology,
+        ontology: OntologyLike,
         selector: HybridOntologySelector,
         *,
         broad_class_ids: Iterable[str] | None = None,

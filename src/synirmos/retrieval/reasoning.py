@@ -55,11 +55,18 @@ def resolve_entity_types(
     active_classes = tbox.active_classes
     id_to_label = tbox.id_to_native_label
     label_to_id = tbox.native_label_to_id
+    ext_to_id = tbox.external_id_to_class_id
+
+    def _lookup_class_id(raw_value: str) -> str | None:
+        if raw_value in active_classes:
+            return raw_value
+        if raw_value in label_to_id:
+            return label_to_id[raw_value]
+        return ext_to_id.get(raw_value) or ext_to_id.get(raw_value.casefold())
 
     # Fast path: single active class with subclass expansion uses cached sorted closure.
     if len(entity_types) == 1 and include_subclasses:
-        raw = entity_types[0]
-        cid_single = raw if raw in active_classes else label_to_id.get(raw)
+        cid_single = _lookup_class_id(entity_types[0])
         if cid_single is not None:
             cids, lbls = tbox.sorted_subclass_closure(cid_single)
             return ResolvedEntityTypes(class_ids=cids, labels=lbls)
@@ -67,16 +74,11 @@ def resolve_entity_types(
     resolved_ids: set[str] = set()
     extra_labels: set[str] = set()
     for raw in entity_types:
-        if raw in active_classes:
-            cid: str | None = raw
-        elif raw in label_to_id:
-            cid = label_to_id[raw]
-        elif raw.startswith("onto:"):
-            raise ValueError(f"Unknown or inactive ontology class: {raw!r}")
-        else:
-            cid = None
-            extra_labels.add(raw)
+        cid = _lookup_class_id(raw)
         if cid is None:
+            if raw.startswith("onto:"):
+                raise ValueError(f"Unknown or inactive ontology class: {raw!r}")
+            extra_labels.add(raw)
             continue
         if include_subclasses:
             resolved_ids.update(tbox.subclasses_of(cid))

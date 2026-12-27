@@ -630,3 +630,116 @@ def test_repair_loop_recovery_abstention_and_budget_guards(
         other_onto = Ontology.from_dict({"entities": {"Leaf": {"definition": "Leaf."}}})
         with pytest.raises(ValueError, match="different authoritative"):
             agent.with_vocabulary(other_onto.full_slice())
+
+
+def test_with_vocabulary_propagates_report_and_backfills_link_suggestions(
+    tmp_path: Path, po_slice: Ontology
+) -> None:
+    emb = HashEmbeddings(dimension=32)
+    t1 = datetime(2026, 6, 1, 12, 0, tzinfo=UTC)
+    with KnowledgeBase.open(tmp_path / "ws", ontology=po_slice, embeddings=emb) as kb:
+        kb.sync_ontology_index()
+
+        def _parse_catalog(_src: str, enricher: Enricher) -> None:
+            for k, nm, cid in (
+                ("m1", "Arabidopsis floral meristem", "onto:po_0000229"),
+                ("m2", "Shoot apical meristem", "onto:po_0020148"),
+            ):
+                enricher.entity(
+                    po_slice.tbox.id_to_native_label[cid],
+                    key=k,
+                    evidence=f"cat:{k}",
+                    metadata={"name": nm, "ontology_class": cid},
+                )
+
+        kb.ingest(
+            "catalog",
+            parser=_parse_catalog,
+            source_instance="cat:ref",
+            revision_id="rev1",
+            observed_at=t1,
+        )
+        kb.sync_index()
+        svc = kb.search_service()
+        cat_ents = kb.retrieve("meristem", mode="lexical", top_k=5, hops=0).entities
+        ids_by_name = {e.name: e.id for e in cat_ents}
+        fmer_id = ids_by_name["Arabidopsis floral meristem"]
+        sam_id = ids_by_name["Shoot apical meristem"]
+
+        script = [
+            AIMessage(
+                content="",
+                tool_calls=[{"id": "c1", "name": "search_graph", "args": {"query": "meristem"}}],
+            ),
+            AIMessage(
+                content=json.dumps(
+                    {
+                        "entities": [
+                            {
+                                "key": "e0",
+                                "name": "Arabidopsis floral meristem",
+                                "class_id": "onto:po_0000229",
+                                "evidence_quotes": ["Arabidopsis floral meristem"],
+                                "reuse": fmer_id,
+                            },
+                            {
+                                "key": "e1",
+                                "name": "meristem",
+                                "class_id": "onto:po_0009013",
+                                "evidence_quotes": ["labeled meristem"],
+                            },
+                        ],
+                        "relations": [],
+                        "link_suggestions": [
+                            {
+                                "mention_key": "e1",
+                                "status": "ambiguous",
+                                "candidates": [
+                                    {"entity_id": fmer_id, "name": "Arabidopsis floral meristem"},
+                                    {"entity_id": sam_id, "name": "Shoot apical meristem"},
+                                ],
+                            },
+                            {
+                                "mention_key": "e0",
+                                "status": "candidate",
+                                "candidates": [
+                                    {"entity_id": fmer_id, "name": "Arabidopsis floral meristem"}
+                                ],
+                            },
+                        ],
+                        "abstained": False,
+                    }
+                )
+            ),
+        ]
+        parent_agent = AgenticLoopExtractor(
+            _ScriptedToolChatModel(script=script, seen_prompts=[]),
+            po_slice,
+            search_service=svc,
+            limits=AgenticLoopLimits(max_tool_steps=4, max_repairs=1),
+            ontology_mode="lexical",
+            graph_mode="lexical",
+        )
+        seed_slice = po_slice.slice(
+            class_ids=["onto:po_0000229", "onto:po_0009013"], predicate_ids=["onto:develops_from"]
+        )
+        # Running via extract(..., vocabulary_slice=...) invokes parent_agent.with_vocabulary()
+        extract(
+            "The Arabidopsis floral meristem differs from a sample labeled meristem.",
+            po_slice.schema,
+            parent_agent,
+            vocabulary_slice=seed_slice,
+        )
+        # Parent report MUST be populated (not left empty on child view!)
+        assert parent_agent.last_report.attempts == 1
+        assert parent_agent.last_report.tool_steps == 1
+        assert parent_agent.last_report.prompt_chars > 0
+        # Link suggestions MUST backfill mention_name & mention_class and deduplicate e0!
+        by_key = {s.mention_key: s for s in parent_agent.last_report.link_suggestions}
+        assert len(parent_agent.last_report.link_suggestions) == 2
+        assert by_key["e1"].mention_name == "meristem"
+        assert by_key["e1"].mention_class == "onto:po_0009013"
+        assert by_key["e1"].status == "ambiguous"
+        assert by_key["e0"].mention_name == "Arabidopsis floral meristem"
+        assert by_key["e0"].mention_class == "onto:po_0000229"
+        assert len(by_key["e0"].candidates) == 1
