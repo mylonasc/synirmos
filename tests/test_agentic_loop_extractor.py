@@ -1,4 +1,4 @@
-"""L6 (#225): Bounded LangChain/LangGraph agentic extraction, mapping & disambiguation tests."""
+"""Bounded LangChain/LangGraph agentic extraction, ontology mapping, and entity disambiguation."""
 
 from __future__ import annotations
 

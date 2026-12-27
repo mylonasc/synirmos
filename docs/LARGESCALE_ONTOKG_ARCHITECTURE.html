@@ -218,7 +218,7 @@
     <section id="example" aria-labelledby="example-heading">
       <h2 id="example-heading">Walk one passage through the system</h2>
       <ol class="walkthrough">
-        <li><a href="#part-02">02</a>–<a href="#part-07">07</a> · Import Plant Ontology, seed three catalog entities, and build both indexes. The <a href="../review-notebooks/L6_langchain_agentic_loops_openai.ipynb">live OpenAI notebook</a> uses real embeddings and shares one embedding in its joint search demonstration.</li>
+        <li><a href="#part-02">02</a>–<a href="#part-07">07</a> · Import Plant Ontology, seed three catalog entities, and build both indexes. The <a href="../examples/onto_kg/notebooks/15_plant_ontology_end_to_end.ipynb">end-to-end Plant Ontology notebook</a> exercises both indexes and shares one embedding in its joint search demonstration.</li>
         <li><a href="#part-01">01</a>, <a href="#part-08">08</a> · Capture the sentence about a petal developing from an Arabidopsis flower meristem. Seed the extractor with a slice that deliberately does not contain the petal class.</li>
         <li><a href="#part-09">09</a> ↔ <a href="#part-07">07</a> · Ontology search discovers <code>PO:0009032</code> (petal). Graph search finds a candidate for the specific flower meristem and competing matches for a separate sample labeled only “meristem.”</li>
         <li><a href="#part-10">10</a> → <a href="#part-11">11</a> · Check the <code>develops_from</code> proposal against the source bytes, schema, and exposed IDs. Inspect the grounded relation and conservative link suggestions without publishing or merging anything.</li>
@@ -227,7 +227,7 @@
 
     <section id="status" aria-labelledby="status-heading">
       <h2 id="status-heading">Implementation and review status</h2>
-      <p>The <a href="epics/EPIC_LARGESCALE_ONTOKG.md#7-execution-ledger">epic ledger</a> tracks the L0 benchmark corpus and the stacked L1–L6 implementation PRs. <a href="https://github.com/mylonasc/synirmos/pull/234">PR #234</a> is the L6 agentic implementation under review. The <a href="../review-notebooks/L6_langchain_agentic_loops.ipynb">scripted notebook</a> demonstrates repair deterministically; the <a href="../review-notebooks/L6_langchain_agentic_loops_openai.ipynb">live notebook</a> is a smoke test, not a corpus accuracy or graph-scale benchmark. <a href="https://github.com/mylonasc/synirmos/issues/226">L7</a> tracks end-to-end acceptance and scale verification separately.</p>
+      <p>The <a href="epics/EPIC_LARGESCALE_ONTOKG.md#7-execution-ledger">epic ledger</a> tracks the L0 benchmark corpus and merged L1–L7 implementation PRs. The <a href="../examples/onto_kg/notebooks/15_plant_ontology_end_to_end.ipynb">Plant Ontology showcase notebook</a> demonstrates the complete L1–L7 pipeline offline and against cached Plant Ontology files.</p>
     </section>
   </main>
   <footer><div class="wrap"><a href="#top">Back to top</a> · <a href="README.md">Documentation index</a> · <a href="epics/EPIC_LARGESCALE_ONTOKG.md">Epic design and milestones</a></div></footer>

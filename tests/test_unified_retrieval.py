@@ -584,8 +584,8 @@ def test_validation_guards_on_retrieve(tmp_path):
             kb.retrieve("x", mode="graph", max_tokens=0)
 
 
-def test_s0_technical_corpus_parity_with_hybrid_and_lexical(tmp_path):
-    """Verify S0 Apollo/Keycloak technical corpus retrieves exact cited facts."""
+def test_technical_corpus_parity_with_hybrid_and_lexical(tmp_path):
+    """Verify Apollo/Keycloak technical corpus retrieves exact cited facts."""
     embedder = HashEmbeddings(dimension=32)
     root = tmp_path / "s0_tech"
     ontology = Ontology.from_dict(

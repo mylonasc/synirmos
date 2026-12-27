@@ -212,7 +212,7 @@ with KnowledgeBase.open(root, ontology=ontology, embeddings=embedder) as kb:
 
 ## Verification
 
-Tests: `tests/test_s7_incremental_sync.py`, `tests/test_s5_filters_reasoning.py`,
+Tests: `tests/test_incremental_index_sync.py`, `tests/test_filtered_reasoning_retrieval.py`,
 `tests/test_unified_retrieval.py`, `tests/test_retrieval.py`,
 `tests/test_retrieval_policy.py`, `tests/test_inferred_retrieval.py` (opt-in inverse/subproperty/symmetric steps,
 negative/unapproved non-grounding, observed-duplicate suppression, native

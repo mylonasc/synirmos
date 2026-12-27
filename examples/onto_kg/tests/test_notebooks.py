@@ -35,6 +35,7 @@ def test_expected_notebooks_exist():
         "12_reviewed_synthesis.ipynb",
         "13_discourse_context.ipynb",
         "14_backend_scaling.ipynb",
+        "15_plant_ontology_end_to_end.ipynb",
         "D0_contracts.ipynb",
         "D1_graph_profiles.ipynb",
         "D2_text_sources.ipynb",
