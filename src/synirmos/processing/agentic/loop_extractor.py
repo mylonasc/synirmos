@@ -48,8 +48,9 @@ from .prompts import (
 from .search_tools import ExposureAccumulator, build_unified_search_tools
 
 if TYPE_CHECKING:
-    from ...ontology import Ontology
     from ...retrieval.unified_search import KnowledgeSearchService
+
+OntologyLike = Any
 
 AGENTIC_LOOP_IMPLEMENTATION = "synirmos:processing/agentic-loop"
 AGENTIC_LOOP_VERSION = "1"
@@ -146,7 +147,7 @@ class AgenticLoopExtractor(Extractor):
     def __init__(
         self,
         model: BaseChatModel,
-        ontology: Ontology,
+        ontology: OntologyLike,
         *,
         search_service: KnowledgeSearchService | None = None,
         ontology_selector: OntologySelector | None = None,
