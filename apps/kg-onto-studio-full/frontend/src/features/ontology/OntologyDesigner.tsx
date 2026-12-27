@@ -6,6 +6,7 @@ import {
   ChevronDown,
   ChevronRight,
   Code2,
+  FileUp,
   Filter,
   GitBranch,
   Plus,
@@ -17,8 +18,13 @@ import {
 } from "lucide-react";
 import type { OntologyDict, OntologyRelationSpec, SimpleState } from "../../api/types";
 import { ApiError } from "../../api/client";
-import { useSaveOntology } from "../../api/queries";
+import {
+  useImportOntologyPreset,
+  useSaveOntology,
+  useUploadOntologyFile,
+} from "../../api/queries";
 import { classColor, cn } from "../../lib/utils";
+import { LargeOntologyPanel } from "./LargeOntologyPanel";
 import { SchemaDiagram } from "./SchemaDiagram";
 import {
   cloneOntology,
@@ -68,6 +74,16 @@ export function OntologyDesigner({ state }: OntologyDesignerProps) {
   const [toast, setToast] = useState<{ kind: "ok" | "err"; text: string } | null>(null);
 
   const saveMutation = useSaveOntology();
+  const importPresetMutation = useImportOntologyPreset();
+  const uploadOntologyMutation = useUploadOntologyFile();
+
+  const serverIsLarge = state.ontology_summary?.mode === "large";
+  const showingLargeView =
+    serverIsLarge &&
+    (activePreset === state.preset ||
+      activePreset === "plant_ontology" ||
+      activePreset === "plant_ontology_slice" ||
+      activePreset === "custom_large");
 
   // Keep draft synced when backend ontology changes externally (e.g. after Reset KB)
   const serverJson = useMemo(() => JSON.stringify(state.ontology), [state.ontology]);
@@ -142,9 +158,31 @@ export function OntologyDesigner({ state }: OntologyDesignerProps) {
     setToast(null);
   }
 
-  function applyPreset(presetKey: string) {
+  async function applyPreset(presetKey: string) {
     const preset = state.presets[presetKey];
     if (!preset) return;
+    if (preset.source_kind === "file" || presetKey.startsWith("plant_ontology")) {
+      setToast(null);
+      try {
+        const res = await importPresetMutation.mutateAsync(presetKey);
+        setActivePreset(res.preset);
+        setToast({
+          kind: "ok",
+          text: `Loaded ${res.ontology_summary?.source_name ?? preset.label} (${(res.ontology_summary?.class_count ?? 0).toLocaleString()} classes).`,
+        });
+      } catch (err) {
+        setToast({
+          kind: "err",
+          text:
+            err instanceof ApiError
+              ? err.message
+              : err instanceof Error
+                ? err.message
+                : "Failed to load large ontology preset",
+        });
+      }
+      return;
+    }
     const next = cloneOntology(preset.ontology);
     setDraft(next);
     setActivePreset(presetKey);
@@ -158,6 +196,29 @@ export function OntologyDesigner({ state }: OntologyDesignerProps) {
     setRelSearch("");
     setOnlySelectedClassRels(false);
     setToast(null);
+  }
+
+  async function handleUploadOntology(file: File | null) {
+    if (!file) return;
+    setToast(null);
+    try {
+      const res = await uploadOntologyMutation.mutateAsync(file);
+      setActivePreset(res.preset);
+      setToast({
+        kind: "ok",
+        text: `Imported ${file.name} (${(res.ontology_summary?.class_count ?? 0).toLocaleString()} classes, ${res.ontology_summary?.property_count ?? 0} properties).`,
+      });
+    } catch (err) {
+      setToast({
+        kind: "err",
+        text:
+          err instanceof ApiError
+            ? err.message
+            : err instanceof Error
+              ? err.message
+              : "Failed to import ontology file",
+      });
+    }
   }
 
   function handleAddClass(e: React.FormEvent) {
@@ -370,17 +431,34 @@ export function OntologyDesigner({ state }: OntologyDesignerProps) {
             <h1 className="text-xl font-semibold tracking-tight text-white">Ontology Designer</h1>
           </div>
           <p className="mt-1 text-sm text-slate-400">
-            Define entity classes, inheritance hierarchies, and typed relations directly via{" "}
+            Define compact schemas via{" "}
             <code className="rounded bg-slate-800 px-1.5 py-0.5 text-xs text-indigo-200">
               Ontology.from_dict
-            </code>
-            — from compact starter schemas to larger multi-level domain ontologies like Drammar and
-            Drug Discovery.
+            </code>{" "}
+            or import large OBO 1.4 / OWL / RDF ontologies (like Plant Ontology) via{" "}
+            <code className="rounded bg-slate-800 px-1.5 py-0.5 text-xs text-indigo-200">
+              Ontology.load
+            </code>{" "}
+            with standalone LanceDB TBox indexing.
           </p>
         </div>
 
-        <div className="flex items-center gap-2">
-          {isDirty && (
+        <div className="flex flex-wrap items-center gap-2">
+          <label className="inline-flex cursor-pointer items-center gap-1.5 rounded-lg border border-slate-700 bg-slate-900 px-3 py-1.5 text-xs font-medium text-slate-200 transition hover:border-indigo-500/50 hover:bg-slate-800">
+            <FileUp className="h-3.5 w-3.5 text-indigo-400" />
+            {uploadOntologyMutation.isPending ? "Importing..." : "Import OBO / OWL / TTL"}
+            <input
+              type="file"
+              accept=".obo,.owl,.rdf,.xml,.ttl,.json"
+              className="sr-only"
+              onChange={(e) => {
+                const file = e.target.files?.[0] ?? null;
+                e.target.value = "";
+                void handleUploadOntology(file);
+              }}
+            />
+          </label>
+          {!showingLargeView && isDirty && (
             <button
               type="button"
               disabled={
@@ -393,34 +471,36 @@ export function OntologyDesigner({ state }: OntologyDesignerProps) {
               {saveMutation.isPending ? "Saving..." : "Apply Ontology"}
             </button>
           )}
-          <div className="inline-flex rounded-lg border border-slate-800 bg-slate-900 p-0.5">
-            <button
-              type="button"
-              onClick={() => setViewMode("diagram")}
-              className={cn(
-                "inline-flex items-center gap-1.5 rounded-md px-3 py-1.5 text-xs font-medium transition",
-                viewMode === "diagram"
-                  ? "bg-slate-800 text-white shadow-sm"
-                  : "text-slate-400 hover:text-slate-200",
-              )}
-            >
-              <GitBranch className="h-3.5 w-3.5" />
-              Visual Schema
-            </button>
-            <button
-              type="button"
-              onClick={() => setViewMode("json")}
-              className={cn(
-                "inline-flex items-center gap-1.5 rounded-md px-3 py-1.5 text-xs font-medium transition",
-                viewMode === "json"
-                  ? "bg-slate-800 text-white shadow-sm"
-                  : "text-slate-400 hover:text-slate-200",
-              )}
-            >
-              <Code2 className="h-3.5 w-3.5" />
-              JSON Definition
-            </button>
-          </div>
+          {!showingLargeView && (
+            <div className="inline-flex rounded-lg border border-slate-800 bg-slate-900 p-0.5">
+              <button
+                type="button"
+                onClick={() => setViewMode("diagram")}
+                className={cn(
+                  "inline-flex items-center gap-1.5 rounded-md px-3 py-1.5 text-xs font-medium transition",
+                  viewMode === "diagram"
+                    ? "bg-slate-800 text-white shadow-sm"
+                    : "text-slate-400 hover:text-slate-200",
+                )}
+              >
+                <GitBranch className="h-3.5 w-3.5" />
+                Visual Schema
+              </button>
+              <button
+                type="button"
+                onClick={() => setViewMode("json")}
+                className={cn(
+                  "inline-flex items-center gap-1.5 rounded-md px-3 py-1.5 text-xs font-medium transition",
+                  viewMode === "json"
+                    ? "bg-slate-800 text-white shadow-sm"
+                    : "text-slate-400 hover:text-slate-200",
+                )}
+              >
+                <Code2 className="h-3.5 w-3.5" />
+                JSON Definition
+              </button>
+            </div>
+          )}
         </div>
       </div>
 
@@ -439,15 +519,21 @@ export function OntologyDesigner({ state }: OntologyDesignerProps) {
         </div>
         <div className="grid grid-cols-1 gap-3 sm:grid-cols-2 lg:grid-cols-3">
           {Object.entries(state.presets).map(([key, preset]) => {
-            const isSelected = activePreset === key;
-            const entCount = Object.keys(preset.ontology.entities ?? {}).length;
-            const relCount = Object.keys(preset.ontology.relations ?? {}).length;
-            const isLargePreset = entCount >= 10;
+            const isSelected =
+              activePreset === key ||
+              (key === "plant_ontology" && activePreset === "plant_ontology_slice");
+            const isFilePreset = preset.source_kind === "file";
+            const entCount =
+              preset.class_count ?? Object.keys(preset.ontology.entities ?? {}).length;
+            const relCount =
+              preset.relation_count ?? Object.keys(preset.ontology.relations ?? {}).length;
+            const isLargePreset = isFilePreset || entCount >= 10;
             return (
               <button
                 key={key}
                 type="button"
-                onClick={() => applyPreset(key)}
+                disabled={importPresetMutation.isPending}
+                onClick={() => void applyPreset(key)}
                 className={cn(
                   "flex flex-col items-start rounded-xl border p-3.5 text-left transition",
                   isSelected
@@ -459,12 +545,19 @@ export function OntologyDesigner({ state }: OntologyDesignerProps) {
                   <span className="text-sm font-semibold text-slate-100">{preset.label}</span>
                   <div className="flex shrink-0 items-center gap-1">
                     {isLargePreset && (
-                      <span className="rounded bg-indigo-500/20 px-1.5 py-0.5 text-[10px] font-semibold text-indigo-200">
-                        Large
+                      <span
+                        className={cn(
+                          "rounded px-1.5 py-0.5 text-[10px] font-semibold",
+                          isFilePreset
+                            ? "bg-emerald-500/20 text-emerald-200"
+                            : "bg-indigo-500/20 text-indigo-200",
+                        )}
+                      >
+                        {isFilePreset ? "OBO · Large" : "Large"}
                       </span>
                     )}
                     <span className="rounded bg-slate-800/90 px-1.5 py-0.5 text-[11px] text-slate-300">
-                      {entCount}C · {relCount}R
+                      {entCount.toLocaleString()}C · {relCount}R
                     </span>
                   </div>
                 </div>
@@ -475,6 +568,10 @@ export function OntologyDesigner({ state }: OntologyDesignerProps) {
         </div>
       </section>
 
+      {showingLargeView ? (
+        <LargeOntologyPanel state={state} />
+      ) : (
+        <>
       {/* Schema diagram or JSON editor */}
       {viewMode === "diagram" ? (
         <SchemaDiagram
@@ -1100,6 +1197,8 @@ export function OntologyDesigner({ state }: OntologyDesignerProps) {
           </button>
         </div>
       </div>
+        </>
+      )}
     </div>
   );
 }

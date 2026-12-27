@@ -213,4 +213,164 @@ describe("OntologyDesigner", () => {
     expect(issues.some((i) => i.message.includes("unknown range"))).toBe(true);
     expect(issues.some((i) => i.message.includes("unknown inverse"))).toBe(true);
   });
+
+  it("renders LargeOntologyPanel for OBO ontologies with TBox index build, search & slice preview", async () => {
+    const user = userEvent.setup();
+    const LARGE_OBO_STATE: SimpleState = {
+      ...SAMPLE_STATE,
+      preset: "plant_ontology",
+      ontology: { entities: {}, relations: {} },
+      ontology_summary: {
+        mode: "large",
+        source_kind: "file",
+        source_name: "po.obo",
+        format: "obo",
+        class_count: 1659,
+        property_count: 13,
+        tbox_relation_count: 1006,
+        fingerprint: "sha256:po1659abcdef",
+        top_roots: [
+          {
+            id: "onto:po_0025131",
+            external_id: "PO:0025131",
+            name: "plant anatomical entity",
+            descendant_count: 1350,
+          },
+        ],
+        full_po_available: true,
+        slice_po_available: true,
+      },
+      ontology_index: {
+        rag_available: true,
+        ready: false,
+        generation_id: null,
+        total_terms: 0,
+        class_count: 1659,
+        property_count: 13,
+        vector_search: null,
+        embedding_label: "Offline Hash (32D)",
+        embedding_provider_id: "hash",
+        embedding_dimension: 32,
+      },
+      embedding_providers: [
+        {
+          id: "hash",
+          label: "Offline Hash Embeddings (32D)",
+          kind: "hash",
+          model: "hash-32d",
+          needs_consent: false,
+          default_dimension: 32,
+        },
+      ],
+    };
+
+    const syncSpy = vi.spyOn(simpleApi, "syncOntologyIndex").mockResolvedValue({
+      generation_id: "gen-tbox-1234567890",
+      ontology_fingerprint: "sha256:po1659abcdef",
+      reused: false,
+      total_terms: 1672,
+      class_count: 1659,
+      property_count: 13,
+      vector_search: "exact",
+      elapsed_ms: 420,
+      embedding_config: {
+        mode: "hash",
+        provider_id: "hash",
+        dimension: 32,
+        label: "Offline Hash (32D)",
+      },
+      ontology_index: {
+        ...LARGE_OBO_STATE.ontology_index!,
+        ready: true,
+        total_terms: 1672,
+        generation_id: "gen-tbox-1234567890",
+        vector_search: "exact",
+      },
+    });
+    const searchSpy = vi.spyOn(simpleApi, "searchOntology").mockResolvedValue({
+      query: "petal",
+      mode: "lexical-fallback",
+      indexed: false,
+      elapsed_ms: 4.2,
+      receipt_fingerprint: null,
+      hits: [
+        {
+          term_id: "onto:po_0009032",
+          term_kind: "ontology_class",
+          name: "petal",
+          external_id: "PO:0009032",
+          definition: "A phyllome that is part of the corolla.",
+          score: 1.0,
+          lexical_rank: 1,
+          vector_rank: null,
+          parents: ["onto:po_0006001"],
+          namespace: "plant_anatomy",
+          subsets: [],
+          status: "active",
+          synonyms: ["petalo"],
+          relations: [],
+        },
+      ],
+      slice: {
+        slice_fingerprint: "sha256:slice123",
+        parent_schema_fingerprint: "sha256:po1659abcdef",
+        class_count: 8,
+        predicate_count: 2,
+        classes: [
+          {
+            class_id: "onto:po_0009032",
+            external_id: "PO:0009032",
+            name: "petal",
+            definition: "A phyllome that is part of the corolla.",
+          },
+        ],
+        predicates: [{ property_id: "onto:develops_from", name: "develops_from" }],
+      },
+    });
+    const termSpy = vi.spyOn(simpleApi, "getOntologyTerm").mockResolvedValue({
+      term_id: "onto:po_0009032",
+      term_kind: "ontology_class",
+      name: "petal",
+      external_id: "PO:0009032",
+      definition: "A phyllome that is part of the corolla.",
+      status: "active",
+      namespace: "plant_anatomy",
+      subsets: [],
+      synonyms: ["petalo"],
+      parents: [{ id: "onto:po_0006001", name: "phyllome", external_id: "PO:0006001" }],
+      children: [],
+      total_children: 0,
+      descendant_count: 0,
+      relations_out: [],
+      domains: [],
+      ranges: [],
+    });
+
+    renderDesigner(LARGE_OBO_STATE);
+
+    expect(screen.getByText("po.obo")).toBeInTheDocument();
+    expect(screen.getByText("1,659")).toBeInTheDocument();
+
+    // Build TBox index
+    await user.click(screen.getByRole("button", { name: /Build Ontology Index/i }));
+    await waitFor(() => expect(syncSpy).toHaveBeenCalledTimes(1));
+    expect(await screen.findByText(/Indexed 1,672 ontology terms/i)).toBeInTheDocument();
+
+    // Search ontology + inspect slice preview
+    const searchInput = screen.getByLabelText("Search large ontology");
+    await user.clear(searchInput);
+    await user.type(searchInput, "petal");
+    await user.click(screen.getByRole("button", { name: /Search TBox/i }));
+
+    await waitFor(() => expect(searchSpy).toHaveBeenCalledTimes(1));
+    expect(await screen.findByText(/Extraction OntologySlice \(8 classes/i)).toBeInTheDocument();
+    expect(
+      (await screen.findAllByText(/A phyllome that is part of the corolla/i)).length,
+    ).toBeGreaterThanOrEqual(1);
+    expect(await screen.findByText("phyllome")).toBeInTheDocument();
+
+    syncSpy.mockRestore();
+    searchSpy.mockRestore();
+    termSpy.mockRestore();
+  });
 });

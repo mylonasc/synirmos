@@ -341,6 +341,19 @@ describe("GraphExplorer", () => {
     const wheelEvt = new WheelEvent("wheel", { deltaY: -100, cancelable: true, bubbles: true });
     fireEvent(svg, wheelEvt);
     expect(wheelEvt.defaultPrevented).toBe(true);
+
+    // Clicking Titans selects it and highlights its immediate 1-hop neighbor (BABILong)
+    const titansNode = svg.querySelector('[data-node-id="ent:titans"]');
+    expect(titansNode).not.toBeNull();
+    fireEvent.click(titansNode!);
+    await waitFor(() =>
+      expect(svg.querySelector('[data-node-id="ent:titans"]')?.getAttribute("data-selected")).toBe(
+        "true",
+      ),
+    );
+    expect(
+      svg.querySelector('[data-node-id="ent:babilong"]')?.getAttribute("data-neighbor"),
+    ).toBe("true");
   });
 
   it("loads citations and grounding passages directly from GestaltDB when clicking a node missing local structure", async () => {

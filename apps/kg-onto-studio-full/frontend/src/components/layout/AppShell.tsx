@@ -68,7 +68,9 @@ export function AppShell({
       step: "1",
       label: "Ontology",
       icon: GitFork,
-      badge: state ? Object.keys(state.ontology.entities ?? {}).length : undefined,
+      badge: state
+        ? (state.ontology_summary?.class_count ?? Object.keys(state.ontology.entities ?? {}).length)
+        : undefined,
     },
     {
       id: "ingest",
