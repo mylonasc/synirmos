@@ -200,6 +200,7 @@ def run_showcase(*, offline: bool = True, workspace_dir: Path | None = None) -> 
 
             base_relex = GlinerRelexExtractor(
                 po.schema,
+                device="cpu",
                 loader=_loader,
                 **po.vocabulary.extractor_options(),
                 threshold=0.5,

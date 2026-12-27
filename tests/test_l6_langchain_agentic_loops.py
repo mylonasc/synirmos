@@ -296,6 +296,7 @@ def test_agentic_loop_unified_tools_mapping_disambiguation_and_pipeline(
         selector = HybridOntologySelector(svc, max_classes=15, max_predicates=6, mode="lexical")
         span_proposer = GlinerRelexExtractor(
             po_slice.schema,
+            device="cpu",
             loader=lambda *_a, **_kw: _StubSpanModel(),
             **po_slice.vocabulary.extractor_options(),
         )
