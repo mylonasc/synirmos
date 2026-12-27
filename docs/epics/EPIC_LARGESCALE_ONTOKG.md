@@ -193,17 +193,12 @@ Stages are ordered **architecture-first**: unblock contracts and large-scale sto
 **Goal:** Reuse Synirmos's LanceDB BM25 + Dense + ANN engine to build an optional, immutable, high-recall hybrid index over large ontologies.
 
 **Work items:**
-- [ ] **Generalize `LanceDBHybridIndex` & `embeddings/hybrid.py`:**
-  - Extend `ItemKind` (or introduce pluggable `IndexSchemaProfile`: `"abox"` vs. `"tbox"`) so `LanceDBHybridIndex` supports both ABox items (`entity`, `relation`, `chunk`) and TBox items (`ontology_class`, `ontology_property`) with profile-specific typed SQL filter columns (`col_term_kind`, `col_branch`, `col_subset`, `col_status`, `col_external_id`).
-  - Make `_MAX_ITEMS` and `_MAX_PAYLOAD_BYTES` configurable via `IndexerConfig` (with explicit safety defaults) and support `vector_search="auto"` (`exact` below threshold, `IVF_FLAT` ANN above) for both TBox and ABox.
-- [ ] **Implement `OntologyHybridIndex` (`processing/ontology/index.py` or `retrieval/ontology_hybrid.py`):**
-  - Content-addressed generation keyed strictly by `(ontology.fingerprint, embedding_fingerprint, projection_spec)` — **zero dependency on GestaltDB or ABox commits**.
-  - Dual text projection using `IndexItem.text` + `IndexItem.embedding_text`:
-    - `text` (BM25): canonical name, natural phrase, CURIE/external ID, `EXACT` + `RELATED` synonyms, immediate parent names.
-    - `embedding_text` (Dense): structured semantic card (`"{name} ({external_id}); synonyms: ...; is_a: ...; part_of: ...; definition: ..."`).
-  - Explicit workspace convenience: `kb.sync_ontology_index()` (stored under `<workspace>/ontology_index/<fingerprint>/`) and standalone `OntologyHybridIndex.build(path, ontology, embeddings=embedder)`. Opening a workspace never invokes embeddings.
-- [ ] **Deterministic TBox Graph Expansion:**
-  - Given top-$k$ hybrid hits, expand $h$ hops along configured TBox edges (`is_a` ancestors/children, `part_of`, `develops_from`, and property `domains`/`ranges`/attributes) under an explicit term budget (`max_classes`, `max_predicates`) to produce a self-consistent `OntologySlice`.
+- [x] **Generalize `LanceDBHybridIndex` & `embeddings/hybrid.py`:**
+  - Extended `ItemKind` (`ontology_class`, `ontology_property`), added `IndexProfile` (`"abox"` vs. `"tbox"`), typed TBox SQL pushdown columns (`col_term_kind`, `col_branch`, `col_subset`, `col_namespace`, `col_status`, `col_external_id`), configurable `max_items`/`max_payload_bytes`, and precomputed `query_vector` pass-through.
+- [x] **Implement `OntologyHybridIndex` (`processing/ontology/hybrid_index.py`):**
+  - Content-addressed generation keyed strictly by `(ontology.fingerprint, embedding_fingerprint, projection_spec)` — zero GestaltDB/ABox dependency, 0 embed calls on reopen/unchanged fingerprint, dual BM25 + semantic-card projection, calibrated RRF (`k=10`) + exact canonical match promotion, and `kb.sync_ontology_index()` / `kb.ontology_index()`.
+- [x] **Deterministic TBox Graph Expansion:**
+  - `expand_to_slice()` and `search_slice()` expand along `is_a`, `part_of`, `develops_from`, and property domains/ranges under explicit `(max_classes, max_predicates)` budgets while pinning `parent_schema_fingerprint` to the full authoritative `ExtractionSchema`.
 
 **Exit milestones (measurable):**
 - Indexing full Plant Ontology (~2,027 terms) completes in **< 5 s** (with local hash/fast embedder) or bounded batched calls (`_EMBED_BATCH_SIZE=32`) with real embedders, and **0 embed calls** on reopen/unchanged fingerprint.
@@ -336,8 +331,8 @@ Stages are ordered **architecture-first**: unblock contracts and large-scale sto
 | --- | --- | --- | --- |
 | **L0** — Plant Ontology corpus & baselines | PR #227 open (`feat/l0-plant-ontology-baselines` → `largescale-ontokg`) | [#219](https://github.com/mylonasc/synirmos/issues/219), [PR #227](https://github.com/mylonasc/synirmos/pull/227) | `fetch_corpus.py` (14/14 verified), 176-term CI fixture, `docs/L0_LARGESCALE_BASELINES.md`, `review-notebooks/L0_plant_ontology_baselines.ipynb`, 4/4 tests passing |
 | **L1** — Architectural decouplings | PR #228 open (stacked on #227) | [#220](https://github.com/mylonasc/synirmos/issues/220), [PR #228](https://github.com/mylonasc/synirmos/pull/228) | `TBoxIndex` (476× query speedup at 2k cls, 10k compile 426ms, warm query 0.004ms), `OntologySlice` + governed `publish_approved` parity, `.with_vocabulary()` (100 switches in 6.1ms, 0 reloads), chunked `LocalOntologyDefinition`, `review-notebooks/L1_architectural_decouplings.ipynb` |
-| **L2** — Large-ontology ingestion (OBO 1.4 / OWL) | Implemented (stacked PR pending) | [#221](https://github.com/mylonasc/synirmos/issues/221) | Full `po.obo` (1,659 active classes, 1,006 TBox rels, 793ms, 64 MiB), `po.owl` (1,146ms, **100.00%** class & relation parity), full PO persisted across 5 chunks in `KnowledgeBase` (199ms), `review-notebooks/L2_large_ontology_ingestion.ipynb` |
-| **L3** — Generalized LanceDB & `OntologyHybridIndex` | Planned | [#222](https://github.com/mylonasc/synirmos/issues/222) | — |
+| **L2** — Large-ontology ingestion (OBO 1.4 / OWL) | PR #229 open (stacked on #228) | [#221](https://github.com/mylonasc/synirmos/issues/221), [PR #229](https://github.com/mylonasc/synirmos/pull/229) | Full `po.obo` (1,659 active classes, 1,006 TBox rels, 742ms, 64 MiB), `po.owl` (1,183ms, **100.00%** class & relation parity), full PO persisted across 5 chunks in `KnowledgeBase` (199ms), `review-notebooks/L2_large_ontology_ingestion.ipynb` |
+| **L3** — Generalized LanceDB & `OntologyHybridIndex` | Implemented (stacked PR pending) | [#222](https://github.com/mylonasc/synirmos/issues/222) | Full `po.obo` index build **605ms** / reopen **36ms** (0 embed calls); 60-query PO benchmark Hybrid **R@10 = 0.950**, **MRR = 0.863**, full PO p50 **11.6ms**; 25k TBox ANN build **1.60s**, p50 **12.0ms**; 7/7 tests passing (**92.74%** coverage), `review-notebooks/L3_ontology_hybrid_index.ipynb` |
 | **L4** — Unified TBox+ABox search & ABox scale fixes | Planned | [#223](https://github.com/mylonasc/synirmos/issues/223) | — |
 | **L5** — `OntologySelector` & sliced GLiNER/Relex | Planned | [#224](https://github.com/mylonasc/synirmos/issues/224) | — |
 | **L6** — LangChain agentic extraction/mapping/linking loops | Planned | [#225](https://github.com/mylonasc/synirmos/issues/225) | — |

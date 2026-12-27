@@ -20,13 +20,21 @@ from ..embeddings.hybrid import (
     HybridIndex,
     IndexIdentity,
     IndexItem,
+    IndexProfile,
     ItemKind,
     MetadataFilter,
     SearchHit,
     SearchMode,
     VectorSearch,
 )
-from ..retrieval.filters import LIST_COLUMNS, SCALAR_COLUMNS, extract_typed_columns
+from ..retrieval.filters import (
+    LIST_COLUMNS,
+    SCALAR_COLUMNS,
+    TBOX_LIST_COLUMNS,
+    TBOX_SCALAR_COLUMNS,
+    extract_tbox_typed_columns,
+    extract_typed_columns,
+)
 
 if TYPE_CHECKING:
     import lancedb
@@ -49,7 +57,10 @@ _MANIFEST = "generation.json"
 _READY_TAG = "synirmos-ready"
 _ANN_INDEX = "synirmos_vector_ann"
 _ITEM_FIELDS = ("item_id", "kind", "text", "embedding_text", "metadata")
-_KIND_FILTERS = {kind: f"kind = '{kind}'" for kind in ("entity", "relation", "chunk")}
+_KIND_FILTERS = {
+    kind: f"kind = '{kind}'"
+    for kind in ("entity", "relation", "chunk", "ontology_class", "ontology_property")
+}
 _LOGGER = get_logger(__name__)
 
 
@@ -65,6 +76,7 @@ class LanceDBGeneration(ContractModel):
     schema_version: Literal[4] = 4
     identity: IndexIdentity
     table_version: int = Field(strict=True, gt=0)
+    profile: IndexProfile = "abox"
 
     @property
     def generation_id(self) -> str:
@@ -80,7 +92,17 @@ def _dependencies() -> tuple[lancedb, pa]:
     return lancedb, pa
 
 
-def _schema(pa: pa, dimension: int) -> pa.Schema:
+def _schema(pa: pa, dimension: int, *, profile: IndexProfile = "abox") -> pa.Schema:
+    if profile == "tbox":
+        return pa.schema(
+            [
+                ("ordinal", pa.int64()),
+                *((name, pa.string()) for name in _ITEM_FIELDS),
+                *((col, pa.string()) for col in TBOX_SCALAR_COLUMNS.values()),
+                *((col, pa.list_(pa.string())) for col in TBOX_LIST_COLUMNS.values()),
+                ("vector", pa.list_(pa.float32(), dimension)),
+            ]
+        )
     return pa.schema(
         [
             ("ordinal", pa.int64()),
@@ -102,9 +124,16 @@ def _normalized(vector: Sequence[float], dimension: int) -> list[float]:
     return [value / norm for value in vector]
 
 
-def _project(items: Sequence[IndexItem], dimension: int) -> list[dict]:
-    if len(items) > _MAX_ITEMS:
-        raise ValueError(f"index accepts at most {_MAX_ITEMS} items")
+def _project(
+    items: Sequence[IndexItem],
+    dimension: int,
+    *,
+    profile: IndexProfile = "abox",
+    max_items: int = _MAX_ITEMS,
+    max_payload_bytes: int = _MAX_PAYLOAD_BYTES,
+) -> list[dict]:
+    if len(items) > max_items:
+        raise ValueError(f"index accepts at most {max_items} items")
     rows, seen, size = [], set(), 0
     for ordinal, item in enumerate(items):
         if item.item_id in seen:
@@ -125,25 +154,26 @@ def _project(items: Sequence[IndexItem], dimension: int) -> list[dict]:
                 )
             )
         )
-        if size > _MAX_PAYLOAD_BYTES:
+        if size > max_payload_bytes:
             raise ValueError("index logical payload exceeds the byte limit")
-        is_pos = (
-            item.metadata.get("polarity", "positive") == "positive"
-            and item.metadata.get("epistemic_world", "world") == "world"
-            and item.metadata.get("holder_agent_id") is None
+        base_row: dict[str, Any] = dict(
+            ordinal=ordinal,
+            item_id=item.item_id,
+            kind=item.kind,
+            text=item.text,
+            embedding_text=item.embedding_text,
+            metadata=metadata,
         )
-        rows.append(
-            dict(
-                ordinal=ordinal,
-                item_id=item.item_id,
-                kind=item.kind,
-                text=item.text,
-                embedding_text=item.embedding_text,
-                metadata=metadata,
-                is_positive=is_pos,
-                **extract_typed_columns(item.metadata),
+        if profile == "tbox":
+            base_row.update(extract_tbox_typed_columns(item.metadata))
+        else:
+            base_row["is_positive"] = (
+                item.metadata.get("polarity", "positive") == "positive"
+                and item.metadata.get("epistemic_world", "world") == "world"
+                and item.metadata.get("holder_agent_id") is None
             )
-        )
+            base_row.update(extract_typed_columns(item.metadata))
+        rows.append(base_row)
     return rows
 
 
@@ -341,12 +371,23 @@ class LanceDBHybridIndex(HybridIndex):
         embedder: EmbeddingModel,
         *,
         precomputed_vectors: dict[str, Sequence[float]] | None = None,
+        profile: IndexProfile = "abox",
+        max_items: int | None = None,
+        max_payload_bytes: int | None = None,
     ) -> Self:
         lancedb, pa = _dependencies()
         path = path.absolute()
         if os.path.lexists(path):
             raise FileExistsError(f"index path already exists: {path}")
-        rows = _project(items, identity.dimension)
+        effective_max_items = _MAX_ITEMS if max_items is None else max_items
+        effective_max_bytes = _MAX_PAYLOAD_BYTES if max_payload_bytes is None else max_payload_bytes
+        rows = _project(
+            items,
+            identity.dimension,
+            profile=profile,
+            max_items=effective_max_items,
+            max_payload_bytes=effective_max_bytes,
+        )
         if identity.vector_search == "ann" and len(rows) < 2:
             raise ValueError(
                 "ANN requires at least two items; explicitly select exact search instead"
@@ -356,9 +397,11 @@ class LanceDBHybridIndex(HybridIndex):
             "indexing.lancedb",
             vector_search=identity.vector_search,
             items=len(rows),
+            profile=profile,
         ):
             _LOGGER.info(
-                "Building LanceDB hybrid index: items=%d dim=%d vector_search=%s",
+                "Building LanceDB hybrid index: profile=%s items=%d dim=%d vector_search=%s",
+                profile,
                 len(rows),
                 identity.dimension,
                 identity.vector_search,
@@ -366,7 +409,7 @@ class LanceDBHybridIndex(HybridIndex):
             path.parent.mkdir(parents=True, exist_ok=True)
             with TemporaryDirectory(dir=path.parent, prefix=".synirmos-rag-") as temporary:
                 staged = Path(temporary) / "generation"
-                schema = _schema(pa, identity.dimension)
+                schema = _schema(pa, identity.dimension, profile=profile)
                 table = lancedb.connect(staged).create_table(_TABLE, schema=schema)
                 _write_vectors(
                     table,
@@ -387,17 +430,33 @@ class LanceDBHybridIndex(HybridIndex):
                         replace=False,
                         num_partitions=max(2, math.isqrt(len(rows))),
                     )
-                manifest = LanceDBGeneration(identity=identity, table_version=table.version)
+                manifest = LanceDBGeneration(
+                    identity=identity,
+                    table_version=table.version,
+                    profile=profile,
+                )
                 table.tags.create(_READY_TAG, manifest.table_version)
                 (staged / _MANIFEST).write_text(manifest.model_dump_json(), encoding="utf-8")
-                cls.open(staged, identity, embedder)  # verify readiness before publishing
+                cls.open(
+                    staged,
+                    identity,
+                    embedder,
+                    profile=profile,
+                    max_items=effective_max_items,
+                )  # verify readiness before publishing
                 staged.rename(path)
             _LOGGER.info(
                 "Built LanceDB hybrid index in %.1fms (table_version=%d)",
                 (perf_counter() - started) * 1000.0,
                 manifest.table_version,
             )
-            return cls.open(path, identity, embedder)
+            return cls.open(
+                path,
+                identity,
+                embedder,
+                profile=profile,
+                max_items=effective_max_items,
+            )
 
     @classmethod
     def describe(cls, path: Path) -> LanceDBGeneration:
@@ -405,15 +464,29 @@ class LanceDBHybridIndex(HybridIndex):
         return LanceDBGeneration.model_validate_json((path / _MANIFEST).read_bytes())
 
     @classmethod
-    def open(cls, path: Path, identity: IndexIdentity, embedder: EmbeddingModel) -> Self:
+    def open(
+        cls,
+        path: Path,
+        identity: IndexIdentity,
+        embedder: EmbeddingModel,
+        *,
+        profile: IndexProfile | None = None,
+        max_items: int | None = None,
+    ) -> Self:
         lancedb, pa = _dependencies()
         path = path.absolute()
         manifest = cls.describe(path)
         if manifest.identity != identity:
             raise ValueError("index identity mismatch; select or build the expected generation")
+        if profile is not None and manifest.profile != profile:
+            raise ValueError(
+                f"index profile mismatch: expected {profile!r}, found {manifest.profile!r}"
+            )
+        effective_profile = manifest.profile
+        effective_max_items = _MAX_ITEMS if max_items is None else max_items
         table = lancedb.connect(path).open_table(_TABLE)
         if table.version != manifest.table_version or table.schema != _schema(
-            pa, identity.dimension
+            pa, identity.dimension, profile=effective_profile
         ):
             raise ValueError("index table version or schema mismatch")
         if table.tags.list().get(_READY_TAG, {}).get("version") != manifest.table_version:
@@ -423,7 +496,7 @@ class LanceDBHybridIndex(HybridIndex):
         # Numeric checkout remains independent of subsequent edits to the tag.
         table.checkout(manifest.table_version)
         count = table.count_rows()
-        if count > _MAX_ITEMS:
+        if count > effective_max_items:
             raise ValueError("index exceeds the supported row limit")
         if count and not any(
             i.index_type == "FTS" and i.columns == ["text"] for i in table.list_indices()
@@ -557,6 +630,7 @@ class LanceDBHybridIndex(HybridIndex):
         sql_filter: str | None = None,
         candidate_k: int | None = None,
         nprobes: int | None = None,
+        query_vector: Sequence[float] | None = None,
     ) -> tuple[SearchHit, ...]:
         from lancedb.query import MatchQuery
 
@@ -593,7 +667,11 @@ class LanceDBHybridIndex(HybridIndex):
                     self._table.search(MatchQuery(text, "text")), prefilter, limit, "_score"
                 )
             if mode != "lexical":
-                if self._last_query_embedding is not None and self._last_query_embedding[0] == text:
+                if query_vector is not None:
+                    embedding = _normalized(query_vector, self._identity.dimension)
+                elif (
+                    self._last_query_embedding is not None and self._last_query_embedding[0] == text
+                ):
                     embedding = self._last_query_embedding[1]
                 else:
                     embedding = _normalized(
