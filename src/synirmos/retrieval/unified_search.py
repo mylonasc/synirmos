@@ -11,7 +11,7 @@ from collections.abc import Iterable, Mapping, Sequence
 from dataclasses import dataclass
 from datetime import datetime
 from time import perf_counter
-from typing import TYPE_CHECKING, Any
+from typing import Any
 
 from ..core.contracts import json_fingerprint
 from ..core.logging import get_logger, log_stage
@@ -26,9 +26,8 @@ from ..processing.ontology.vocabulary import OntologySlice
 from ..storage.hybrid import StaleIndexError
 from .context import RetrievalContext, RetrievalMode
 
-if TYPE_CHECKING:
-    from ..ontology import Ontology
-    from ..workspace import KnowledgeBase
+OntologyLike = Any
+KnowledgeBaseLike = Any
 
 _LOGGER = get_logger(__name__)
 
@@ -135,8 +134,8 @@ class KnowledgeSearchService:
     def __init__(
         self,
         *,
-        kb: KnowledgeBase | None = None,
-        ontology: Ontology | None = None,
+        kb: KnowledgeBaseLike | None = None,
+        ontology: OntologyLike | None = None,
         ontology_index: OntologyHybridIndex | None = None,
         embeddings: EmbeddingModel | None = None,
     ) -> None:
@@ -150,7 +149,7 @@ class KnowledgeSearchService:
     @classmethod
     def from_kb(
         cls,
-        kb: KnowledgeBase,
+        kb: KnowledgeBaseLike,
         *,
         ontology_index: OntologyHybridIndex | None = None,
         embeddings: EmbeddingModel | None = None,
@@ -176,7 +175,7 @@ class KnowledgeSearchService:
             "or pass ontology_index= explicitly"
         )
 
-    def _active_ontology(self) -> Ontology | None:
+    def _active_ontology(self) -> OntologyLike | None:
         if self._ontology_index is not None:
             return self._ontology_index.ontology
         return self._ontology
