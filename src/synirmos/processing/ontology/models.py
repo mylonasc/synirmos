@@ -39,12 +39,14 @@ __all__ = [
     "CompilationBinding",
     "ONTOLOGY_ID_PATTERN",
     "OntologyClass",
+    "OntologyClassRelation",
     "OntologyProperty",
     "OntologyRelease",
     "OntologyStatus",
     "PropertyEntailment",
     "PropertyChainDeclaration",
     "PropertyIdentity",
+    "ScopedSynonym",
     "class_id_for",
     "property_id_for",
 ]
@@ -144,6 +146,36 @@ class PropertyValidation(FrozenModel):
         return self
 
 
+class ScopedSynonym(FrozenModel):
+    """Scoped OBO/OWL synonym retained for hybrid indexing without forcing label bijection."""
+
+    text: NonBlank
+    scope: Literal["EXACT", "RELATED", "NARROW", "BROAD"] = "EXACT"
+    synonym_type: str | None = None
+
+    @model_serializer(mode="wrap")
+    def serialize(self, handler):
+        data = handler(self)
+        if self.synonym_type is None:
+            data.pop("synonym_type", None)
+        return data
+
+
+class OntologyClassRelation(FrozenModel):
+    """Class-level TBox relation (e.g. OBO ``part_of`` / ``develops_from`` or OWL existential)."""
+
+    predicate_id: str
+    target_class_id: str
+
+    @model_validator(mode="after")
+    def check_ids(self) -> Self:
+        if not ONTOLOGY_ID_PATTERN.fullmatch(self.predicate_id):
+            raise ValueError(f"Invalid TBox relation predicate ID: {self.predicate_id!r}")
+        if not ONTOLOGY_ID_PATTERN.fullmatch(self.target_class_id):
+            raise ValueError(f"Invalid TBox relation target class ID: {self.target_class_id!r}")
+        return self
+
+
 class OntologyClass(FrozenModel):
     class_id: str
     name: str
@@ -155,6 +187,11 @@ class OntologyClass(FrozenModel):
     keys: tuple[ClassKey, ...] = ()
     validation: ClassValidation | None = None
     horn: ClassHorn | None = None
+    external_id: str | None = None
+    namespace: str | None = None
+    subsets: tuple[str, ...] = ()
+    scoped_synonyms: tuple[ScopedSynonym, ...] = ()
+    relations: tuple[OntologyClassRelation, ...] = ()
 
     def __init__(self, **data) -> None:
         super().__init__(**data)
@@ -166,7 +203,7 @@ class OntologyClass(FrozenModel):
     @model_serializer(mode="wrap")
     def serialize(self, handler):
         # Existing release fingerprints are hash-bound to the field layout;
-        # a class without key declarations keeps the pre-identity layout.
+        # optional fields omit themselves when empty/None to preserve identity.
         data = handler(self)
         if not self.keys:
             data.pop("keys", None)
@@ -174,6 +211,16 @@ class OntologyClass(FrozenModel):
             data.pop("horn", None)
         if self.validation is None:
             data.pop("validation", None)
+        if self.external_id is None:
+            data.pop("external_id", None)
+        if self.namespace is None:
+            data.pop("namespace", None)
+        if not self.subsets:
+            data.pop("subsets", None)
+        if not self.scoped_synonyms:
+            data.pop("scoped_synonyms", None)
+        if not self.relations:
+            data.pop("relations", None)
         return data
 
 

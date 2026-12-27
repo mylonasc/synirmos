@@ -1,6 +1,9 @@
 """Use ontology-guided extraction without authoring or publishing release artifacts."""
 
+from __future__ import annotations
+
 import json
+from collections.abc import Iterable
 from dataclasses import dataclass
 from datetime import UTC, datetime
 from functools import cached_property
@@ -8,6 +11,7 @@ from pathlib import Path
 
 from pydantic import Field, JsonValue
 
+from .core.contracts import ArtifactSpec
 from .core.primitives import FrozenModel
 from .parsing.ontology import (
     StructuralPack,
@@ -25,9 +29,22 @@ from .processing.ontology.models import (
     PropertyEntailment,
 )
 from .processing.ontology.native import CompiledRelease, NativeOntologyCompiler
-from .processing.ontology.rdf import DEFAULT_BASE_IRI, RDFReadLimits, import_ontology_document
+from .processing.ontology.obo import OntologyReadLimits, import_obo_document
+from .processing.ontology.owl import import_owl_document
+from .processing.ontology.rdf import (
+    DEFAULT_BASE_IRI,
+    ImportReport,
+    RDFReadLimits,
+    import_ontology_document,
+)
 from .processing.ontology.registry import OntologyRegistry
-from .processing.ontology.vocabulary import Vocabulary, natural_phrase_label
+from .processing.ontology.tbox import TBoxIndex, tbox_index_for
+from .processing.ontology.vocabulary import (
+    OntologySlice,
+    Vocabulary,
+    natural_phrase_label,
+    slice_release,
+)
 
 # Definition metadata only, never an assertion of source availability.
 _DEFINITION_TIME = datetime(1970, 1, 1, tzinfo=UTC)
@@ -155,40 +172,78 @@ class Ontology:
         return cls._from_registry(registry)
 
     @classmethod
-    def load(
-        cls, path: str | Path, *, base_iri: str = DEFAULT_BASE_IRI, max_bytes: int = 1_048_576
-    ):
-        """Read one local JSON, Turtle or N-Triples file, strictly and without imports."""
-        if type(max_bytes) is not int or max_bytes < 1:
-            raise ValueError("max_bytes must be a positive integer")
+    def import_file(
+        cls,
+        path: str | Path,
+        *,
+        base_iri: str = DEFAULT_BASE_IRI,
+        max_bytes: int | None = None,
+        limits: OntologyReadLimits | None = None,
+    ) -> tuple[Ontology, ImportReport | None]:
+        """Read one local JSON, Turtle, N-Triples, OBO 1.4 or OWL/RDF-XML file with report."""
+        if limits is not None and max_bytes is not None:
+            raise ValueError("Pass either max_bytes or limits, not both")
+        if limits is not None:
+            if not isinstance(limits, OntologyReadLimits):
+                raise TypeError("limits must be an OntologyReadLimits instance")
+            active_limits = limits
+        elif max_bytes is not None:
+            if type(max_bytes) is not int or max_bytes < 1:
+                raise ValueError("max_bytes must be a positive integer")
+            active_limits = OntologyReadLimits(max_bytes=max_bytes)
+        else:
+            active_limits = OntologyReadLimits()
+
         target = Path(path)
-        formats = {".ttl": "turtle", ".nt": "nt", ".json": "json"}
+        formats = {".ttl": "turtle", ".nt": "nt", ".json": "json", ".obo": "obo", ".owl": "owl"}
         if target.suffix not in formats:
-            raise ValueError("Expected .json, .ttl or .nt ontology file")
+            raise ValueError("Expected .json, .ttl, .nt, .obo or .owl ontology file")
         if not target.is_file():
             raise ValueError("Expected a local regular file")
         with target.open("rb") as file:
-            data = file.read(max_bytes + 1)
-        if len(data) > max_bytes:
+            data = file.read(active_limits.max_bytes + 1)
+        if len(data) > active_limits.max_bytes:
             raise ValueError("Ontology exceeds max_bytes")
-        if target.suffix == ".json":
-            return cls.from_dict(json.loads(data, object_pairs_hook=_unique_object))
+        fmt = formats[target.suffix]
+        if fmt == "json":
+            return cls.from_dict(json.loads(data, object_pairs_hook=_unique_object)), None
+        if fmt == "obo":
+            imported = import_obo_document(data, limits=active_limits, at=_DEFINITION_TIME)
+            return cls._from_registry(imported.registry), imported.report
+        if fmt == "owl":
+            imported = import_owl_document(data, limits=active_limits, at=_DEFINITION_TIME)
+            return cls._from_registry(imported.registry), imported.report
         imported = import_ontology_document(
             data,
-            document_format=formats[target.suffix],
+            document_format=fmt,
             base_iri=base_iri,
-            limits=RDFReadLimits(max_bytes=max_bytes),
+            limits=RDFReadLimits(
+                max_bytes=active_limits.max_bytes, max_triples=active_limits.max_triples
+            ),
             at=_DEFINITION_TIME,
         )
-        return cls._from_registry(imported.registry)
+        return cls._from_registry(imported.registry), imported.report
 
     @classmethod
-    def structural(cls, *packs: StructuralPack) -> "Ontology":
+    def load(
+        cls,
+        path: str | Path,
+        *,
+        base_iri: str = DEFAULT_BASE_IRI,
+        max_bytes: int | None = None,
+        limits: OntologyReadLimits | None = None,
+    ):
+        """Read one local JSON, Turtle, N-Triples, OBO 1.4 or OWL/RDF-XML file offline."""
+        ontology, _ = cls.import_file(path, base_iri=base_iri, max_bytes=max_bytes, limits=limits)
+        return ontology
+
+    @classmethod
+    def structural(cls, *packs: StructuralPack) -> Ontology:
         """Build the built-in structural ontology for document, code, and/or git enrichments."""
         return cls(structural_release(*packs))
 
     @classmethod
-    def compose(cls, *ontologies: "Ontology") -> "Ontology":
+    def compose(cls, *ontologies: Ontology) -> Ontology:
         """Merge compatible ontology definitions without silently dropping conflicts."""
         if not ontologies:
             raise ValueError("Expected at least one Ontology to compose")
@@ -230,6 +285,10 @@ class Ontology:
         return self._release.fingerprint
 
     @cached_property
+    def tbox(self) -> TBoxIndex:
+        return tbox_index_for(self._release)
+
+    @cached_property
     def compiled(self) -> CompiledRelease:
         return NativeOntologyCompiler().compile(self._release)
 
@@ -240,3 +299,34 @@ class Ontology:
     @cached_property
     def vocabulary(self) -> Vocabulary:
         return Vocabulary.from_release(self._release, self.schema)
+
+    def full_slice(self) -> OntologySlice:
+        """Return the unpruned working slice covering the full authoritative schema."""
+        return OntologySlice(
+            sub_schema=self.schema,
+            vocabulary=self.vocabulary,
+            parent_ontology_fingerprint=self.fingerprint,
+            parent_schema_fingerprint=self.schema.fingerprint,
+        )
+
+    def slice(
+        self,
+        *,
+        class_ids: Iterable[str] | None = None,
+        predicate_ids: Iterable[str] | None = None,
+        include_ancestors: bool = True,
+        include_domain_range_classes: bool = False,
+        selector_spec: ArtifactSpec | None = None,
+        diagnostics: tuple[str, ...] = (),
+    ) -> OntologySlice:
+        """Derive a bounded, self-consistent proposer slice from this ontology."""
+        return slice_release(
+            self._release,
+            self.schema,
+            class_ids=class_ids,
+            predicate_ids=predicate_ids,
+            include_ancestors=include_ancestors,
+            include_domain_range_classes=include_domain_range_classes,
+            selector_spec=selector_spec,
+            diagnostics=diagnostics,
+        )

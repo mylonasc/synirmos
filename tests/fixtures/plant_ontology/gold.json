@@ -1,0 +1,1128 @@
+{
+  "term_mapping": [
+    {
+      "query_id": "tm01",
+      "kind": "exact",
+      "query": "shoot apical meristem",
+      "gold_po": "PO:0020148",
+      "valid_ancestors": [
+        "PO:0020144",
+        "PO:0009013"
+      ]
+    },
+    {
+      "query_id": "tm02",
+      "kind": "exact",
+      "query": "root apical meristem",
+      "gold_po": "PO:0020147",
+      "valid_ancestors": [
+        "PO:0020144",
+        "PO:0009013"
+      ]
+    },
+    {
+      "query_id": "tm03",
+      "kind": "exact",
+      "query": "floral meristem",
+      "gold_po": "PO:0000229",
+      "valid_ancestors": [
+        "PO:0020144",
+        "PO:0009013"
+      ]
+    },
+    {
+      "query_id": "tm04",
+      "kind": "exact",
+      "query": "inflorescence meristem",
+      "gold_po": "PO:0000230",
+      "valid_ancestors": [
+        "PO:0020144",
+        "PO:0009013"
+      ]
+    },
+    {
+      "query_id": "tm05",
+      "kind": "exact",
+      "query": "vascular cambium",
+      "gold_po": "PO:0005598",
+      "valid_ancestors": [
+        "PO:0005045",
+        "PO:0009013"
+      ]
+    },
+    {
+      "query_id": "tm06",
+      "kind": "exact",
+      "query": "quiescent center",
+      "gold_po": "PO:0025290",
+      "valid_ancestors": [
+        "PO:0009011"
+      ]
+    },
+    {
+      "query_id": "tm07",
+      "kind": "exact",
+      "query": "palisade mesophyll",
+      "gold_po": "PO:0005648",
+      "valid_ancestors": [
+        "PO:0006070",
+        "PO:0005421"
+      ]
+    },
+    {
+      "query_id": "tm08",
+      "kind": "exact",
+      "query": "companion cell",
+      "gold_po": "PO:0000071",
+      "valid_ancestors": [
+        "PO:0009002"
+      ]
+    },
+    {
+      "query_id": "tm09",
+      "kind": "exact",
+      "query": "sieve tube element",
+      "gold_po": "PO:0000289",
+      "valid_ancestors": [
+        "PO:0025406",
+        "PO:0009002"
+      ]
+    },
+    {
+      "query_id": "tm10",
+      "kind": "exact",
+      "query": "vessel element",
+      "gold_po": "PO:0002003",
+      "valid_ancestors": [
+        "PO:0000290",
+        "PO:0009002"
+      ]
+    },
+    {
+      "query_id": "tm11",
+      "kind": "exact",
+      "query": "stigmatic papilla",
+      "gold_po": "PO:0025165",
+      "valid_ancestors": [
+        "PO:0009002"
+      ]
+    },
+    {
+      "query_id": "tm12",
+      "kind": "exact",
+      "query": "stomatal complex",
+      "gold_po": "PO:0002000",
+      "valid_ancestors": [
+        "PO:0009011"
+      ]
+    },
+    {
+      "query_id": "tm13",
+      "kind": "exact",
+      "query": "endodermis",
+      "gold_po": "PO:0000252",
+      "valid_ancestors": [
+        "PO:0009007"
+      ]
+    },
+    {
+      "query_id": "tm14",
+      "kind": "exact",
+      "query": "pericycle",
+      "gold_po": "PO:0006203",
+      "valid_ancestors": [
+        "PO:0009007"
+      ]
+    },
+    {
+      "query_id": "tm15",
+      "kind": "exact",
+      "query": "pericarp",
+      "gold_po": "PO:0009084",
+      "valid_ancestors": [
+        "PO:0009011"
+      ]
+    },
+    {
+      "query_id": "tm16",
+      "kind": "exact",
+      "query": "gynoecium",
+      "gold_po": "PO:0009062",
+      "valid_ancestors": [
+        "PO:0025022"
+      ]
+    },
+    {
+      "query_id": "tm17",
+      "kind": "exact",
+      "query": "androecium",
+      "gold_po": "PO:0009061",
+      "valid_ancestors": [
+        "PO:0025022"
+      ]
+    },
+    {
+      "query_id": "tm18",
+      "kind": "exact",
+      "query": "anthesis stage",
+      "gold_po": "PO:0007616",
+      "valid_ancestors": [
+        "PO:0007615",
+        "PO:0009012"
+      ]
+    },
+    {
+      "query_id": "tm19",
+      "kind": "exact",
+      "query": "seed germination stage",
+      "gold_po": "PO:0007057",
+      "valid_ancestors": [
+        "PO:0007033",
+        "PO:0009012"
+      ]
+    },
+    {
+      "query_id": "tm20",
+      "kind": "exact",
+      "query": "leaf expansion stage",
+      "gold_po": "PO:0001052",
+      "valid_ancestors": [
+        "PO:0001050",
+        "PO:0009012"
+      ]
+    },
+    {
+      "query_id": "tm21",
+      "kind": "synonym",
+      "query": "SAM",
+      "gold_po": "PO:0020148",
+      "valid_ancestors": [
+        "PO:0020144",
+        "PO:0009013"
+      ]
+    },
+    {
+      "query_id": "tm22",
+      "kind": "synonym",
+      "query": "RAM",
+      "gold_po": "PO:0020147",
+      "valid_ancestors": [
+        "PO:0020144",
+        "PO:0009013"
+      ]
+    },
+    {
+      "query_id": "tm23",
+      "kind": "synonym",
+      "query": "calyptra",
+      "gold_po": "PO:0020123",
+      "valid_ancestors": [
+        "PO:0009011"
+      ]
+    },
+    {
+      "query_id": "tm24",
+      "kind": "synonym",
+      "query": "phellogen",
+      "gold_po": "PO:0005599",
+      "valid_ancestors": [
+        "PO:0005045",
+        "PO:0009013"
+      ]
+    },
+    {
+      "query_id": "tm25",
+      "kind": "synonym",
+      "query": "microsporophyll",
+      "gold_po": "PO:0009029",
+      "valid_ancestors": [
+        "PO:0006001"
+      ]
+    },
+    {
+      "query_id": "tm26",
+      "kind": "synonym",
+      "query": "megasporophyll",
+      "gold_po": "PO:0009030",
+      "valid_ancestors": [
+        "PO:0006001"
+      ]
+    },
+    {
+      "query_id": "tm27",
+      "kind": "synonym",
+      "query": "anther locule",
+      "gold_po": "PO:0025277",
+      "valid_ancestors": [
+        "PO:0009011"
+      ]
+    },
+    {
+      "query_id": "tm28",
+      "kind": "synonym",
+      "query": "pistil",
+      "gold_po": "PO:0009062",
+      "valid_ancestors": [
+        "PO:0025022"
+      ]
+    },
+    {
+      "query_id": "tm29",
+      "kind": "synonym",
+      "query": "testa",
+      "gold_po": "PO:0009088",
+      "valid_ancestors": [
+        "PO:0009011"
+      ]
+    },
+    {
+      "query_id": "tm30",
+      "kind": "synonym",
+      "query": "seed leaf",
+      "gold_po": "PO:0020030",
+      "valid_ancestors": [
+        "PO:0006001"
+      ]
+    },
+    {
+      "query_id": "tm31",
+      "kind": "synonym",
+      "query": "embryonic root",
+      "gold_po": "PO:0020031",
+      "valid_ancestors": [
+        "PO:0009011"
+      ]
+    },
+    {
+      "query_id": "tm32",
+      "kind": "synonym",
+      "query": "leaf blade",
+      "gold_po": "PO:0020039",
+      "valid_ancestors": [
+        "PO:0009011"
+      ]
+    },
+    {
+      "query_id": "tm33",
+      "kind": "synonym",
+      "query": "leaf stalk",
+      "gold_po": "PO:0020038",
+      "valid_ancestors": [
+        "PO:0009011"
+      ]
+    },
+    {
+      "query_id": "tm34",
+      "kind": "synonym",
+      "query": "cereal grain",
+      "gold_po": "PO:0030106",
+      "valid_ancestors": [
+        "PO:0009001"
+      ]
+    },
+    {
+      "query_id": "tm35",
+      "kind": "synonym",
+      "query": "Brassicaceae pod",
+      "gold_po": "PO:0030104",
+      "valid_ancestors": [
+        "PO:0009001"
+      ]
+    },
+    {
+      "query_id": "tm36",
+      "kind": "synonym",
+      "query": "vascular cylinder",
+      "gold_po": "PO:0025197",
+      "valid_ancestors": [
+        "PO:0009015"
+      ]
+    },
+    {
+      "query_id": "tm37",
+      "kind": "synonym",
+      "query": "Smyth stage 1",
+      "gold_po": "PO:0007601",
+      "valid_ancestors": [
+        "PO:0007600",
+        "PO:0007615"
+      ]
+    },
+    {
+      "query_id": "tm38",
+      "kind": "synonym",
+      "query": "Smyth stage 12",
+      "gold_po": "PO:0007616",
+      "valid_ancestors": [
+        "PO:0007615",
+        "PO:0009012"
+      ]
+    },
+    {
+      "query_id": "tm39",
+      "kind": "synonym",
+      "query": "provascular tissue",
+      "gold_po": "PO:0025275",
+      "valid_ancestors": [
+        "PO:0009013"
+      ]
+    },
+    {
+      "query_id": "tm40",
+      "kind": "synonym",
+      "query": "floral buttress",
+      "gold_po": "PO:0000228",
+      "valid_ancestors": [
+        "PO:0025127"
+      ]
+    },
+    {
+      "query_id": "tm41",
+      "kind": "paraphrase",
+      "query": "slowly dividing organizing center inside the root tip",
+      "gold_po": "PO:0025290",
+      "valid_ancestors": [
+        "PO:0009011"
+      ]
+    },
+    {
+      "query_id": "tm42",
+      "kind": "paraphrase",
+      "query": "water-conducting tissue carrying dissolved minerals upward from roots",
+      "gold_po": "PO:0005352",
+      "valid_ancestors": [
+        "PO:0009015"
+      ]
+    },
+    {
+      "query_id": "tm43",
+      "kind": "paraphrase",
+      "query": "tissue that transports photosynthates and sugars throughout the plant",
+      "gold_po": "PO:0005417",
+      "valid_ancestors": [
+        "PO:0009015"
+      ]
+    },
+    {
+      "query_id": "tm44",
+      "kind": "paraphrase",
+      "query": "regulated epidermal pore bordered by guard cells for gas exchange",
+      "gold_po": "PO:0002000",
+      "valid_ancestors": [
+        "PO:0009011"
+      ]
+    },
+    {
+      "query_id": "tm45",
+      "kind": "paraphrase",
+      "query": "outermost sterile floral whorl protecting the unopened flower bud",
+      "gold_po": "PO:0009031",
+      "valid_ancestors": [
+        "PO:0006001"
+      ]
+    },
+    {
+      "query_id": "tm46",
+      "kind": "paraphrase",
+      "query": "colored second-whorl floral organ attracting pollinators",
+      "gold_po": "PO:0009032",
+      "valid_ancestors": [
+        "PO:0006001"
+      ]
+    },
+    {
+      "query_id": "tm47",
+      "kind": "paraphrase",
+      "query": "innermost cortical cell layer with Casparian strip bordering the stele",
+      "gold_po": "PO:0000252",
+      "valid_ancestors": [
+        "PO:0009007"
+      ]
+    },
+    {
+      "query_id": "tm48",
+      "kind": "paraphrase",
+      "query": "outermost stele layer where lateral root primordia initiate",
+      "gold_po": "PO:0006203",
+      "valid_ancestors": [
+        "PO:0009007"
+      ]
+    },
+    {
+      "query_id": "tm49",
+      "kind": "paraphrase",
+      "query": "ripened fruit wall formed from the fertilized ovary wall",
+      "gold_po": "PO:0009084",
+      "valid_ancestors": [
+        "PO:0009011"
+      ]
+    },
+    {
+      "query_id": "tm50",
+      "kind": "paraphrase",
+      "query": "triploid nutritive tissue inside angiosperm seeds feeding the embryo",
+      "gold_po": "PO:0009089",
+      "valid_ancestors": [
+        "PO:0009007"
+      ]
+    },
+    {
+      "query_id": "tm51",
+      "kind": "paraphrase",
+      "query": "outer ring of the shoot apex where leaf primordia arise",
+      "gold_po": "PO:0000225",
+      "valid_ancestors": [
+        "PO:0009011"
+      ]
+    },
+    {
+      "query_id": "tm52",
+      "kind": "paraphrase",
+      "query": "meristematic cells dividing anticlinally to expand flat leaf blade",
+      "gold_po": "PO:0025432",
+      "valid_ancestors": [
+        "PO:0009013"
+      ]
+    },
+    {
+      "query_id": "tm53",
+      "kind": "paraphrase",
+      "query": "determinate apex producing sepals petals stamens and carpels",
+      "gold_po": "PO:0000229",
+      "valid_ancestors": [
+        "PO:0020144",
+        "PO:0009013"
+      ]
+    },
+    {
+      "query_id": "tm54",
+      "kind": "paraphrase",
+      "query": "protective cap shielding the growing tip of the root",
+      "gold_po": "PO:0020123",
+      "valid_ancestors": [
+        "PO:0009011"
+      ]
+    },
+    {
+      "query_id": "tm55",
+      "kind": "paraphrase",
+      "query": "lateral meristem generating secondary xylem inward and phloem outward",
+      "gold_po": "PO:0005598",
+      "valid_ancestors": [
+        "PO:0005045",
+        "PO:0009013"
+      ]
+    },
+    {
+      "query_id": "tm56",
+      "kind": "paraphrase",
+      "query": "receptive carpel apex covered with papillae where pollen germinates",
+      "gold_po": "PO:0009073",
+      "valid_ancestors": [
+        "PO:0009011"
+      ]
+    },
+    {
+      "query_id": "tm57",
+      "kind": "paraphrase",
+      "query": "columnar upper leaf photosynthetic cells packed for light capture",
+      "gold_po": "PO:0005648",
+      "valid_ancestors": [
+        "PO:0006070",
+        "PO:0005421"
+      ]
+    },
+    {
+      "query_id": "tm58",
+      "kind": "paraphrase",
+      "query": "root zone where cells expand rapidly along the longitudinal axis",
+      "gold_po": "PO:0020125",
+      "valid_ancestors": [
+        "PO:0009011"
+      ]
+    },
+    {
+      "query_id": "tm59",
+      "kind": "paraphrase",
+      "query": "stage when mature flower bud opens at stage 12",
+      "gold_po": "PO:0007616",
+      "valid_ancestors": [
+        "PO:0007615",
+        "PO:0009012"
+      ]
+    },
+    {
+      "query_id": "tm60",
+      "kind": "paraphrase",
+      "query": "nucleated cell supporting an adjacent phloem sieve tube member",
+      "gold_po": "PO:0000071",
+      "valid_ancestors": [
+        "PO:0009002"
+      ]
+    }
+  ],
+  "relations": [
+    {
+      "rel_id": "rg01",
+      "excerpt_id": "ex01_flower_smyth_early",
+      "subject": "PO:0000229",
+      "predicate": "develops_from",
+      "object": "PO:0000230",
+      "quote": "each floral meristem develops from the flank of the inflorescence meristem"
+    },
+    {
+      "rel_id": "rg02",
+      "excerpt_id": "ex01_flower_smyth_early",
+      "subject": "PO:0000229",
+      "predicate": "participates_in",
+      "object": "PO:0007601",
+      "quote": "floral meristem develops from the flank of the inflorescence meristem during Smyth stage 1"
+    },
+    {
+      "rel_id": "rg03",
+      "excerpt_id": "ex01_flower_smyth_early",
+      "subject": "PO:0000228",
+      "predicate": "participates_in",
+      "object": "PO:0007602",
+      "quote": "At Smyth stage 2, the flower primordium separates cleanly from the apex"
+    },
+    {
+      "rel_id": "rg04",
+      "excerpt_id": "ex01_flower_smyth_early",
+      "subject": "PO:0004704",
+      "predicate": "participates_in",
+      "object": "PO:0007603",
+      "quote": "sepal primordia initiate at stage 3"
+    },
+    {
+      "rel_id": "rg05",
+      "excerpt_id": "ex01_flower_smyth_early",
+      "subject": "PO:0000056",
+      "predicate": "participates_in",
+      "object": "PO:0007604",
+      "quote": "enclosing the floral bud at stage 4"
+    },
+    {
+      "rel_id": "rg06",
+      "excerpt_id": "ex02_flower_smyth_late",
+      "subject": "PO:0000021",
+      "predicate": "participates_in",
+      "object": "PO:0007605",
+      "quote": "During Smyth stage 5, petal primordia and stamen primordia emerge inside the calyx"
+    },
+    {
+      "rel_id": "rg07",
+      "excerpt_id": "ex02_flower_smyth_late",
+      "subject": "PO:0004705",
+      "predicate": "participates_in",
+      "object": "PO:0007605",
+      "quote": "During Smyth stage 5, petal primordia and stamen primordia emerge inside the calyx"
+    },
+    {
+      "rel_id": "rg08",
+      "excerpt_id": "ex02_flower_smyth_late",
+      "subject": "PO:0009062",
+      "predicate": "participates_in",
+      "object": "PO:0007606",
+      "quote": "At stage 6, the central gynoecium initiates as an open cylinder"
+    },
+    {
+      "rel_id": "rg09",
+      "excerpt_id": "ex02_flower_smyth_late",
+      "subject": "PO:0025277",
+      "predicate": "part_of",
+      "object": "PO:0009066",
+      "quote": "four pollen sacs become distinct inside each anther by stage 8"
+    },
+    {
+      "rel_id": "rg10",
+      "excerpt_id": "ex02_flower_smyth_late",
+      "subject": "PO:0025165",
+      "predicate": "part_of",
+      "object": "PO:0009073",
+      "quote": "Stigmatic papillae appear on the stigma at stage 11"
+    },
+    {
+      "rel_id": "rg11",
+      "excerpt_id": "ex02_flower_smyth_late",
+      "subject": "PO:0025165",
+      "predicate": "participates_in",
+      "object": "PO:0007611",
+      "quote": "Stigmatic papillae appear on the stigma at stage 11"
+    },
+    {
+      "rel_id": "rg12",
+      "excerpt_id": "ex02_flower_smyth_late",
+      "subject": "PO:0009046",
+      "predicate": "participates_in",
+      "object": "PO:0007616",
+      "quote": "before anthesis opens the mature flower"
+    },
+    {
+      "rel_id": "rg13",
+      "excerpt_id": "ex03_sam_maintenance",
+      "subject": "PO:0000224",
+      "predicate": "part_of",
+      "object": "PO:0020148",
+      "quote": "The shoot apical meristem (SAM) sustains indeterminate aerial growth through a slowly dividing central zone"
+    },
+    {
+      "rel_id": "rg14",
+      "excerpt_id": "ex03_sam_maintenance",
+      "subject": "PO:0000226",
+      "predicate": "part_of",
+      "object": "PO:0020148",
+      "quote": "central zone overlying the rib meristem"
+    },
+    {
+      "rel_id": "rg15",
+      "excerpt_id": "ex03_sam_maintenance",
+      "subject": "PO:0000225",
+      "predicate": "part_of",
+      "object": "PO:0020148",
+      "quote": "surrounded by the peripheral zone"
+    },
+    {
+      "rel_id": "rg16",
+      "excerpt_id": "ex03_sam_maintenance",
+      "subject": "PO:0000017",
+      "predicate": "develops_from",
+      "object": "PO:0000225",
+      "quote": "Founder cells in the peripheral zone generate each leaf primordium"
+    },
+    {
+      "rel_id": "rg17",
+      "excerpt_id": "ex03_sam_maintenance",
+      "subject": "PO:0004709",
+      "predicate": "develops_from",
+      "object": "PO:0000232",
+      "quote": "an axillary meristem in the leaf axil develops into an axillary bud"
+    },
+    {
+      "rel_id": "rg18",
+      "excerpt_id": "ex04_sam_transition",
+      "subject": "PO:0000230",
+      "predicate": "develops_from",
+      "object": "PO:0020148",
+      "quote": "the SAM transforms into an inflorescence meristem"
+    },
+    {
+      "rel_id": "rg19",
+      "excerpt_id": "ex04_sam_transition",
+      "subject": "PO:0000230",
+      "predicate": "participates_in",
+      "object": "PO:0007130",
+      "quote": "inflorescence meristem that drives the reproductive growth stage"
+    },
+    {
+      "rel_id": "rg20",
+      "excerpt_id": "ex04_sam_transition",
+      "subject": "PO:0000228",
+      "predicate": "develops_from",
+      "object": "PO:0000230",
+      "quote": "Auxin maxima on the inflorescence meristem flank specify each flower primordium"
+    },
+    {
+      "rel_id": "rg21",
+      "excerpt_id": "ex05_ram_zones",
+      "subject": "PO:0020123",
+      "predicate": "adjacent_to",
+      "object": "PO:0020147",
+      "quote": "The root apical meristem (RAM) is shielded by the root cap"
+    },
+    {
+      "rel_id": "rg22",
+      "excerpt_id": "ex05_ram_zones",
+      "subject": "PO:0025290",
+      "predicate": "part_of",
+      "object": "PO:0025291",
+      "quote": "organized around the quiescent center inside the root stem cell niche"
+    },
+    {
+      "rel_id": "rg23",
+      "excerpt_id": "ex05_ram_zones",
+      "subject": "PO:0020125",
+      "predicate": "adjacent_to",
+      "object": "PO:0025292",
+      "quote": "Cells exit the root meristematic zone into the adjacent root elongation zone"
+    },
+    {
+      "rel_id": "rg24",
+      "excerpt_id": "ex05_ram_zones",
+      "subject": "PO:0020135",
+      "predicate": "adjacent_to",
+      "object": "PO:0020125",
+      "quote": "root elongation zone and then enter the root differentiation zone"
+    },
+    {
+      "rel_id": "rg25",
+      "excerpt_id": "ex05_ram_zones",
+      "subject": "PO:0000256",
+      "predicate": "part_of",
+      "object": "PO:0005679",
+      "quote": "where epidermis cells form each root hair"
+    },
+    {
+      "rel_id": "rg26",
+      "excerpt_id": "ex06_root_branching",
+      "subject": "PO:0000252",
+      "predicate": "adjacent_to",
+      "object": "PO:0025197",
+      "quote": "the endodermis borders the central stele"
+    },
+    {
+      "rel_id": "rg27",
+      "excerpt_id": "ex06_root_branching",
+      "subject": "PO:0025197",
+      "predicate": "part_of",
+      "object": "PO:0020127",
+      "quote": "Inside the primary root, the endodermis borders the central stele"
+    },
+    {
+      "rel_id": "rg28",
+      "excerpt_id": "ex06_root_branching",
+      "subject": "PO:0006203",
+      "predicate": "participates_in",
+      "object": "PO:0007522",
+      "quote": "During the lateral root initiation stage, founder cells in the pericycle divide"
+    },
+    {
+      "rel_id": "rg29",
+      "excerpt_id": "ex06_root_branching",
+      "subject": "PO:0020121",
+      "predicate": "part_of",
+      "object": "PO:0025025",
+      "quote": "a new lateral root that expands the root system"
+    },
+    {
+      "rel_id": "rg30",
+      "excerpt_id": "ex07_vascular_tissue",
+      "subject": "PO:0009015",
+      "predicate": "develops_from",
+      "object": "PO:0025275",
+      "quote": "Vascular tissue differentiates from the procambium"
+    },
+    {
+      "rel_id": "rg31",
+      "excerpt_id": "ex07_vascular_tissue",
+      "subject": "PO:0005598",
+      "predicate": "develops_from",
+      "object": "PO:0025275",
+      "quote": "the vascular cambium develops from procambial initials"
+    },
+    {
+      "rel_id": "rg32",
+      "excerpt_id": "ex07_vascular_tissue",
+      "subject": "PO:0005848",
+      "predicate": "develops_from",
+      "object": "PO:0005598",
+      "quote": "vascular cambium develops from procambial initials and produces secondary xylem"
+    },
+    {
+      "rel_id": "rg33",
+      "excerpt_id": "ex08_xylem_phloem_cells",
+      "subject": "PO:0000290",
+      "predicate": "part_of",
+      "object": "PO:0005352",
+      "quote": "Within xylem, lignified tracheary elements such as vessel elements and tracheids conduct water"
+    },
+    {
+      "rel_id": "rg34",
+      "excerpt_id": "ex08_xylem_phloem_cells",
+      "subject": "PO:0000071",
+      "predicate": "adjacent_to",
+      "object": "PO:0000289",
+      "quote": "each sieve tube element depends on an adjacent companion cell"
+    },
+    {
+      "rel_id": "rg35",
+      "excerpt_id": "ex09_leaf_anatomy",
+      "subject": "PO:0009025",
+      "predicate": "develops_from",
+      "object": "PO:0000017",
+      "quote": "A vascular leaf develops from a leaf primordium"
+    },
+    {
+      "rel_id": "rg36",
+      "excerpt_id": "ex09_leaf_anatomy",
+      "subject": "PO:0005648",
+      "predicate": "part_of",
+      "object": "PO:0020039",
+      "quote": "leaf lamina connects to the stem node via a petiole and contains palisade mesophyll"
+    },
+    {
+      "rel_id": "rg37",
+      "excerpt_id": "ex10_fruit_seed",
+      "subject": "PO:0009001",
+      "predicate": "develops_from",
+      "object": "PO:0009072",
+      "quote": "a fruit develops from the plant ovary"
+    },
+    {
+      "rel_id": "rg38",
+      "excerpt_id": "ex10_fruit_seed",
+      "subject": "PO:0009010",
+      "predicate": "develops_from",
+      "object": "PO:0020003",
+      "quote": "Each seed develops from a plant ovule"
+    },
+    {
+      "rel_id": "rg39",
+      "excerpt_id": "ex10_fruit_seed",
+      "subject": "PO:0009009",
+      "predicate": "part_of",
+      "object": "PO:0009010",
+      "quote": "encloses a plant embryo with cotyledons, hypocotyl, and radicle"
+    },
+    {
+      "rel_id": "rg40",
+      "excerpt_id": "ex11_comparative_po",
+      "subject": "PO:0009060",
+      "predicate": "part_of",
+      "object": "PO:0009058",
+      "quote": "the floral calyx and corolla form the perianth"
+    }
+  ],
+  "entity_linking": [
+    {
+      "link_id": "lk01",
+      "excerpt_id": "ex01_flower_smyth_early",
+      "mention": "floral meristem",
+      "expected_status": "new",
+      "canonical_entity": "ent:arabidopsis_floral_meristem",
+      "class_po": "PO:0000229"
+    },
+    {
+      "link_id": "lk02",
+      "excerpt_id": "ex01_flower_smyth_early",
+      "mention": "inflorescence meristem",
+      "expected_status": "new",
+      "canonical_entity": "ent:arabidopsis_inflorescence_meristem",
+      "class_po": "PO:0000230"
+    },
+    {
+      "link_id": "lk03",
+      "excerpt_id": "ex01_flower_smyth_early",
+      "mention": "flower primordium",
+      "expected_status": "new",
+      "canonical_entity": "ent:arabidopsis_flower_primordium",
+      "class_po": "PO:0000228"
+    },
+    {
+      "link_id": "lk04",
+      "excerpt_id": "ex02_flower_smyth_late",
+      "mention": "calyx",
+      "expected_status": "new",
+      "canonical_entity": "ent:arabidopsis_calyx",
+      "class_po": "PO:0009060"
+    },
+    {
+      "link_id": "lk05",
+      "excerpt_id": "ex02_flower_smyth_late",
+      "mention": "gynoecium",
+      "expected_status": "new",
+      "canonical_entity": "ent:arabidopsis_gynoecium",
+      "class_po": "PO:0009062"
+    },
+    {
+      "link_id": "lk06",
+      "excerpt_id": "ex02_flower_smyth_late",
+      "mention": "anther",
+      "expected_status": "new",
+      "canonical_entity": "ent:arabidopsis_anther",
+      "class_po": "PO:0009066"
+    },
+    {
+      "link_id": "lk07",
+      "excerpt_id": "ex03_sam_maintenance",
+      "mention": "shoot apical meristem",
+      "expected_status": "new",
+      "canonical_entity": "ent:arabidopsis_sam",
+      "class_po": "PO:0020148"
+    },
+    {
+      "link_id": "lk08",
+      "excerpt_id": "ex03_sam_maintenance",
+      "mention": "SAM",
+      "expected_status": "alias_link",
+      "canonical_entity": "ent:arabidopsis_sam",
+      "class_po": "PO:0020148"
+    },
+    {
+      "link_id": "lk09",
+      "excerpt_id": "ex03_sam_maintenance",
+      "mention": "leaf primordium",
+      "expected_status": "new",
+      "canonical_entity": "ent:arabidopsis_leaf_primordium",
+      "class_po": "PO:0000017"
+    },
+    {
+      "link_id": "lk10",
+      "excerpt_id": "ex04_sam_transition",
+      "mention": "SAM",
+      "expected_status": "alias_link",
+      "canonical_entity": "ent:arabidopsis_sam",
+      "class_po": "PO:0020148"
+    },
+    {
+      "link_id": "lk11",
+      "excerpt_id": "ex04_sam_transition",
+      "mention": "inflorescence meristem",
+      "expected_status": "exact_reuse",
+      "canonical_entity": "ent:arabidopsis_inflorescence_meristem",
+      "class_po": "PO:0000230"
+    },
+    {
+      "link_id": "lk12",
+      "excerpt_id": "ex04_sam_transition",
+      "mention": "flower primordium",
+      "expected_status": "exact_reuse",
+      "canonical_entity": "ent:arabidopsis_flower_primordium",
+      "class_po": "PO:0000228"
+    },
+    {
+      "link_id": "lk13",
+      "excerpt_id": "ex05_ram_zones",
+      "mention": "root apical meristem",
+      "expected_status": "new",
+      "canonical_entity": "ent:arabidopsis_ram",
+      "class_po": "PO:0020147"
+    },
+    {
+      "link_id": "lk14",
+      "excerpt_id": "ex05_ram_zones",
+      "mention": "RAM",
+      "expected_status": "alias_link",
+      "canonical_entity": "ent:arabidopsis_ram",
+      "class_po": "PO:0020147"
+    },
+    {
+      "link_id": "lk15",
+      "excerpt_id": "ex05_ram_zones",
+      "mention": "quiescent center",
+      "expected_status": "new",
+      "canonical_entity": "ent:arabidopsis_qc",
+      "class_po": "PO:0025290"
+    },
+    {
+      "link_id": "lk16",
+      "excerpt_id": "ex05_ram_zones",
+      "mention": "epidermis",
+      "expected_status": "new",
+      "canonical_entity": "ent:plant_epidermis",
+      "class_po": "PO:0005679"
+    },
+    {
+      "link_id": "lk17",
+      "excerpt_id": "ex06_root_branching",
+      "mention": "primary root",
+      "expected_status": "new",
+      "canonical_entity": "ent:arabidopsis_primary_root",
+      "class_po": "PO:0020127"
+    },
+    {
+      "link_id": "lk18",
+      "excerpt_id": "ex06_root_branching",
+      "mention": "stele",
+      "expected_status": "new",
+      "canonical_entity": "ent:arabidopsis_stele",
+      "class_po": "PO:0025197"
+    },
+    {
+      "link_id": "lk19",
+      "excerpt_id": "ex06_root_branching",
+      "mention": "root system",
+      "expected_status": "new",
+      "canonical_entity": "ent:plant_root_system",
+      "class_po": "PO:0025025"
+    },
+    {
+      "link_id": "lk20",
+      "excerpt_id": "ex07_vascular_tissue",
+      "mention": "procambium",
+      "expected_status": "new",
+      "canonical_entity": "ent:plant_procambium",
+      "class_po": "PO:0025275"
+    },
+    {
+      "link_id": "lk21",
+      "excerpt_id": "ex07_vascular_tissue",
+      "mention": "vascular cambium",
+      "expected_status": "new",
+      "canonical_entity": "ent:plant_vascular_cambium",
+      "class_po": "PO:0005598"
+    },
+    {
+      "link_id": "lk22",
+      "excerpt_id": "ex08_xylem_phloem_cells",
+      "mention": "root system",
+      "expected_status": "exact_reuse",
+      "canonical_entity": "ent:plant_root_system",
+      "class_po": "PO:0025025"
+    },
+    {
+      "link_id": "lk23",
+      "excerpt_id": "ex09_leaf_anatomy",
+      "mention": "leaf primordium",
+      "expected_status": "exact_reuse",
+      "canonical_entity": "ent:arabidopsis_leaf_primordium",
+      "class_po": "PO:0000017"
+    },
+    {
+      "link_id": "lk24",
+      "excerpt_id": "ex09_leaf_anatomy",
+      "mention": "epidermis",
+      "expected_status": "exact_reuse",
+      "canonical_entity": "ent:plant_epidermis",
+      "class_po": "PO:0005679"
+    },
+    {
+      "link_id": "lk25",
+      "excerpt_id": "ex10_fruit_seed",
+      "mention": "fruit",
+      "expected_status": "new",
+      "canonical_entity": "ent:angiosperm_fruit",
+      "class_po": "PO:0009001"
+    },
+    {
+      "link_id": "lk26",
+      "excerpt_id": "ex11_comparative_po",
+      "mention": "calyx",
+      "expected_status": "exact_reuse",
+      "canonical_entity": "ent:arabidopsis_calyx",
+      "class_po": "PO:0009060"
+    },
+    {
+      "link_id": "lk27",
+      "excerpt_id": "ex11_comparative_po",
+      "mention": "fruit",
+      "expected_status": "exact_reuse",
+      "canonical_entity": "ent:angiosperm_fruit",
+      "class_po": "PO:0009001"
+    },
+    {
+      "link_id": "lk28",
+      "excerpt_id": "ex12_ambiguous_mentions",
+      "mention": "meristem",
+      "expected_status": "ambiguous",
+      "canonical_entity": null,
+      "class_po": "PO:0009013"
+    },
+    {
+      "link_id": "lk29",
+      "excerpt_id": "ex12_ambiguous_mentions",
+      "mention": "cambium",
+      "expected_status": "ambiguous",
+      "canonical_entity": null,
+      "class_po": "PO:0005045"
+    },
+    {
+      "link_id": "lk30",
+      "excerpt_id": "ex12_ambiguous_mentions",
+      "mention": "SAM",
+      "expected_status": "alias_link",
+      "canonical_entity": "ent:arabidopsis_sam",
+      "class_po": "PO:0020148"
+    }
+  ]
+}

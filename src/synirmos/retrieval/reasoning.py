@@ -6,9 +6,8 @@ from collections.abc import Mapping, Sequence
 from dataclasses import dataclass
 
 from ..core.graph import RelationshipRecord
-from ..parsing.ontology import native_label_map, native_predicate_map
-from ..processing.ontology.artifacts import validate_release
-from ..processing.ontology.models import OntologyRelease, OntologyStatus
+from ..processing.ontology.models import OntologyRelease
+from ..processing.ontology.tbox import tbox_index_for
 from .context import RetrievedInference
 
 
@@ -52,39 +51,39 @@ def resolve_entity_types(
         labels = tuple(sorted({t for t in entity_types if not t.startswith("onto:")}))
         return ResolvedEntityTypes(class_ids=class_ids, labels=labels)
 
-    validate_release(release)
-    active_classes = {c.class_id: c for c in release.classes if c.status == OntologyStatus.ACTIVE}
-    id_to_label = native_label_map(release)
-    label_to_id = {lbl: cid for cid, lbl in id_to_label.items() if cid in active_classes}
-    children_by_parent: dict[str, list[str]] = {}
-    for cid, cls in active_classes.items():
-        for parent in cls.parent_ids:
-            if parent in active_classes:
-                children_by_parent.setdefault(parent, []).append(cid)
+    tbox = tbox_index_for(release)
+    active_classes = tbox.active_classes
+    id_to_label = tbox.id_to_native_label
+    label_to_id = tbox.native_label_to_id
+    ext_to_id = tbox.external_id_to_class_id
+
+    def _lookup_class_id(raw_value: str) -> str | None:
+        if raw_value in active_classes:
+            return raw_value
+        if raw_value in label_to_id:
+            return label_to_id[raw_value]
+        return ext_to_id.get(raw_value) or ext_to_id.get(raw_value.casefold())
+
+    # Fast path: single active class with subclass expansion uses cached sorted closure.
+    if len(entity_types) == 1 and include_subclasses:
+        cid_single = _lookup_class_id(entity_types[0])
+        if cid_single is not None:
+            cids, lbls = tbox.sorted_subclass_closure(cid_single)
+            return ResolvedEntityTypes(class_ids=cids, labels=lbls)
 
     resolved_ids: set[str] = set()
     extra_labels: set[str] = set()
     for raw in entity_types:
-        if raw in active_classes:
-            cid: str | None = raw
-        elif raw in label_to_id:
-            cid = label_to_id[raw]
-        elif raw.startswith("onto:"):
-            raise ValueError(f"Unknown or inactive ontology class: {raw!r}")
-        else:
-            cid = None
-            extra_labels.add(raw)
+        cid = _lookup_class_id(raw)
         if cid is None:
+            if raw.startswith("onto:"):
+                raise ValueError(f"Unknown or inactive ontology class: {raw!r}")
+            extra_labels.add(raw)
             continue
-        resolved_ids.add(cid)
         if include_subclasses:
-            stack = [cid]
-            while stack:
-                curr = stack.pop()
-                for child in children_by_parent.get(curr, ()):
-                    if child not in resolved_ids:
-                        resolved_ids.add(child)
-                        stack.append(child)
+            resolved_ids.update(tbox.subclasses_of(cid))
+        else:
+            resolved_ids.add(cid)
 
     resolved_labels = extra_labels | {
         id_to_label[cid] for cid in resolved_ids if cid in id_to_label
@@ -107,20 +106,6 @@ def _normalize_predicate_name(
     if raw.startswith("onto:"):
         raise ValueError(f"Unknown or inactive ontology relation: {raw!r}")
     return raw
-
-
-def _ancestors_of(prop_id: str, active_props: dict) -> tuple[str, ...]:
-    seen: set[str] = set()
-    out: list[str] = []
-    pending = list(active_props[prop_id].parent_ids)
-    while pending:
-        parent = pending.pop(0)
-        if parent in seen or parent not in active_props:
-            continue
-        seen.add(parent)
-        out.append(parent)
-        pending.extend(active_props[parent].parent_ids)
-    return tuple(out)
 
 
 def _fetch_predicates(
@@ -153,14 +138,10 @@ def compile_reasoning_plan(
     requested_relations: Sequence[str] | None = None,
 ) -> ReasoningPlan:
     """Compile native-predicate subproperty, inverse, symmetric, transitive, and chain tables."""
-    validate_release(release)
-    active = {
-        p.property_id: p
-        for p in release.properties
-        if p.status == OntologyStatus.ACTIVE and p.datatype is None
-    }
-    id_to_pred = native_predicate_map(release)
-    pred_to_id = {native: pid for pid, native in id_to_pred.items() if pid in active}
+    tbox = tbox_index_for(release)
+    active = tbox.active_object_properties
+    id_to_pred = tbox.id_to_native_predicate
+    pred_to_id = tbox.native_predicate_to_id
 
     requested: tuple[str, ...] | None = None
     if requested_relations is not None:
@@ -175,35 +156,9 @@ def compile_reasoning_plan(
             )
         )
 
-    subproperty_parents: dict[str, tuple[str, ...]] = {}
-    inverse_flips: dict[str, set[str]] = {}
-    symmetric_preds: set[str] = set()
-    transitive_preds: set[str] = set()
-    property_chains: list[tuple[str, tuple[str, ...]]] = []
-
-    for pid, prop in active.items():
-        native = id_to_pred[pid]
-        parents = tuple(
-            sorted({id_to_pred[a] for a in _ancestors_of(pid, active) if a in id_to_pred})
-        )
-        if parents:
-            subproperty_parents[native] = parents
-        if prop.entailment is not None:
-            if prop.entailment.symmetric:
-                symmetric_preds.add(native)
-            if prop.entailment.transitive:
-                transitive_preds.add(native)
-            inv_id = prop.entailment.inverse_of
-            if inv_id is not None and inv_id in active and inv_id in id_to_pred:
-                inv_native = id_to_pred[inv_id]
-                inverse_flips.setdefault(native, set()).add(inv_native)
-                inverse_flips.setdefault(inv_native, set()).add(native)
-        for chain in prop.chains:
-            if all(step in active and step in id_to_pred for step in chain.steps):
-                property_chains.append((native, tuple(id_to_pred[step] for step in chain.steps)))
-
-    inv_map = {k: tuple(sorted(v)) for k, v in inverse_flips.items()}
-    chains_tuple = tuple(sorted(set(property_chains)))
+    subproperty_parents = dict(tbox.subproperty_parents)
+    inv_map = dict(tbox.inverse_flips)
+    chains_tuple = tbox.property_chains
     fetch_forward, fetch_reverse = _fetch_predicates(
         requested, subproperty_parents, inv_map, chains_tuple
     )
@@ -213,8 +168,8 @@ def compile_reasoning_plan(
         fetch_reverse=fetch_reverse,
         subproperty_parents=subproperty_parents,
         inverse_flips=inv_map,
-        symmetric_preds=frozenset(symmetric_preds),
-        transitive_preds=frozenset(transitive_preds),
+        symmetric_preds=tbox.symmetric_preds,
+        transitive_preds=tbox.transitive_preds,
         property_chains=chains_tuple,
     )
 

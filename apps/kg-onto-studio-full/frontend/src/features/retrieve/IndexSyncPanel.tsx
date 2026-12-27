@@ -7,16 +7,28 @@ import {
   RefreshCw,
   Trash2,
 } from "lucide-react";
-import type { PruneIndexesResponse, SimpleIndexStatus, SyncIndexResponse } from "../../api/types";
-import { usePruneIndexes, useSyncIndex } from "../../api/queries";
+import type {
+  OntologyIndexStatus,
+  PruneIndexesResponse,
+  SimpleIndexStatus,
+  SyncIndexResponse,
+} from "../../api/types";
+import { usePruneIndexes, useSyncIndex, useSyncOntologyIndex } from "../../api/queries";
 import { cn, formatBytes } from "../../lib/utils";
 
 interface IndexSyncPanelProps {
   index: SimpleIndexStatus;
+  ontologyIndex?: OntologyIndexStatus;
+  isLargeOntology?: boolean;
 }
 
-export function IndexSyncPanel({ index }: IndexSyncPanelProps) {
+export function IndexSyncPanel({
+  index,
+  ontologyIndex,
+  isLargeOntology = false,
+}: IndexSyncPanelProps) {
   const syncMutation = useSyncIndex();
+  const syncTboxMutation = useSyncOntologyIndex();
   const pruneMutation = usePruneIndexes();
   const [lastSync, setLastSync] = useState<SyncIndexResponse | null>(null);
   const [lastPrune, setLastPrune] = useState<PruneIndexesResponse | null>(null);
@@ -46,7 +58,7 @@ export function IndexSyncPanel({ index }: IndexSyncPanelProps) {
     }
   }
 
-  const busy = syncMutation.isPending || pruneMutation.isPending;
+  const busy = syncMutation.isPending || pruneMutation.isPending || syncTboxMutation.isPending;
 
   const statusTone = !index.rag_available
     ? "border-slate-700 bg-slate-900/60 text-slate-300"
@@ -93,9 +105,39 @@ export function IndexSyncPanel({ index }: IndexSyncPanelProps) {
               gen: {index.generation_id.slice(0, 18)}
             </code>
           )}
+          {(isLargeOntology || ontologyIndex?.ready) && ontologyIndex && (
+            <span
+              className={cn(
+                "inline-flex items-center gap-1 rounded-full border px-2 py-0.5 text-[11px] font-medium",
+                ontologyIndex.ready
+                  ? "border-violet-500/40 bg-violet-500/10 text-violet-200"
+                  : "border-amber-500/35 bg-amber-500/10 text-amber-200",
+              )}
+            >
+              TBox:{" "}
+              {ontologyIndex.ready
+                ? `${ontologyIndex.total_terms.toLocaleString()} terms`
+                : "unindexed"}
+            </span>
+          )}
         </div>
 
         <div className="flex flex-wrap items-center gap-2">
+          {(isLargeOntology || ontologyIndex?.ready) && ontologyIndex?.rag_available && (
+            <button
+              type="button"
+              disabled={busy}
+              onClick={() => void syncTboxMutation.mutateAsync({})}
+              className="inline-flex items-center gap-1.5 rounded-lg border border-violet-500/40 bg-violet-600/20 px-2.5 py-1.5 text-xs font-medium text-violet-100 hover:bg-violet-600/30 disabled:cursor-not-allowed disabled:opacity-40"
+            >
+              {syncTboxMutation.isPending ? (
+                <Loader2 className="h-3.5 w-3.5 animate-spin" />
+              ) : (
+                <RefreshCw className="h-3.5 w-3.5" />
+              )}
+              Sync TBox
+            </button>
+          )}
           <button
             type="button"
             disabled={!index.rag_available || busy}

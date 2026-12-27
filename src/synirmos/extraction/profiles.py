@@ -96,6 +96,7 @@ def profile_for_schema(
     prompt: ArtifactSpec,
     tools: ArtifactSpec,
     limits: ExtractionLimits | None = None,
+    vocabulary_fingerprint: str | None = None,
 ) -> ExtractionProfile:
     """Bind a compiled schema and ontology release into an extraction profile.
 
@@ -162,6 +163,7 @@ def profile_for_schema(
         tools=tools,
         schema_fingerprint=schema.fingerprint,
         ontology_release=ontology_release,
+        vocabulary_fingerprint=vocabulary_fingerprint,
         limits=limits if limits is not None else ExtractionLimits(),
     )
 
@@ -207,6 +209,7 @@ def profile_for_extractor(
     model: ArtifactSpec | None = None,
     prompt: ArtifactSpec | None = None,
     tools: ArtifactSpec | None = None,
+    vocabulary_fingerprint: str | None = None,
 ) -> ExtractionProfile:
     """Derive an ``ExtractionProfile`` from the actual extractor component.
 
@@ -219,6 +222,11 @@ def profile_for_extractor(
     if not isinstance(extractor, Extractor):
         raise TypeError("extractor must implement the neutral Extractor port")
     derived_task, derived_model, derived_prompt, derived_tools = _derived_extractor_specs(extractor)
+    derived_vocab = (
+        vocabulary_fingerprint
+        if vocabulary_fingerprint is not None
+        else getattr(extractor, "vocabulary_fingerprint", None)
+    )
     return profile_for_schema(
         schema,
         ontology_release=ontology_release,
@@ -227,6 +235,7 @@ def profile_for_extractor(
         prompt=prompt or derived_prompt,
         tools=tools or derived_tools,
         limits=limits,
+        vocabulary_fingerprint=derived_vocab,
     )
 
 

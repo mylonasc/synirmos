@@ -36,6 +36,13 @@ from .pipeline import (
     Pipeline,
     enrich_with_pipeline,
 )
+from .processing.ontology.hybrid_index import (
+    OntologyHybridIndex,
+    OntologyIndexBuildReport,
+    OntologySearchHit,
+    OntologyTermKind,
+)
+from .processing.ontology.vocabulary import OntologySlice
 from .resumable import (
     IngestCheckpointStore,
     IngestHandle,
@@ -53,6 +60,10 @@ from .retrieval.local import (
     sync_local_index,
 )
 from .retrieval.subgraph import SubgraphPage, read_local_subgraph
+from .retrieval.unified_search import (
+    KnowledgeSearchService,
+    TBoxExposureReceipt,
+)
 from .sources.text_document import CapturedDocument, capture_text
 from .storage.batches import iter_write_batches
 from .storage.errors import ReadIntegrityError
@@ -72,7 +83,12 @@ from .storage.local_supports import (
     withdrawal,
 )
 from .storage.mappings.enrichment import OBSERVATION_LABEL, map_enrichment, observation_id
-from .storage.mappings.local_ontology import definition_id, definition_write, read_definition
+from .storage.mappings.local_ontology import (
+    chunk_ids_for,
+    definition_id,
+    definition_writes,
+    read_definition,
+)
 from .storage.write_policy import WritePolicy
 
 if TYPE_CHECKING:
@@ -175,6 +191,8 @@ class KnowledgeBase:
         self._root = root
         self._embeddings = embeddings
         self._last_sync: SyncReport | None = None
+        self._last_ontology_sync: OntologyIndexBuildReport | None = None
+        self._ontology_index_cache: OntologyHybridIndex | None = None
         self._bound_ontologies: dict[str, datetime] = {}
         self._write_lock = RLock()
         self._sync_lock = RLock()
@@ -417,6 +435,16 @@ class KnowledgeBase:
                 ontology_fingerprint, definition = self._ontology_binding(
                     visibility, effective_limits, ontology=effective_ontology
                 )
+                # Write chunked large ontology definitions in bounded sub-batches (chunks
+                # first, manifest last) so multi-MiB ontologies never exceed single-batch
+                # max_payload_bytes; keep single inline definitions in the observation batch.
+                if definition is not None and isinstance(definition, tuple) and len(definition) > 1:
+                    self._write_chunked_definition(
+                        definition,
+                        fingerprint=ontology_fingerprint,
+                        limits=effective_limits,
+                    )
+                    definition = None
                 profile, writes = map_enrichment(
                     batch,
                     capture=capture,
@@ -604,6 +632,64 @@ class KnowledgeBase:
             index_ready=self.index_ready,
         )
 
+    def _write_chunked_definition(
+        self,
+        def_writes: tuple,
+        *,
+        fingerprint: str | None,
+        limits: WriteLimits,
+    ) -> None:
+        from .core.contracts import contract_id
+        from .core.graph import GraphProfile, WriteContext
+        from .storage.mappings.enrichment import _MAPPING
+        from .storage.mappings.local_ontology import CHUNK_LABEL, LABEL
+
+        profile = GraphProfile(
+            profile_id="local-ontology-definition",
+            version="1",
+            identity_version="local-ontology-v2",
+            mapping=_MAPPING,
+            labels=(LABEL, CHUNK_LABEL),
+            predicates=(),
+        )
+        context = WriteContext(
+            operation_id=contract_id("local-ontology-write", fingerprint or "unbound"),
+            run_id=self._graph.run_id,
+            mapping=_MAPPING,
+            profile_fingerprint=profile.fingerprint,
+        )
+        writer = self._graph.writer(profile=profile, policy=self._policy, limits=limits)
+        for sub_batch in iter_write_batches(
+            def_writes,
+            context=context,
+            limits=limits,
+            payload_size=writer.encoded_payload_bytes,
+        ):
+            if isinstance(sub_batch, GraphWriteBatch):
+                writer.write(sub_batch)
+        self._graph.prepare_reads()
+
+    def _read_definition_at(self, record, fingerprint: str, instant: datetime):
+        cids = chunk_ids_for(record)
+        if not cids:
+            return read_definition(record, fingerprint)
+        chunk_limits = ReadLimits(
+            max_results=max(4, len(cids) + 2),
+            max_output_bytes=max(WriteLimits().max_payload_bytes, len(cids) * 512 * 1024),
+        )
+        with self._read_at(instant, limits=chunk_limits) as reader:
+            result = reader.read(
+                ContextRequest(
+                    subject_id="local:ontology-chunks",
+                    scope=reader.scope,
+                    query=KnowledgeQuery(entity_ids=cids, relationship_ids=()),
+                )
+            )
+            if result.status != ResultStatus.COMPLETE or result.gaps:
+                raise ReadIntegrityError("Incomplete chunked local ontology definition read")
+            chunks_by_id = {entity.entity_id: entity for entity in result.entities}
+        return read_definition(record, fingerprint, chunks=chunks_by_id)
+
     def _ontology_binding(self, visibility, limits, *, ontology: Ontology | None = None):
         active = ontology if ontology is not None else self._ontology
         if active is None:
@@ -615,15 +701,15 @@ class KnowledgeBase:
             return fingerprint, None
         def_id = definition_id(fingerprint)
         if self._graph.current_node(def_id) is None:
-            return fingerprint, definition_write(active._release, visibility)
+            return fingerprint, definition_writes(active._release, visibility)
         with self._read_at(observed_at, limits=self._binding_limits(limits)) as reader:
             existing = self._record_at(def_id, reader)
         if existing is not None:
-            read_definition(existing, fingerprint)
+            self._read_definition_at(existing, fingerprint, observed_at)
             if bound_since is None or observed_at < bound_since:
                 self._bound_ontologies[fingerprint] = observed_at
             return fingerprint, None
-        return fingerprint, definition_write(active._release, visibility)
+        return fingerprint, definition_writes(active._release, visibility)
 
     @staticmethod
     def _binding_limits(limits):
@@ -647,10 +733,12 @@ class KnowledgeBase:
                     "Stored structural observation does not match its identity"
                 )
             fingerprint = props.get("ontology_fingerprint")
-            ontology = None
-            if fingerprint is not None:
-                record = self._record_at(definition_id(fingerprint), reader)
-                ontology = Ontology(read_definition(record, fingerprint))
+            record = self._record_at(definition_id(fingerprint), reader) if fingerprint else None
+        ontology = (
+            Ontology(self._read_definition_at(record, fingerprint, instant))
+            if fingerprint is not None
+            else None
+        )
         artifact = props.get("parser_artifact")
         return Observation(
             source_instance,
@@ -720,6 +808,128 @@ class KnowledgeBase:
         if self._root is None:
             raise ValueError("Workspace root directory is required for local search indexing")
         return self._root / "index"
+
+    @property
+    def _ontology_index_dir(self) -> Path:
+        if self._root is None:
+            raise ValueError("Workspace root directory is required for ontology indexing")
+        return self._root / "ontology_index"
+
+    @property
+    def last_ontology_sync(self) -> OntologyIndexBuildReport | None:
+        """Operational report of the most recent ``sync_ontology_index()`` call."""
+        return self._last_ontology_sync
+
+    def sync_ontology_index(
+        self,
+        *,
+        ontology: Ontology | None = None,
+        embeddings: EmbeddingModel | None = None,
+        vector_search: VectorSearchPolicy = "auto",
+        ann_threshold: int = ANN_AUTO_THRESHOLD,
+        include_retired: bool = False,
+        force_rebuild: bool = False,
+    ) -> OntologyIndexBuildReport:
+        """Build or reuse a standalone hybrid index for the workspace ontology.
+
+        Stored under ``<workspace>/ontology_index/<ontology_fingerprint>/`` with
+        zero dependency on GestaltDB commits. Reopening an unchanged ontology
+        issues zero embedding calls.
+        """
+        target_ontology = self._ontology if ontology is None else ontology
+        if target_ontology is None:
+            raise ValueError(
+                "sync_ontology_index() requires an Ontology configured on KnowledgeBase "
+                "or passed via ontology="
+            )
+        active_embedder = self._embeddings if embeddings is None else embeddings
+        if active_embedder is None:
+            raise ValueError(
+                "sync_ontology_index() requires an embedding model configured on KnowledgeBase "
+                "or passed via embeddings="
+            )
+        with self._sync_lock:
+            index, report = OntologyHybridIndex.sync(
+                self._ontology_index_dir,
+                target_ontology,
+                embeddings=active_embedder,
+                vector_search=vector_search,
+                ann_threshold=ann_threshold,
+                include_retired=include_retired,
+                force_rebuild=force_rebuild,
+            )
+            if target_ontology is self._ontology:
+                self._ontology_index_cache = index
+            self._last_ontology_sync = report
+            return report
+
+    def ontology_index(
+        self,
+        *,
+        ontology: Ontology | None = None,
+        embeddings: EmbeddingModel | None = None,
+    ) -> OntologyHybridIndex | None:
+        """Reopen an existing synced ontology hybrid index without re-embedding."""
+        target_ontology = self._ontology if ontology is None else ontology
+        if target_ontology is None or self._root is None:
+            return None
+        active_embedder = self._embeddings if embeddings is None else embeddings
+        if (
+            target_ontology is self._ontology
+            and embeddings is None
+            and self._ontology_index_cache is not None
+            and self._ontology_index_cache.ontology.fingerprint == target_ontology.fingerprint
+        ):
+            return self._ontology_index_cache
+        opened = OntologyHybridIndex.open_current(
+            self._ontology_index_dir,
+            target_ontology,
+            embeddings=active_embedder,
+        )
+        if opened is not None and target_ontology is self._ontology and embeddings is None:
+            self._ontology_index_cache = opened
+        return opened
+
+    def search_service(
+        self,
+        *,
+        ontology_index: OntologyHybridIndex | None = None,
+        embeddings: EmbeddingModel | None = None,
+    ) -> KnowledgeSearchService:
+        """Create a unified read-only hybrid + graph search service over TBox and ABox."""
+        return KnowledgeSearchService.from_kb(
+            self,
+            ontology_index=ontology_index,
+            embeddings=embeddings,
+        )
+
+    def search_ontology(
+        self,
+        query: str,
+        *,
+        top_k: int = 10,
+        mode: str = "hybrid",
+        kind: OntologyTermKind | None = None,
+        branch: str | None = None,
+        subset: str | None = None,
+        namespace: str | None = None,
+        expand_hops: int = 0,
+        max_classes: int = 20,
+        max_predicates: int = 8,
+    ) -> tuple[tuple[OntologySearchHit, ...], OntologySlice | None, TBoxExposureReceipt]:
+        """Convenience wrapper around :meth:`KnowledgeSearchService.search_ontology`."""
+        return self.search_service().search_ontology(
+            query,
+            top_k=top_k,
+            mode=mode,  # type: ignore[arg-type]
+            kind=kind,
+            branch=branch,
+            subset=subset,
+            namespace=namespace,
+            expand_hops=expand_hops,
+            max_classes=max_classes,
+            max_predicates=max_predicates,
+        )
 
     @property
     def last_sync(self) -> SyncReport | None:

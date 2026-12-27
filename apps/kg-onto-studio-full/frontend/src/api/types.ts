@@ -32,6 +32,198 @@ export interface OntologyPreset {
   description: string;
   ontology: OntologyDict;
   suggested_queries: SuggestedQuery[];
+  source_kind?: "dict" | "file";
+  class_count?: number;
+  relation_count?: number;
+}
+
+export interface OntologyRootSummary {
+  id: string;
+  external_id?: string | null;
+  name: string;
+  descendant_count: number;
+  definition?: string;
+}
+
+export interface OntologySummary {
+  mode: "dict" | "large";
+  source_kind: "dict" | "file";
+  source_name?: string | null;
+  format: string;
+  class_count: number;
+  property_count: number;
+  tbox_relation_count: number;
+  fingerprint?: string | null;
+  top_roots: OntologyRootSummary[];
+  full_po_available: boolean;
+  slice_po_available: boolean;
+}
+
+export interface OntologyIndexStatus {
+  rag_available: boolean;
+  ready: boolean;
+  generation_id: string | null;
+  total_terms: number;
+  class_count: number;
+  property_count: number;
+  vector_search: "exact" | "ann" | null;
+  embedding_label: string;
+  embedding_provider_id: string;
+  embedding_dimension: number | null;
+}
+
+export interface EmbeddingConfigView {
+  mode: "hash" | "provider" | "none";
+  provider_id: string | null;
+  provider_kind?: string;
+  model?: string;
+  dimension: number | null;
+  consented?: boolean;
+  label: string;
+}
+
+export interface EmbeddingProviderChoice {
+  id: string;
+  label: string;
+  kind: string;
+  model: string;
+  needs_consent: boolean;
+  default_dimension: number | null;
+}
+
+export interface OntologySearchHit {
+  term_id: string;
+  term_kind: "ontology_class" | "ontology_property";
+  name: string;
+  external_id: string | null;
+  definition: string;
+  score: number;
+  lexical_rank: number | null;
+  vector_rank: number | null;
+  parents: string[];
+  namespace: string | null;
+  subsets: string[];
+  status: string;
+  synonyms: string[];
+  relations: [string, string][];
+}
+
+export interface OntologySlicePreview {
+  slice_fingerprint: string;
+  parent_schema_fingerprint: string;
+  class_count: number;
+  predicate_count: number;
+  classes: Array<{
+    class_id: string;
+    external_id: string | null;
+    name: string;
+    definition: string;
+  }>;
+  predicates: Array<{
+    property_id: string;
+    name: string;
+  }>;
+}
+
+export interface OntologySearchRequest {
+  query: string;
+  mode?: "hybrid" | "lexical" | "vector";
+  top_k?: number;
+  kind?: "ontology_class" | "ontology_property" | null;
+  branch?: string | null;
+  preview_slice?: boolean;
+  max_classes?: number;
+  max_predicates?: number;
+  consent?: boolean;
+}
+
+export interface OntologySearchResponse {
+  query: string;
+  mode: string;
+  indexed: boolean;
+  elapsed_ms: number;
+  receipt_fingerprint: string | null;
+  hits: OntologySearchHit[];
+  slice: OntologySlicePreview | null;
+}
+
+export interface OntologyTermRef {
+  id: string;
+  name: string;
+  external_id?: string | null;
+}
+
+export interface OntologyTermCard {
+  term_id: string;
+  term_kind: "ontology_class" | "ontology_property";
+  name: string;
+  external_id: string | null;
+  definition: string;
+  status: string;
+  namespace: string | null;
+  subsets: string[];
+  synonyms: string[];
+  parents: OntologyTermRef[];
+  children: OntologyTermRef[];
+  total_children: number;
+  descendant_count: number;
+  relations_out: Array<{
+    predicate: string;
+    target_id: string;
+    target_name: string;
+  }>;
+  domains: OntologyTermRef[];
+  ranges: OntologyTermRef[];
+}
+
+export interface SyncOntologyIndexRequest {
+  vector_search?: "exact" | "ann" | "auto";
+  embedding_provider_id?: string | null;
+  embedding_dimension?: number | null;
+  consent?: boolean;
+  force_rebuild?: boolean;
+}
+
+export interface SyncOntologyIndexResponse {
+  generation_id: string;
+  ontology_fingerprint: string;
+  reused: boolean;
+  total_terms: number;
+  class_count: number;
+  property_count: number;
+  vector_search: "exact" | "ann";
+  elapsed_ms: number;
+  embedding_config: EmbeddingConfigView;
+  ontology_index: OntologyIndexStatus;
+}
+
+export interface AgentLoopLinkSuggestion {
+  mention_key: string;
+  mention_name: string;
+  mention_class: string;
+  status: string;
+  candidates: Array<{
+    entity_id: string;
+    name: string;
+    class_id: string;
+    score: number;
+  }>;
+}
+
+export interface AgentLoopReportView {
+  cached: boolean;
+  attempts: number;
+  repairs: number;
+  tool_steps: number;
+  abstained: boolean;
+  reason: string | null;
+  prompt_chars: number;
+  exposure_fingerprint: string | null;
+  tbox_exposed_count: number;
+  abox_exposed_count: number;
+  tool_trace: Array<Record<string, unknown>>;
+  diagnostics: string[];
+  link_suggestions: AgentLoopLinkSuggestion[];
 }
 
 export interface SimpleSampleNote {
@@ -104,11 +296,16 @@ export interface EngineChoice {
   label: string;
   needs_consent: boolean;
   provider_id?: string;
+  supports_large_ontology?: boolean;
 }
 
 export interface SimpleState {
   preset: string;
   ontology: OntologyDict;
+  ontology_summary?: OntologySummary;
+  ontology_index?: OntologyIndexStatus;
+  embedding_config?: EmbeddingConfigView;
+  embedding_providers?: EmbeddingProviderChoice[];
   presets: Record<string, OntologyPreset>;
   samples: SimpleSampleNote[];
   cypher_presets: CypherPreset[];
@@ -122,6 +319,8 @@ export interface SimpleState {
 export interface SaveOntologyResponse {
   preset: string;
   ontology: OntologyDict;
+  ontology_summary?: OntologySummary;
+  ontology_index?: OntologyIndexStatus;
   entity_types: string[];
   relation_types: string[];
 }
@@ -259,6 +458,11 @@ export interface SimpleIngestRequest {
   provider_id?: string | null;
   context_mode?: ContextMode;
   consent?: boolean;
+  ontology_slice_max_classes?: number;
+  ontology_slice_max_predicates?: number;
+  ontology_search_mode?: "hybrid" | "lexical" | "vector";
+  max_tool_steps?: number;
+  max_repairs?: number;
 }
 
 export interface SimpleReplaceRequest extends SimpleIngestRequest {
@@ -269,6 +473,7 @@ export interface SimpleIngestResponse {
   document: SimpleDocumentRecord;
   diagnostics: string[];
   link_candidates?: unknown[];
+  agent_report?: AgentLoopReportView | null;
   graph: SimpleGraphSummary;
   index: SimpleIndexStatus;
 }
@@ -393,6 +598,8 @@ export interface SimpleRetrieveRequest {
   reasoning: boolean;
   max_tokens: number;
   top_k: number;
+  include_ontology?: boolean;
+  ontology_top_k?: number;
 }
 
 export interface RetrievedCitation {
@@ -481,6 +688,9 @@ export interface RetrievalContextPayload {
 export interface SimpleRetrieveResponse {
   markdown: string;
   context: RetrievalContextPayload;
+  ontology_hits?: OntologySearchHit[];
+  tbox_receipt_fingerprint?: string | null;
+  query_embedding_calls?: number | null;
 }
 
 export interface SimpleCypherResponse {

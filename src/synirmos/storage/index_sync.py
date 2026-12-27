@@ -10,20 +10,32 @@ from time import perf_counter
 from typing import Any, Literal
 
 from ..core.budgets import BudgetLedger
-from ..core.contracts import canonical_json
+from ..core.context import ContextRequest, KnowledgeQuery, ResultStatus
+from ..core.contracts import canonical_json, json_fingerprint
 from ..core.graph import GraphScope
 from ..core.logging import get_logger, log_stage
 from ..core.ports.knowledge import KnowledgeReader
-from ..embeddings.hybrid import EmbeddingModel, IndexerConfig, VectorSearch
-from ..retrieval.graph_hybrid import GraphHybridIndexer, PreparedGraphIndex
+from ..embeddings.hybrid import (
+    ANN_AUTO_THRESHOLD,
+    EmbeddingModel,
+    IndexerConfig,
+    IndexIdentity,
+    IndexItem,
+    VectorSearch,
+    VectorSearchPolicy,
+)
+from ..retrieval.graph_hybrid import (
+    _PROJECTION,
+    GraphHybridIndexer,
+    PreparedGraphIndex,
+    _project,
+)
 from .backends.gestaltdb import GestaltGraphStore
 from .hybrid import HybridVectorGraphStore, StaleIndexError
 from .mappings.ontology_bundle import OntologyBundleMapper
 from .readers import GestaltReadSessionFactory, current_commit
 
 SyncMode = Literal["noop", "incremental", "full-rebuild"]
-VectorSearchPolicy = Literal["exact", "ann", "auto"]
-ANN_AUTO_THRESHOLD = 10_000
 _LOGGER = get_logger(__name__)
 
 
@@ -168,13 +180,13 @@ def inspect_index_status(
     )
 
 
-def _load_previous_vectors(
+def _load_previous_generation(
     index_dir: Path,
     prev_entry: dict[str, Any] | None,
     config: IndexerConfig,
     embedder: EmbeddingModel,
-) -> tuple[dict[str, tuple[str, list[float]]], dict[str, str], str]:
-    """Load vectors from the previous sealed generation ONLY under matching embedding identity."""
+) -> tuple[dict[str, IndexItem], dict[str, list[float]], str]:
+    """Load items & vectors from the previous sealed generation under matching embedding identity."""
     if prev_entry is None:
         return {}, {}, "no-previous-generation"
     prev_gen = prev_entry.get("generation_id")
@@ -197,10 +209,147 @@ def _load_previous_vectors(
         if manifest.identity.embedding_fingerprint != config.embedding_fingerprint:
             return {}, {}, "embedding-config-changed"
         index = LanceDBHybridIndex.open(prev_path, manifest.identity, embedder)
-        vectors, meta = index.export_vectors()
-        return vectors, meta, "incremental-diff"
+        items, vectors = index.export_items_and_vectors()
+        return items, vectors, "incremental-diff"
     except (ValueError, OSError, KeyError):
         return {}, {}, "previous-generation-unreadable"
+
+
+def _try_delta_items(
+    active_reader: KnowledgeReader,
+    scope: GraphScope,
+    prev_commit: int,
+    prev_items: dict[str, IndexItem],
+) -> tuple[dict[str, IndexItem], int] | None:
+    """Compute updated IndexItems strictly from commits in ``(prev_commit, commit_horizon]``.
+
+    Returns ``(merged_items, delta_scanned_records)`` on success, or ``None`` when
+    a full rebuild is required (e.g., ReviewedSameAs changes or evidence retractions).
+    """
+    changed_fn = getattr(active_reader, "changed_ids_since", None)
+    if not callable(changed_fn):
+        return None
+    changed_eids, changed_rids, _changed_ev, requires_full = changed_fn(prev_commit)
+    if requires_full:
+        return None
+
+    delta_eids: set[str] = set(changed_eids)
+    delta_rids: set[str] = set(changed_rids)
+
+    # Include any existing projected relations whose endpoints changed so retractions
+    # and entity renames stay 100% consistent with a full rebuild.
+    if delta_eids:
+        for item in prev_items.values():
+            if item.kind != "relation":
+                continue
+            src = item.metadata.get("source_id")
+            dst = item.metadata.get("target_id")
+            gid = item.metadata.get("graph_id")
+            if isinstance(gid, str) and (src in delta_eids or dst in delta_eids):
+                delta_rids.add(gid)
+                if isinstance(src, str):
+                    delta_eids.add(src)
+                if isinstance(dst, str):
+                    delta_eids.add(dst)
+
+    affected_graph_ids = delta_eids | delta_rids
+    if not affected_graph_ids:
+        return dict(prev_items), 0
+
+    delta_ctx = active_reader.read(
+        ContextRequest(
+            subject_id=_PROJECTION,
+            scope=scope,
+            query=KnowledgeQuery(
+                entity_ids=tuple(sorted(delta_eids)),
+                relationship_ids=tuple(sorted(delta_rids)),
+            ),
+        )
+    )
+    if delta_ctx.status != ResultStatus.COMPLETE or delta_ctx.gaps:
+        return None
+
+    # If any changed chunk/entity references an owner not yet in delta_eids, pull it too.
+    missing_owners: set[str] = set()
+    for ent in delta_ctx.entities:
+        owner = ent.properties.to_dict().get("owner")
+        if isinstance(owner, str) and owner and owner not in delta_eids:
+            missing_owners.add(owner)
+    if missing_owners:
+        delta_eids.update(missing_owners)
+        delta_ctx = active_reader.read(
+            ContextRequest(
+                subject_id=_PROJECTION,
+                scope=scope,
+                query=KnowledgeQuery(
+                    entity_ids=tuple(sorted(delta_eids)),
+                    relationship_ids=tuple(sorted(delta_rids)),
+                ),
+            )
+        )
+        if delta_ctx.status != ResultStatus.COMPLETE or delta_ctx.gaps:
+            return None
+
+    delta_projected = _project(delta_ctx)
+    merged: dict[str, IndexItem] = {
+        item_id: item
+        for item_id, item in prev_items.items()
+        if item.metadata.get("graph_id") not in affected_graph_ids
+    }
+    for item_id, (item, _rec) in delta_projected.items():
+        merged[item_id] = item
+    return merged, len(affected_graph_ids)
+
+
+def _classify_item_diff(
+    new_items: list[IndexItem],
+    prev_items: dict[str, IndexItem],
+    prev_vecs: dict[str, list[float]],
+) -> tuple[dict[str, list[float]], list[str], list[str], list[str], list[str]]:
+    prev_vectors: dict[str, tuple[str, list[float]]] = {
+        item_id: (item.embedding_text or item.text, prev_vecs[item_id])
+        for item_id, item in prev_items.items()
+        if item_id in prev_vecs
+    }
+    prev_meta: dict[str, str] = {
+        item_id: canonical_json(item.metadata) for item_id, item in prev_items.items()
+    }
+    text_vector_cache: dict[str, list[float]] = {}
+    for _, (embed_text, vec) in prev_vectors.items():
+        text_vector_cache.setdefault(embed_text, vec)
+
+    precomputed: dict[str, list[float]] = {}
+    added_ids: list[str] = []
+    updated_ids: list[str] = []
+    reembedded_ids: list[str] = []
+    current_ids: set[str] = set()
+
+    for item in new_items:
+        current_ids.add(item.item_id)
+        embed_text = item.embedding_text or item.text
+        meta_json = canonical_json(item.metadata)
+        prev_pair = prev_vectors.get(item.item_id)
+        if prev_pair is None:
+            added_ids.append(item.item_id)
+            if embed_text in text_vector_cache:
+                precomputed[item.item_id] = text_vector_cache[embed_text]
+            else:
+                reembedded_ids.append(item.item_id)
+        else:
+            prev_text, prev_vec = prev_pair
+            if prev_text == embed_text:
+                precomputed[item.item_id] = prev_vec
+                if prev_meta.get(item.item_id) != meta_json:
+                    updated_ids.append(item.item_id)
+            else:
+                updated_ids.append(item.item_id)
+                if embed_text in text_vector_cache:
+                    precomputed[item.item_id] = text_vector_cache[embed_text]
+                else:
+                    reembedded_ids.append(item.item_id)
+
+    deleted_ids = sorted(set(prev_vectors) - current_ids)
+    return precomputed, added_ids, updated_ids, reembedded_ids, deleted_ids
 
 
 def run_incremental_sync(
@@ -290,100 +439,129 @@ def run_incremental_sync(
                 except (ValueError, OSError):
                     pass
 
-        # 2. Prepare authoritative projection from the pinned graph scope (reusing caller's reader when supplied).
+        # 2. Load previous sealed generation (for delta sync + vector reuse).
         t_prepare = perf_counter()
-        indexer = GraphHybridIndexer(
-            config=config,
-            backend=LanceDBHybridIndex,
-            embedder=embedder,
-            allow_proposed=True,
-        )
-        owner = HybridVectorGraphStore(graph, index_dir, indexer)
-        if reader is not None:
-            prepared = indexer.prepare(reader)
+        if force_rebuild:
+            prev_items, prev_vecs, prev_reason = {}, {}, "forced-full-rebuild"
         else:
-            with GestaltReadSessionFactory(graph).open(scope) as session:
-                prepared = indexer.prepare(session.reader)
-
-        # Apply explicit deterministic ANN admission policy when vector_search_policy='auto'.
-        if vector_search_policy == "auto":
-            item_count = len(prepared.projected)
-            resolved_vs: VectorSearch = (
-                "ann" if item_count >= ann_threshold and item_count >= 2 else "exact"
+            prev_items, prev_vecs, prev_reason = _load_previous_generation(
+                index_dir, prev_entry, config, embedder
             )
-            if resolved_vs != config.vector_search:
-                config = config.model_copy(update={"vector_search": resolved_vs})
-                indexer = GraphHybridIndexer(
-                    config=config,
-                    backend=LanceDBHybridIndex,
-                    embedder=embedder,
-                    allow_proposed=True,
+
+        delta_result: tuple[dict[str, IndexItem], int] | None = None
+        can_delta = (
+            not force_rebuild
+            and prev_reason == "incremental-diff"
+            and prev_entry is not None
+            and isinstance(prev_commit, int)
+            and 0 < prev_commit < commit_horizon
+            and prev_entry.get("ontology_fingerprint") == ontology_fingerprint
+            and str(prev_entry.get("valid_time") or "")
+            <= scope.snapshot.point.valid_time.isoformat()
+            and str(prev_entry.get("info_horizon") or "")
+            <= scope.snapshot.point.info_horizon.isoformat()
+        )
+
+        prepared: PreparedGraphIndex | None = None
+        delta_items: list[IndexItem] | None = None
+        delta_identity: IndexIdentity | None = None
+        scanned_rows = len(prev_items)
+
+        if can_delta:
+            if reader is not None:
+                delta_result = _try_delta_items(reader, scope, prev_commit, prev_items)
+            else:
+                with GestaltReadSessionFactory(graph).open(scope) as session:
+                    delta_result = _try_delta_items(session.reader, scope, prev_commit, prev_items)
+
+        if delta_result is not None:
+            merged_map, delta_scanned = delta_result
+            delta_items = [merged_map[k] for k in sorted(merged_map)]
+            scanned_rows = delta_scanned
+            if vector_search_policy == "auto":
+                resolved_vs: VectorSearch = (
+                    "ann"
+                    if len(delta_items) >= ann_threshold and len(delta_items) >= 2
+                    else "exact"
                 )
-                owner = HybridVectorGraphStore(graph, index_dir, indexer)
-                updated_identity = prepared.identity.model_copy(
-                    update={"vector_search": resolved_vs, "configuration": config}
-                )
-                prepared = PreparedGraphIndex(
-                    updated_identity, prepared.projected, prepared.evidence
-                )
+                if resolved_vs != config.vector_search:
+                    config = config.model_copy(update={"vector_search": resolved_vs})
+            delta_identity = IndexIdentity(
+                scope_fingerprint=scope.fingerprint,
+                projection_fingerprint=json_fingerprint(
+                    [_PROJECTION, "delta-v1", [it.model_dump(mode="json") for it in delta_items]]
+                ),
+                dimension=config.dimension,
+                embedding_fingerprint=config.embedding_fingerprint,
+                vector_search=config.vector_search,
+                configuration=config,
+            )
+            indexer = GraphHybridIndexer(
+                config=config,
+                backend=LanceDBHybridIndex,
+                embedder=embedder,
+                allow_proposed=True,
+            )
+            owner = HybridVectorGraphStore(graph, index_dir, indexer)
+            new_gen_id = delta_identity.generation_id
+            reason = "delta-commit-sync"
+        else:
+            indexer = GraphHybridIndexer(
+                config=config,
+                backend=LanceDBHybridIndex,
+                embedder=embedder,
+                allow_proposed=True,
+            )
+            owner = HybridVectorGraphStore(graph, index_dir, indexer)
+            if reader is not None:
+                prepared = indexer.prepare(reader)
+            else:
+                with GestaltReadSessionFactory(graph).open(scope) as session:
+                    prepared = indexer.prepare(session.reader)
+
+            if vector_search_policy == "auto":
+                item_count = len(prepared.projected)
+                resolved_vs = "ann" if item_count >= ann_threshold and item_count >= 2 else "exact"
+                if resolved_vs != config.vector_search:
+                    config = config.model_copy(update={"vector_search": resolved_vs})
+                    indexer = GraphHybridIndexer(
+                        config=config,
+                        backend=LanceDBHybridIndex,
+                        embedder=embedder,
+                        allow_proposed=True,
+                    )
+                    owner = HybridVectorGraphStore(graph, index_dir, indexer)
+                    updated_identity = prepared.identity.model_copy(
+                        update={"vector_search": resolved_vs, "configuration": config}
+                    )
+                    prepared = PreparedGraphIndex(
+                        updated_identity, prepared.projected, prepared.evidence
+                    )
+            new_gen_id = prepared.identity.generation_id
+            reason = prev_reason
         prepare_ms = (perf_counter() - t_prepare) * 1000.0
 
-        new_gen_id = prepared.identity.generation_id
         new_path = index_dir / new_gen_id.removeprefix("sha256:")
         if (index_dir / f"{new_gen_id.removeprefix('sha256:')}.retired").exists():
             raise StaleIndexError("target index generation is retired")
 
         # 3. Classify item-level diff and select reusable vectors (only under matching embedding config).
         t_diff = perf_counter()
-        if force_rebuild:
-            prev_vectors, prev_meta, reason = {}, {}, "forced-full-rebuild"
-        else:
-            prev_vectors, prev_meta, reason = _load_previous_vectors(
-                index_dir, prev_entry, config, embedder
-            )
-        scanned_rows = len(prev_vectors)
-
-        # Also index cached vectors by exact embedded text within this same workspace scope so
-        # moved/renamed records with identical text never waste embeddings while retaining distinct IDs.
-        text_vector_cache: dict[str, list[float]] = {}
-        for _, (embed_text, vec) in prev_vectors.items():
-            text_vector_cache.setdefault(embed_text, vec)
-
-        precomputed: dict[str, list[float]] = {}
-        added_ids: list[str] = []
-        updated_ids: list[str] = []
-        reembedded_ids: list[str] = []
-        new_items = [item for item, _ in prepared.projected.values()]
-        current_ids: set[str] = set()
-
-        for item in new_items:
-            current_ids.add(item.item_id)
-            embed_text = item.embedding_text or item.text
-            meta_json = canonical_json(item.metadata)
-            prev_pair = prev_vectors.get(item.item_id)
-            if prev_pair is None:
-                added_ids.append(item.item_id)
-                if embed_text in text_vector_cache:
-                    precomputed[item.item_id] = text_vector_cache[embed_text]
-                else:
-                    reembedded_ids.append(item.item_id)
-            else:
-                prev_text, prev_vec = prev_pair
-                if prev_text == embed_text:
-                    precomputed[item.item_id] = prev_vec
-                    if prev_meta.get(item.item_id) != meta_json:
-                        updated_ids.append(item.item_id)
-                else:
-                    updated_ids.append(item.item_id)
-                    if embed_text in text_vector_cache:
-                        precomputed[item.item_id] = text_vector_cache[embed_text]
-                    else:
-                        reembedded_ids.append(item.item_id)
-
-        deleted_ids = sorted(set(prev_vectors) - current_ids)
+        new_items = (
+            delta_items
+            if delta_items is not None
+            else [item for item, _ in prepared.projected.values()]  # type: ignore[union-attr]
+        )
+        precomputed, added_ids, updated_ids, reembedded_ids, deleted_ids = _classify_item_diff(
+            new_items, prev_items, prev_vecs
+        )
         mode: SyncMode = (
             "incremental"
-            if (not force_rebuild and prev_vectors and reason == "incremental-diff")
+            if (
+                not force_rebuild
+                and prev_vecs
+                and reason in ("incremental-diff", "delta-commit-sync")
+            )
             else "full-rebuild"
         )
         diff_ms = (perf_counter() - t_diff) * 1000.0
@@ -392,14 +570,29 @@ def run_incremental_sync(
         t_build = perf_counter()
         embed_calls_before = ledger.llm_requests
         if new_path.exists():
-            # Recovery after crash between staged.rename(path) and pins.json write: verify, zero re-writes!
-            indexer.open(new_path, prepared, ledger)
+            if delta_identity is not None:
+                LanceDBHybridIndex.open(new_path, delta_identity, embedder)
+            else:
+                assert prepared is not None
+                indexer.open(new_path, prepared, ledger)
             reused_count = len(new_items)
             embedded_count = 0
             written_rows = 0
             reason = "resumed-existing-generation"
         else:
-            indexer.build(new_path, prepared, ledger, precomputed_vectors=precomputed)
+            if delta_identity is not None:
+                from ..embeddings.budgeted import BudgetedEmbeddings
+
+                LanceDBHybridIndex.build(
+                    new_path,
+                    delta_identity,
+                    new_items,
+                    BudgetedEmbeddings(embedder, ledger),
+                    precomputed_vectors=precomputed or None,
+                )
+            else:
+                assert prepared is not None
+                indexer.build(new_path, prepared, ledger, precomputed_vectors=precomputed)
             reused_count = len(precomputed)
             embedded_count = len(new_items) - reused_count
             written_rows = len(new_items)

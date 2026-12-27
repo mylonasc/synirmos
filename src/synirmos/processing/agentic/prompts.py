@@ -17,18 +17,23 @@ from langchain_core.tools import StructuredTool
 
 from ...core.extraction import ExtractionSubject
 from ...core.graph import EntityRecord
+from ..ontology.vocabulary import OntologySlice
 from .vocabulary import ProposerVocabulary
 
 __all__ = [
+    "AGENTIC_LOOP_PROMPT_VERSION",
     "JERE_PROMPT_VERSION",
     "feedback_message",
     "render_known_entities",
+    "render_slice_vocabulary",
+    "slice_system_message",
     "subject_message",
     "system_message",
     "tool_specs",
 ]
 
 JERE_PROMPT_VERSION = "v4"
+AGENTIC_LOOP_PROMPT_VERSION = "v1"
 
 
 def render_known_entities(
@@ -152,6 +157,64 @@ def subject_message(
         '"reuse": "<entity_id>", then reference its "key" in relations; '
         "no search_entities call is needed for listed IDs):\n"
         f"{known_entities_block}"
+    )
+
+
+def render_slice_vocabulary(seed_slice: OntologySlice, *, max_def_chars: int = 120) -> str:
+    """Render a compact seed OntologySlice with definitions & domain/range signatures."""
+    class_lines: list[str] = []
+    for cls in seed_slice.vocabulary.classes:
+        ext = f" [{cls.external_id}]" if cls.external_id else ""
+        defn = cls.definition.strip()[:max_def_chars]
+        suffix = f": {defn}" if defn else ""
+        class_lines.append(f"- {cls.class_id}{ext} ({cls.name}){suffix}")
+    domains = seed_slice.sub_schema.domains.to_dict()
+    ranges = seed_slice.sub_schema.ranges.to_dict()
+    pred_lines: list[str] = []
+    for prop in seed_slice.vocabulary.properties:
+        dom_s = ", ".join(domains.get(prop.property_id, ("any",))[:3])
+        rng_s = ", ".join(ranges.get(prop.property_id, ("any",))[:3])
+        pred_lines.append(f"- {prop.property_id} ({prop.name}) [{dom_s} -> {rng_s}]")
+    classes_block = "\n".join(class_lines) or "(none)"
+    preds_block = "\n".join(pred_lines) or "(none)"
+    return f"Seed ontology classes:\n{classes_block}\n\nSeed ontology relations:\n{preds_block}"
+
+
+def slice_system_message(
+    seed_slice: OntologySlice,
+    tools: Sequence[StructuredTool],
+    *,
+    max_entities: int,
+    max_relations: int,
+    max_tool_steps: int,
+) -> str:
+    """Versioned compact system prompt for the L6 LangChain extraction+mapping+linking loop."""
+    vocab_block = render_slice_vocabulary(seed_slice)
+    tools_block = tool_specs(tools) if tools else "(no tools available)"
+    return (
+        "You are a grounded ontology-driven entity extraction, ontology-mapping, and "
+        "conservative entity-disambiguation agent. Use ONLY the subject text, the compact "
+        "seed ontology slice below, and observations returned by the read-only search tools.\n\n"
+        f"{vocab_block}\n\n"
+        f"Available tools (budget: at most {max_tool_steps} total calls):\n{tools_block}\n\n"
+        "Rules:\n"
+        "1. Map mentions to exact canonical ontology class_id / predicate_id from the seed slice "
+        "or returned by search_ontology / get_ontology_term. Never invent IDs.\n"
+        "2. Use search_graph / get_graph_entity to disambiguate mentions against existing KG entities. "
+        'Only set "reuse": "<exposed-entity-id>" when unambiguous and confirmed by an exposed ID. '
+        "When multiple KG entities could match or identity is uncertain, NEVER auto-merge on name "
+        'similarity — omit "reuse" and record an entry in "link_suggestions" with "status": "ambiguous" '
+        'or "candidate", candidate entity_ids, and rationale.\n'
+        "3. Every evidence quote MUST be an exact verbatim substring of the subject text.\n"
+        f"4. Return at most {max_entities} entities and {max_relations} relations.\n"
+        "5. Return ONE final JSON object:\n"
+        '{"entities": [{"key": "e0", "name": "...", "class_id": "onto:...", '
+        '"evidence_quotes": ["..."], "reuse": "<optional-exposed-id>"}], '
+        '"relations": [{"key": "r0", "source": "e0", "target": "e1", '
+        '"predicate_id": "onto:...", "polarity": "positive", "evidence_quotes": ["..."]}], '
+        '"link_suggestions": [{"mention_key": "e0", "status": "ambiguous"|"candidate", '
+        '"candidates": [{"entity_id": "...", "name": "...", "class_id": "...", "score": 0.5}], '
+        '"rationale": "..."}], "abstained": false, "rationale": "..."}'
     )
 
 

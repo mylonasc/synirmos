@@ -3,7 +3,7 @@
 from __future__ import annotations
 
 import json
-from collections.abc import Iterable, Mapping
+from collections.abc import Iterable, Mapping, Sequence
 from dataclasses import dataclass, field
 from datetime import UTC, datetime
 from pathlib import Path
@@ -12,7 +12,6 @@ from typing import Any
 
 from ..core.budgets import BudgetLedger
 from ..core.context import ContextRequest, EvidenceRecord, KnowledgeQuery, ResultStatus
-from ..core.contracts import json_fingerprint
 from ..core.graph import EntityRecord, GraphScope, RelationshipRecord
 from ..core.limits import ReadLimitError, ReadLimits
 from ..core.logging import get_logger, log_stage
@@ -20,7 +19,15 @@ from ..core.models import Budgets
 from ..core.ports.knowledge import KnowledgeReader
 from ..core.primitives import ensure_utc
 from ..core.temporal import ReadPoint
-from ..embeddings.hybrid import EmbeddingModel, IndexerConfig, ItemKind, SearchMode, VectorSearch
+from ..embeddings.hybrid import (
+    EmbeddingModel,
+    IndexerConfig,
+    ItemKind,
+    SearchMode,
+    VectorSearch,
+    embedder_dimension,
+    indexer_config_for,
+)
 from ..processing.ontology.models import OntologyRelease
 from ..storage.backends.gestaltdb import GestaltGraphStore
 from ..storage.hybrid import ScopedGraphCandidates, StaleIndexError
@@ -95,6 +102,7 @@ _INTERNAL_LABELS: frozenset[str] = frozenset(
         "Evidence",
         "EnrichmentObservation",
         "LocalOntologyDefinition",
+        "LocalOntologyDefinitionChunk",
         "OntologyRelease",
         "OntologyClass",
         "OntologyProperty",
@@ -304,16 +312,7 @@ def _build_query_plan(
 
 
 def _embedder_dimension(embedder: EmbeddingModel, *, fallback: int | None = None) -> int:
-    for attr in ("dimension", "dimensions"):
-        val = getattr(embedder, attr, None)
-        if type(val) is int and val > 0:
-            return val
-    if fallback is not None:
-        return fallback
-    sample = embedder.embed_query("dimension-probe")
-    if not sample:
-        raise ValueError("Embedding model returned an empty vector")
-    return len(sample)
+    return embedder_dimension(embedder, fallback=fallback)
 
 
 def _embedder_config(
@@ -322,23 +321,10 @@ def _embedder_config(
     fallback_dimension: int | None = None,
     vector_search: VectorSearch = "exact",
 ) -> IndexerConfig:
-    cls = type(embedder)
-    provider = str(getattr(embedder, "provider", f"{cls.__module__}.{cls.__qualname__}"))
-    model = str(getattr(embedder, "model", getattr(embedder, "model_name", cls.__qualname__)))
-    revision = str(getattr(embedder, "model_revision", getattr(embedder, "revision", "1")))
-    dimension = _embedder_dimension(embedder, fallback=fallback_dimension)
-    options = {
-        key: val
-        for key in ("model", "model_name", "base_url", "normalize", "salt", "seed")
-        if isinstance(val := getattr(embedder, key, None), (str, int, float, bool))
-    }
-    return IndexerConfig(
-        provider=provider,
-        model=model,
-        model_revision=revision,
-        model_options_fingerprint=json_fingerprint(options),
-        dimension=dimension,
+    return indexer_config_for(
+        embedder,
         projection=DEFAULT_PROJECTION,
+        fallback_dimension=fallback_dimension,
         vector_search=vector_search,
     )
 
@@ -1225,6 +1211,7 @@ def _retrieve_indexed_local(
     seed_kinds: tuple[ItemKind, ...],
     candidate_k: int | None,
     passage_budget_ratio: float = 0.35,
+    query_vector: Sequence[float] | None = None,
 ) -> RetrievalContext:
     if not query.strip():
         raise ValueError(f"mode={mode!r} requires a non-blank query string")
@@ -1243,7 +1230,7 @@ def _retrieve_indexed_local(
         valid_time=datetime.fromisoformat(entry["valid_time"]),
         info_horizon=datetime.fromisoformat(entry["info_horizon"]),
     )
-    scope = _local_scope(graph, policy, pinned_point, through_commit=entry["commit_horizon"])
+    profile = OntologyBundleMapper().profile
     indexer = GraphHybridIndexer(
         config=config,
         backend=LanceDBHybridIndex,
@@ -1252,9 +1239,18 @@ def _retrieve_indexed_local(
     )
     owner = HybridVectorGraphStore(graph, index_dir, indexer)
     ledger = _sync_budget()
-    ranking_kwargs = {} if candidate_k is None else {"candidate_k": candidate_k}
+    ranking_kwargs: dict[str, Any] = {} if candidate_k is None else {"candidate_k": candidate_k}
+    if query_vector is not None:
+        ranking_kwargs["query_vector"] = query_vector
 
-    with owner.open_candidates(scope, entry["generation_id"], ledger=ledger) as candidates:
+    with owner.open_candidates_pinned(
+        point=pinned_point,
+        graph_profile_fingerprint=profile.fingerprint,
+        scope_builder=lambda pin: _scope_for_pin(policy, pin),
+        generation_id=entry["generation_id"],
+        ledger=ledger,
+        through_commit=entry["commit_horizon"],
+    ) as candidates:
         hydrator = _Hydrator(candidates.reader)
         sel = _Selection()
         _seed_indexed_channels(
@@ -1670,6 +1666,7 @@ def retrieve_local(
     max_reasoning_steps: int = 3,
     candidate_k: int | None = None,
     passage_budget_ratio: float = 0.35,
+    query_vector: Sequence[float] | None = None,
 ) -> RetrievalContext:
     """Unified local retrieval across lexical (BM25), vector, hybrid (RRF), and graph modes."""
     if mode not in _VALID_MODES:
@@ -1737,6 +1734,7 @@ def retrieve_local(
                 seed_kinds=seed_kinds,
                 candidate_k=candidate_k,
                 passage_budget_ratio=passage_budget_ratio,
+                query_vector=query_vector,
             )
         elapsed_ms = (perf_counter() - t_start) * 1000.0
         diag = result.diagnostics

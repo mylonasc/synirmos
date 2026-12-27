@@ -61,13 +61,16 @@ function formatCitationLocation(cite: RetrievedCitation): string {
 }
 
 export function RetrieveWorkbench({ state, onJumpToGraph }: RetrieveWorkbenchProps) {
+  const isLargeOntology = state.ontology_summary?.mode === "large";
   const defaultMode: RetrievalMode = state.index.ready ? "hybrid" : "graph";
   const [query, setQuery] = useState("");
   const [mode, setMode] = useState<RetrievalMode>(defaultMode);
   const [reasoning, setReasoning] = useState(true);
+  const [includeOntology, setIncludeOntology] = useState<boolean>(isLargeOntology);
   const [topK, setTopK] = useState(8);
   const [maxTokens, setMaxTokens] = useState(1200);
   const [selectedTypes, setSelectedTypes] = useState<string[]>([]);
+  const [customTypeInput, setCustomTypeInput] = useState("");
   const [filters, setFilters] = useState<Record<string, string | number | boolean>>({});
   const [filterKey, setFilterKey] = useState("");
   const [filterVal, setFilterVal] = useState("");
@@ -79,6 +82,13 @@ export function RetrieveWorkbench({ state, onJumpToGraph }: RetrieveWorkbenchPro
   const ctx = data?.context;
 
   const ontologyClasses = Object.keys(state.ontology.entities ?? {});
+
+  function addCustomType() {
+    const val = customTypeInput.trim();
+    if (!val) return;
+    setSelectedTypes((prev) => (prev.includes(val) ? prev : [...prev, val]));
+    setCustomTypeInput("");
+  }
 
   const entityNameById = useMemo(() => {
     const map = new Map<string, string>();
@@ -129,6 +139,8 @@ export function RetrieveWorkbench({ state, onJumpToGraph }: RetrieveWorkbenchPro
       reasoning,
       max_tokens: maxTokens,
       top_k: topK,
+      include_ontology: includeOntology,
+      ontology_top_k: 6,
     });
   }
 
@@ -150,7 +162,11 @@ export function RetrieveWorkbench({ state, onJumpToGraph }: RetrieveWorkbenchPro
 
   return (
     <div className="flex flex-col gap-4">
-      <IndexSyncPanel index={state.index} />
+      <IndexSyncPanel
+        index={state.index}
+        ontologyIndex={state.ontology_index}
+        isLargeOntology={isLargeOntology}
+      />
 
       {/* Retrieval Controls Card */}
       <form
@@ -269,41 +285,101 @@ export function RetrieveWorkbench({ state, onJumpToGraph }: RetrieveWorkbenchPro
           </label>
         </div>
 
-        {/* Entity class filter chips + metadata key=value filters */}
+        {/* Entity class filter chips (or CURIE input for large ontologies) + metadata key=value filters */}
         <div className="flex flex-wrap items-center justify-between gap-3 border-t border-slate-800/80 pt-3">
-          {ontologyClasses.length > 0 && (
-            <div className="flex flex-wrap items-center gap-1.5">
-              <span className="text-[11px] text-slate-400">Classes:</span>
-              {ontologyClasses.slice(0, 14).map((cls) => {
-                const active = selectedTypes.includes(cls);
-                const palette = classColor(cls);
-                return (
-                  <button
-                    key={cls}
-                    type="button"
-                    onClick={() => toggleType(cls)}
-                    className={cn(
-                      "rounded-full border px-2 py-0.5 text-[10px] font-medium transition",
-                      active
-                        ? cn(palette.bg, palette.border, palette.text)
-                        : "border-slate-800 bg-slate-950 text-slate-400 hover:border-slate-700 hover:text-slate-200",
-                    )}
+          <div className="flex flex-wrap items-center gap-2">
+            {(isLargeOntology || state.ontology_index?.ready) && (
+              <label className="inline-flex cursor-pointer items-center gap-1.5 rounded-lg border border-violet-500/35 bg-violet-500/10 px-2.5 py-1 text-[11px] font-medium text-violet-200">
+                <input
+                  type="checkbox"
+                  checked={includeOntology}
+                  onChange={(e) => setIncludeOntology(e.target.checked)}
+                  aria-label="Include ontology TBox search"
+                  className="rounded border-violet-500/50 bg-slate-950 accent-violet-500"
+                />
+                Unified TBox + ABox search
+              </label>
+            )}
+
+            {isLargeOntology ? (
+              <div className="flex flex-wrap items-center gap-1.5">
+                <span className="text-[11px] text-slate-400">Type / CURIE:</span>
+                {selectedTypes.map((t) => (
+                  <span
+                    key={t}
+                    className="inline-flex items-center gap-1 rounded-full border border-indigo-500/40 bg-indigo-500/15 px-2 py-0.5 font-mono text-[10px] text-indigo-200"
                   >
-                    {cls}
-                  </button>
-                );
-              })}
-              {selectedTypes.length > 0 && (
+                    {t}
+                    <button
+                      type="button"
+                      onClick={() => toggleType(t)}
+                      aria-label={`Remove class filter ${t}`}
+                      className="hover:text-white"
+                    >
+                      <X className="h-2.5 w-2.5" />
+                    </button>
+                  </span>
+                ))}
+                <input
+                  type="text"
+                  value={customTypeInput}
+                  onChange={(e) => setCustomTypeInput(e.target.value)}
+                  onKeyDown={(e) => {
+                    if (e.key === "Enter") {
+                      e.preventDefault();
+                      addCustomType();
+                    }
+                  }}
+                  placeholder="e.g. PO:0009013"
+                  aria-label="Entity class or CURIE filter"
+                  className="w-32 rounded-md border border-slate-800 bg-slate-950 px-2 py-1 font-mono text-[11px] text-slate-200 placeholder:text-slate-600 focus:border-indigo-500 focus:outline-none"
+                />
                 <button
                   type="button"
-                  onClick={() => setSelectedTypes([])}
-                  className="text-[10px] text-slate-400 hover:text-slate-200"
+                  onClick={addCustomType}
+                  aria-label="Add class filter"
+                  className="inline-flex items-center gap-0.5 rounded-md border border-slate-700 bg-slate-800 px-2 py-1 text-[11px] text-slate-200 hover:bg-slate-700"
                 >
-                  Clear
+                  <Plus className="h-3 w-3" />
+                  Type
                 </button>
-              )}
-            </div>
-          )}
+              </div>
+            ) : (
+              ontologyClasses.length > 0 && (
+                <div className="flex flex-wrap items-center gap-1.5">
+                  <span className="text-[11px] text-slate-400">Classes:</span>
+                  {ontologyClasses.slice(0, 14).map((cls) => {
+                    const active = selectedTypes.includes(cls);
+                    const palette = classColor(cls);
+                    return (
+                      <button
+                        key={cls}
+                        type="button"
+                        onClick={() => toggleType(cls)}
+                        className={cn(
+                          "rounded-full border px-2 py-0.5 text-[10px] font-medium transition",
+                          active
+                            ? cn(palette.bg, palette.border, palette.text)
+                            : "border-slate-800 bg-slate-950 text-slate-400 hover:border-slate-700 hover:text-slate-200",
+                        )}
+                      >
+                        {cls}
+                      </button>
+                    );
+                  })}
+                  {selectedTypes.length > 0 && (
+                    <button
+                      type="button"
+                      onClick={() => setSelectedTypes([])}
+                      className="text-[10px] text-slate-400 hover:text-slate-200"
+                    >
+                      Clear
+                    </button>
+                  )}
+                </div>
+              )
+            )}
+          </div>
 
           <div className="flex flex-wrap items-center gap-1.5">
             {Object.entries(filters).map(([k, v]) => (
@@ -374,6 +450,61 @@ export function RetrieveWorkbench({ state, onJumpToGraph }: RetrieveWorkbenchPro
       {/* Results Area */}
       {ctx && data && (
         <div className="flex flex-col gap-4">
+          {/* Unified Ontology (TBox) Hits Strip */}
+          {data.ontology_hits && data.ontology_hits.length > 0 && (
+            <section
+              aria-label="Unified ontology TBox hits"
+              className="rounded-xl border border-violet-500/35 bg-violet-500/5 p-3.5"
+            >
+              <div className="mb-2 flex flex-wrap items-center justify-between gap-2 text-xs">
+                <span className="inline-flex items-center gap-1.5 font-semibold text-violet-200">
+                  <Sparkles className="h-3.5 w-3.5" />
+                  Matched Ontology Terms (TBox · {data.ontology_hits.length})
+                </span>
+                <div className="flex items-center gap-3 font-mono text-[10px] text-violet-300/80">
+                  {data.query_embedding_calls !== null &&
+                    data.query_embedding_calls !== undefined && (
+                      <span>shared query embeds: {data.query_embedding_calls}</span>
+                    )}
+                  {data.tbox_receipt_fingerprint && (
+                    <span>receipt: {data.tbox_receipt_fingerprint.slice(0, 16)}</span>
+                  )}
+                </div>
+              </div>
+              <div className="grid grid-cols-1 gap-2 sm:grid-cols-2 lg:grid-cols-3">
+                {data.ontology_hits.map((hit) => (
+                  <div
+                    key={hit.term_id}
+                    className="rounded-lg border border-violet-500/25 bg-slate-950/70 p-2.5 text-xs"
+                  >
+                    <div className="flex items-center justify-between gap-2">
+                      <span className="truncate font-semibold text-white">{hit.name}</span>
+                      {hit.external_id && (
+                        <button
+                          type="button"
+                          onClick={() => {
+                            if (!selectedTypes.includes(hit.external_id!)) {
+                              setSelectedTypes((prev) => [...prev, hit.external_id!]);
+                            }
+                          }}
+                          title="Click to filter KG retrieval by this CURIE (with subclasses)"
+                          className="shrink-0 rounded bg-violet-500/20 px-1.5 py-0.5 font-mono text-[10px] text-violet-200 hover:bg-violet-500/35"
+                        >
+                          {hit.external_id}
+                        </button>
+                      )}
+                    </div>
+                    {hit.definition && (
+                      <p className="mt-1 line-clamp-2 text-[11px] text-slate-400">
+                        {hit.definition}
+                      </p>
+                    )}
+                  </div>
+                ))}
+              </div>
+            </section>
+          )}
+
           {/* Token Budget & Retrieval Diagnostics Bar */}
           <section
             aria-label="Token budget diagnostics"

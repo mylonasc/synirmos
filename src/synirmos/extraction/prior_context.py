@@ -73,6 +73,7 @@ _INTERNAL_LABELS: frozenset[str] = frozenset(
         "Evidence",
         "EnrichmentObservation",
         "LocalOntologyDefinition",
+        "LocalOntologyDefinitionChunk",
         "OntologyRelease",
         "OntologyClass",
         "OntologyProperty",
@@ -394,7 +395,121 @@ def _select_graph_prior(
     extra_source_instances: tuple[str, ...] = (),
     ontology_version: str | None = None,
     batch_cache: BatchPriorContextCache | None = None,
+    index_dir: Path | None = None,
+    ontology_fingerprint: str | None = None,
+    ontology_release: OntologyRelease | None = None,
+    raw_filters: Mapping[str, Any] | None = None,
 ) -> PriorContextBundle:
+    # Fast indexed lexical path (0 embedding calls, 0 full-graph scans) when a ready
+    # ABox LanceDB generation exists, re-hydrated strictly through the pinned as_of reader.
+    if (
+        index_dir is not None
+        and index_dir.is_dir()
+        and passage_text.strip()
+        and not (batch_cache is not None and batch_cache.index_missing)
+    ):
+        indexed_ctx = None
+        try:
+            try:
+                indexed_ctx = retrieve_local(
+                    graph,
+                    policy,
+                    index_dir,
+                    passage_text,
+                    mode="lexical",
+                    embedder=None,
+                    ontology_fingerprint=ontology_fingerprint,
+                    ontology_release=ontology_release,
+                    top_k=top_k,
+                    hops=hops,
+                    seed_kinds=("entity",),
+                    as_of=point.valid_time,
+                    filters=raw_filters,
+                )
+            except StaleIndexError:
+                indexed_ctx = retrieve_local(
+                    graph,
+                    policy,
+                    index_dir,
+                    passage_text,
+                    mode="lexical",
+                    embedder=None,
+                    ontology_fingerprint=ontology_fingerprint,
+                    ontology_release=ontology_release,
+                    top_k=top_k,
+                    hops=hops,
+                    seed_kinds=("entity",),
+                    filters=raw_filters,
+                )
+        except (StaleIndexError, ValueError):
+            if batch_cache is not None:
+                batch_cache.index_missing = True
+            indexed_ctx = None
+
+        if indexed_ctx is not None:
+            scope = _prior_scope(
+                graph,
+                policy,
+                point,
+                extra_source_instances=extra_source_instances,
+                ontology_version=ontology_version,
+            )
+            ent_ids = tuple(sorted({e.id for e in indexed_ctx.entities}))
+            rel_ids = tuple(sorted({r.id for r in indexed_ctx.relations}))
+            with GestaltReadSessionFactory(graph).open(scope) as session:
+                hydrated = session.reader.read(
+                    ContextRequest(
+                        subject_id="extraction:prior-graph-indexed",
+                        scope=scope,
+                        query=ContextRequest(subject_id="tmp", scope=scope).query.model_copy(
+                            update={"entity_ids": ent_ids, "relationship_ids": rel_ids}
+                        ),
+                    )
+                )
+            kept_entities = tuple(
+                e for e in hydrated.entities if not _INTERNAL_LABELS.intersection(e.labels)
+            )
+            kept_ids = {e.entity_id for e in kept_entities}
+            kept_edges = tuple(
+                r
+                for r in hydrated.relationships
+                if positive_edge(r) and r.source_id in kept_ids and r.target_id in kept_ids
+            )
+            evidence_by_id = {ev.evidence_id: ev for ev in hydrated.evidence}
+            kept_evidence = tuple(
+                ev
+                for ev in hydrated.evidence
+                if compiled_filter.is_empty or compiled_filter.matches(evidence_filter_metadata(ev))
+            )
+            exposure_result = _build_exposure_result(
+                scope, kept_entities, kept_edges, kept_evidence
+            )
+            exposure_fp = json_fingerprint(
+                [
+                    effective_strategy,
+                    indexed_ctx.diagnostics.generation_id,
+                    scope.snapshot.commit_horizon,
+                    [[e.entity_id, e.version_id] for e in kept_entities],
+                    [[r.relationship_id, r.version_id] for r in kept_edges],
+                ]
+            )
+            return PriorContextBundle(
+                requested_strategy=requested_strategy,
+                effective_strategy=effective_strategy,
+                exposure_fingerprint=exposure_fp,
+                valid_time=point.valid_time.isoformat(),
+                info_horizon=point.info_horizon.isoformat(),
+                generation_id=indexed_ctx.diagnostics.generation_id,
+                scope=scope,
+                exposure_result=exposure_result,
+                entities=kept_entities,
+                relationships=kept_edges,
+                passages=(),
+                entity_projects=_entity_projects(kept_entities, evidence_by_id),
+                neighbor_names=_neighbor_name_map(kept_entities, kept_edges),
+                diagnostics=diagnostics,
+            )
+
     snapshot = batch_cache.graph_snapshot if batch_cache is not None else None
     if snapshot is None:
         snapshot = _load_graph_prior_snapshot(
@@ -570,6 +685,10 @@ def select_prior_context(
             extra_source_instances=extra_sources,
             ontology_version=ont_version,
             batch_cache=batch_cache,
+            index_dir=index_dir,
+            ontology_fingerprint=ontology_fingerprint,
+            ontology_release=ontology_release,
+            raw_filters=filters,
         )
 
     if batch_cache is not None and batch_cache.index_missing and on_missing_index == "degrade":
