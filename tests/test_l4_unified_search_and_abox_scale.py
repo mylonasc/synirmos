@@ -374,3 +374,56 @@ def test_graph_prior_uses_indexed_lexical_path_with_zero_embeds_and_horizon(
         assert "Arabidopsis shoot apical meristem" in names
         # Strictly excluded future t2 record even though it is in the current index!
         assert "Future shoot apical meristem" not in names
+
+
+def test_resolve_entity_types_accepts_obo_curies_with_subclass_expansion(
+    tmp_path: Path, po_slice: Ontology
+) -> None:
+    emb = _CountingEmbedder(dimension=32)
+    t1 = datetime(2026, 4, 2, 10, 0, tzinfo=UTC)
+
+    with KnowledgeBase.open(tmp_path / "ws", ontology=po_slice, embeddings=emb) as kb:
+        _ingest_floral_doc(
+            kb,
+            doc_key="curie-doc",
+            observed_at=t1,
+            project="p1",
+            entities=[
+                ("e:sam", "onto:po_0020148", "Shoot apical meristem"),
+                ("e:ram", "onto:po_0020147", "Root apical meristem"),
+                ("e:petal", "onto:po_0009032", "Floral petal"),
+            ],
+            relations=[],
+        )
+        kb.sync_index()
+        by_canonical = kb.retrieve(
+            "meristem",
+            mode="hybrid",
+            entity_types=["onto:po_0009013"],
+            include_subclasses=True,
+            hops=0,
+        )
+        by_curie = kb.retrieve(
+            "meristem",
+            mode="hybrid",
+            entity_types=["PO:0009013"],
+            include_subclasses=True,
+            hops=0,
+        )
+        canon_names = sorted(e.name for e in by_canonical.entities)
+        curie_names = sorted(e.name for e in by_curie.entities)
+        assert canon_names == ["Root apical meristem", "Shoot apical meristem"]
+        assert curie_names == canon_names
+        # Multi-type path with mixed CURIE + canonical ID also resolves subclasses
+        by_multi = kb.search_service().search_graph(
+            "meristem petal",
+            mode="hybrid",
+            entity_types=["PO:0009013", "PO:0009032"],
+            include_subclasses=True,
+            hops=0,
+        )
+        assert sorted(e.name for e in by_multi.entities) == [
+            "Floral petal",
+            "Root apical meristem",
+            "Shoot apical meristem",
+        ]

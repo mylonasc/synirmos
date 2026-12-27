@@ -41,7 +41,7 @@ OntologyLike = Any
 _LOGGER = get_logger(__name__)
 _CURRENT_MANIFEST = "current.json"
 _MAX_SQL_IN_IDS = 256
-_TBOX_RRF_K = 10
+_TBOX_RRF_K = 4
 _LANG_SYNONYM_TAG_RE = re.compile(
     r"\s*\((?:Spanish|Japanese|Chinese|French|German)[^)]*\)\s*$", re.I
 )
@@ -910,7 +910,7 @@ class OntologyHybridIndex:
                 nprobes=nprobes,
                 query_vector=query_vector,
             )
-            hits = _fuse_tbox_hits(lex_hits, vec_hits, top_k=top_k)
+            hits = _fuse_tbox_hits(lex_hits, vec_hits, top_k=top_k, query=query)
         else:
             raw_hits = self._backend.search(
                 query,
@@ -1304,8 +1304,15 @@ def _fuse_tbox_hits(
     vector: Sequence[SearchHit],
     *,
     top_k: int,
+    query: str = "",
 ) -> tuple[OntologySearchHit, ...]:
-    """Reciprocal Rank Fusion calibrated for TBox search (RRF k=10)."""
+    """Reciprocal Rank Fusion calibrated for TBox search.
+
+    Uses sharp RRF (``k=4``) so a single-modality Rank #1 hit beats noisy
+    low-ranked dual matches while genuine top-rank consensus wins decisively.
+    Long descriptive/paraphrase queries (``>= 5`` whitespace tokens) down-weight
+    BM25 slightly because full definitions are indexed in dense ``embedding_text``.
+    """
     items: dict[str, IndexItem] = {}
     lex_ranks: dict[str, int] = {}
     vec_ranks: dict[str, int] = {}
@@ -1316,12 +1323,16 @@ def _fuse_tbox_hits(
         items[hit.item.item_id] = hit.item
         vec_ranks[hit.item.item_id] = rank
 
+    token_count = len(query.split())
+    w_lex = 0.5 if token_count >= 5 else 1.0
+    w_vec = 1.0
+
     def _score(item_id: str) -> float:
         total = 0.0
         if item_id in lex_ranks:
-            total += 1.0 / (_TBOX_RRF_K + lex_ranks[item_id])
+            total += w_lex / (_TBOX_RRF_K + lex_ranks[item_id])
         if item_id in vec_ranks:
-            total += 1.0 / (_TBOX_RRF_K + vec_ranks[item_id])
+            total += w_vec / (_TBOX_RRF_K + vec_ranks[item_id])
         return total
 
     ranked_ids = sorted(items, key=lambda key: (-_score(key), key))[:top_k]

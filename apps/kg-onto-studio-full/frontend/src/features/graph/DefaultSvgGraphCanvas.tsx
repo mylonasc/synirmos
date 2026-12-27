@@ -92,8 +92,9 @@ export function DefaultSvgGraphCanvas({
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [nodeSignature, layout]);
 
-  // Neighborhood spotlight when hovering or selecting a node/edge
-  const focusNodeId = hoveredNodeId ?? selectedNodeId;
+  // Neighborhood spotlight: selected node locks its 1-hop neighborhood for easy navigation;
+  // hovering previews a neighborhood only when nothing is selected.
+  const focusNodeId = selectedNodeId ?? hoveredNodeId;
   const activeNeighborIds = useMemo(() => {
     if (highlightedNodeIds && highlightedNodeIds.size > 0) return highlightedNodeIds;
     if (focusNodeId) {
@@ -362,12 +363,14 @@ export function DefaultSvgGraphCanvas({
                 (edge.sourceId === focusNodeId || edge.targetId === focusNodeId);
               const active = isSelected || touchesFocus;
               const dimmed =
-                activeNeighborIds !== null &&
-                !isSelected &&
-                !(activeNeighborIds.has(edge.sourceId) && activeNeighborIds.has(edge.targetId));
+                focusNodeId !== null
+                  ? !touchesFocus && !isSelected
+                  : activeNeighborIds !== null &&
+                    !isSelected &&
+                    !(activeNeighborIds.has(edge.sourceId) && activeNeighborIds.has(edge.targetId));
 
               const stroke = active
-                ? "#818cf8"
+                ? "#38bdf8"
                 : edge.isStructural
                   ? "#475569"
                   : "#64748b";
@@ -482,78 +485,119 @@ export function DefaultSvgGraphCanvas({
             }),
           )}
 
-          {/* Nodes */}
-          {nodes.map((node) => {
-            const pos = positions.get(node.id);
-            if (!pos) return null;
-            const isSelected = selectedNodeId === node.id;
-            const dimmed = activeNeighborIds !== null && !activeNeighborIds.has(node.id);
-            const r = node.isStructural
-              ? 11
-              : Math.min(24, 13 + Math.sqrt(Math.max(0, node.degree)) * 2.4);
+          {/* Nodes (paint dimmed background first, then 1-hop neighbors, then selected on top) */}
+          {[...nodes]
+            .sort((a, b) => {
+              const rank = (id: string) =>
+                id === selectedNodeId
+                  ? 3
+                  : focusNodeId !== null && activeNeighborIds?.has(id)
+                    ? 2
+                    : 1;
+              return rank(a.id) - rank(b.id);
+            })
+            .map((node) => {
+              const pos = positions.get(node.id);
+              if (!pos) return null;
+              const isSelected = selectedNodeId === node.id;
+              const isNeighbor =
+                !isSelected &&
+                focusNodeId !== null &&
+                activeNeighborIds !== null &&
+                activeNeighborIds.has(node.id);
+              const dimmed = activeNeighborIds !== null && !activeNeighborIds.has(node.id);
+              const r = node.isStructural
+                ? 11
+                : Math.min(24, 13 + Math.sqrt(Math.max(0, node.degree)) * 2.4);
 
-            return (
-              <g
-                key={node.id}
-                data-graph-interactive="true"
-                transform={`translate(${pos.x}, ${pos.y})`}
-                className="cursor-pointer"
-                opacity={dimmed ? 0.24 : 1}
-                onPointerDown={(e) => handlePointerDownNode(e, node.id)}
-                onMouseEnter={() => setHoveredNodeId(node.id)}
-                onMouseLeave={() => setHoveredNodeId((prev) => (prev === node.id ? null : prev))}
-                onClick={(e) => {
-                  e.stopPropagation();
-                  onSelectNode(node.id);
-                }}
-                onDoubleClick={(e) => {
-                  e.stopPropagation();
-                  onDoubleClickNode?.(node.id);
-                }}
-              >
-                {node.isSeed && (
-                  <circle
-                    r={r + 5}
-                    fill="none"
-                    stroke="#f59e0b"
-                    strokeWidth="2"
-                    strokeDasharray="3 2"
-                  />
-                )}
-                {node.isStructural ? (
-                  <rect
-                    x={-r}
-                    y={-r * 0.8}
-                    width={r * 2}
-                    height={r * 1.6}
-                    rx="4"
-                    fill="#0f172a"
-                    stroke={isSelected ? "#ffffff" : "#64748b"}
-                    strokeWidth={isSelected ? 2.4 : 1.5}
-                  />
-                ) : (
-                  <circle
-                    r={r}
-                    fill={node.colorHex}
-                    fillOpacity="0.22"
-                    stroke={isSelected ? "#ffffff" : node.colorHex}
-                    strokeWidth={isSelected ? 2.8 : 2}
-                  />
-                )}
-                <circle r="3.5" fill={node.colorHex} />
-                <text
-                  y={r + 13}
-                  textAnchor="middle"
-                  className={cn(
-                    "text-[10.5px] font-medium",
-                    isSelected ? "fill-white font-semibold" : "fill-slate-200",
-                  )}
+              return (
+                <g
+                  key={node.id}
+                  data-graph-interactive="true"
+                  data-node-id={node.id}
+                  data-selected={isSelected ? "true" : undefined}
+                  data-neighbor={isNeighbor ? "true" : undefined}
+                  transform={`translate(${pos.x}, ${pos.y})`}
+                  className="cursor-pointer"
+                  opacity={dimmed ? 0.18 : 1}
+                  onPointerDown={(e) => handlePointerDownNode(e, node.id)}
+                  onMouseEnter={() => setHoveredNodeId(node.id)}
+                  onMouseLeave={() => setHoveredNodeId((prev) => (prev === node.id ? null : prev))}
+                  onClick={(e) => {
+                    e.stopPropagation();
+                    onSelectNode(node.id);
+                  }}
+                  onDoubleClick={(e) => {
+                    e.stopPropagation();
+                    onDoubleClickNode?.(node.id);
+                  }}
                 >
-                  {node.label.length > 22 ? `${node.label.slice(0, 21)}…` : node.label}
-                </text>
-              </g>
-            );
-          })}
+                  {isSelected && (
+                    <circle
+                      r={r + 6}
+                      fill="#f59e0b"
+                      fillOpacity="0.14"
+                      stroke="#f59e0b"
+                      strokeWidth="2.2"
+                    />
+                  )}
+                  {isNeighbor && (
+                    <circle
+                      r={r + 4}
+                      fill="#38bdf8"
+                      fillOpacity="0.1"
+                      stroke="#38bdf8"
+                      strokeOpacity="0.8"
+                      strokeWidth="1.6"
+                    />
+                  )}
+                  {node.isSeed && !isSelected && (
+                    <circle
+                      r={r + 5}
+                      fill="none"
+                      stroke="#f59e0b"
+                      strokeWidth="2"
+                      strokeDasharray="3 2"
+                    />
+                  )}
+                  {node.isStructural ? (
+                    <rect
+                      x={-r}
+                      y={-r * 0.8}
+                      width={r * 2}
+                      height={r * 1.6}
+                      rx="4"
+                      fill="#0f172a"
+                      stroke={isSelected ? "#ffffff" : isNeighbor ? "#38bdf8" : "#64748b"}
+                      strokeWidth={isSelected ? 2.6 : isNeighbor ? 2 : 1.5}
+                    />
+                  ) : (
+                    <circle
+                      r={r}
+                      fill={node.colorHex}
+                      fillOpacity={isSelected ? 0.42 : isNeighbor ? 0.34 : 0.22}
+                      stroke={isSelected ? "#ffffff" : isNeighbor ? "#e0f2fe" : node.colorHex}
+                      strokeWidth={isSelected ? 3 : isNeighbor ? 2.3 : 2}
+                    />
+                  )}
+                  <circle r="3.5" fill={node.colorHex} />
+                  <text
+                    y={r + 13}
+                    textAnchor="middle"
+                    className={cn(
+                      "text-[10.5px] font-medium",
+                      isSelected
+                        ? "fill-white font-semibold"
+                        : isNeighbor
+                          ? "fill-sky-100 font-semibold"
+                          : "fill-slate-200",
+                    )}
+                  >
+                    {node.label.length > 22 ? `${node.label.slice(0, 21)}…` : node.label}
+                  </text>
+                </g>
+              );
+            })}
         </g>
       </svg>
     </div>

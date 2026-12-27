@@ -15,6 +15,7 @@ import {
   X,
 } from "lucide-react";
 import type {
+  AgentLoopReportView,
   ContextMode,
   PdfIngestRunView,
   SimpleDocumentRecord,
@@ -24,11 +25,13 @@ import type {
 import { ApiError } from "../../api/client";
 import {
   useCheckDocling,
+  useImportOntologyPreset,
   useIngestRuns,
   useIngestText,
   useReplaceText,
   useSaveOntology,
   useStartPdfIngest,
+  useSyncOntologyIndex,
 } from "../../api/queries";
 import { cn } from "../../lib/utils";
 import { DocumentsLibrary } from "./DocumentsLibrary";
@@ -147,7 +150,17 @@ export function IngestionStudio({ state }: IngestionStudioProps) {
   const [text, setText] = useState("");
   const [replacingRev, setReplacingRev] = useState<string>("");
 
+  // Large ontology slicing & AgenticLoopExtractor bounds
+  const [sliceMaxClasses, setSliceMaxClasses] = useState<number>(18);
+  const [sliceMaxPredicates, setSliceMaxPredicates] = useState<number>(6);
+  const [maxToolSteps, setMaxToolSteps] = useState<number>(8);
+  const [maxRepairs, setMaxRepairs] = useState<number>(2);
+  const [lastAgentReport, setLastAgentReport] = useState<AgentLoopReportView | null>(null);
+
   const [toast, setToast] = useState<{ kind: "ok" | "err"; text: string } | null>(null);
+
+  const isLargeOntology = state.ontology_summary?.mode === "large";
+  const isAgenticEngine = engine.startsWith("agentic:");
 
   const selectedEngine = useMemo(
     () => state.engines.find((e) => e.id === engine) ?? state.engines[0],
@@ -163,6 +176,8 @@ export function IngestionStudio({ state }: IngestionStudioProps) {
   const checkDoclingMutation = useCheckDocling();
   const startPdfMutation = useStartPdfIngest();
   const saveOntologyMutation = useSaveOntology();
+  const importOntologyPresetMutation = useImportOntologyPreset();
+  const syncOntologyIndexMutation = useSyncOntologyIndex();
   const runsQuery = useIngestRuns(true);
 
   const isBusy =
@@ -284,10 +299,18 @@ export function IngestionStudio({ state }: IngestionStudioProps) {
       provider_id: selectedEngine?.provider_id ?? null,
       context_mode: contextMode,
       consent,
+      ontology_slice_max_classes: sliceMaxClasses,
+      ontology_slice_max_predicates: sliceMaxPredicates,
+      ontology_search_mode: (state.ontology_index?.ready ? "hybrid" : "lexical") as
+        | "hybrid"
+        | "lexical",
+      max_tool_steps: maxToolSteps,
+      max_repairs: maxRepairs,
     };
     try {
       if (replacingRev) {
         const res = await replaceMutation.mutateAsync({ ...payload, replacing: replacingRev });
+        setLastAgentReport(res.agent_report ?? null);
         setToast({
           kind: "ok",
           text: `Replaced "${res.document.key}" (${res.graph.entity_count} entities, ${res.graph.relation_count} relations in KB).`,
@@ -295,6 +318,7 @@ export function IngestionStudio({ state }: IngestionStudioProps) {
         setReplacingRev("");
       } else {
         const res = await ingestMutation.mutateAsync(payload);
+        setLastAgentReport(res.agent_report ?? null);
         setToast({
           kind: "ok",
           text: `Ingested "${res.document.key}" (${res.document.chunks} chunks; KB now has ${res.graph.entity_count} entities & ${res.graph.relation_count} relations).`,
@@ -331,12 +355,19 @@ export function IngestionStudio({ state }: IngestionStudioProps) {
   async function quickIngestSample(sample: SimpleSampleNote) {
     setToast(null);
     try {
-      // Auto-switch ontology preset if sample targets a different preset and KB is empty
+      // Auto-switch ontology preset if sample targets a different preset
       if (sample.preset && sample.preset !== state.preset && state.presets[sample.preset]) {
-        await saveOntologyMutation.mutateAsync({
-          ontology: state.presets[sample.preset].ontology,
-          preset: sample.preset,
-        });
+        const targetPreset = state.presets[sample.preset];
+        if (targetPreset.source_kind === "file" || sample.preset.startsWith("plant_ontology")) {
+          if (!state.preset.startsWith("plant_ontology")) {
+            await importOntologyPresetMutation.mutateAsync(sample.preset);
+          }
+        } else {
+          await saveOntologyMutation.mutateAsync({
+            ontology: targetPreset.ontology,
+            preset: sample.preset,
+          });
+        }
       }
 
       const replaceTarget = sample.replaces_key
@@ -354,11 +385,19 @@ export function IngestionStudio({ state }: IngestionStudioProps) {
         provider_id: selectedEngine?.provider_id ?? null,
         context_mode: contextMode,
         consent,
+        ontology_slice_max_classes: sliceMaxClasses,
+        ontology_slice_max_predicates: sliceMaxPredicates,
+        ontology_search_mode: (state.ontology_index?.ready ? "hybrid" : "lexical") as
+          | "hybrid"
+          | "lexical",
+        max_tool_steps: maxToolSteps,
+        max_repairs: maxRepairs,
       };
       const res = replaceTarget
         ? await replaceMutation.mutateAsync({ ...common, replacing: replaceTarget.revision_id })
         : await ingestMutation.mutateAsync(common);
 
+      setLastAgentReport(res.agent_report ?? null);
       setToast({
         kind: "ok",
         text: `${replaceTarget ? "Replaced" : "Ingested"} "${sample.title}" → KB now has ${res.graph.entity_count} entities & ${res.graph.relation_count} relations.`,
@@ -578,7 +617,159 @@ export function IngestionStudio({ state }: IngestionStudioProps) {
             )}
           </div>
         </div>
+
+        {/* Large Ontology Slicing & Agentic Loop Controls */}
+        {(isLargeOntology || isAgenticEngine) && (
+          <div className="mt-4 flex flex-wrap items-center justify-between gap-3 border-t border-slate-800/80 pt-3 text-xs">
+            <div className="flex flex-wrap items-center gap-2">
+              <span className="rounded bg-violet-500/20 px-2 py-0.5 text-[11px] font-semibold text-violet-200">
+                Large Ontology Slicing
+              </span>
+              <span className="text-[11px] text-slate-400">
+                TBox:{" "}
+                <strong
+                  className={
+                    state.ontology_index?.ready ? "text-emerald-300" : "text-amber-300"
+                  }
+                >
+                  {state.ontology_index?.ready
+                    ? `Indexed (${state.ontology_index.total_terms.toLocaleString()} terms)`
+                    : "Not indexed"}
+                </strong>
+              </span>
+              {!state.ontology_index?.ready && state.ontology_index?.rag_available && (
+                <button
+                  type="button"
+                  disabled={syncOntologyIndexMutation.isPending}
+                  onClick={() => void syncOntologyIndexMutation.mutateAsync({})}
+                  className="inline-flex items-center gap-1 rounded border border-emerald-500/40 bg-emerald-500/15 px-2 py-0.5 text-[11px] font-medium text-emerald-200 hover:bg-emerald-500/25 disabled:opacity-40"
+                >
+                  {syncOntologyIndexMutation.isPending ? (
+                    <Loader2 className="h-3 w-3 animate-spin" />
+                  ) : (
+                    <RefreshCw className="h-3 w-3" />
+                  )}
+                  Build TBox Index
+                </button>
+              )}
+            </div>
+
+            <div className="flex flex-wrap items-center gap-3 text-[11px] text-slate-300">
+              <label className="inline-flex items-center gap-1.5">
+                Slice classes
+                <input
+                  type="number"
+                  min={4}
+                  max={60}
+                  value={sliceMaxClasses}
+                  onChange={(e) =>
+                    setSliceMaxClasses(Math.max(4, Math.min(60, Number(e.target.value) || 18)))
+                  }
+                  aria-label="Ontology slice max classes"
+                  className="w-14 rounded border border-slate-700 bg-slate-950 px-1.5 py-0.5 text-center font-mono text-indigo-200"
+                />
+              </label>
+              <label className="inline-flex items-center gap-1.5">
+                Predicates
+                <input
+                  type="number"
+                  min={1}
+                  max={32}
+                  value={sliceMaxPredicates}
+                  onChange={(e) =>
+                    setSliceMaxPredicates(Math.max(1, Math.min(32, Number(e.target.value) || 6)))
+                  }
+                  aria-label="Ontology slice max predicates"
+                  className="w-12 rounded border border-slate-700 bg-slate-950 px-1.5 py-0.5 text-center font-mono text-indigo-200"
+                />
+              </label>
+              {isAgenticEngine && (
+                <>
+                  <label className="inline-flex items-center gap-1.5">
+                    Max tool steps
+                    <input
+                      type="number"
+                      min={1}
+                      max={20}
+                      value={maxToolSteps}
+                      onChange={(e) =>
+                        setMaxToolSteps(Math.max(1, Math.min(20, Number(e.target.value) || 8)))
+                      }
+                      aria-label="Agentic max tool steps"
+                      className="w-12 rounded border border-slate-700 bg-slate-950 px-1.5 py-0.5 text-center font-mono text-violet-200"
+                    />
+                  </label>
+                  <label className="inline-flex items-center gap-1.5">
+                    Max repairs
+                    <input
+                      type="number"
+                      min={0}
+                      max={5}
+                      value={maxRepairs}
+                      onChange={(e) =>
+                        setMaxRepairs(Math.max(0, Math.min(5, Number(e.target.value) || 2)))
+                      }
+                      aria-label="Agentic max repairs"
+                      className="w-12 rounded border border-slate-700 bg-slate-950 px-1.5 py-0.5 text-center font-mono text-violet-200"
+                    />
+                  </label>
+                </>
+              )}
+            </div>
+          </div>
+        )}
       </section>
+
+      {lastAgentReport && (
+        <section
+          aria-label="Agentic loop extraction report"
+          className="rounded-xl border border-violet-500/35 bg-violet-500/5 p-3.5 text-xs"
+        >
+          <div className="flex flex-wrap items-center justify-between gap-2">
+            <div className="flex flex-wrap items-center gap-2">
+              <span className="font-semibold text-violet-200">
+                Agentic Loop Report
+              </span>
+              <span className="rounded bg-slate-900 px-2 py-0.5 font-mono text-[11px] text-slate-200">
+                attempts={lastAgentReport.attempts} · repairs={lastAgentReport.repairs} · tools=
+                {lastAgentReport.tool_steps}
+              </span>
+              <span className="rounded bg-slate-900 px-2 py-0.5 font-mono text-[11px] text-indigo-200">
+                prompt={lastAgentReport.prompt_chars.toLocaleString()} chars
+              </span>
+              <span className="text-[11px] text-slate-400">
+                exposed: {lastAgentReport.tbox_exposed_count} TBox ·{" "}
+                {lastAgentReport.abox_exposed_count} ABox
+              </span>
+            </div>
+            <button
+              type="button"
+              onClick={() => setLastAgentReport(null)}
+              className="text-[11px] text-slate-400 hover:text-white"
+            >
+              Dismiss
+            </button>
+          </div>
+          {lastAgentReport.link_suggestions.length > 0 && (
+            <div className="mt-2 flex flex-wrap gap-1.5">
+              {lastAgentReport.link_suggestions.map((ls) => (
+                <span
+                  key={`${ls.mention_key}-${ls.status}`}
+                  className={cn(
+                    "rounded-md border px-2 py-0.5 text-[11px]",
+                    ls.status === "ambiguous"
+                      ? "border-amber-500/40 bg-amber-500/10 text-amber-200"
+                      : "border-emerald-500/40 bg-emerald-500/10 text-emerald-200",
+                  )}
+                >
+                  {ls.mention_name} ({ls.status} · {ls.candidates.length} candidate
+                  {ls.candidates.length === 1 ? "" : "s"})
+                </span>
+              ))}
+            </div>
+          )}
+        </section>
+      )}
 
       {/* Stale backend process warning when /api/simple/ingest-runs returns 404 */}
       {runsQuery.error instanceof ApiError && runsQuery.error.status === 404 && (

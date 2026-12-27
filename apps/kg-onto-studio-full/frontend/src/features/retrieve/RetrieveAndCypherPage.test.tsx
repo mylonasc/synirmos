@@ -235,4 +235,87 @@ describe("RetrieveAndCypherPage", () => {
     );
     expect(csv).toBe('name,note\nGateway,"Auth, ""OIDC"""');
   });
+
+  it("supports unified TBox + ABox retrieval and OBO CURIE filters for large ontologies", async () => {
+    const user = userEvent.setup();
+    const LARGE_STATE: SimpleState = {
+      ...BASE_STATE,
+      preset: "plant_ontology",
+      ontology: { entities: {}, relations: {} },
+      ontology_summary: {
+        mode: "large",
+        source_kind: "file",
+        source_name: "po.obo",
+        format: "obo",
+        class_count: 1659,
+        property_count: 13,
+        tbox_relation_count: 1006,
+        top_roots: [],
+        full_po_available: true,
+        slice_po_available: true,
+      },
+      ontology_index: {
+        rag_available: true,
+        ready: true,
+        generation_id: "gen-tbox-1",
+        total_terms: 1672,
+        class_count: 1659,
+        property_count: 13,
+        vector_search: "exact",
+        embedding_label: "Offline Hash (32D)",
+        embedding_provider_id: "hash",
+        embedding_dimension: 32,
+      },
+    };
+    const retrieveSpy = vi.spyOn(simpleApi, "retrieve").mockResolvedValue({
+      ...SAMPLE_RETRIEVE,
+      query_embedding_calls: 1,
+      tbox_receipt_fingerprint: "sha256:tboxreceipt1234",
+      ontology_hits: [
+        {
+          term_id: "onto:po_0000229",
+          term_kind: "ontology_class",
+          name: "flower meristem",
+          external_id: "PO:0000229",
+          definition: "A portion of meristem tissue that gives rise to a flower.",
+          score: 0.95,
+          lexical_rank: 1,
+          vector_rank: 1,
+          parents: [],
+          namespace: "plant_anatomy",
+          subsets: [],
+          status: "active",
+          synonyms: [],
+          relations: [],
+        },
+      ],
+    });
+
+    const qc = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+    render(
+      <QueryClientProvider client={qc}>
+        <RetrieveAndCypherPage state={LARGE_STATE} />
+      </QueryClientProvider>,
+    );
+
+    // Add an OBO CURIE filter
+    await user.type(screen.getByLabelText(/Entity class or CURIE filter/i), "PO:0009013");
+    await user.click(screen.getByRole("button", { name: /Add class filter/i }));
+
+    await user.type(screen.getByLabelText(/Retrieval query/i), "meristem");
+    await user.click(screen.getByRole("button", { name: /Retrieve Context/i }));
+
+    await waitFor(() =>
+      expect(retrieveSpy).toHaveBeenCalledWith(
+        expect.objectContaining({
+          query: "meristem",
+          entity_types: ["PO:0009013"],
+          include_ontology: true,
+        }),
+      ),
+    );
+    expect(await screen.findByText(/Matched Ontology Terms \(TBox · 1\)/i)).toBeInTheDocument();
+    expect(screen.getByText(/shared query embeds: 1/i)).toBeInTheDocument();
+    expect(screen.getByText("flower meristem")).toBeInTheDocument();
+  });
 });

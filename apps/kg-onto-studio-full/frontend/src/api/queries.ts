@@ -5,12 +5,14 @@ import type {
   LogLevel,
   ModelSettingsData,
   OntologyDict,
+  OntologySearchRequest,
   ProviderCatalogProbePayload,
   ProviderProfileSavePayload,
   SimpleIngestRequest,
   SimplePdfIngestParams,
   SimpleReplaceRequest,
   SimpleRetrieveRequest,
+  SyncOntologyIndexRequest,
 } from "./types";
 
 export const queryKeys = {
@@ -20,6 +22,7 @@ export const queryKeys = {
   ingestRuns: ["simple", "ingest-runs"] as const,
   sourceDoc: (revisionId: string) => ["simple", "source", revisionId] as const,
   entityCitations: (entityId: string) => ["simple", "entity-citations", entityId] as const,
+  ontologyTerm: (termId: string) => ["simple", "ontology-term", termId] as const,
   logs: (level?: LogLevel, stage?: string) => ["logs", level ?? "ALL", stage ?? ""] as const,
 };
 
@@ -48,6 +51,52 @@ export function useSaveOntology() {
     onSuccess: () => {
       void queryClient.invalidateQueries({ queryKey: queryKeys.simpleState });
     },
+  });
+}
+
+export function useImportOntologyPreset() {
+  const queryClient = useQueryClient();
+  return useMutation({
+    mutationFn: (presetKey: string) => simpleApi.importOntologyPreset(presetKey),
+    onSuccess: () => {
+      void queryClient.invalidateQueries({ queryKey: queryKeys.simpleState });
+    },
+  });
+}
+
+export function useUploadOntologyFile() {
+  const queryClient = useQueryClient();
+  return useMutation({
+    mutationFn: (file: File) => simpleApi.uploadOntologyFile(file),
+    onSuccess: () => {
+      void queryClient.invalidateQueries({ queryKey: queryKeys.simpleState });
+    },
+  });
+}
+
+export function useSyncOntologyIndex() {
+  const queryClient = useQueryClient();
+  return useMutation({
+    mutationFn: (options?: SyncOntologyIndexRequest) => simpleApi.syncOntologyIndex(options),
+    onSuccess: () => {
+      void queryClient.invalidateQueries({ queryKey: queryKeys.simpleState });
+    },
+  });
+}
+
+export function useSearchOntology() {
+  return useMutation({
+    mutationFn: (payload: OntologySearchRequest) => simpleApi.searchOntology(payload),
+  });
+}
+
+export function useOntologyTerm(termId: string | null) {
+  return useQuery({
+    queryKey: queryKeys.ontologyTerm(termId ?? ""),
+    queryFn: ({ signal }) => simpleApi.getOntologyTerm(termId!, signal),
+    enabled: Boolean(termId),
+    staleTime: 60_000,
+    retry: false,
   });
 }
 
@@ -144,8 +193,13 @@ export function useEntityCitations(entityId: string | null) {
 export function useSyncIndex() {
   const queryClient = useQueryClient();
   return useMutation({
-    mutationFn: (options?: { force_rebuild?: boolean; retire_previous?: boolean }) =>
-      simpleApi.syncIndex(options),
+    mutationFn: (options?: {
+      force_rebuild?: boolean;
+      retire_previous?: boolean;
+      embedding_provider_id?: string | null;
+      embedding_dimension?: number | null;
+      consent?: boolean;
+    }) => simpleApi.syncIndex(options),
     onSuccess: () => {
       void queryClient.invalidateQueries({ queryKey: queryKeys.simpleState });
     },

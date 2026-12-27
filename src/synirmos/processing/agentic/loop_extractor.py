@@ -136,6 +136,52 @@ def _extract_final_text(messages: Sequence[Any]) -> str:
     return ""
 
 
+def _normalize_link_suggestions(
+    suggestions: Sequence[LinkSuggestion],
+    entities: Sequence[EntityCandidate],
+) -> list[LinkSuggestion]:
+    """Backfill mention_name/mention_class from validated entities and deduplicate by mention_key."""
+    ent_by_key = {ent.local_key: ent for ent in entities}
+    merged: dict[str, LinkSuggestion] = {}
+    order: list[str] = []
+    for sug in suggestions:
+        ent = ent_by_key.get(sug.mention_key)
+        mention_name = sug.mention_name
+        if ent is not None and (not mention_name or mention_name == sug.mention_key):
+            mention_name = ent.name
+        mention_class = sug.mention_class or (ent.class_id if ent is not None else "")
+        prev = merged.get(sug.mention_key)
+        if prev is None:
+            order.append(sug.mention_key)
+            merged[sug.mention_key] = LinkSuggestion(
+                mention_key=sug.mention_key,
+                mention_name=mention_name,
+                mention_class=mention_class,
+                status=sug.status,
+                candidates=sug.candidates,
+                exposure_fingerprint=sug.exposure_fingerprint,
+            )
+            continue
+        seen_ids = {m.entity_id for m in prev.candidates}
+        combined_cands = list(prev.candidates) + [
+            m for m in sug.candidates if m.entity_id not in seen_ids
+        ]
+        status = (
+            "ambiguous"
+            if (prev.status == "ambiguous" or sug.status == "ambiguous")
+            else prev.status
+        )
+        merged[sug.mention_key] = LinkSuggestion(
+            mention_key=prev.mention_key,
+            mention_name=prev.mention_name or mention_name,
+            mention_class=prev.mention_class or mention_class,
+            status=status,
+            candidates=tuple(combined_cands),
+            exposure_fingerprint=prev.exposure_fingerprint,
+        )
+    return [merged[k] for k in order]
+
+
 class AgenticLoopExtractor(Extractor):
     """Simple, composable 4-node LangChain/LangGraph extractor over unified search tools.
 
@@ -158,6 +204,7 @@ class AgenticLoopExtractor(Extractor):
         model_id: str | None = None,
         cache: AgentCache | None = None,
         active_slice: OntologySlice | None = None,
+        _parent: AgenticLoopExtractor | None = None,
     ) -> None:
         check_model(model)
         self._model = model
@@ -175,7 +222,13 @@ class AgenticLoopExtractor(Extractor):
         )
         self._cache = cache
         self._active_slice = active_slice
+        self._parent = _parent
         self.last_report: AgenticLoopReport = AgenticLoopReport()
+
+    def _set_report(self, report: AgenticLoopReport) -> None:
+        self.last_report = report
+        if self._parent is not None:
+            self._parent._set_report(report)
 
     @property
     def model_id(self) -> str:
@@ -256,6 +309,7 @@ class AgenticLoopExtractor(Extractor):
             model_id=self._model_id,
             cache=self._cache,
             active_slice=vocabulary_slice,
+            _parent=self,
         )
 
     def _resolve_class_id(self, raw: str) -> str:
@@ -555,13 +609,14 @@ class AgenticLoopExtractor(Extractor):
         if errors:
             return None, link_suggestions, errors, False, None
 
+        normalized_links = _normalize_link_suggestions(link_suggestions, entities)
         candidates = ExtractionCandidates(
             operation=operation,
             run_id=run_id,
             entities=tuple(entities),
             relations=tuple(relations),
         )
-        return candidates, link_suggestions, [], False, None
+        return candidates, normalized_links, [], False, None
 
     def propose(self, operation: ExtractionOperation, *, run_id: str) -> ExtractionCandidates:
         """Run the bounded 4-node LangGraph loop and return grounded, schema-checked proposals."""
@@ -598,16 +653,18 @@ class AgenticLoopExtractor(Extractor):
                 restored = ExtractionCandidates.model_validate(cached_raw["candidates"]).model_copy(
                     update={"operation": operation, "run_id": run_id}
                 )
-                self.last_report = AgenticLoopReport(
-                    cached=True,
-                    attempts=int(cached_raw.get("attempts", 0)),
-                    repairs=int(cached_raw.get("repairs", 0)),
-                    tool_steps=int(cached_raw.get("tool_steps", 0)),
-                    abstained=bool(cached_raw.get("abstained", False)),
-                    reason=cached_raw.get("reason"),
-                    seed_slice_fingerprint=cached_raw.get("seed_slice_fingerprint"),
-                    exposure_fingerprint=cached_raw.get("exposure_fingerprint"),
-                    prompt_chars=int(cached_raw.get("prompt_chars", 0)),
+                self._set_report(
+                    AgenticLoopReport(
+                        cached=True,
+                        attempts=int(cached_raw.get("attempts", 0)),
+                        repairs=int(cached_raw.get("repairs", 0)),
+                        tool_steps=int(cached_raw.get("tool_steps", 0)),
+                        abstained=bool(cached_raw.get("abstained", False)),
+                        reason=cached_raw.get("reason"),
+                        seed_slice_fingerprint=cached_raw.get("seed_slice_fingerprint"),
+                        exposure_fingerprint=cached_raw.get("exposure_fingerprint"),
+                        prompt_chars=int(cached_raw.get("prompt_chars", 0)),
+                    )
                 )
                 return restored
 
@@ -771,21 +828,23 @@ class AgenticLoopExtractor(Extractor):
         result = final_state["candidates"]
         assert result is not None
         seed_slice = final_state["seed_slice"]
-        self.last_report = AgenticLoopReport(
-            cached=False,
-            attempts=int(final_state.get("attempts", 1)),
-            repairs=int(final_state.get("repairs", 0)),
-            tool_steps=accumulator.tool_calls,
-            abstained=bool(final_state.get("abstained", False)),
-            reason=final_state.get("abstain_reason"),
-            seed_slice_fingerprint=seed_slice.slice_fingerprint,
-            exposure_fingerprint=accumulator.fingerprint,
-            tbox_exposed_ids=tuple(sorted(accumulator.tbox_term_ids)),
-            abox_exposed_ids=tuple(sorted(accumulator.abox_entity_ids)),
-            link_suggestions=tuple(final_state.get("link_suggestions") or ()),
-            tool_trace=tuple(accumulator.tool_trace),
-            prompt_chars=len(final_state.get("system_prompt", "")),
-            diagnostics=tuple(final_state.get("validation_errors") or ()),
+        self._set_report(
+            AgenticLoopReport(
+                cached=False,
+                attempts=int(final_state.get("attempts", 1)),
+                repairs=int(final_state.get("repairs", 0)),
+                tool_steps=accumulator.tool_calls,
+                abstained=bool(final_state.get("abstained", False)),
+                reason=final_state.get("abstain_reason"),
+                seed_slice_fingerprint=seed_slice.slice_fingerprint,
+                exposure_fingerprint=accumulator.fingerprint,
+                tbox_exposed_ids=tuple(sorted(accumulator.tbox_term_ids)),
+                abox_exposed_ids=tuple(sorted(accumulator.abox_entity_ids)),
+                link_suggestions=tuple(final_state.get("link_suggestions") or ()),
+                tool_trace=tuple(accumulator.tool_trace),
+                prompt_chars=len(final_state.get("system_prompt", "")),
+                diagnostics=tuple(final_state.get("validation_errors") or ()),
+            )
         )
         if self._cache is not None:
             self._cache.store(
