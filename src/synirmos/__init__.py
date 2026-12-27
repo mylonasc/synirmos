@@ -47,6 +47,12 @@ if TYPE_CHECKING:
     from .resumable import IngestHandle, IngestProgress, ResumableIngestReport
     from .retrieval.context import RetrievalContext
     from .retrieval.subgraph import StaleSubgraphCursorError, SubgraphPage
+    from .retrieval.unified_search import (
+        GraphEntityCard,
+        KnowledgeSearchService,
+        TBoxExposureReceipt,
+        UnifiedContextResult,
+    )
     from .workspace import KnowledgeBase
 
 __all__ = [
@@ -57,12 +63,14 @@ __all__ = [
     "EventKind",
     "GitHubSettings",
     "GitSettings",
+    "GraphEntityCard",
     "GraphSettings",
     "IngestCancelledError",
     "IngestEvent",
     "IngestHandle",
     "IngestProgress",
     "KnowledgeBase",
+    "KnowledgeSearchService",
     "LOG_LEVEL_ENV",
     "LabelingSettings",
     "LinkingSettings",
@@ -79,7 +87,9 @@ __all__ = [
     "RuntimeConfig",
     "StaleSubgraphCursorError",
     "SubgraphPage",
+    "TBoxExposureReceipt",
     "TimeWindow",
+    "UnifiedContextResult",
     "configure_logging",
     "get_log_level",
     "get_logger",
@@ -111,6 +121,13 @@ def __getattr__(name: str):
         return import_module(".retrieval.context", __name__).RetrievalContext
     if name in {"StaleSubgraphCursorError", "SubgraphPage"}:
         return getattr(import_module(".retrieval.subgraph", __name__), name)
+    if name in {
+        "GraphEntityCard",
+        "KnowledgeSearchService",
+        "TBoxExposureReceipt",
+        "UnifiedContextResult",
+    }:
+        return getattr(import_module(".retrieval.unified_search", __name__), name)
     raise AttributeError(f"module {__name__!r} has no attribute {name!r}")
 
 

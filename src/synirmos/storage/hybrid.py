@@ -1,5 +1,6 @@
 """Own scoped GestaltDB/LanceDB generation selection and retirement."""
 
+from collections.abc import Sequence
 from contextlib import contextmanager
 from pathlib import Path
 from threading import RLock
@@ -38,8 +39,8 @@ class ScopedGraphCandidates:
         self.reader = reader
         self._index, self._generation_id, self._check = index, generation_id, check
         self._closed = False
-        self._links: dict[str, list[GraphLink]] | None = None
-        self._inlinks: dict[str, list[GraphLink]] | None = None
+        self._links: dict[str, tuple[GraphLink, ...]] = {}
+        self._inlinks: dict[str, tuple[GraphLink, ...]] = {}
         self._equivalents: dict[str, tuple[tuple[str, ...], tuple[str, ...]]] | None = None
         self.metadata_scans: int = 0
 
@@ -62,6 +63,7 @@ class ScopedGraphCandidates:
         metadata_filter: MetadataFilter | None = None,
         sql_filter: str | None = None,
         candidate_k: int | None = None,
+        query_vector: Sequence[float] | None = None,
     ) -> tuple[GraphCandidate, ...]:
         self._ensure()
         hits = self._index.search(
@@ -72,6 +74,7 @@ class ScopedGraphCandidates:
             metadata_filter=metadata_filter,
             sql_filter=sql_filter,
             candidate_k=candidate_k,
+            query_vector=query_vector,
         )
         self.metadata_scans += self._index.last_prefilter_scans
         self._ensure()
@@ -91,12 +94,22 @@ class ScopedGraphCandidates:
             for hit in hits
         )
 
-    def _ensure_adjacency(self) -> None:
-        if self._links is not None and self._inlinks is not None:
+    def _fetch_endpoint_links(
+        self,
+        endpoint_ids: tuple[str, ...],
+        *,
+        direction: str,
+    ) -> None:
+        cache = self._links if direction == "out" else self._inlinks
+        missing = [eid for eid in sorted(set(endpoint_ids)) if eid not in cache]
+        if not missing:
             return
-        links: dict[str, list[GraphLink]] = {}
-        inlinks: dict[str, list[GraphLink]] = {}
-        for row in self._index.relation_metadata():
+        rows = self._index.relations_for_endpoints(
+            missing,
+            direction="out" if direction == "out" else "in",
+        )
+        grouped: dict[str, list[GraphLink]] = {eid: [] for eid in missing}
+        for row in rows:
             if not is_positive_world_claim(row):
                 continue
             link = GraphLink(
@@ -106,17 +119,12 @@ class ScopedGraphCandidates:
                 row["target_id"],
                 row["predicate_id"],
             )
-            links.setdefault(link.source_id, []).append(link)
-            inlinks.setdefault(link.target_id, []).append(link)
-        self._links = {
-            source: sorted(items, key=lambda link: link.relationship_id)
-            for source, items in links.items()
-        }
-        self._inlinks = {
-            target: sorted(items, key=lambda link: link.relationship_id)
-            for target, items in inlinks.items()
-        }
-        self.metadata_scans += sum(len(items) for items in links.values())
+            key = link.source_id if direction == "out" else link.target_id
+            if key in grouped:
+                grouped[key].append(link)
+        for eid, items in grouped.items():
+            cache[eid] = tuple(sorted(items, key=lambda link: link.relationship_id))
+        self.metadata_scans += len(rows)
 
     def outgoing(
         self, source_ids: tuple[str, ...], predicates: tuple[str, ...] | None, *, fanout: int
@@ -126,13 +134,13 @@ class ScopedGraphCandidates:
             raise ValueError("fanout must be a positive integer")
         if not source_ids or (predicates is not None and not predicates):
             return ()
-        self._ensure_adjacency()
+        self._fetch_endpoint_links(source_ids, direction="out")
         selected = tuple(
             link
             for source in sorted(set(source_ids))
             for link in [
                 link
-                for link in (self._links or {}).get(source, ())
+                for link in self._links.get(source, ())
                 if predicates is None or link.predicate_id in predicates
             ][:fanout]
         )
@@ -148,13 +156,13 @@ class ScopedGraphCandidates:
             raise ValueError("fanout must be a positive integer")
         if not target_ids or (predicates is not None and not predicates):
             return ()
-        self._ensure_adjacency()
+        self._fetch_endpoint_links(target_ids, direction="in")
         selected = tuple(
             link
             for target in sorted(set(target_ids))
             for link in [
                 link
-                for link in (self._inlinks or {}).get(target, ())
+                for link in self._inlinks.get(target, ())
                 if predicates is None or link.predicate_id in predicates
             ][:fanout]
         )
@@ -238,6 +246,52 @@ class HybridVectorGraphStore:
             else:
                 self.indexer.build(path, prepared, ledger)
             return LanceDBHybridIndex.describe(path)
+
+    @contextmanager
+    def open_candidates_pinned(
+        self,
+        *,
+        point,
+        graph_profile_fingerprint: str,
+        scope_builder,
+        generation_id: str,
+        ledger: BudgetLedger,
+        through_commit: int | None = None,
+    ):
+        """Pin and open candidate session in a single native temporal view."""
+        with (
+            self._lock,
+            self._readers.open_pinned(
+                point=point,
+                graph_profile_fingerprint=graph_profile_fingerprint,
+                scope_builder=scope_builder,
+                through_commit=through_commit,
+            ) as session,
+        ):
+            scope = session.scope
+            if not self.indexer.allow_proposed and scope.approvals != (ApprovalStatus.APPROVED,):
+                raise ValueError("graph hybrid retrieval requires an approved-only scope")
+            path = self._available(generation_id)
+            if not path.is_dir():
+                raise StaleIndexError("index generation is missing; build it explicitly")
+            backend = self.indexer.backend
+            identity = backend.describe(path).identity
+            if (
+                identity.generation_id != generation_id
+                or identity.scope_fingerprint != scope.fingerprint
+                or identity.configuration != self.indexer.config
+            ):
+                raise StaleIndexError(
+                    "index generation differs from the requested graph scope or recipe"
+                )
+            index = backend.open(path, identity, BudgetedEmbeddings(self.indexer.embedder, ledger))
+            candidates = ScopedGraphCandidates(
+                session.reader, index, generation_id, lambda: self._available(generation_id)
+            )
+            try:
+                yield candidates
+            finally:
+                candidates.close()
 
     @contextmanager
     def open_candidates(self, scope: GraphScope, generation_id: str, *, ledger: BudgetLedger):

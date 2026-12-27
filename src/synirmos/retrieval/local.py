@@ -3,7 +3,7 @@
 from __future__ import annotations
 
 import json
-from collections.abc import Iterable, Mapping
+from collections.abc import Iterable, Mapping, Sequence
 from dataclasses import dataclass, field
 from datetime import UTC, datetime
 from pathlib import Path
@@ -1211,6 +1211,7 @@ def _retrieve_indexed_local(
     seed_kinds: tuple[ItemKind, ...],
     candidate_k: int | None,
     passage_budget_ratio: float = 0.35,
+    query_vector: Sequence[float] | None = None,
 ) -> RetrievalContext:
     if not query.strip():
         raise ValueError(f"mode={mode!r} requires a non-blank query string")
@@ -1229,7 +1230,7 @@ def _retrieve_indexed_local(
         valid_time=datetime.fromisoformat(entry["valid_time"]),
         info_horizon=datetime.fromisoformat(entry["info_horizon"]),
     )
-    scope = _local_scope(graph, policy, pinned_point, through_commit=entry["commit_horizon"])
+    profile = OntologyBundleMapper().profile
     indexer = GraphHybridIndexer(
         config=config,
         backend=LanceDBHybridIndex,
@@ -1238,9 +1239,18 @@ def _retrieve_indexed_local(
     )
     owner = HybridVectorGraphStore(graph, index_dir, indexer)
     ledger = _sync_budget()
-    ranking_kwargs = {} if candidate_k is None else {"candidate_k": candidate_k}
+    ranking_kwargs: dict[str, Any] = {} if candidate_k is None else {"candidate_k": candidate_k}
+    if query_vector is not None:
+        ranking_kwargs["query_vector"] = query_vector
 
-    with owner.open_candidates(scope, entry["generation_id"], ledger=ledger) as candidates:
+    with owner.open_candidates_pinned(
+        point=pinned_point,
+        graph_profile_fingerprint=profile.fingerprint,
+        scope_builder=lambda pin: _scope_for_pin(policy, pin),
+        generation_id=entry["generation_id"],
+        ledger=ledger,
+        through_commit=entry["commit_horizon"],
+    ) as candidates:
         hydrator = _Hydrator(candidates.reader)
         sel = _Selection()
         _seed_indexed_channels(
@@ -1656,6 +1666,7 @@ def retrieve_local(
     max_reasoning_steps: int = 3,
     candidate_k: int | None = None,
     passage_budget_ratio: float = 0.35,
+    query_vector: Sequence[float] | None = None,
 ) -> RetrievalContext:
     """Unified local retrieval across lexical (BM25), vector, hybrid (RRF), and graph modes."""
     if mode not in _VALID_MODES:
@@ -1723,6 +1734,7 @@ def retrieve_local(
                 seed_kinds=seed_kinds,
                 candidate_k=candidate_k,
                 passage_budget_ratio=passage_budget_ratio,
+                query_vector=query_vector,
             )
         elapsed_ms = (perf_counter() - t_start) * 1000.0
         diag = result.diagnostics

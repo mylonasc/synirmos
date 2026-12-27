@@ -542,6 +542,38 @@ class LanceDBHybridIndex(HybridIndex):
         )
         return tuple(json.loads(row["metadata"]) for row in rows)
 
+    def relations_for_endpoints(
+        self,
+        endpoint_ids: Sequence[str],
+        *,
+        direction: Literal["out", "in"],
+        predicates: Sequence[str] | None = None,
+    ) -> tuple[dict, ...]:
+        """Read positive world-state relation metadata ONLY for matching endpoints via SQL."""
+        if not self._count or not endpoint_ids:
+            return ()
+        col = "col_source_id" if direction == "out" else "col_target_id"
+        escaped_ids = ", ".join(
+            "'" + eid.replace("'", "''") + "'" for eid in sorted(set(endpoint_ids))
+        )
+        clauses = [_KIND_FILTERS["relation"], "is_positive = true", f"{col} IN ({escaped_ids})"]
+        if predicates is not None:
+            pred_list = sorted(set(predicates))
+            if not pred_list:
+                return ()
+            escaped_preds = ", ".join("'" + p.replace("'", "''") + "'" for p in pred_list)
+            clauses.append(f"col_predicate IN ({escaped_preds})")
+        where_sql = " AND ".join(clauses)
+        rows = (
+            self._table.search()
+            .where(where_sql)
+            .select(["metadata"])
+            .limit(self._count)
+            .to_arrow()
+            .to_pylist()
+        )
+        return tuple(json.loads(row["metadata"]) for row in rows)
+
     def entity_metadata(self) -> tuple[dict, ...]:
         """Read projected entity metadata (including ReviewedSameAs pointers) from the sidecar."""
         if not self._count:
@@ -554,6 +586,37 @@ class LanceDBHybridIndex(HybridIndex):
             .to_list()
         )
         return tuple(json.loads(row["metadata"]) for row in rows)
+
+    def export_items_and_vectors(self) -> tuple[dict[str, IndexItem], dict[str, list[float]]]:
+        """Export all projected IndexItems and normalized vectors from this sealed generation."""
+        if not self._count:
+            return {}, {}
+        arrow_tbl = (
+            self._table.search()
+            .select(["item_id", "kind", "text", "embedding_text", "metadata", "vector"])
+            .limit(self._count)
+            .to_arrow()
+        )
+        item_ids = arrow_tbl.column("item_id").to_pylist()
+        kinds = arrow_tbl.column("kind").to_pylist()
+        texts = arrow_tbl.column("text").to_pylist()
+        emb_texts = arrow_tbl.column("embedding_text").to_pylist()
+        metas = arrow_tbl.column("metadata").to_pylist()
+        vecs = arrow_tbl.column("vector").to_pylist()
+        items: dict[str, IndexItem] = {}
+        vectors: dict[str, list[float]] = {}
+        for item_id, kind, text, emb_text, meta, vec in zip(
+            item_ids, kinds, texts, emb_texts, metas, vecs, strict=True
+        ):
+            items[item_id] = IndexItem(
+                item_id=item_id,
+                kind=kind,
+                text=text,
+                embedding_text=emb_text,
+                metadata=json.loads(meta),
+            )
+            vectors[item_id] = vec
+        return items, vectors
 
     def export_vectors(self) -> tuple[dict[str, tuple[str, list[float]]], dict[str, str]]:
         """Read existing item text/metadata hashes and vectors from this sealed generation.

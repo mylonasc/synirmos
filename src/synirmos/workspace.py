@@ -39,7 +39,10 @@ from .pipeline import (
 from .processing.ontology.hybrid_index import (
     OntologyHybridIndex,
     OntologyIndexBuildReport,
+    OntologySearchHit,
+    OntologyTermKind,
 )
+from .processing.ontology.vocabulary import OntologySlice
 from .resumable import (
     IngestCheckpointStore,
     IngestHandle,
@@ -57,6 +60,10 @@ from .retrieval.local import (
     sync_local_index,
 )
 from .retrieval.subgraph import SubgraphPage, read_local_subgraph
+from .retrieval.unified_search import (
+    KnowledgeSearchService,
+    TBoxExposureReceipt,
+)
 from .sources.text_document import CapturedDocument, capture_text
 from .storage.batches import iter_write_batches
 from .storage.errors import ReadIntegrityError
@@ -882,6 +889,47 @@ class KnowledgeBase:
         if opened is not None and target_ontology is self._ontology and embeddings is None:
             self._ontology_index_cache = opened
         return opened
+
+    def search_service(
+        self,
+        *,
+        ontology_index: OntologyHybridIndex | None = None,
+        embeddings: EmbeddingModel | None = None,
+    ) -> KnowledgeSearchService:
+        """Create a unified read-only hybrid + graph search service over TBox and ABox."""
+        return KnowledgeSearchService.from_kb(
+            self,
+            ontology_index=ontology_index,
+            embeddings=embeddings,
+        )
+
+    def search_ontology(
+        self,
+        query: str,
+        *,
+        top_k: int = 10,
+        mode: str = "hybrid",
+        kind: OntologyTermKind | None = None,
+        branch: str | None = None,
+        subset: str | None = None,
+        namespace: str | None = None,
+        expand_hops: int = 0,
+        max_classes: int = 20,
+        max_predicates: int = 8,
+    ) -> tuple[tuple[OntologySearchHit, ...], OntologySlice | None, TBoxExposureReceipt]:
+        """Convenience wrapper around :meth:`KnowledgeSearchService.search_ontology`."""
+        return self.search_service().search_ontology(
+            query,
+            top_k=top_k,
+            mode=mode,  # type: ignore[arg-type]
+            kind=kind,
+            branch=branch,
+            subset=subset,
+            namespace=namespace,
+            expand_hops=expand_hops,
+            max_classes=max_classes,
+            max_predicates=max_predicates,
+        )
 
     @property
     def last_sync(self) -> SyncReport | None:
