@@ -1224,6 +1224,281 @@ def get_source(w: Workbench, revision_id: str) -> dict[str, Any]:
     }
 
 
+def _resolve_doc_title(graph: Any, container_id: str, cprops: Mapping[str, Any]) -> str | None:
+    for field in ("filename", "title"):
+        val = cprops.get(field)
+        if isinstance(val, str) and val.strip():
+            return val.strip()
+    for rel in ("HAS_SECTION", "HAS_TABLE", "HAS_FIGURE"):
+        parents = graph.neighbors(container_id, rel, "in")
+        if parents:
+            found = graph.get_nodes_batch(parents[:1])
+            if parents[0] in found:
+                _, dprops = found[parents[0]]
+                for field in ("title", "filename", "key"):
+                    val = dprops.get(field)
+                    if isinstance(val, str) and val.strip():
+                        return val.strip()
+    for parent_id in graph.neighbors(container_id, "PART_OF", "out"):
+        found = graph.get_nodes_batch([parent_id])
+        if parent_id in found:
+            plabels, pprops = found[parent_id]
+            if "Document" in plabels:
+                for field in ("title", "filename", "key"):
+                    val = pprops.get(field)
+                    if isinstance(val, str) and val.strip():
+                        return val.strip()
+            nested = _resolve_doc_title(graph, parent_id, pprops)
+            if nested:
+                return nested
+    return None
+
+
+def _evidence_record_view(eid: str, raw_props: Mapping[str, Any]) -> dict[str, Any]:
+    ev_props_raw = raw_props.get("evidence_properties")
+    ev_props = dict(ev_props_raw) if isinstance(ev_props_raw, Mapping) else {}
+    span_raw = raw_props.get("source_span")
+    span: dict[str, Any] | None = None
+    if isinstance(span_raw, Mapping) and span_raw.get("revision_id"):
+        span = {
+            "revision_id": str(span_raw["revision_id"]),
+            "start": int(span_raw.get("start", 0)),
+            "end": int(span_raw.get("end", 0)),
+        }
+    locator = ev_props.get("locator")
+    quote = ev_props.get("quote")
+    source_inst = ev_props.get("source_instance")
+    if not isinstance(source_inst, str):
+        vis = raw_props.get("prov_visibility")
+        if isinstance(vis, Mapping) and isinstance(vis.get("source_instance"), str):
+            source_inst = vis["source_instance"]
+    return {
+        "evidence_id": eid,
+        "span": span,
+        "locator": locator if isinstance(locator, str) else None,
+        "quote": quote if isinstance(quote, str) else None,
+        "source_instance": source_inst if isinstance(source_inst, str) else None,
+        "properties": ev_props,
+    }
+
+
+def _container_passage_text(
+    ws_root: Path, graph: Any, cid: str, cprops: Mapping[str, Any], rev_id: str | None
+) -> str:
+    direct = cprops.get("text")
+    if isinstance(direct, str) and direct.strip():
+        return direct.strip()[:12_000]
+    child_ids = graph.neighbors(cid, "PART_OF", "in")
+    if child_ids:
+        child_batch = graph.get_nodes_batch(child_ids)
+        for ch_id in child_ids:
+            entry = child_batch.get(ch_id)
+            if entry is None:
+                continue
+            ch_labels, ch_props = entry
+            if "Chunk" in ch_labels:
+                txt = ch_props.get("text")
+                if isinstance(txt, str) and txt.strip():
+                    return txt.strip()[:12_000]
+    if rev_id:
+        src_text = _load_source_text(ws_root, rev_id)
+        if src_text:
+            return src_text[:12_000]
+    for field in ("caption", "heading", "title"):
+        val = cprops.get(field)
+        if isinstance(val, str) and val.strip():
+            return val.strip()
+    return ""
+
+
+def _sibling_entities_for_container(
+    graph: Any, container_id: str, focus_entity_id: str
+) -> list[dict[str, Any]]:
+    mentioned_ids = [mid for mid in graph.neighbors(container_id, "MENTIONS", "out") if mid]
+    if not mentioned_ids:
+        return []
+    m_batch = graph.get_nodes_batch(mentioned_ids)
+    out: list[dict[str, Any]] = []
+    for mid in mentioned_ids:
+        m_entry = m_batch.get(mid)
+        if m_entry is None:
+            continue
+        ml, mp = m_entry
+        if any(lbl in _INTERNAL_LABELS or lbl in _STRUCTURAL_LABELS for lbl in ml):
+            continue
+        vis = mp.get("prov_visibility")
+        approval = vis.get("approval", "proposed") if isinstance(vis, Mapping) else "proposed"
+        out.append(
+            {
+                "entity_id": mid,
+                "labels": list(ml),
+                "properties": {
+                    "name": mp.get("name") or mp.get("title") or mid,
+                    "class_id": mp.get("ontology_class") or mp.get("class_id"),
+                    "approval": approval,
+                },
+                "evidence_ids": list(mp.get("prov_evidence_ids") or []),
+                "degree": 1,
+                "is_seed": mid == focus_entity_id,
+            }
+        )
+    return out
+
+
+def _passage_from_container(
+    ws_root: Path,
+    graph: Any,
+    cid: str,
+    clabels: tuple[str, ...],
+    cprops: Mapping[str, Any],
+    *,
+    entity_id: str,
+    citations: list[dict[str, Any]],
+) -> dict[str, Any] | None:
+    kind = next(
+        (k for k in ("Section", "Table", "Figure", "Chunk", "Note", "Document") if k in clabels),
+        clabels[0] if clabels else "Passage",
+    )
+    rev_id = cprops.get("revision_id") if isinstance(cprops.get("revision_id"), str) else None
+    if not rev_id:
+        for cite in citations:
+            span = cite.get("span")
+            if isinstance(span, Mapping) and span.get("revision_id"):
+                rev_id = str(span["revision_id"])
+                break
+    text = _container_passage_text(ws_root, graph, cid, cprops, rev_id)
+    if not text:
+        return None
+    pages_raw = cprops.get("pages")
+    pages = (
+        [int(p) for p in pages_raw if isinstance(p, int)]
+        if isinstance(pages_raw, (list, tuple))
+        else ([int(cprops["page"])] if isinstance(cprops.get("page"), int) else [])
+    )
+    return {
+        "id": cid,
+        "kind": kind,
+        "title": str(
+            cprops.get("heading")
+            or cprops.get("caption")
+            or cprops.get("title")
+            or cprops.get("key")
+            or kind
+        ),
+        "document_title": _resolve_doc_title(graph, cid, cprops),
+        "pages": pages,
+        "source_key": cprops.get("source_key"),
+        "revision_id": rev_id,
+        "span_start": cprops.get("span_start"),
+        "span_end": cprops.get("span_end"),
+        "text": text,
+        "entities": _sibling_entities_for_container(graph, cid, entity_id),
+    }
+
+
+def get_entity_citations(w: Workbench | Path, entity_id: str) -> dict[str, Any]:
+    """Load all citations and grounding passages for one entity directly from GestaltDB."""
+    ws_root = w.root if isinstance(w, Workbench) else Path(w)
+    if not _kb_dir(ws_root).exists():
+        raise Missing(f"Unknown entity: {entity_id}")
+    meta = _load_meta(ws_root)
+    ontology = _build_ontology(meta.get("ontology"))
+    with _open_kb(ws_root, ontology) as kb:
+        graph = kb._graph
+        found = graph.get_nodes_batch([entity_id])
+        if entity_id not in found:
+            raise Missing(f"Unknown entity: {entity_id}")
+        ent_labels, ent_props = found[entity_id]
+        raw_ev_ids = list(ent_props.get("prov_evidence_ids") or [])
+        ev_batch = graph.get_nodes_batch(raw_ev_ids) if raw_ev_ids else {}
+        citations = [
+            _evidence_record_view(eid, ev_batch[eid][1]) for eid in raw_ev_ids if eid in ev_batch
+        ]
+
+        # 1) Direct reverse MENTIONS lookup in GestaltDB (O(degree), sub-millisecond).
+        mentioner_ids = graph.neighbors(entity_id, "MENTIONS", "in")
+        mentioner_batch = graph.get_nodes_batch(mentioner_ids) if mentioner_ids else {}
+        passages: list[dict[str, Any]] = []
+        seen_keys: set[tuple[str, str]] = set()
+        for cid in mentioner_ids:
+            entry = mentioner_batch.get(cid)
+            if entry is None:
+                continue
+            item = _passage_from_container(
+                ws_root,
+                graph,
+                cid,
+                entry[0],
+                entry[1],
+                entity_id=entity_id,
+                citations=citations,
+            )
+            if item is None:
+                continue
+            dedup = (cid, item["text"][:200])
+            if dedup not in seen_keys:
+                seen_keys.add(dedup)
+                passages.append(item)
+
+        # 2) Fallback: materialize passage directly from byte-span captured UTF-8 source.
+        if not passages:
+            seen_revs: set[str] = set()
+            for cite in citations:
+                span = cite.get("span")
+                rev = (
+                    str(span["revision_id"])
+                    if isinstance(span, Mapping) and span.get("revision_id")
+                    else None
+                )
+                if not rev or rev in seen_revs:
+                    continue
+                seen_revs.add(rev)
+                src_text = _load_source_text(ws_root, rev)
+                if not src_text:
+                    continue
+                doc_rec = next(
+                    (d for d in meta.get("documents") or [] if d.get("revision_id") == rev),
+                    None,
+                )
+                passages.append(
+                    {
+                        "id": f"source:{rev}",
+                        "kind": "Document",
+                        "title": str(doc_rec["key"]) if doc_rec else rev,
+                        "document_title": str(doc_rec["key"]) if doc_rec else None,
+                        "pages": [],
+                        "source_key": None,
+                        "revision_id": rev,
+                        "span_start": 0,
+                        "span_end": len(src_text.encode("utf-8")),
+                        "text": src_text[:12_000],
+                        "entities": [
+                            {
+                                "entity_id": entity_id,
+                                "labels": list(ent_labels),
+                                "properties": {
+                                    "name": ent_props.get("name") or entity_id,
+                                    "class_id": ent_props.get("ontology_class")
+                                    or ent_props.get("class_id"),
+                                    "approval": "proposed",
+                                },
+                                "evidence_ids": raw_ev_ids,
+                                "degree": 1,
+                                "is_seed": True,
+                            }
+                        ],
+                    }
+                )
+
+    return {
+        "entity_id": entity_id,
+        "name": str(ent_props.get("name") or ent_props.get("title") or entity_id),
+        "labels": list(ent_labels),
+        "citations": citations,
+        "passages": passages,
+    }
+
+
 def set_ontology(
     w: Workbench,
     *,

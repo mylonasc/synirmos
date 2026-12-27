@@ -9,6 +9,7 @@ interface EvidenceInspectorProps {
   selectedStructureNode?: Record<string, unknown> | null;
   selectedEdge: SubgraphEdge | null;
   activeEvidenceId: string | null;
+  extraCitations?: SubgraphEvidence[];
   onSelectNode: (nodeId: string) => void;
   onSelectEdge: (edgeId: string) => void;
   onSelectEvidence: (evidence: SubgraphEvidence) => void;
@@ -45,6 +46,7 @@ export function EvidenceInspector({
   selectedStructureNode,
   selectedEdge,
   activeEvidenceId,
+  extraCitations = [],
   onSelectNode,
   onSelectEdge,
   onSelectEvidence,
@@ -52,15 +54,32 @@ export function EvidenceInspector({
 }: EvidenceInspectorProps) {
   const nodeById = new Map(merged.entities.map((e) => [e.entity_id, e]));
   const evidenceById = new Map(merged.evidence.map((e) => [e.evidence_id, e]));
+  for (const ev of extraCitations) {
+    if (!evidenceById.has(ev.evidence_id)) {
+      evidenceById.set(ev.evidence_id, ev);
+    }
+  }
 
   if (selectedNode) {
     const primary = primaryClassOf(selectedNode);
     const palette = classColor(primary);
     const outgoing = merged.supports.filter((s) => s.source_id === selectedNode.entity_id);
     const incoming = merged.supports.filter((s) => s.target_id === selectedNode.entity_id);
-    const nodeEvidence = selectedNode.evidence_ids
-      .map((id) => evidenceById.get(id))
-      .filter((e): e is SubgraphEvidence => Boolean(e));
+    const seenEv = new Set<string>();
+    const nodeEvidence: SubgraphEvidence[] = [];
+    for (const id of selectedNode.evidence_ids) {
+      const ev = evidenceById.get(id);
+      if (ev && !seenEv.has(ev.evidence_id)) {
+        seenEv.add(ev.evidence_id);
+        nodeEvidence.push(ev);
+      }
+    }
+    for (const ev of extraCitations) {
+      if (!seenEv.has(ev.evidence_id)) {
+        seenEv.add(ev.evidence_id);
+        nodeEvidence.push(ev);
+      }
+    }
 
     return (
       <div className="flex flex-col gap-3 rounded-xl border border-slate-800 bg-slate-900/70 p-3.5">

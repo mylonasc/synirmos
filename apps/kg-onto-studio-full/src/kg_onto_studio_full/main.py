@@ -301,6 +301,8 @@ def create_app(
             )
         _LOGGER.info("KG Onto Studio ready (log_level=%s)", logs.get_log_level())
 
+    dist_dir = (frontend_dist if frontend_dist is not None else FRONTEND_DIST).resolve()
+
     @app.middleware("http")
     async def local_json(request: Request, call_next):
         if request.method == "POST":
@@ -316,7 +318,13 @@ def create_app(
                 return JSONResponse({"detail": "Cross-origin writes are disabled"}, status_code=403)
         response = await call_next(request)
         response.headers["X-Content-Type-Options"] = "nosniff"
-        if request.url.path == "/app" or request.url.path.startswith("/app/"):
+        react_built = (dist_dir / "index.html").is_file()
+        is_react_route = (
+            request.url.path == "/app"
+            or request.url.path.startswith("/app/")
+            or (request.url.path == "/" and react_built)
+        )
+        if is_react_route:
             response.headers["Content-Security-Policy"] = (
                 "default-src 'self'; style-src 'self' 'unsafe-inline'; "
                 "img-src 'self' data: blob:; frame-ancestors 'none'"
@@ -327,7 +335,7 @@ def create_app(
             response.headers["Content-Security-Policy"] = (
                 "default-src 'self'; frame-ancestors 'none'"
             )
-            if request.url.path == "/" or request.url.path.startswith("/static/"):
+            if request.url.path in {"/", "/governed"} or request.url.path.startswith("/static/"):
                 # Revalidate the UI so a page can never initialize with a previous editor.
                 response.headers["Cache-Control"] = "no-cache"
         return response
@@ -388,10 +396,17 @@ def create_app(
 
     @app.get("/", include_in_schema=False)
     def index():
+        react_index = dist_dir / "index.html"
+        if react_index.is_file():
+            return FileResponse(react_index)
+        return FileResponse(STATIC / "index.html")
+
+    @app.get("/governed", include_in_schema=False)
+    def governed_index():
         return FileResponse(STATIC / "index.html")
 
     app.mount("/static", StaticFiles(directory=STATIC), name="static")
-    _mount_react_ui(app, frontend_dist if frontend_dist is not None else FRONTEND_DIST)
+    _mount_react_ui(app, dist_dir)
     return app
 
 
@@ -657,6 +672,10 @@ def register_simple_routes(
     def simple_source(revision_id: str, w: W):
         return simple_workflow.get_source(w, revision_id)
 
+    @app.get("/api/simple/entities/{entity_id:path}/citations")
+    def simple_entity_citations(entity_id: str):
+        return simple_workflow.get_entity_citations(workspace.root, entity_id)
+
     @app.post("/api/simple/ontology")
     def simple_set_ontology(data: SimpleOntologyUpdate, w: W):
         return simple_workflow.set_ontology(w, ontology_dict=data.ontology, preset=data.preset)
@@ -773,6 +792,14 @@ def register_simple_routes(
 
 def register_model_routes(app, workbench):
     W = Annotated[Workbench, Depends(workbench)]
+
+    @app.get("/api/models/state")
+    def model_state(w: W):
+        return {
+            "settings": models.get(w).model_dump(mode="json"),
+            "providers": models.list_providers(w),
+            "capabilities": models.capabilities(),
+        }
 
     @app.post("/api/models")
     def save_models(data: models.Settings, w: W):

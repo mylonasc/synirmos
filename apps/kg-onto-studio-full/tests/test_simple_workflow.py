@@ -19,16 +19,20 @@ def _client(root):
 
 def test_simplified_tab_ui_and_assets_are_served(tmp_path):
     with _client(tmp_path) as c:
-        html = c.get("/").text
-        assert 'id="tab-governed"' in html
-        assert 'id="tab-simple"' in html
-        assert 'id="simple-workflow-nav"' in html
-        assert 'id="simple-workspace"' in html
-        assert 'id="simple-graph-viz"' in html
-        js = c.get("/static/simple-workflow.js")
-        assert js.status_code == 200
-        assert "initSimpleWorkflow" in js.text
-        assert "mountGraphSourcesViz" in js.text
+        # Governed Studio remains accessible at /governed and links to the React KB Studio at /
+        governed = c.get("/governed")
+        assert governed.status_code == 200
+        assert 'id="tab-governed"' in governed.text
+        assert 'href="/"' in governed.text
+        # Retired vanilla simple-workflow.js is removed (superseded by React SPA)
+        assert c.get("/static/simple-workflow.js").status_code == 404
+        # Dedicated /api/models/state endpoint exposes secret-safe providers & capabilities
+        ms = c.get("/api/models/state")
+        assert ms.status_code == 200
+        body = ms.json()
+        assert "capabilities" in body
+        assert "providers" in body
+        assert "settings" in body
 
 
 def test_simplified_ingest_replace_sync_retrieve_and_cypher(tmp_path):
@@ -372,6 +376,17 @@ def test_simplified_graph_viz_sources_incremental_sync_and_aurora(tmp_path):
         assert "Gateway depends on Keycloak" in src.json()["text"]
         assert c.get("/api/simple/sources/revision:missing").status_code == 404
 
+        # Direct GestaltDB citation lookup returns citations + passages for any entity
+        gw_entity = next(e for e in graph["entities"] if e["properties"]["name"] == "Gateway")
+        cite_resp = c.get(f"/api/simple/entities/{gw_entity['entity_id']}/citations")
+        assert cite_resp.status_code == 200, cite_resp.text
+        cite_body = cite_resp.json()
+        assert cite_body["name"] == "Gateway"
+        assert len(cite_body["citations"]) >= 1
+        assert len(cite_body["passages"]) >= 1
+        assert any("Gateway" in p["text"] for p in cite_body["passages"])
+        assert c.get("/api/simple/entities/entity:does-not-exist/citations").status_code == 404
+
         # Built-in Cypher presets return non-null labels/titles.
         for preset in state["cypher_presets"]:
             cypher = c.post("/api/simple/cypher", json={"query": preset["query"]})
@@ -472,6 +487,14 @@ def test_react_ui_mounted_at_app_route(tmp_path):
         create_app(tmp_path / "ws-built", env={}, frontend_dist=built_dist),
         base_url="http://localhost",
     ) as c:
+        promoted_root = c.get("/")
+        assert promoted_root.status_code == 200
+        assert "<div id='root'>OK</div>" in promoted_root.text
+        assert promoted_root.headers["Cache-Control"] == "no-cache"
+        assert (
+            "style-src 'self' 'unsafe-inline'" in promoted_root.headers["Content-Security-Policy"]
+        )
+
         root_resp = c.get("/app")
         assert root_resp.status_code == 200
         assert "<div id='root'>OK</div>" in root_resp.text
@@ -484,6 +507,10 @@ def test_react_ui_mounted_at_app_route(tmp_path):
         asset_resp = c.get("/app/assets/app.js")
         assert asset_resp.status_code == 200
         assert "console.log('ok')" in asset_resp.text
+
+        gov_resp = c.get("/governed")
+        assert gov_resp.status_code == 200
+        assert "KG Onto Studio Full" in gov_resp.text
 
 
 def test_large_ontology_presets_drammar_and_biomedical(tmp_path):
