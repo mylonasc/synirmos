@@ -14,7 +14,13 @@ from ..core.contracts import canonical_json
 from ..core.graph import GraphScope
 from ..core.logging import get_logger, log_stage
 from ..core.ports.knowledge import KnowledgeReader
-from ..embeddings.hybrid import EmbeddingModel, IndexerConfig, VectorSearch
+from ..embeddings.hybrid import (
+    ANN_AUTO_THRESHOLD,
+    EmbeddingModel,
+    IndexerConfig,
+    VectorSearch,
+    VectorSearchPolicy,
+)
 from ..retrieval.graph_hybrid import GraphHybridIndexer, PreparedGraphIndex
 from .backends.gestaltdb import GestaltGraphStore
 from .hybrid import HybridVectorGraphStore, StaleIndexError
@@ -22,8 +28,6 @@ from .mappings.ontology_bundle import OntologyBundleMapper
 from .readers import GestaltReadSessionFactory, current_commit
 
 SyncMode = Literal["noop", "incremental", "full-rebuild"]
-VectorSearchPolicy = Literal["exact", "ann", "auto"]
-ANN_AUTO_THRESHOLD = 10_000
 _LOGGER = get_logger(__name__)
 
 
