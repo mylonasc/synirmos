@@ -13,11 +13,12 @@ from collections.abc import Iterable, Mapping, Sequence
 from dataclasses import dataclass
 from pathlib import Path
 from time import perf_counter
-from typing import TYPE_CHECKING, Any, Literal, Self
+from typing import Any, Literal, Self
 
 from ...core.contracts import ArtifactSpec, json_fingerprint
 from ...core.logging import get_logger, log_stage
 from ...embeddings.hybrid import (
+    ANN_AUTO_THRESHOLD,
     EmbeddingModel,
     IndexIdentity,
     IndexItem,
@@ -26,17 +27,16 @@ from ...embeddings.hybrid import (
     SearchHit,
     SearchMode,
     VectorSearch,
+    VectorSearchPolicy,
     indexer_config_for,
 )
 from ...integrations.lancedb import LanceDBHybridIndex
 from ...retrieval.filters import combine_callbacks, combine_sql, compile_tbox_filter
-from ...storage.index_sync import ANN_AUTO_THRESHOLD, VectorSearchPolicy
 from .models import OntologyClass, OntologyProperty, OntologyStatus
 from .tbox import TBoxIndex
 from .vocabulary import OntologySlice, natural_phrase_label, slice_release
 
-if TYPE_CHECKING:
-    from ...ontology import Ontology
+OntologyLike = Any
 
 _LOGGER = get_logger(__name__)
 _CURRENT_MANIFEST = "current.json"
@@ -336,7 +336,7 @@ def _project_property_item(prop: OntologyProperty, tbox: TBoxIndex) -> IndexItem
 
 
 def project_ontology_items(
-    ontology: Ontology,
+    ontology: OntologyLike,
     *,
     include_retired: bool = False,
 ) -> tuple[tuple[IndexItem, ...], int, int]:
@@ -376,7 +376,7 @@ def resolve_tbox_vector_search(
 
 
 def ontology_index_identity(
-    ontology: Ontology,
+    ontology: OntologyLike,
     embedder: EmbeddingModel,
     *,
     item_count: int,
@@ -447,7 +447,7 @@ class OntologyHybridIndex:
 
     def __init__(
         self,
-        ontology: Ontology,
+        ontology: OntologyLike,
         backend: LanceDBHybridIndex,
         identity: IndexIdentity,
         *,
@@ -463,7 +463,7 @@ class OntologyHybridIndex:
         self._exact_lookup = _build_exact_lookup(self._tbox)
 
     @property
-    def ontology(self) -> Ontology:
+    def ontology(self) -> OntologyLike:
         return self._ontology
 
     @property
@@ -490,7 +490,7 @@ class OntologyHybridIndex:
     def build(
         cls,
         path: str | Path,
-        ontology: Ontology,
+        ontology: OntologyLike,
         *,
         embeddings: EmbeddingModel,
         vector_search: VectorSearchPolicy = "auto",
@@ -531,7 +531,7 @@ class OntologyHybridIndex:
     def open(
         cls,
         path: str | Path,
-        ontology: Ontology,
+        ontology: OntologyLike,
         *,
         embeddings: EmbeddingModel | None = None,
         include_retired: bool = False,
@@ -586,7 +586,7 @@ class OntologyHybridIndex:
     def sync(
         cls,
         directory: str | Path,
-        ontology: Ontology,
+        ontology: OntologyLike,
         *,
         embeddings: EmbeddingModel,
         vector_search: VectorSearchPolicy = "auto",
@@ -709,7 +709,7 @@ class OntologyHybridIndex:
     def open_current(
         cls,
         directory: str | Path,
-        ontology: Ontology,
+        ontology: OntologyLike,
         *,
         embeddings: EmbeddingModel | None = None,
         max_items: int | None = None,
