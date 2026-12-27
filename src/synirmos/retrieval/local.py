@@ -12,7 +12,6 @@ from typing import Any
 
 from ..core.budgets import BudgetLedger
 from ..core.context import ContextRequest, EvidenceRecord, KnowledgeQuery, ResultStatus
-from ..core.contracts import json_fingerprint
 from ..core.graph import EntityRecord, GraphScope, RelationshipRecord
 from ..core.limits import ReadLimitError, ReadLimits
 from ..core.logging import get_logger, log_stage
@@ -20,7 +19,15 @@ from ..core.models import Budgets
 from ..core.ports.knowledge import KnowledgeReader
 from ..core.primitives import ensure_utc
 from ..core.temporal import ReadPoint
-from ..embeddings.hybrid import EmbeddingModel, IndexerConfig, ItemKind, SearchMode, VectorSearch
+from ..embeddings.hybrid import (
+    EmbeddingModel,
+    IndexerConfig,
+    ItemKind,
+    SearchMode,
+    VectorSearch,
+    embedder_dimension,
+    indexer_config_for,
+)
 from ..processing.ontology.models import OntologyRelease
 from ..storage.backends.gestaltdb import GestaltGraphStore
 from ..storage.hybrid import ScopedGraphCandidates, StaleIndexError
@@ -305,16 +312,7 @@ def _build_query_plan(
 
 
 def _embedder_dimension(embedder: EmbeddingModel, *, fallback: int | None = None) -> int:
-    for attr in ("dimension", "dimensions"):
-        val = getattr(embedder, attr, None)
-        if type(val) is int and val > 0:
-            return val
-    if fallback is not None:
-        return fallback
-    sample = embedder.embed_query("dimension-probe")
-    if not sample:
-        raise ValueError("Embedding model returned an empty vector")
-    return len(sample)
+    return embedder_dimension(embedder, fallback=fallback)
 
 
 def _embedder_config(
@@ -323,23 +321,10 @@ def _embedder_config(
     fallback_dimension: int | None = None,
     vector_search: VectorSearch = "exact",
 ) -> IndexerConfig:
-    cls = type(embedder)
-    provider = str(getattr(embedder, "provider", f"{cls.__module__}.{cls.__qualname__}"))
-    model = str(getattr(embedder, "model", getattr(embedder, "model_name", cls.__qualname__)))
-    revision = str(getattr(embedder, "model_revision", getattr(embedder, "revision", "1")))
-    dimension = _embedder_dimension(embedder, fallback=fallback_dimension)
-    options = {
-        key: val
-        for key in ("model", "model_name", "base_url", "normalize", "salt", "seed")
-        if isinstance(val := getattr(embedder, key, None), (str, int, float, bool))
-    }
-    return IndexerConfig(
-        provider=provider,
-        model=model,
-        model_revision=revision,
-        model_options_fingerprint=json_fingerprint(options),
-        dimension=dimension,
+    return indexer_config_for(
+        embedder,
         projection=DEFAULT_PROJECTION,
+        fallback_dimension=fallback_dimension,
         vector_search=vector_search,
     )
 

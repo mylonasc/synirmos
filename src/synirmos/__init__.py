@@ -38,6 +38,12 @@ from .core.models import (
 if TYPE_CHECKING:
     from .ontology import Ontology
     from .pipeline import IngestCancelledError, Pipeline
+    from .processing.ontology.hybrid_index import (
+        OntologyHybridIndex,
+        OntologyIndexBuildReport,
+        OntologySearchHit,
+        OntologyTermCard,
+    )
     from .resumable import IngestHandle, IngestProgress, ResumableIngestReport
     from .retrieval.context import RetrievalContext
     from .retrieval.subgraph import StaleSubgraphCursorError, SubgraphPage
@@ -61,6 +67,10 @@ __all__ = [
     "LabelingSettings",
     "LinkingSettings",
     "Ontology",
+    "OntologyHybridIndex",
+    "OntologyIndexBuildReport",
+    "OntologySearchHit",
+    "OntologyTermCard",
     "OrchestrationSettings",
     "Pipeline",
     "RepositorySpec",
@@ -82,6 +92,13 @@ __all__ = [
 def __getattr__(name: str):
     if name == "Ontology":
         return import_module(".ontology", __name__).Ontology
+    if name in {
+        "OntologyHybridIndex",
+        "OntologyIndexBuildReport",
+        "OntologySearchHit",
+        "OntologyTermCard",
+    }:
+        return getattr(import_module(".processing.ontology.hybrid_index", __name__), name)
     if name == "KnowledgeBase":
         return import_module(".workspace", __name__).KnowledgeBase
     if name == "Pipeline":
