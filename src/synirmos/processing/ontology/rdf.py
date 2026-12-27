@@ -27,6 +27,7 @@ from .models import (
     ClassKey,
     ClassValidation,
     OntologyClass,
+    OntologyClassRelation,
     OntologyProperty,
     OntologyStatus,
     PropertyChainDeclaration,
@@ -375,6 +376,7 @@ def import_ontology_document(
     strict: bool = True,
     limits: RDFReadLimits | None = None,
     at: datetime | None = None,
+    allow_existential_restrictions: bool = False,
 ) -> ImportedOntology:
     """Rebuild a registry from a document plus an optional policy manifest.
 
@@ -401,9 +403,45 @@ def import_ontology_document(
             else None
         )
 
+    handled_bnodes: set = set()
+    if allow_existential_restrictions:
+        for bnode in sorted(
+            {
+                s
+                for s in graph.subjects(
+                    rdflib.URIRef(_RDF + "type"), rdflib.URIRef(_OWL + "Restriction")
+                )
+                if isinstance(s, rdflib.BNode)
+            },
+            key=str,
+        ):
+            on_props = list(graph.objects(bnode, rdflib.URIRef(_OWL + "onProperty")))
+            some_vals = list(graph.objects(bnode, rdflib.URIRef(_OWL + "someValuesFrom")))
+            owners = list(graph.subjects(rdflib.URIRef(_RDFS + "subClassOf"), bnode))
+            bnode_triples = list(graph.triples((bnode, None, None)))
+            if (
+                len(on_props) == 1
+                and len(some_vals) == 1
+                and len(bnode_triples) == 3
+                and owners
+                and all(local(o) is not None for o in owners)
+                and local(on_props[0]) is not None
+                and local(some_vals[0]) is not None
+            ):
+                p_id = local(on_props[0])
+                t_id = local(some_vals[0])
+                assert p_id is not None and t_id is not None
+                for owner in owners:
+                    o_id = local(owner)
+                    assert o_id is not None
+                    model.classes.setdefault(o_id, _new_item())["relations"].append((p_id, t_id))
+                handled_bnodes.add(bnode)
+
     for triple in sorted(graph, key=lambda t: tuple(str(v) for v in t)):
         subject, predicate, obj = triple
         pred, item_id = str(predicate), local(subject)
+        if subject in handled_bnodes or obj in handled_bnodes:
+            continue
         if any(isinstance(v, rdflib.BNode) for v in triple):
             model.note("blank nodes are not an exchange form", triple)
             continue
@@ -753,6 +791,10 @@ def _build_registry(
                 ClassKey(properties=tuple(group))
                 for group in _app(manifest, "classes", item_id).get("keys", ())
             ),
+            relations=tuple(
+                OntologyClassRelation(predicate_id=p_id, target_class_id=t_id)
+                for p_id, t_id in sorted(set(model.classes[item_id]["relations"]))
+            ),
         )
         for item_id in class_order
     }
@@ -813,6 +855,7 @@ def _build_registry(
 def _new_item() -> dict:
     return {
         "parents": [],
+        "relations": [],
         "domains": [],
         "ranges": [],
         "entailment": {},

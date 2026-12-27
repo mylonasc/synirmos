@@ -15,7 +15,13 @@ from dataclasses import dataclass, field
 
 from ...parsing.ontology import native_label_map, native_predicate_map
 from .artifacts import validate_release
-from .models import OntologyClass, OntologyProperty, OntologyRelease, OntologyStatus
+from .models import (
+    OntologyClass,
+    OntologyClassRelation,
+    OntologyProperty,
+    OntologyRelease,
+    OntologyStatus,
+)
 
 _TBOX_CACHE: dict[int, tuple[weakref.ReferenceType[OntologyRelease], str, TBoxIndex]] = {}
 
@@ -41,6 +47,9 @@ class TBoxIndex:
     symmetric_preds: frozenset[str]
     transitive_preds: frozenset[str]
     property_chains: tuple[tuple[str, tuple[str, ...]], ...]
+    relations_out: Mapping[str, tuple[OntologyClassRelation, ...]] = field(default_factory=dict)
+    relations_in: Mapping[str, tuple[tuple[str, str], ...]] = field(default_factory=dict)
+    external_id_to_class_id: Mapping[str, str] = field(default_factory=dict)
     _closure_cache: dict[str, tuple[tuple[str, ...], tuple[str, ...]]] = field(
         default_factory=dict, repr=False, compare=False, hash=False
     )
@@ -220,6 +229,28 @@ def build_tbox_index(release: OntologyRelease, *, validated: bool = False) -> TB
             if all(step in active_object_properties and step in id_to_pred for step in chain.steps):
                 property_chains.append((native, tuple(id_to_pred[step] for step in chain.steps)))
 
+    relations_out: dict[str, tuple[OntologyClassRelation, ...]] = {}
+    relations_in_lists: dict[str, list[tuple[str, str]]] = {}
+    external_id_to_class_id: dict[str, str] = {}
+    for cid, cls in active_classes.items():
+        if cls.external_id:
+            external_id_to_class_id[cls.external_id] = cid
+            external_id_to_class_id[cls.external_id.casefold()] = cid
+        if cls.relations:
+            active_rels = tuple(
+                r
+                for r in cls.relations
+                if r.target_class_id in active_classes
+                and r.predicate_id in active_object_properties
+            )
+            if active_rels:
+                relations_out[cid] = active_rels
+                for r in active_rels:
+                    relations_in_lists.setdefault(r.target_class_id, []).append(
+                        (r.predicate_id, cid)
+                    )
+    relations_in = {k: tuple(sorted(set(v))) for k, v in relations_in_lists.items()}
+
     return TBoxIndex(
         release_fingerprint=release.fingerprint,
         active_classes=active_classes,
@@ -238,6 +269,9 @@ def build_tbox_index(release: OntologyRelease, *, validated: bool = False) -> TB
         symmetric_preds=frozenset(symmetric_preds),
         transitive_preds=frozenset(transitive_preds),
         property_chains=tuple(sorted(set(property_chains))),
+        relations_out=relations_out,
+        relations_in=relations_in,
+        external_id_to_class_id=external_id_to_class_id,
     )
 
 
