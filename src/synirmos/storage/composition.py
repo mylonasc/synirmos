@@ -21,9 +21,11 @@ from ..core.graph import (
 from ..core.models import CoverageGap, GraphSettings
 from .batches import MappingItem, iter_write_batches
 from .readers import GestaltReadSessionFactory, PinnedReadSession
-from .write_policy import WritePolicy
+from .write_admission import WriteScope
 
 __all__ = ["open_graph_store", "publish_items", "scoped_session"]
+
+LOCAL_WORKSPACE_MARKER = ".synirmos-local-v1"
 
 
 def open_graph_store(
@@ -65,7 +67,7 @@ def publish_items(
     items: Iterable[MappingItem],
     *,
     mapper,
-    policy: WritePolicy,
+    policy: WriteScope,
     run_id: str,
     capture_id: str,
     limits: WriteLimits | None = None,

@@ -13,11 +13,11 @@ from ..core.context import ContextRequest, ContextResult, EvidenceRecord, Result
 from ..core.contracts import ArtifactSpec, json_fingerprint
 from ..core.graph import EntityRecord, GraphScope, RelationshipRecord
 from ..core.limits import ReadLimits
+from ..core.linking import normalize
 from ..core.temporal import ReadPoint
 from ..embeddings.hybrid import EmbeddingModel
 from ..parsing.ontology import class_id_for_native, native_label_map
 from ..processing.ontology.models import OntologyRelease, OntologyStatus
-from ..resolution.map import normalize
 from ..retrieval.common import positive_edge
 from ..retrieval.context import RetrievedPassage, display_name
 from ..retrieval.filters import CompiledFilter, compile_filter
@@ -25,9 +25,9 @@ from ..retrieval.graph_hybrid import evidence_filter_metadata, record_filter_met
 from ..retrieval.local import retrieve_local
 from ..storage.backends.gestaltdb import GestaltGraphStore
 from ..storage.hybrid import StaleIndexError
-from ..storage.mappings.ontology_bundle import OntologyBundleMapper
+from ..storage.ontology import LOCAL_READ_PROFILE_FINGERPRINT
 from ..storage.readers import GestaltReadSessionFactory, current_commit
-from ..storage.write_policy import WritePolicy
+from ..storage.write_admission import WriteScope
 
 MissingIndexPolicy = Literal["error", "degrade"]
 LinkDecisionStatus = Literal["reused_exact_id", "candidate", "ambiguous", "new"]
@@ -229,17 +229,16 @@ def _classes_compatible(
 
 def _prior_scope(
     graph: GestaltGraphStore,
-    policy: WritePolicy,
+    policy: WriteScope,
     point: ReadPoint,
     *,
     through_commit: int | None = None,
     extra_source_instances: tuple[str, ...] = (),
     ontology_version: str | None = None,
 ) -> GraphScope:
-    profile = OntologyBundleMapper().profile
     pin = GestaltReadSessionFactory(graph).pin(
         point=point,
-        graph_profile_fingerprint=profile.fingerprint,
+        graph_profile_fingerprint=LOCAL_READ_PROFILE_FINGERPRINT,
         through_commit=through_commit,
         ontology_release=ontology_version,
     )
@@ -303,14 +302,13 @@ def _build_exposure_result(
 
 def _load_graph_prior_snapshot(
     graph: GestaltGraphStore,
-    policy: WritePolicy,
+    policy: WriteScope,
     *,
     point: ReadPoint,
     compiled_filter: CompiledFilter,
     extra_source_instances: tuple[str, ...] = (),
     ontology_version: str | None = None,
 ) -> _GraphPriorSnapshot:
-    profile = OntologyBundleMapper().profile
     sources = tuple(sorted(set(policy.source_instances) | set(extra_source_instances)))
 
     def _build_scope(pin) -> GraphScope:
@@ -326,7 +324,7 @@ def _load_graph_prior_snapshot(
 
     with GestaltReadSessionFactory(graph).open_pinned(
         point=point,
-        graph_profile_fingerprint=profile.fingerprint,
+        graph_profile_fingerprint=LOCAL_READ_PROFILE_FINGERPRINT,
         scope_builder=_build_scope,
         ontology_release=ontology_version,
     ) as session:
@@ -382,7 +380,7 @@ def _load_graph_prior_snapshot(
 
 def _select_graph_prior(
     graph: GestaltGraphStore,
-    policy: WritePolicy,
+    policy: WriteScope,
     *,
     point: ReadPoint,
     passage_text: str,
@@ -620,7 +618,7 @@ def _select_graph_prior(
 
 def select_prior_context(
     graph: GestaltGraphStore,
-    policy: WritePolicy,
+    policy: WriteScope,
     index_dir: Path,
     *,
     strategy: Literal["graph", "hybrid"],
@@ -640,11 +638,10 @@ def select_prior_context(
 ) -> PriorContextBundle:
     """Pin and retrieve bounded eligible prior context before persisting the current batch."""
     point = ReadPoint(valid_time=observed_at, info_horizon=observed_at)
-    profile = OntologyBundleMapper().profile
     if batch_cache is not None and batch_cache.head_commit is not None:
         head = batch_cache.head_commit
     else:
-        head = current_commit(graph, point, profile.fingerprint)
+        head = current_commit(graph, point, LOCAL_READ_PROFILE_FINGERPRINT)
         if batch_cache is not None:
             batch_cache.head_commit = head
     compiled_filter = compile_filter(filters)

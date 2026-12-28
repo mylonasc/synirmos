@@ -18,7 +18,7 @@ from ..errors import GraphClosedError, GraphError, IndexNotReadyError
 
 if TYPE_CHECKING:
     from ...core.graph import GraphProfile, WriteLimits
-    from ..write_policy import WriteHistoryLimits, WritePolicy
+    from ..write_admission import WriteHistoryLimits, WriteScope
     from .gestaltdb_writes import GestaltGraphWriter
 
 
@@ -152,7 +152,7 @@ class GestaltGraphStore:
         self,
         *,
         profile: GraphProfile,
-        policy: WritePolicy,
+        policy: WriteScope,
         limits: WriteLimits | None = None,
         history_limits: WriteHistoryLimits | None = None,
     ) -> GestaltGraphWriter:

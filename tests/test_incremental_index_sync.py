@@ -252,7 +252,9 @@ def test_crash_injection_recovery_old_reader_consistency_and_retirement(tmp_path
 
         pin1 = _load_pins(kb._index_dir)["current"]
         point1 = resolve_read_point(as_of=datetime.fromisoformat(pin1["valid_time"])).point
-        scope1 = _local_scope(kb._graph, kb._policy, point1, through_commit=pin1["commit_horizon"])
+        scope1 = _local_scope(
+            kb._graph, kb._storage_scope, point1, through_commit=pin1["commit_horizon"]
+        )
         indexer = GraphHybridIndexer(
             config=_embedder_config(embedder),
             backend=LanceDBHybridIndex,

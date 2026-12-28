@@ -32,7 +32,7 @@ from ..retrieval.graph_hybrid import (
 )
 from .backends.gestaltdb import GestaltGraphStore
 from .hybrid import HybridVectorGraphStore, StaleIndexError
-from .mappings.ontology_bundle import OntologyBundleMapper
+from .ontology import LOCAL_READ_PROFILE_FINGERPRINT
 from .readers import GestaltReadSessionFactory, current_commit
 
 SyncMode = Literal["noop", "incremental", "full-rebuild"]
@@ -102,8 +102,7 @@ def inspect_index_status(
     embedder_fingerprint: str | None,
 ) -> IndexStatus:
     """Inspect whether the requested view has a ready, unretired, matching generation."""
-    profile = OntologyBundleMapper().profile
-    head = current_commit(graph, point, profile.fingerprint)
+    head = current_commit(graph, point, LOCAL_READ_PROFILE_FINGERPRINT)
     entry = (
         (pins.get("historical") or {}).get(historical_key) if is_historical else pins.get("current")
     )

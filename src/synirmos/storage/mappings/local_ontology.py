@@ -20,7 +20,7 @@ from ...core.temporal import RevisionTiming, ValidInterval
 from ...processing.ontology.artifacts import validate_release
 from ...processing.ontology.models import OntologyRelease
 from ..errors import ReadIntegrityError
-from .ontology_bundle import DEFAULT_MAX_CHUNK_BYTES, _split_utf8_chunks
+from ..ontology import DEFAULT_MAX_CHUNK_BYTES, split_utf8_chunks
 
 LABEL = "LocalOntologyDefinition"
 CHUNK_LABEL = "LocalOntologyDefinitionChunk"
@@ -78,7 +78,7 @@ def definition_writes(
         valid=ValidInterval(start=observed), observed_at=observed, info_horizon=observed
     )
     bound_vis = visibility.model_copy(update={"timing": timing})
-    parts = _split_utf8_chunks(raw, max_chunk_bytes)
+    parts = split_utf8_chunks(raw, max_chunk_bytes)
     writes: list[EntityWrite] = []
     chunk_refs: list[dict[str, Any]] = []
     for index, part in enumerate(parts):

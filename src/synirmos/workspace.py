@@ -26,7 +26,6 @@ from .extraction.prior_context import (
     LinkSuggestion,
     select_prior_context,
 )
-from .facade import KnowledgeStore, Synirmos, TrustedAccess
 from .ontology import Ontology
 from .parsing.enrichment import Enricher, Enrichment, parse_enriched
 from .parsing.registry import ParserRegistry
@@ -53,6 +52,7 @@ from .resumable import (
 )
 from .retrieval.context import RetrievalContext, RetrievalMode
 from .retrieval.local import (
+    _local_scope,
     local_index_status,
     prune_local_indexes,
     retire_local_index,
@@ -66,6 +66,9 @@ from .retrieval.unified_search import (
 )
 from .sources.text_document import CapturedDocument, capture_text
 from .storage.batches import iter_write_batches
+from .storage.composition import LOCAL_WORKSPACE_MARKER, open_graph_store
+from .storage.document import document_profile
+from .storage.document_ingest import ingest_document
 from .storage.errors import ReadIntegrityError
 from .storage.index_sync import (
     ANN_AUTO_THRESHOLD,
@@ -82,6 +85,7 @@ from .storage.local_supports import (
     merge_supports,
     withdrawal,
 )
+from .storage.mappings.document import DocumentMapper
 from .storage.mappings.enrichment import OBSERVATION_LABEL, map_enrichment, observation_id
 from .storage.mappings.local_ontology import (
     chunk_ids_for,
@@ -89,11 +93,13 @@ from .storage.mappings.local_ontology import (
     definition_writes,
     read_definition,
 )
-from .storage.write_policy import WritePolicy
+from .storage.readers import GestaltReadSessionFactory
+from .storage.write_admission import WriteScope
 
 if TYPE_CHECKING:
     from .integrations.docling.client import DoclingServeClient
     from .integrations.docling.models import DoclingConvertOptions
+    from .storage.backends.gestaltdb import GestaltGraphStore
 
 _Source = TypeVar("_Source")
 _LOGGER = get_logger(__name__)
@@ -178,15 +184,14 @@ class KnowledgeBase:
 
     def __init__(
         self,
-        store: KnowledgeStore,
+        graph: GestaltGraphStore,
         identity: UUID,
         ontology: Ontology | None = None,
         *,
         root: Path | None = None,
         embeddings: EmbeddingModel | None = None,
     ) -> None:
-        self._store = store
-        self._graph = store._store
+        self._graph = graph
         self._ontology = ontology
         self._root = root
         self._embeddings = embeddings
@@ -197,11 +202,11 @@ class KnowledgeBase:
         self._write_lock = RLock()
         self._sync_lock = RLock()
         self._source = f"local:{identity}"
-        self._policy = WritePolicy(
+        self._storage_scope = WriteScope(
             principal_id="local",
             authorization_fingerprint=json_fingerprint([self._source, "local-v1"]),
             source_instances=(self._source,),
-            collection_ids=store.collections_for(self._source, include_ontology=False),
+            collection_ids=(DocumentMapper(self._source).collection_id,),
             approvals=(ApprovalStatus.PROPOSED,),
         )
 
@@ -230,8 +235,8 @@ class KnowledgeBase:
             raise ValueError("Expected a local workspace directory, not a symlink")
         root.mkdir(mode=0o700, parents=True, exist_ok=True)
         graph = root / "graph"
-        manifest = root / ".synirmos-local-v1"
-        marker = graph / ".synirmos-local-v1"
+        manifest = root / LOCAL_WORKSPACE_MARKER
+        marker = graph / LOCAL_WORKSPACE_MARKER
         fresh = not any(root.iterdir())
         if fresh:
             identity = uuid4()
@@ -250,7 +255,9 @@ class KnowledgeBase:
             ):
                 raise ValueError("Expected an empty directory or an intact local workspace")
             identity = UUID(hex=marker.read_text(encoding="ascii"))
-        with Synirmos.open(graph, run_id="local") as store:
+        with open_graph_store(
+            graph, profile=document_profile(), run_id="local", reopen=True
+        ) as store:
             if fresh:
                 for target in (marker, manifest):
                     with target.open("x", encoding="ascii") as file:
@@ -354,7 +361,7 @@ class KnowledgeBase:
             raise ValueError("Local ingestion does not authenticate earlier source availability")
         visibility = Visibility(
             source_instance=self._source,
-            collection_ids=self._policy.collection_ids,
+            collection_ids=self._storage_scope.collection_ids,
             timing=timing,
             approval=ApprovalStatus.PROPOSED,
         )
@@ -380,7 +387,7 @@ class KnowledgeBase:
                     def _prior(passage_text: str):
                         return select_prior_context(
                             self._graph,
-                            self._policy,
+                            self._storage_scope,
                             self._index_dir,
                             strategy=strategy,
                             passage_text=passage_text,
@@ -487,7 +494,7 @@ class KnowledgeBase:
                 written_records = len(writes.entities) + len(writes.relationships)
                 if writes.entities or writes.relationships:
                     writer = self._graph.writer(
-                        profile=profile, policy=self._policy, limits=effective_limits
+                        profile=profile, policy=self._storage_scope, limits=effective_limits
                     )
                     if writer.encoded_payload_bytes(writes) <= effective_limits.max_payload_bytes:
                         writer.write(writes)
@@ -658,7 +665,7 @@ class KnowledgeBase:
             mapping=_MAPPING,
             profile_fingerprint=profile.fingerprint,
         )
-        writer = self._graph.writer(profile=profile, policy=self._policy, limits=limits)
+        writer = self._graph.writer(profile=profile, policy=self._storage_scope, limits=limits)
         for sub_batch in iter_write_batches(
             def_writes,
             context=context,
@@ -777,7 +784,9 @@ class KnowledgeBase:
                     _LOGGER.debug("No active observation found for withdrawal")
                     return None
                 profile, batch, stats = planned
-                self._graph.writer(profile=profile, policy=self._policy, limits=limits).write(batch)
+                self._graph.writer(
+                    profile=profile, policy=self._storage_scope, limits=limits
+                ).write(batch)
                 self._graph.prepare_reads()
             elapsed_ms = (perf_counter() - t_start) * 1000.0
             _LOGGER.info(
@@ -792,7 +801,7 @@ class KnowledgeBase:
     def _availability(self, instant: datetime) -> Visibility:
         return Visibility(
             source_instance=self._source,
-            collection_ids=self._policy.collection_ids,
+            collection_ids=self._storage_scope.collection_ids,
             approval=ApprovalStatus.PROPOSED,
             timing=RevisionTiming(
                 valid=ValidInterval(start=instant), observed_at=instant, info_horizon=instant
@@ -986,7 +995,7 @@ class KnowledgeBase:
         with self._sync_lock:
             report = sync_local_index(
                 self._graph,
-                self._policy,
+                self._storage_scope,
                 self._index_dir,
                 embedder=self._embeddings,
                 ontology_fingerprint=None if self._ontology is None else self._ontology.fingerprint,
@@ -1033,7 +1042,7 @@ class KnowledgeBase:
         """Retrieve bounded, cited context across lexical, vector, hybrid, or graph modes."""
         return retrieve_local(
             self._graph,
-            self._policy,
+            self._storage_scope,
             self._index_dir,
             query,
             mode=mode,
@@ -1092,7 +1101,7 @@ class KnowledgeBase:
         """Read a scoped, deterministically paginated subgraph slice with bounded work."""
         return read_local_subgraph(
             self._graph,
-            self._policy,
+            self._storage_scope,
             self._index_dir,
             embedder=self._embeddings,
             ontology_fingerprint=None if self._ontology is None else self._ontology.fingerprint,
@@ -1130,21 +1139,13 @@ class KnowledgeBase:
 
     @contextmanager
     def _read_at(self, instant, *, limits: ReadLimits | None = None):
-        policy = self._policy
-        access = TrustedAccess(
-            principal_id=policy.principal_id,
-            authorization_fingerprint=policy.authorization_fingerprint,
-            source_instances=policy.source_instances,
-            collection_ids=policy.collection_ids,
-            approvals=policy.approvals,
+        scope = _local_scope(
+            self._graph,
+            self._storage_scope,
+            ReadPoint(valid_time=instant, info_horizon=instant),
             limits=limits or ReadLimits(),
         )
-        with self._store._scoped_read(
-            activation_id=None,
-            access=access,
-            ontology_profile=None,
-            known_at=ReadPoint(valid_time=instant, info_horizon=instant),
-        ) as session:
+        with GestaltReadSessionFactory(self._graph).open(scope) as session:
             yield session.reader
 
     @staticmethod
@@ -1254,7 +1255,7 @@ class KnowledgeBase:
                     captured, visibility, prior, run_id=self._graph.run_id, limits=effective_limits
                 )
                 self._graph.writer(
-                    profile=profile, policy=self._policy, limits=effective_limits
+                    profile=profile, policy=self._storage_scope, limits=effective_limits
                 ).write(batch)
                 self._graph.prepare_reads()
                 self.withdraw_observation(self._source, replacing, at=now)
@@ -1331,7 +1332,7 @@ class KnowledgeBase:
             )
             visibility = Visibility(
                 source_instance=self._source,
-                collection_ids=self._policy.collection_ids,
+                collection_ids=self._storage_scope.collection_ids,
                 timing=timing,
                 approval=ApprovalStatus.PROPOSED,
             )
@@ -1378,14 +1379,16 @@ class KnowledgeBase:
                 if text_limits is None:
                     text_limits = enrich_limits
         with self._write_lock:
-            doc = self._store.ingest_document(
+            doc = ingest_document(
+                self._graph,
                 key,
                 key,
                 text,
                 media_type=media_type,
                 source_instance=self._source,
-                policy=self._policy,
+                scope=self._storage_scope,
                 timing=timing,
+                run_id=self._graph.run_id,
                 limits=text_limits,
                 evidence_metadata=dict(metadata) if metadata is not None else None,
             )

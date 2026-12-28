@@ -353,7 +353,7 @@ def test_graph_prior_uses_indexed_lexical_path_with_zero_embeds_and_horizon(
         cache = BatchPriorContextCache()
         bundle = select_prior_context(
             kb._graph,
-            kb._policy,
+            kb._storage_scope,
             kb._index_dir,
             strategy="graph",
             passage_text="The Arabidopsis shoot apical meristem produces new leaves.",

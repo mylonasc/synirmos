@@ -310,6 +310,10 @@ def test_incompatible_and_corrupted_stores_refused_without_destructive_upgrade(
     corrupt_dir = tmp_path / "corrupt-kb"
     with KnowledgeBase.open(corrupt_dir) as kb:
         kb.ingest_text("Original content.", key="k1")
+    for location in (corrupt_dir, corrupt_dir / "graph"):
+        with pytest.raises(ValueError, match="local workspace as a governed store"):
+            with gov.Synirmos.open(location):
+                pass
     marker = corrupt_dir / ".synirmos-local-v1"
     marker.write_text("0" * 32, encoding="ascii")
     with pytest.raises(ValueError, match="local workspace"):
@@ -402,7 +406,7 @@ def test_local_sync_lifecycle_crash_old_reader_and_withdrawal(
         assert pin_entry["generation_id"] == gen_b
         point_b = resolve_read_point(as_of=datetime.fromisoformat(pin_entry["valid_time"])).point
         scope_b = _local_scope(
-            kb._graph, kb._policy, point_b, through_commit=pin_entry["commit_horizon"]
+            kb._graph, kb._storage_scope, point_b, through_commit=pin_entry["commit_horizon"]
         )
         cfg = _embedder_config(embedder, fallback_dimension=32)
         owner = HybridVectorGraphStore(

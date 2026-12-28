@@ -32,7 +32,17 @@ and retire directly superseded code/docs in-slice as new paths reach parity.
 | S8 governance separation & consumer migration [#163](https://github.com/mylonasc/synirmos/issues/163) ([PR #183](https://github.com/mylonasc/synirmos/pull/183)) | Merged `9f7c018` · closed | **40,896 (31,995)** | **32,526** | **5,740** | 1,159 tests (91.30%), 53 example tests, 42 Studio tests, wheel smoke; `synirmos.governance`, migrated Studio/S0/notebooks/wheel smoke, S6+S7+S8 crash/withdrawal fix & [MIGRATION.md](MIGRATION.md) |
 | S9 retire superseded exports & release verification [#164](https://github.com/mylonasc/synirmos/issues/164) (`feat/s9-retire-and-verify`) | Open | **40,857 (31,995)** | **32,723** | **5,744** | 1,163 tests (91.31%), 53 example tests, 42 Studio tests, wheel smoke; top-level governance exports retired, store refusal tests, S0 vs S9 [release evidence](S9_RELEASE_EVIDENCE.md), `README`/`CHANGELOG`/`AGENTS` reconciled |
 
-**Next:** merge S9 PR after review, close `#164`, and request user approval before closing epic `#154` and merging `priority-api-simplifications` into `main`.
+**Status:** S9 and #154 are closed. The table above records the historical integration milestones.
+
+**Local/governance boundary follow-up (from 0.7.0):** `KnowledgeBase` now opens
+the embedded graph directly. The local and hosted entry points reuse document
+projection and storage-level admission without loading the hosted facade on the
+local path. Git comparisons can carry an observed author name without creating
+a person or merge decision. Verified local/hosted isolation and reopening a
+pre-refactor graph with its existing index. Source: 54,006 physical lines
+(43,425 source lines in `scripts/metrics.py`); tests: 38,249 lines; Markdown:
+6,190 lines. Next: review the boundary change. Reviewed-identity branches in
+shared search projection/traversal remain tracked in [#239](https://github.com/mylonasc/synirmos/issues/239).
 
 ## Decision and motivation
 

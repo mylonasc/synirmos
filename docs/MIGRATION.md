@@ -35,6 +35,19 @@ staging `.jsonl` journals, and **zero** `.ttl`/`.policy.json` ontology export
 files. Local extracted facts stay `ApprovalStatus.PROPOSED` and are never
 silently promoted to `APPROVED`.
 
+`KnowledgeBase` opens the embedded graph directly. The local and hosted APIs
+share document projection, byte-backed evidence and storage-level write checks,
+not the hosted lifecycle facade. Existing local v1 graphs and index pins retain
+their format. Do not point `Synirmos.open` at the workspace or its `graph/`
+subdirectory; both are marked as local stores.
+
+For deterministic Git metadata, pass captured `CommitRecord`s by SHA via
+`partial(enrich_git_changes, commits=...)`. `Commit.author` is the literal author
+name, not an account or person ID; no email or identity decision is published.
+The comparisons-only parser keeps its existing output and artifact version.
+If adding authors to previously ingested comparisons, use an explicitly new
+observation rather than replaying changed metadata under the same revision key.
+
 ## Data compatibility and rollback boundaries
 
 - **Format isolation (no silent conversion):** Local workspaces carry a private

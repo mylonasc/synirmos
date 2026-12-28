@@ -33,9 +33,9 @@ from ..core.temporal import ReadPoint
 from ..embeddings.hybrid import EmbeddingModel
 from ..processing.ontology.models import OntologyRelease
 from ..storage.backends.gestaltdb import GestaltGraphStore
-from ..storage.mappings.ontology_bundle import OntologyBundleMapper
+from ..storage.ontology import LOCAL_READ_PROFILE_FINGERPRINT
 from ..storage.readers import GestaltReadSessionFactory, current_commit
-from ..storage.write_policy import WritePolicy
+from ..storage.write_admission import WriteScope
 from .common import positive_edge
 from .context import RetrievalMode
 from .filters import CompiledFilter, compile_filter
@@ -766,7 +766,7 @@ def _load_structure_for_page_current(
 
 def _read_historical_subgraph(
     graph: GestaltGraphStore,
-    policy: WritePolicy,
+    policy: WriteScope,
     point: ReadPoint,
     *,
     document_id: str | None,
@@ -785,10 +785,9 @@ def _read_historical_subgraph(
     bool,
 ]:
     """Read an authenticated historical subgraph at ``point`` without falling back to current data."""
-    profile = OntologyBundleMapper().profile
     with GestaltReadSessionFactory(graph).open_pinned(
         point=point,
-        graph_profile_fingerprint=profile.fingerprint,
+        graph_profile_fingerprint=LOCAL_READ_PROFILE_FINGERPRINT,
         scope_builder=lambda pin: scope_for_pin(policy, pin),
     ) as session:
         full = session.reader.read(
@@ -920,7 +919,7 @@ def _read_historical_subgraph(
 
 def read_local_subgraph(
     graph: GestaltGraphStore,
-    policy: WritePolicy,
+    policy: WriteScope,
     index_dir: Path,
     *,
     embedder: EmbeddingModel | None = None,
@@ -962,8 +961,7 @@ def read_local_subgraph(
 
     t_start = perf_counter()
     local_pin = resolve_read_point(as_of=as_of, valid_time=valid_time, info_horizon=info_horizon)
-    profile = OntologyBundleMapper().profile
-    commit_horizon = current_commit(graph, local_pin.point, profile.fingerprint)
+    commit_horizon = current_commit(graph, local_pin.point, LOCAL_READ_PROFILE_FINGERPRINT)
 
     label_tuple = tuple(sorted(set(labels))) if labels is not None else None
     pred_tuple = tuple(sorted(set(predicates))) if predicates is not None else None

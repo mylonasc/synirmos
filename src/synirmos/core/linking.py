@@ -37,6 +37,13 @@ class LinkStatus(StrEnum):
     PRESERVED = "preserved"
 
 
+def normalize(name: str) -> str:
+    """Normalize a display name for comparison, never for entity identity."""
+    if not isinstance(name, str) or not name.strip():
+        raise ValueError("resolution names must be nonblank strings")
+    return " ".join(name.strip().lower().split())
+
+
 class LinkCandidate(ContractModel):
     """One scored candidate canonical entity considered for a mention.
 

@@ -1,6 +1,6 @@
-"""Simplified public API over the merged ontology internals (Stage 6).
+"""Hosted composition exposed by ``synirmos.governance``.
 
-`Synirmos.open` is the one obvious entry point. The facade composes stores,
+The facade composes stores,
 documents, bundles, scoped sessions and retrieval; it never invents
 principals, policies, or approvals — the host supplies every trust input.
 All lower-level mappers, readers, pins and policies remain importable for
@@ -15,12 +15,11 @@ from dataclasses import dataclass
 from datetime import datetime
 from pathlib import Path
 from tempfile import TemporaryDirectory
-from types import MappingProxyType
 from typing import TYPE_CHECKING
 
 from .core.context import ExposureSet
-from .core.contracts import SourceKey, json_fingerprint
-from .core.documents import ChunkOccurrence, DocumentRevision, SourceSpan, TextDocument
+from .core.contracts import json_fingerprint
+from .core.documents import ChunkOccurrence, SourceSpan
 from .core.extraction import (
     ExtractionCandidates,
     ExtractionLimits,
@@ -32,12 +31,11 @@ from .core.graph import (
     ApprovalStatus,
     ScopeGrant,
     ScopeRequest,
-    Visibility,
     WriteLimits,
 )
 from .core.limits import ReadLimits
 from .core.models import CoverageGap, ensure_utc
-from .core.parsing import ParsedDocument, TextSection
+from .core.parsing import TextSection
 from .core.ports.documents import DocumentChunker, DocumentParser
 from .core.ports.extraction import Extractor
 from .core.reasoning import PointReasoningLimits, ReasoningSession, RulePack, WorldAccessibility
@@ -49,8 +47,6 @@ from .core.supports import (
 from .core.synthesis import SynthesisDecision, SynthesisRetraction
 from .core.temporal import ReadPoint, RevisionTiming, ValidInterval
 from .extraction.profiles import profile_for_extractor, propose_and_validate
-from .parsing.chunking import ChunkingSettings, LangChainChunker
-from .parsing.text import TextParser
 from .processing.ontology.compiler import compile_schema
 from .processing.ontology.document import OntologyDocument
 from .processing.ontology.models import OntologyClass, OntologyRelease, OntologyStatus
@@ -58,10 +54,15 @@ from .processing.ontology.rdf import import_ontology_document
 from .processing.ontology.registry import OntologyRegistry
 from .resolution import ResolutionMap
 from .retrieval.retriever import retrieve
-from .sources.text_document import capture_bytes, capture_text
-from .storage.batches import MappingItem, iter_write_batches
-from .storage.composition import open_graph_store, publish_items, scoped_session
-from .storage.mappings.document import DocumentMapper, chunk_evidence_ids, project_chunk_evidence
+from .storage.batches import MappingItem
+from .storage.composition import (
+    LOCAL_WORKSPACE_MARKER,
+    open_graph_store,
+    publish_items,
+    scoped_session,
+)
+from .storage.document_ingest import IngestedDocument, ingest_document
+from .storage.mappings.document import DocumentMapper
 from .storage.mappings.evidence import EvidenceMapper
 from .storage.write_policy import WritePolicy
 
@@ -101,63 +102,6 @@ class PublishedRelease:
 
     release: OntologyRelease
     activation_id: str
-
-
-@dataclass(frozen=True)
-class IngestedDocument:
-    """Reusable captured, parsed, and chunked result from ``KnowledgeStore.ingest_document``."""
-
-    document_id: str
-    revision: DocumentRevision
-    data: bytes
-    parsed: ParsedDocument
-    chunks: tuple[ChunkOccurrence, ...]
-    collection_id: str
-    visibility: Visibility
-    chunk_evidence_ids: Mapping[str, tuple[str, ...]]
-    batches_written: int
-
-    def subject(
-        self,
-        target: ChunkOccurrence | TextSection | SourceSpan | None = None,
-        *,
-        chunk_occurrence_id: str | None = None,
-    ) -> ExtractionSubject:
-        """Build a byte-grounded ``ExtractionSubject`` for a chunk, section, or span."""
-
-        if isinstance(target, ChunkOccurrence):
-            span = target.span
-            occurrence_id = (
-                target.occurrence_id if chunk_occurrence_id is None else chunk_occurrence_id
-            )
-        else:
-            if target is None:
-                span = self.parsed.text_span
-            elif isinstance(target, TextSection):
-                span = target.span
-            elif isinstance(target, SourceSpan):
-                span = target
-            else:
-                raise TypeError(
-                    "target must be a ChunkOccurrence, TextSection, SourceSpan, or None"
-                )
-            occurrence_id = chunk_occurrence_id
-            if occurrence_id is None:
-                covering = [
-                    chunk.occurrence_id
-                    for chunk in self.chunks
-                    if chunk.span.start <= span.start and span.end <= chunk.span.end
-                ]
-                if len(covering) == 1:
-                    occurrence_id = covering[0]
-        text = span.extract(self.data).decode(self.revision.encoding)
-        return ExtractionSubject(
-            revision=self.revision,
-            span=span,
-            text=text,
-            visibility=self.visibility,
-            chunk_occurrence_id=occurrence_id,
-        )
 
 
 @dataclass(frozen=True)
@@ -746,88 +690,22 @@ class KnowledgeStore:
         at once, and returns an ``IngestedDocument`` ready for extraction or replay.
         """
 
-        active_parser = TextParser() if parser is None else parser
-        active_chunker = LangChainChunker(ChunkingSettings()) if chunker is None else chunker
-        if not isinstance(active_parser, DocumentParser):
-            raise TypeError("parser must implement DocumentParser")
-        if not isinstance(active_chunker, DocumentChunker):
-            raise TypeError("chunker must implement DocumentChunker")
-        mapper = DocumentMapper(source_instance, approval=approval)
-        visibility = Visibility(
+        return ingest_document(
+            self._store,
+            key,
+            title,
+            body,
             source_instance=source_instance,
-            collection_ids=(mapper.collection_id,),
-            approval=approval,
+            scope=policy,
             timing=timing,
-        )
-        policy.check(visibility)
-        document = TextDocument(
-            key=SourceKey(source_instance=source_instance, native_key=key),
-            title=title,
-        )
-        if isinstance(body, bytes):
-            captured = capture_bytes(
-                body,
-                document=document,
-                timing=timing,
-                media_type=media_type,
-            )
-        else:
-            captured = capture_text(
-                body,
-                document=document,
-                timing=timing,
-                media_type=media_type,
-            )
-        parsed = active_parser.parse(captured.revision, captured.data)
-        chunks = tuple(active_chunker.chunk(captured.revision, captured.data))
-        evidence_mapper = EvidenceMapper()
-        evidence_ids = chunk_evidence_ids(chunks)
-        revision_id = captured.revision.revision_id
-        effective_run_id = run_id or self._run_id
-        doc_stream = mapper.project(
-            captured.revision, parsed, chunks, captured.data, chunk_evidence_ids=evidence_ids
-        )
-
-        evidence_writer = self._store.writer(
-            profile=evidence_mapper.profile, policy=policy, limits=limits
-        )
-        doc_writer = self._store.writer(profile=mapper.profile, policy=policy, limits=limits)
-        batches_written = 0
-        for batch in iter_write_batches(
-            project_chunk_evidence(
-                captured.revision,
-                chunks,
-                captured.data,
-                visibility,
-                evidence_ids,
-                metadata=evidence_metadata,
-            ),
-            context=evidence_mapper.context(run_id=effective_run_id, operation_id=revision_id),
-            payload_size=evidence_writer.encoded_payload_bytes,
+            parser=parser,
+            chunker=chunker,
+            run_id=run_id or self._run_id,
+            approval=approval,
+            media_type=media_type,
             limits=limits,
-        ):
-            evidence_writer.write(batch)
-            batches_written += 1
-        for batch in iter_write_batches(
-            doc_stream,
-            context=mapper.context(run_id=effective_run_id, capture_id=revision_id),
-            payload_size=doc_writer.encoded_payload_bytes,
-            limits=limits,
-        ):
-            doc_writer.write(batch)
-            batches_written += 1
-        if prepare_reads:
-            self._store.prepare_reads()
-        return IngestedDocument(
-            document_id=captured.revision.document.document_id,
-            revision=captured.revision,
-            data=captured.data,
-            parsed=parsed,
-            chunks=chunks,
-            collection_id=mapper.collection_id,
-            visibility=visibility,
-            chunk_evidence_ids=MappingProxyType(evidence_ids),
-            batches_written=batches_written,
+            prepare_reads=prepare_reads,
+            evidence_metadata=evidence_metadata,
         )
 
     def ingest_text(
@@ -1009,6 +887,9 @@ class Synirmos:
 
         from .storage.ontology import ontology_bundle_profile
 
+        marker = Path(path) / LOCAL_WORKSPACE_MARKER
+        if marker.exists() or marker.is_symlink():
+            raise ValueError("Cannot open a local workspace as a governed store")
         with open_graph_store(
             path, profile=ontology_bundle_profile(), run_id=run_id, reopen=True
         ) as store:

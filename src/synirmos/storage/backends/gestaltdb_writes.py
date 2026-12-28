@@ -29,7 +29,7 @@ from ...core.graph import (
 from ...core.ports.graph import WriteReceipt
 from ..errors import GraphError, IndexNotReadyError
 from ..profiles import require_capabilities, validate_record
-from ..write_policy import WriteHistoryLimits, WritePolicy, WritePolicyError
+from ..write_admission import WriteHistoryLimits, WritePolicyError, WriteScope
 
 if TYPE_CHECKING:
     from .gestaltdb import GestaltGraphStore
@@ -224,7 +224,7 @@ class _Admission:
     """One transaction's bounded native-history admission and decode reuse."""
 
     db: GraphDB
-    policy: WritePolicy
+    policy: WriteScope
     limits: WriteHistoryLimits
     audits: dict[str, StoredWrite] = field(default_factory=dict)
     commits: dict[int, Mapping] = field(default_factory=dict)
@@ -324,7 +324,7 @@ class GestaltGraphWriter:
         owner: GestaltGraphStore,
         *,
         profile: GraphProfile,
-        policy: WritePolicy,
+        policy: WriteScope,
         limits: WriteLimits | None = None,
         history_limits: WriteHistoryLimits | None = None,
     ) -> None:
@@ -339,7 +339,7 @@ class GestaltGraphWriter:
             )
         self._owner = owner
         self.profile = GraphProfile.model_validate(profile.model_dump(mode="json"))
-        self.policy = WritePolicy.model_validate(policy.model_dump(mode="json"))
+        self.policy = WriteScope.model_validate(policy.model_dump(mode="json"))
         self.limits = WriteLimits.model_validate((limits or WriteLimits()).model_dump(mode="json"))
         self.history_limits = WriteHistoryLimits.model_validate(
             (history_limits or WriteHistoryLimits()).model_dump(mode="json")

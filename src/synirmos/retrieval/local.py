@@ -42,9 +42,9 @@ from ..storage.index_sync import (
     retire_local_generation,
     run_incremental_sync,
 )
-from ..storage.mappings.ontology_bundle import OntologyBundleMapper
+from ..storage.ontology import LOCAL_READ_PROFILE_FINGERPRINT
 from ..storage.readers import GestaltReadSessionFactory, current_commit
-from ..storage.write_policy import WritePolicy
+from ..storage.write_admission import WriteScope
 from .common import positive_edge
 from .context import (
     RetrievalContext,
@@ -330,7 +330,7 @@ def _embedder_config(
 
 
 def scope_for_pin(
-    policy: WritePolicy,
+    policy: WriteScope,
     pin,
     *,
     limits: ReadLimits = LOCAL_RETRIEVAL_READ_LIMITS,
@@ -351,16 +351,15 @@ _scope_for_pin = scope_for_pin
 
 def _local_scope(
     graph: GestaltGraphStore,
-    policy: WritePolicy,
+    policy: WriteScope,
     point: ReadPoint,
     *,
     through_commit: int | None = None,
     limits: ReadLimits = LOCAL_RETRIEVAL_READ_LIMITS,
 ) -> GraphScope:
-    profile = OntologyBundleMapper().profile
     pin = GestaltReadSessionFactory(graph).pin(
         point=point,
-        graph_profile_fingerprint=profile.fingerprint,
+        graph_profile_fingerprint=LOCAL_READ_PROFILE_FINGERPRINT,
         through_commit=through_commit,
     )
     return _scope_for_pin(policy, pin, limits=limits)
@@ -462,7 +461,7 @@ def _clear_pending(index_dir: Path) -> None:
 
 def sync_local_index(
     graph: GestaltGraphStore,
-    policy: WritePolicy,
+    policy: WriteScope,
     index_dir: Path,
     *,
     embedder: EmbeddingModel | None,
@@ -496,8 +495,7 @@ def sync_local_index(
 
     # Fast no-op check BEFORE opening a temporal read view (avoids full commit scan when unchanged).
     active_point = local_pin.point
-    profile = OntologyBundleMapper().profile
-    head = current_commit(graph, active_point, profile.fingerprint)
+    head = current_commit(graph, active_point, LOCAL_READ_PROFILE_FINGERPRINT)
     if (
         not force_rebuild
         and prev_entry is not None
@@ -600,7 +598,7 @@ def sync_local_index(
     # Pin and open in a SINGLE native temporal view to eliminate duplicate commit scans.
     with GestaltReadSessionFactory(graph).open_pinned(
         point=active_point,
-        graph_profile_fingerprint=profile.fingerprint,
+        graph_profile_fingerprint=LOCAL_READ_PROFILE_FINGERPRINT,
         scope_builder=lambda pin: _scope_for_pin(policy, pin),
     ) as session:
         _, report = run_incremental_sync(
@@ -980,12 +978,14 @@ def _resolve_pin_entry(
     else:
         config = saved_config
         active_embedder = _LexicalOnlyEmbedder()
-    profile = OntologyBundleMapper().profile
     pinned_point = ReadPoint(
         valid_time=datetime.fromisoformat(entry["valid_time"]),
         info_horizon=datetime.fromisoformat(entry["info_horizon"]),
     )
-    if current_commit(graph, pinned_point, profile.fingerprint) != entry["commit_horizon"]:
+    if (
+        current_commit(graph, pinned_point, LOCAL_READ_PROFILE_FINGERPRINT)
+        != entry["commit_horizon"]
+    ):
         raise StaleIndexError("Workspace changed since index was built; call kb.sync_index()")
     return entry, config, active_embedder
 
@@ -1195,7 +1195,7 @@ def _expand_indexed_hops(
 
 def _retrieve_indexed_local(
     graph: GestaltGraphStore,
-    policy: WritePolicy,
+    policy: WriteScope,
     index_dir: Path,
     query: str,
     plan: _QueryPlan,
@@ -1230,7 +1230,6 @@ def _retrieve_indexed_local(
         valid_time=datetime.fromisoformat(entry["valid_time"]),
         info_horizon=datetime.fromisoformat(entry["info_horizon"]),
     )
-    profile = OntologyBundleMapper().profile
     indexer = GraphHybridIndexer(
         config=config,
         backend=LanceDBHybridIndex,
@@ -1245,7 +1244,7 @@ def _retrieve_indexed_local(
 
     with owner.open_candidates_pinned(
         point=pinned_point,
-        graph_profile_fingerprint=profile.fingerprint,
+        graph_profile_fingerprint=LOCAL_READ_PROFILE_FINGERPRINT,
         scope_builder=lambda pin: _scope_for_pin(policy, pin),
         generation_id=entry["generation_id"],
         ledger=ledger,
@@ -1494,7 +1493,7 @@ def _expand_graph_hops(
 
 def _retrieve_graph_local(
     graph: GestaltGraphStore,
-    policy: WritePolicy,
+    policy: WriteScope,
     query: str,
     plan: _QueryPlan,
     *,
@@ -1524,10 +1523,9 @@ def _retrieve_graph_local(
             "mode='graph' requires entity_ids, relationship_ids, labels, relations, "
             "entity_types, filters, or a query"
         )
-    profile = OntologyBundleMapper().profile
     with GestaltReadSessionFactory(graph).open_pinned(
         point=local_pin.point,
-        graph_profile_fingerprint=profile.fingerprint,
+        graph_profile_fingerprint=LOCAL_READ_PROFILE_FINGERPRINT,
         scope_builder=lambda pin: _scope_for_pin(policy, pin),
     ) as session:
         scope = session.scope
@@ -1636,7 +1634,7 @@ def _retrieve_graph_local(
 
 def retrieve_local(
     graph: GestaltGraphStore,
-    policy: WritePolicy,
+    policy: WriteScope,
     index_dir: Path,
     query: str = "",
     *,
