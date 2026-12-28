@@ -13,3 +13,4 @@ def test_multilang_repository_example(tmp_path: Path):
     assert result["c2_symbols"] == [{"name": "Gateway", "language": "python"}]
     assert result["languages"] == ["python", "typescript"]
     assert result["markdown_sections"] == [{"heading": "Architecture"}]
+    assert result["commit_author"] == "Ada"
