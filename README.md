@@ -104,7 +104,7 @@ uv run python scripts/metrics.py       # complexity, maintainability, LOC
 uv build                               # wheel + sdist under dist/
 ```
 
-Every push and pull request runs `scripts/check.py` across Python 3.11, 3.12, and 3.13 plus the `apps/kg-onto-studio-full` regression suite via [GitHub Actions](.github/workflows/quality.yml). See [docs/PUBLISHING.md](docs/PUBLISHING.md) for PyPI trusted-publishing releases and [CHANGELOG.md](CHANGELOG.md) for migration notes.
+Every push and pull request runs `scripts/check.py` across Python 3.11, 3.12, and 3.13 plus the `apps/kg-onto-studio-full` and `apps/repo_intelligence` suites via [GitHub Actions](.github/workflows/quality.yml). See [docs/PUBLISHING.md](docs/PUBLISHING.md) for PyPI trusted-publishing releases and [CHANGELOG.md](CHANGELOG.md) for migration notes.
 
 ## Package structure
 
