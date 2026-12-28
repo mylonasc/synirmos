@@ -288,7 +288,6 @@ class KnowledgeSearchService:
 
         return retrieve_local(
             self._kb._graph,
-            self._kb._policy,
             self._kb._index_dir,
             query,
             mode=mode,

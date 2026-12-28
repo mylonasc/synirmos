@@ -25,7 +25,7 @@ def require_arguments(
         raise ValueError("retrieval bounds must be positive integers (hops may be zero)")
     if reader.scope != scope:
         raise ValueError("retrieval scope differs from the borrowed reader")
-    if scope.approvals != (ApprovalStatus.APPROVED,):
+    if not isinstance(scope, GraphScope) or scope.approvals != (ApprovalStatus.APPROVED,):
         raise ValueError("retrieval requires an approved-only scope")
     if expected_release_id is not None and (
         not isinstance(expected_release_id, str) or not expected_release_id.strip()

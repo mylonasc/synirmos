@@ -16,7 +16,7 @@ from gestaltdb.reasoning.protocols import Evidence
 from gestaltdb.reasoning.typed import TypedFact
 
 from ..core.context import ContextRequest, ResultStatus
-from ..core.graph import ApprovalStatus
+from ..core.graph import ApprovalStatus, GraphScope
 from ..core.limits import ReadUsage
 from ..core.ports.knowledge import KnowledgeReader
 from ..core.reasoning import (
@@ -191,7 +191,8 @@ class GestaltPointReasoningSession:
         self._program_context = None
         self._scope = reader.scope
         if (
-            self._scope.approvals != (ApprovalStatus.APPROVED,)
+            not isinstance(self._scope, GraphScope)
+            or self._scope.approvals != (ApprovalStatus.APPROVED,)
             or self._scope.snapshot.ontology_release is None
         ):
             raise ValueError(

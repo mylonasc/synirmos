@@ -11,23 +11,22 @@ from typing import Any, Literal
 
 from ..core.context import ContextRequest, ContextResult, EvidenceRecord, ResultStatus
 from ..core.contracts import ArtifactSpec, json_fingerprint
-from ..core.graph import EntityRecord, GraphScope, RelationshipRecord
+from ..core.graph import EntityRecord, ReadView, RelationshipRecord
 from ..core.limits import ReadLimits
+from ..core.linking import normalize
 from ..core.temporal import ReadPoint
 from ..embeddings.hybrid import EmbeddingModel
 from ..parsing.ontology import class_id_for_native, native_label_map
 from ..processing.ontology.models import OntologyRelease, OntologyStatus
-from ..resolution.map import normalize
 from ..retrieval.common import positive_edge
 from ..retrieval.context import RetrievedPassage, display_name
 from ..retrieval.filters import CompiledFilter, compile_filter
 from ..retrieval.graph_hybrid import evidence_filter_metadata, record_filter_metadata
 from ..retrieval.local import retrieve_local
 from ..storage.backends.gestaltdb import GestaltGraphStore
+from ..storage.document import LOCAL_READ_PROFILE_FINGERPRINT
 from ..storage.hybrid import StaleIndexError
-from ..storage.mappings.ontology_bundle import OntologyBundleMapper
 from ..storage.readers import GestaltReadSessionFactory, current_commit
-from ..storage.write_policy import WritePolicy
 
 MissingIndexPolicy = Literal["error", "degrade"]
 LinkDecisionStatus = Literal["reused_exact_id", "candidate", "ambiguous", "new"]
@@ -90,7 +89,7 @@ _INTERNAL_LABELS: frozenset[str] = frozenset(
 class _GraphPriorSnapshot:
     """Frozen, batch-scoped graph-prior snapshot avoiding repeated full scans."""
 
-    scope: GraphScope
+    scope: ReadView
     incomplete: bool
     admitted_entities: Mapping[str, EntityRecord]
     admitted_edges: tuple[RelationshipRecord, ...]
@@ -145,7 +144,7 @@ class PriorContextBundle:
     valid_time: str
     info_horizon: str
     generation_id: str | None
-    scope: GraphScope | None
+    scope: ReadView | None
     exposure_result: ContextResult | None
     entities: tuple[EntityRecord, ...]
     relationships: tuple[RelationshipRecord, ...]
@@ -229,30 +228,18 @@ def _classes_compatible(
 
 def _prior_scope(
     graph: GestaltGraphStore,
-    policy: WritePolicy,
     point: ReadPoint,
     *,
     through_commit: int | None = None,
-    extra_source_instances: tuple[str, ...] = (),
     ontology_version: str | None = None,
-) -> GraphScope:
-    profile = OntologyBundleMapper().profile
+) -> ReadView:
     pin = GestaltReadSessionFactory(graph).pin(
         point=point,
-        graph_profile_fingerprint=profile.fingerprint,
+        graph_profile_fingerprint=LOCAL_READ_PROFILE_FINGERPRINT,
         through_commit=through_commit,
         ontology_release=ontology_version,
     )
-    sources = tuple(sorted(set(policy.source_instances) | set(extra_source_instances)))
-    return GraphScope(
-        principal_id=policy.principal_id,
-        authorization_fingerprint=policy.authorization_fingerprint,
-        snapshot=pin,
-        collection_ids=policy.collection_ids,
-        source_instances=sources,
-        approvals=policy.approvals,
-        limits=_PRIOR_READ_LIMITS,
-    )
+    return ReadView(snapshot=pin, limits=_PRIOR_READ_LIMITS)
 
 
 def _entity_projects(
@@ -286,7 +273,7 @@ def _neighbor_name_map(
 
 
 def _build_exposure_result(
-    scope: GraphScope,
+    scope: ReadView,
     entities: tuple[EntityRecord, ...],
     relationships: tuple[RelationshipRecord, ...],
     evidence: tuple[EvidenceRecord, ...],
@@ -303,31 +290,15 @@ def _build_exposure_result(
 
 def _load_graph_prior_snapshot(
     graph: GestaltGraphStore,
-    policy: WritePolicy,
     *,
     point: ReadPoint,
     compiled_filter: CompiledFilter,
-    extra_source_instances: tuple[str, ...] = (),
     ontology_version: str | None = None,
 ) -> _GraphPriorSnapshot:
-    profile = OntologyBundleMapper().profile
-    sources = tuple(sorted(set(policy.source_instances) | set(extra_source_instances)))
-
-    def _build_scope(pin) -> GraphScope:
-        return GraphScope(
-            principal_id=policy.principal_id,
-            authorization_fingerprint=policy.authorization_fingerprint,
-            snapshot=pin,
-            collection_ids=policy.collection_ids,
-            source_instances=sources,
-            approvals=policy.approvals,
-            limits=_PRIOR_READ_LIMITS,
-        )
-
     with GestaltReadSessionFactory(graph).open_pinned(
         point=point,
-        graph_profile_fingerprint=profile.fingerprint,
-        scope_builder=_build_scope,
+        graph_profile_fingerprint=LOCAL_READ_PROFILE_FINGERPRINT,
+        scope_builder=lambda pin: ReadView(snapshot=pin, limits=_PRIOR_READ_LIMITS),
         ontology_release=ontology_version,
     ) as session:
         scope = session.scope
@@ -382,7 +353,6 @@ def _load_graph_prior_snapshot(
 
 def _select_graph_prior(
     graph: GestaltGraphStore,
-    policy: WritePolicy,
     *,
     point: ReadPoint,
     passage_text: str,
@@ -392,7 +362,6 @@ def _select_graph_prior(
     requested_strategy: str,
     effective_strategy: str,
     diagnostics: tuple[str, ...],
-    extra_source_instances: tuple[str, ...] = (),
     ontology_version: str | None = None,
     batch_cache: BatchPriorContextCache | None = None,
     index_dir: Path | None = None,
@@ -413,7 +382,6 @@ def _select_graph_prior(
             try:
                 indexed_ctx = retrieve_local(
                     graph,
-                    policy,
                     index_dir,
                     passage_text,
                     mode="lexical",
@@ -429,7 +397,6 @@ def _select_graph_prior(
             except StaleIndexError:
                 indexed_ctx = retrieve_local(
                     graph,
-                    policy,
                     index_dir,
                     passage_text,
                     mode="lexical",
@@ -449,9 +416,7 @@ def _select_graph_prior(
         if indexed_ctx is not None:
             scope = _prior_scope(
                 graph,
-                policy,
                 point,
-                extra_source_instances=extra_source_instances,
                 ontology_version=ontology_version,
             )
             ent_ids = tuple(sorted({e.id for e in indexed_ctx.entities}))
@@ -514,10 +479,8 @@ def _select_graph_prior(
     if snapshot is None:
         snapshot = _load_graph_prior_snapshot(
             graph,
-            policy,
             point=point,
             compiled_filter=compiled_filter,
-            extra_source_instances=extra_source_instances,
             ontology_version=ontology_version,
         )
         if batch_cache is not None:
@@ -620,7 +583,6 @@ def _select_graph_prior(
 
 def select_prior_context(
     graph: GestaltGraphStore,
-    policy: WritePolicy,
     index_dir: Path,
     *,
     strategy: Literal["graph", "hybrid"],
@@ -635,20 +597,17 @@ def select_prior_context(
     max_tokens: int = 800,
     reasoning: bool = False,
     on_missing_index: MissingIndexPolicy = "error",
-    subject_source_instance: str | None = None,
     batch_cache: BatchPriorContextCache | None = None,
 ) -> PriorContextBundle:
     """Pin and retrieve bounded eligible prior context before persisting the current batch."""
     point = ReadPoint(valid_time=observed_at, info_horizon=observed_at)
-    profile = OntologyBundleMapper().profile
     if batch_cache is not None and batch_cache.head_commit is not None:
         head = batch_cache.head_commit
     else:
-        head = current_commit(graph, point, profile.fingerprint)
+        head = current_commit(graph, point, LOCAL_READ_PROFILE_FINGERPRINT)
         if batch_cache is not None:
             batch_cache.head_commit = head
     compiled_filter = compile_filter(filters)
-    extra_sources = (subject_source_instance,) if subject_source_instance else ()
     ont_version = None if ontology_release is None else ontology_release.version
 
     # Empty first batch: zero prior records exist yet; do not fail on missing index.
@@ -673,7 +632,6 @@ def select_prior_context(
     if strategy == "graph":
         return _select_graph_prior(
             graph,
-            policy,
             point=point,
             passage_text=passage_text,
             compiled_filter=compiled_filter,
@@ -682,7 +640,6 @@ def select_prior_context(
             requested_strategy=strategy,
             effective_strategy="graph",
             diagnostics=(),
-            extra_source_instances=extra_sources,
             ontology_version=ont_version,
             batch_cache=batch_cache,
             index_dir=index_dir,
@@ -694,7 +651,6 @@ def select_prior_context(
     if batch_cache is not None and batch_cache.index_missing and on_missing_index == "degrade":
         return _select_graph_prior(
             graph,
-            policy,
             point=point,
             passage_text=passage_text,
             compiled_filter=compiled_filter,
@@ -703,7 +659,6 @@ def select_prior_context(
             requested_strategy="hybrid",
             effective_strategy="graph",
             diagnostics=("prior-context-index-missing",),
-            extra_source_instances=extra_sources,
             ontology_version=ont_version,
             batch_cache=batch_cache,
         )
@@ -713,7 +668,6 @@ def select_prior_context(
         try:
             ctx = retrieve_local(
                 graph,
-                policy,
                 index_dir,
                 passage_text,
                 mode="hybrid",
@@ -732,7 +686,6 @@ def select_prior_context(
             # generation ONLY when we verify no future record exceeds observed_at.
             ctx = retrieve_local(
                 graph,
-                policy,
                 index_dir,
                 passage_text,
                 mode="hybrid",
@@ -751,7 +704,6 @@ def select_prior_context(
                 batch_cache.index_missing = True
             return _select_graph_prior(
                 graph,
-                policy,
                 point=point,
                 passage_text=passage_text,
                 compiled_filter=compiled_filter,
@@ -760,7 +712,6 @@ def select_prior_context(
                 requested_strategy="hybrid",
                 effective_strategy="graph",
                 diagnostics=("prior-context-index-missing",),
-                extra_source_instances=extra_sources,
                 ontology_version=ont_version,
                 batch_cache=batch_cache,
             )
@@ -770,9 +721,7 @@ def select_prior_context(
     # (observed_at > batch time) are STRICTLY excluded even if present in the current index!
     scope = _prior_scope(
         graph,
-        policy,
         point,
-        extra_source_instances=extra_sources,
         ontology_version=ont_version,
     )
     entity_ids = tuple(sorted({e.id for e in ctx.entities}))

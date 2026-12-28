@@ -48,10 +48,10 @@ from ..core.linking import (
     LinkingReport,
     LinkProposal,
     LinkStatus,
+    normalize,
 )
 from ..core.logging import get_logger, log_stage
 from ..core.ports.linking import EntityLinker
-from .map import normalize
 
 if TYPE_CHECKING:
     from langchain_core.language_models.chat_models import BaseChatModel

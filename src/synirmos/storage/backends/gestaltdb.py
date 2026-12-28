@@ -17,8 +17,8 @@ from ...core.models import GraphSettings, ensure_utc
 from ..errors import GraphClosedError, GraphError, IndexNotReadyError
 
 if TYPE_CHECKING:
-    from ...core.graph import GraphProfile, WriteLimits
-    from ..write_policy import WriteHistoryLimits, WritePolicy
+    from ...core.graph import GraphProfile, WriteHistoryLimits, WriteLimits
+    from ..write_policy import WritePolicy
     from .gestaltdb_writes import GestaltGraphWriter
 
 
@@ -36,6 +36,7 @@ class GestaltGraphStore:
         self._db = db
         self._run_id = run_id
         self._closed = False
+        self._local_dataset = False
         self._node_indexes = tuple(node_indexes)
         self._edge_indexes = tuple(edge_indexes)
 
@@ -98,6 +99,11 @@ class GestaltGraphStore:
         return self._run_id
 
     @property
+    def database_id(self) -> str:
+        """Native dataset identity, also carried by snapshot pins."""
+        return self._db.database_id
+
+    @property
     def is_closed(self) -> bool:
         return self._closed
 
@@ -152,7 +158,7 @@ class GestaltGraphStore:
         self,
         *,
         profile: GraphProfile,
-        policy: WritePolicy,
+        policy: WritePolicy | None = None,
         limits: WriteLimits | None = None,
         history_limits: WriteHistoryLimits | None = None,
     ) -> GestaltGraphWriter:

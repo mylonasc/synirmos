@@ -35,12 +35,13 @@ def publish_induced_release(
     is written only afterwards and records intent, not proof of activation
     (Refs #119).
     """
-    from ...core.graph import ApprovalStatus
+    from ...core.graph import ApprovalStatus, GraphScope
 
     if current_scope.snapshot.ontology_release is not None:
         raise ValueError("publication requires a fresh scope without a release override")
     if (
-        mapper.approval != ApprovalStatus.APPROVED
+        not isinstance(current_scope, GraphScope)
+        or mapper.approval != ApprovalStatus.APPROVED
         or current_scope.approvals != (ApprovalStatus.APPROVED,)
         or current_scope.source_instances != (mapper.source_instance,)
         or current_scope.collection_ids != (mapper.collection_id,)

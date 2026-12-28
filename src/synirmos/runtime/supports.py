@@ -7,6 +7,7 @@ from ..core.contracts import contract_id
 from ..core.extraction import ClaimFrame, ClaimPolarity, EvidenceSpan
 from ..core.graph import (
     ApprovalStatus,
+    GraphScope,
     GraphWriteBatch,
     Properties,
     RelationshipWrite,
@@ -106,7 +107,8 @@ def revise_published_support(
     change = ReviewedSupportChange.model_validate(change.model_dump(mode="json"))
     scope = reader.scope
     if (
-        scope.approvals != (ApprovalStatus.APPROVED,)
+        not isinstance(scope, GraphScope)
+        or scope.approvals != (ApprovalStatus.APPROVED,)
         or ontology.activation_id != scope.snapshot.ontology_release
         or ontology.context.request.scope != scope
     ):

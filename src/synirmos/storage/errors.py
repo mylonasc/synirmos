@@ -17,3 +17,7 @@ class IndexNotReadyError(GraphError):
 
 class ReadIntegrityError(GraphError):
     """Retained native history or its neutral audit cannot be authenticated."""
+
+
+class WritePolicyError(GraphError):
+    """The remaining hosted writer policy does not admit this write."""

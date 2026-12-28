@@ -20,7 +20,7 @@ ontology = Ontology.from_dict({
     },
 })
 
-with KnowledgeBase.open("./knowledge", ontology=ontology, embeddings=HashEmbeddings(32)) as kb:
+with KnowledgeBase.open("./knowledge", ontology=ontology, embeddings=HashEmbeddings(dimension=32)) as kb:
     first = kb.ingest_text(
         "Gateway depends on Keycloak.",
         key="guide",

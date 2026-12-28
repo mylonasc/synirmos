@@ -11,6 +11,8 @@ EDGE_INDEXES: tuple[str, ...] = ()
 NODE_LABELS = ("Document", "Section", "Chunk")
 EDGE_TYPES = (PART_OF, NEXT_CHUNK)
 
+LOCAL_READ_PROFILE_FINGERPRINT = json_fingerprint("synirmos:local-read-v2")
+
 
 def document_profile() -> GraphProfile:
     return GraphProfile(

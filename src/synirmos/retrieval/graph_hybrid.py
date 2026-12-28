@@ -8,7 +8,7 @@ from ..core.budgets import BudgetLedger
 from ..core.context import ContextRequest, ContextResult, EvidenceRecord, ResultStatus
 from ..core.contracts import ArtifactSpec, contract_id, json_fingerprint
 from ..core.extraction import ClaimPolarity
-from ..core.graph import ApprovalStatus, EntityRecord, RelationshipRecord
+from ..core.graph import ApprovalStatus, EntityRecord, GraphScope, ReadView, RelationshipRecord
 from ..core.models import CoverageGap, CoverageStatus
 from ..core.ports.knowledge import KnowledgeReader
 from ..embeddings.budgeted import BudgetedEmbeddings
@@ -146,10 +146,14 @@ class GraphHybridUnavailable(RuntimeError):
         super().__init__("hybrid indexing requires a complete, gap-free graph selection")
 
 
-def _read(reader: KnowledgeReader, *, allow_proposed: bool = False) -> ContextResult:
-    scope = reader.scope
-    if not allow_proposed and scope.approvals != (ApprovalStatus.APPROVED,):
+def require_index_view(scope: ReadView) -> None:
+    if isinstance(scope, GraphScope) and scope.approvals != (ApprovalStatus.APPROVED,):
         raise ValueError("graph hybrid retrieval requires an approved-only scope")
+
+
+def _read(reader: KnowledgeReader) -> ContextResult:
+    scope = reader.scope
+    require_index_view(scope)
     request = ContextRequest(subject_id=_PROJECTION, scope=scope)
     result = reader.read(request)
     if result.request != request:
@@ -543,7 +547,6 @@ class GraphHybridIndexer:
     backend: type[HybridIndex]
     embedder: EmbeddingModel
     text_projection: GraphTextProjection | None = None
-    allow_proposed: bool = False
 
     def __post_init__(self) -> None:
         if (self.config.projection == DEFAULT_PROJECTION) != (self.text_projection is None):
@@ -552,7 +555,7 @@ class GraphHybridIndexer:
             )
 
     def prepare(self, reader: KnowledgeReader) -> PreparedGraphIndex:
-        context = _read(reader, allow_proposed=self.allow_proposed)
+        context = _read(reader)
         projected = _project_with_text(context, self.text_projection)
         identity = IndexIdentity(
             scope_fingerprint=context.request.scope.fingerprint,

@@ -4,10 +4,12 @@
 
 Start with [Ada’s staff note](../examples/onto_kg/notebooks/00_quickstart.ipynb): **Who employs Ada, and which line says so?** The [notebook paths](../examples/onto_kg/README.md) explain each step with independent examples.
 
-1. **Decide what to store.** For searchable passages use [`ingest_document` or `ingest_text`](../examples/onto_kg/simplified_lifecycle.py) via `from synirmos import Synirmos, TrustedAccess`. Both default to proposed visibility and do not extract domain facts. For relationships, define a [versioned ontology](ONTOLOGY_COMPILATION.md) with classes, predicates and allowed endpoints.
-2. **Describe the input.** Capture once. Use [plain text or Markdown](TEXT_PIPELINE.md), or [implement `DocumentParser`](../examples/onto_kg/notebooks/custom_parser.ipynb) and inject `parser=`/`chunker=` directly into `ingest_document`. Sections describe structure; chunks set the passages a model or search index sees. Both refer to original bytes.
-3. **Populate the graph.** Map trusted structured records directly with `kg.publish_records(...)` or a [writer and policy](STORAGE_PROFILES.md). For prose, open a reusable `kg.publisher(...)` (or call lower-level [validation](GUIDED_EXTRACTION.md), [pipeline entity linking](RESOLUTION.md#pipeline-entity-linking), and [publication](RESOLUTION.md) directly), inspect proposed entities, relations, and cross-document links against the source, and publish with an explicit `ReviewDecision`. A correct quote can still support a mistaken interpretation.
-4. **Ask a question.** [Choose a read path](SEARCH_PATHS.md). For a small graph, `retrieve` scans the authorized context. For repeated searches, build a generation once per approved snapshot using any configured [LLM provider](LLM_HYBRID_RAG.md) and use `retrieve_indexed` for selected records and citations. [Measure read costs](READ_PATH_PERFORMANCE.md) before choosing limits. Set `SYNIRMOS_LOG_LEVEL=DEBUG` (or `INFO`) for stage-contextualized backend logs.
+1. **Define what belongs in the graph.** Import `KnowledgeBase`, `Ontology` and `Pipeline` from `synirmos`. Start with `Ontology.structural()` for repository structure or `Ontology.from_dict(...)` for domain classes, predicates and allowed endpoints.
+2. **Capture and describe the source.** Use `kb.ingest_text(...)` for text or `kb.ingest(..., parser=...)` for [custom enrichment](../examples/onto_kg/notebooks/custom_parser.ipynb) and [multi-language repositories](../examples/onto_kg/multilang_repository.py).
+3. **Optionally extract from passages.** Supply `Pipeline(extractor=...)` for ontology-guided proposals. Both deterministic and model-derived local records are readable in the local workspace without staging or approval. A correct quote can still support a mistaken interpretation.
+4. **Ask a question.** Use `kb.cypher(...)` or `kb.retrieve(..., mode="graph")` against the embedded graph. With the `rag` extra, run `kb.sync_index()` before lexical, vector or hybrid retrieval. See [read paths](SEARCH_PATHS.md) for tradeoffs.
+
+For hosted review, approved releases, or reversible identity decisions, import from **`synirmos.governance`**. See the [governed lifecycle](../examples/onto_kg/simplified_lifecycle.py) and [migration guide](MIGRATION.md).
 
 ## Maintain a graph
 

@@ -22,12 +22,13 @@ GestaltDB transaction. See the [structural graph guide](docs/STRUCTURAL_GRAPH.md
 
 ## Local workspace
 
-`KnowledgeBase.open(path)` is the S1A entry point for a trusted, single-owner
-local directory. It creates a `graph/` subdirectory with a private local-v1 marker
-and a distinct source identity. Keep the entire directory together. The marker
-distinguishes formats; it does not authenticate users. Use one writer and a
-trusted filesystem. Existing `Synirmos.open` stores and shared hosts retain
-explicit grants and policies; no automatic adoption or format conversion.
+`KnowledgeBase.open(path)` opens a trusted, single-owner local directory. Its v2
+marker distinguishes the local dataset from legacy and hosted layouts; it is
+not an access control. Reads select committed data at a bounded snapshot, and
+writes validate graph and history invariants without knowing who the caller is.
+Use one writer on a trusted filesystem. Applications choose workspace datasets
+before opening them. While the legacy hosted workflow remains, it retains its
+existing checks; neither format is silently adopted or converted. See [#241](https://github.com/mylonasc/synirmos/issues/241).
 
 `ingest_text(text, key=...)` captures UTF-8 plain text with proposed visibility.
 Validity defaults to first capture. Backdating `valid_from` never backdates

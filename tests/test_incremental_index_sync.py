@@ -2,7 +2,9 @@
 
 from __future__ import annotations
 
+import json
 from datetime import UTC, datetime
+from shutil import copytree
 
 import pytest
 
@@ -13,12 +15,51 @@ from synirmos.embeddings.hash import HashEmbeddings
 from synirmos.integrations.lancedb import LanceDBHybridIndex
 from synirmos.parsing.enrichment import Enricher
 from synirmos.retrieval.graph_hybrid import GraphHybridIndexer
-from synirmos.retrieval.local import _embedder_config, _local_scope, resolve_read_point
+from synirmos.retrieval.local import _embedder_config, _local_view, resolve_read_point
 from synirmos.storage.hybrid import HybridVectorGraphStore, StaleIndexError
 
 T1 = datetime(2025, 3, 1, tzinfo=UTC)
 T2 = datetime(2025, 5, 1, tzinfo=UTC)
 T3 = datetime(2025, 7, 1, tzinfo=UTC)
+
+
+def test_copied_index_is_not_ready_or_reused_for_another_dataset(tmp_path):
+    embedder = HashEmbeddings(dimension=32)
+    first, second = tmp_path / "first", tmp_path / "second"
+    with KnowledgeBase.open(first, embeddings=embedder) as kb:
+        kb.ingest_text("Apollo only", key="note")
+        original = kb.sync_index()
+    with KnowledgeBase.open(second, embeddings=embedder) as kb:
+        kb.ingest_text("Hermes only", key="note")
+        copytree(first / "index", second / "index")
+        assert kb.index_status().reason == "dataset-changed"
+        with pytest.raises(StaleIndexError, match="different dataset"):
+            kb.retrieve("Apollo", mode="hybrid")
+        assert kb.sync_index() != original
+        assert kb.last_sync.mode == "full-rebuild"
+        assert kb.last_sync.reused_vectors == 0
+        assert any(c.quote == "Hermes only" for c in kb.retrieve("Hermes", mode="hybrid").citations)
+
+
+def test_stale_read_view_recipe_rebuilds_instead_of_noop(tmp_path):
+    embedder = HashEmbeddings(dimension=32)
+    with KnowledgeBase.open(tmp_path, embeddings=embedder) as kb:
+        kb.ingest_text("Apollo telemetry", key="note")
+        original = kb.sync_index()
+        pins_path = kb._index_dir / "pins.json"
+        pins = json.loads(pins_path.read_text(encoding="utf-8"))
+        pins["current"]["read_view_recipe"] = "sha256:" + "0" * 64
+        pins_path.write_text(json.dumps(pins), encoding="utf-8")
+        status = kb.index_status()
+        assert not status.ready
+        assert status.reason == "view-changed"
+        with pytest.raises(StaleIndexError, match="read view changed"):
+            kb.retrieve("Apollo", mode="hybrid")
+        rebuilt = kb.sync_index()
+        assert rebuilt != original
+        assert kb.last_sync.mode == "full-rebuild"
+        assert kb.index_status().ready
+        assert kb.retrieve("Apollo", mode="hybrid").citations
 
 
 class CountingEmbeddings:
@@ -252,12 +293,11 @@ def test_crash_injection_recovery_old_reader_consistency_and_retirement(tmp_path
 
         pin1 = _load_pins(kb._index_dir)["current"]
         point1 = resolve_read_point(as_of=datetime.fromisoformat(pin1["valid_time"])).point
-        scope1 = _local_scope(kb._graph, kb._policy, point1, through_commit=pin1["commit_horizon"])
+        scope1 = _local_view(kb._graph, point1, through_commit=pin1["commit_horizon"])
         indexer = GraphHybridIndexer(
             config=_embedder_config(embedder),
             backend=LanceDBHybridIndex,
             embedder=embedder,
-            allow_proposed=True,
         )
         owner = HybridVectorGraphStore(kb._graph, kb._index_dir, indexer)
         with owner.open_candidates(scope1, gen1, ledger=BudgetLedger(Budgets())) as old_reader:

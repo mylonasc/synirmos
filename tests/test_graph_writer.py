@@ -23,6 +23,7 @@ from synirmos.core.graph import (
     VersionIntent,
     Visibility,
     WriteContext,
+    WriteHistoryLimits,
     WriteLimits,
     WriteOperation,
 )
@@ -39,7 +40,7 @@ from synirmos.storage.backends.gestaltdb_writes import (
 )
 from synirmos.storage.errors import GraphClosedError, GraphError, IndexNotReadyError
 from synirmos.storage.profiles import ProfileViolationError
-from synirmos.storage.write_policy import WriteHistoryLimits, WritePolicy, WritePolicyError
+from synirmos.storage.write_policy import WritePolicy, WritePolicyError
 
 VALID = datetime(2026, 11, 1, tzinfo=UTC)
 OBSERVED = datetime(2026, 11, 28, tzinfo=UTC)
@@ -431,13 +432,13 @@ def test_unmanaged_existing_data_is_rejected_not_silently_migrated(world, histor
 
 
 def test_missing_and_retracted_endpoints_cannot_publish_partial_batches(world):
-    with pytest.raises(WritePolicyError, match="endpoint"):
+    with pytest.raises(WriteConflictError, match="endpoint"):
         world.writer().write(world.batch((entity(),), (relationship(),)))
     assert world.commits() == []
     seed(world)
     world.writer().write(world.batch((retract(entity("b"), "b:retract"),)))
     edge = relationship(intent=VersionIntent(version_key="ab:v2"))
-    with pytest.raises(WritePolicyError, match="endpoint"):
+    with pytest.raises(WriteConflictError, match="endpoint"):
         world.writer().write(world.batch(relationships=(edge,)))
     assert len(world.commits()) == 2
 

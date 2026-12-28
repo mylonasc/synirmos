@@ -26,7 +26,7 @@ from synirmos.processing.ontology.document import OntologyDocument
 from synirmos.processing.ontology.models import OntologyClass, OntologyProperty
 from synirmos.resolution.linking import ExactNameEntityLinker, apply_link_proposals
 from synirmos.retrieval.graph_hybrid import GraphHybridIndexer
-from synirmos.retrieval.local import _embedder_config, _load_pins, _local_scope, resolve_read_point
+from synirmos.retrieval.local import _embedder_config, _load_pins, _local_view, resolve_read_point
 from synirmos.storage.hybrid import HybridVectorGraphStore, StaleIndexError
 
 HAS_LANCEDB = importlib.util.find_spec("lancedb") is not None
@@ -310,7 +310,11 @@ def test_incompatible_and_corrupted_stores_refused_without_destructive_upgrade(
     corrupt_dir = tmp_path / "corrupt-kb"
     with KnowledgeBase.open(corrupt_dir) as kb:
         kb.ingest_text("Original content.", key="k1")
-    marker = corrupt_dir / ".synirmos-local-v1"
+    for location in (corrupt_dir, corrupt_dir / "graph"):
+        with pytest.raises(ValueError, match="local workspace as a governed store"):
+            with gov.Synirmos.open(location):
+                pass
+    marker = corrupt_dir / ".synirmos-local-v2"
     marker.write_text("0" * 32, encoding="ascii")
     with pytest.raises(ValueError, match="local workspace"):
         with KnowledgeBase.open(corrupt_dir):
@@ -401,14 +405,12 @@ def test_local_sync_lifecycle_crash_old_reader_and_withdrawal(
         pin_entry = _load_pins(kb._index_dir)["current"]
         assert pin_entry["generation_id"] == gen_b
         point_b = resolve_read_point(as_of=datetime.fromisoformat(pin_entry["valid_time"])).point
-        scope_b = _local_scope(
-            kb._graph, kb._policy, point_b, through_commit=pin_entry["commit_horizon"]
-        )
+        scope_b = _local_view(kb._graph, point_b, through_commit=pin_entry["commit_horizon"])
         cfg = _embedder_config(embedder, fallback_dimension=32)
         owner = HybridVectorGraphStore(
             kb._graph,
             kb._index_dir,
-            GraphHybridIndexer(cfg, LanceDBHybridIndex, embedder, allow_proposed=True),
+            GraphHybridIndexer(cfg, LanceDBHybridIndex, embedder),
         )
         with owner.open_candidates(scope_b, gen_b, ledger=BudgetLedger(Budgets())) as old_view:
             replaced = kb.replace_text(

@@ -190,6 +190,39 @@ for name in sys.modules:
     )
 
 
+def test_local_workflow_does_not_load_governance_implementations(tmp_path):
+    code = """
+import sys
+from synirmos import KnowledgeBase, Ontology, Pipeline
+from synirmos.core.graph import ApprovalStatus
+from synirmos.extraction.fakes import CapitalizedMentionFake
+
+ontology = Ontology.from_dict({'entities': ['Component']})
+with KnowledgeBase.open('kb', ontology=ontology) as kb:
+    report = kb.ingest_text('Gateway', key='note', pipeline=Pipeline(
+        extractor=CapitalizedMentionFake(ontology.schema), context='structural',
+    ))
+    assert kb.document('note') == report.document
+    assert report.document.approval == ApprovalStatus.PROPOSED
+    assert kb.retrieve(mode='graph', labels=('Component',)).citations
+    kb.replace_text('Proxy', key='note', replacing=report.document.revision_id)
+
+for name in sys.modules:
+    assert not name.startswith((
+        'synirmos.facade', 'synirmos.governance', 'synirmos.staging', 'synirmos.runtime',
+        'synirmos.storage.write_policy', 'synirmos.storage.mappings.ontology_bundle',
+        'synirmos.storage.mappings.equality', 'synirmos.storage.identity_resolution',
+        'synirmos.resolution.map',
+    )), name
+"""
+    subprocess.run(
+        [sys.executable, "-c", code],
+        cwd=tmp_path,
+        env={**os.environ, "PYTHONPATH": str(ROOT / "src")},
+        check=True,
+    )
+
+
 def test_implementations_use_domain_packages_not_flat_aliases():
     aliases = {f"synirmos.{module}" for module in MODULES}
     source_root = ROOT / "src"

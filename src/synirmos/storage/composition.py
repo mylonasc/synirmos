@@ -11,6 +11,7 @@ from __future__ import annotations
 from collections.abc import Callable, Iterable, Iterator
 from contextlib import contextmanager
 from pathlib import Path
+from typing import TYPE_CHECKING
 
 from ..core.graph import (
     GraphProfile,
@@ -21,9 +22,14 @@ from ..core.graph import (
 from ..core.models import CoverageGap, GraphSettings
 from .batches import MappingItem, iter_write_batches
 from .readers import GestaltReadSessionFactory, PinnedReadSession
-from .write_policy import WritePolicy
+
+if TYPE_CHECKING:
+    from .write_policy import WritePolicy
 
 __all__ = ["open_graph_store", "publish_items", "scoped_session"]
+
+LOCAL_WORKSPACE_MARKER = ".synirmos-local-v2"
+LEGACY_WORKSPACE_MARKER = ".synirmos-local-v1"
 
 
 def open_graph_store(

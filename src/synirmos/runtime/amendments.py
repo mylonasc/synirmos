@@ -21,6 +21,7 @@ def require_review_head_scope(reader, ontology, *, label: str) -> GraphScope:
     is_at_head = getattr(reader, "is_at_head", None)
     if (
         not callable(is_at_head)
+        or not isinstance(scope, GraphScope)
         or scope.approvals != (ApprovalStatus.APPROVED,)
         or ontology.activation_id != scope.snapshot.ontology_release
         or ontology.context.request.scope != scope
