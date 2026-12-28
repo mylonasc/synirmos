@@ -9,7 +9,7 @@ Start with [Ada’s staff note](../examples/onto_kg/notebooks/00_quickstart.ipyn
 3. **Optionally extract from passages.** Supply `Pipeline(extractor=...)` for ontology-guided proposals. Both deterministic and model-derived local records are readable in the local workspace without staging or approval. A correct quote can still support a mistaken interpretation.
 4. **Ask a question.** Use `kb.cypher(...)` or `kb.retrieve(..., mode="graph")` against the embedded graph. With the `rag` extra, run `kb.sync_index()` before lexical, vector or hybrid retrieval. See [read paths](SEARCH_PATHS.md) for tradeoffs.
 
-For hosted review, approved releases, or reversible identity decisions, import from **`synirmos.governance`**. See the [governed lifecycle](../examples/onto_kg/simplified_lifecycle.py) and [migration guide](MIGRATION.md).
+For opt-in staged KG proposals, versioned ontology induction/activation, reversible entity merges, or bounded point/epistemic reasoning over `KnowledgeBase`, see the [staged lifecycle example](../examples/onto_kg/simplified_lifecycle.py) and [migration guide](MIGRATION.md).
 
 ## Maintain a graph
 

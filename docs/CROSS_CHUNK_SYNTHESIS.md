@@ -52,14 +52,12 @@ review replays the same version instead of writing a new one.
 Profile `synirmos:reviewed-synthesis` v1, source `synthesis:reviewed`. One
 decision node per claim (`synthesis_id` is endpoint- and content-derived),
 carrying the full audited decision payload and citing exactly its own evidence
-IDs. Because synthesis writes pin the exact ontology activation, their
-`WriteContext.ontology_release` is the activation ID and the `WritePolicy` must
-match it; document/resolved/evidence writes keep the host policy without a
-release. Retraction is `WriteOperation.RETRACT` over the exact current version,
+IDs. `WriteContext.ontology_release` pins the exact ontology activation ID.
+Retraction is `WriteOperation.RETRACT` over the exact current version,
 retaining the audited payload for history.
 
-Facade entry points: `KnowledgeStore.record_synthesis(session, decision,
-revisions)` and `KnowledgeStore.retract_synthesis(session, retraction)`.
+Entry points: `kb.record_synthesis(decision, ontology_release=..., revisions=...)`
+and `kb.retract_synthesis(retraction, ontology_release=...)`.
 
 ## Version and scope decisions
 

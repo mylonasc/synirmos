@@ -69,14 +69,19 @@ Install the optional `rag` extra (`uv sync --extra rag`) for `lexical`, `vector`
 | Incremental GestaltDB ↔ LanceDB sync & crash recovery | [incremental_sync.py](examples/onto_kg/incremental_sync.py) |
 | All three migrated S0 reference workloads end-to-end | [s0_migrated.py](examples/onto_kg/s0_migrated.py) |
 
-## Governed & hosted applications (`synirmos.governance`)
+## Opt-in lifecycle staging, ontology evolution & reasoning
 
-Local `KnowledgeBase` workspaces store single-owner `proposed` facts and never silently promote candidates to `approved`. Applications that require explicit trust boundaries (`WritePolicy`, `TrustedAccess`), durable review journals (`StagingStore`, `ReviewDecision`), approved ontology release activations, reversible identity merges, specialist rule/epistemic reasoning, or durable SQLite job queues (`SqliteJobQueue`, `JobDispatcher`) import explicitly from **`synirmos.governance`**:
+Ordinary `KnowledgeBase` workflows create zero staging journals, policy files, or job queues. When an application needs change-lifecycle control (staging extracted entities/relations or induced ontology terms before applying them), reversible entity merges, cross-passage synthesis, or Datalog / modal reasoning, those workflows run directly over the same `KnowledgeBase` and neutral `ReadView` — with **zero** user authorization principals, `WritePolicy`, or `TrustedAccess` objects:
 
-- [Migration guide & governance boundaries](docs/MIGRATION.md) (old-to-new call table, extras matrix, data compatibility & rollback)
-- [Governed lifecycle example](examples/onto_kg/simplified_lifecycle.py) · [Guided extraction & review notebook](examples/onto_kg/notebooks/03_guided_extraction.ipynb)
-- [Drammar + *The Hound of the Baskervilles*](examples/drammar_sherlock/README.md) (specialist temporal, epistemic, and rule-pack reasoning)
-- [KG Onto Studio Full](apps/kg-onto-studio-full/README.md) (interactive governed web application with managed job worker)
+- **Staged KG changes:** `staging = kb.staging("./staging.jsonl", release=rel)` → `staging.propose(...)` → `staging.stage(...)` → `staging.apply(..., decision=ReviewDecision(...))` (from `synirmos.staging`). Unpublished proposals stay outside the committed graph until applied.
+- **Staged ontology changes:** `kb.publish_ontology(...)`, `kb.stage_ontology_induction(...)`, and `kb.apply_ontology_induction(...)` validate and activate immutable ontology versions while keeping historical snapshots reproducible.
+- **Bounded reasoning & entity resolution:** `kb.read_view(...)`, `kb.reasoning(...)`, `kb.publish_rule_pack(...)`, `kb.publish_world_accessibility(...)`, `kb.merge_entities(...)` / `kb.unmerge_entities(...)`, and `kb.record_synthesis(...)`.
+
+See:
+- [Migration guide & lifecycle boundaries](docs/MIGRATION.md) (old-to-new call table, extras matrix, data compatibility & rollback)
+- [Staged lifecycle example](examples/onto_kg/simplified_lifecycle.py) · [Guided extraction & staging notebook](examples/onto_kg/notebooks/03_guided_extraction.ipynb)
+- [Drammar + *The Hound of the Baskervilles*](examples/drammar_sherlock/README.md) (temporal, epistemic, and rule-pack reasoning over `KnowledgeBase`)
+- [KG Onto Studio Full](apps/kg-onto-studio-full/README.md) (interactive web application owning its own local SQLite job worker)
 
 See [docs/README.md](docs/README.md), [PROJECT_SPEC.md](PROJECT_SPEC.md), and [S9 release evidence](docs/S9_RELEASE_EVIDENCE.md) for architecture guarantees and before/after measurements.
 
@@ -105,23 +110,21 @@ Every push and pull request runs `scripts/check.py` across Python 3.11, 3.12, an
 
 ```text
 src/synirmos/
-  workspace.py           # ordinary KnowledgeBase local workspace (ingest, replace, cypher, sync_index, retrieve)
+  workspace.py           # single KnowledgeBase entry point (ingest, staging, ontology evolution, cypher, sync_index, retrieve, reasoning)
   ontology.py            # direct Ontology authoring, structural packs, compose, native label maps
   pipeline.py            # declarative Pipeline connecting parsers, ontologies, prior context & extractors
   enrichment.py          # pure Enricher, parse_enriched, ParserRegistry entry points
-  governance.py          # explicit governed store, review/publication, specialist reasoning & job-queue exports
-  facade.py              # governed Synirmos.open() / KnowledgeStore / KnowledgePublisher / Session implementation
-  core/                  # neutral validated contracts, primitives, paging, config, budgets, logging, ports
+  core/                  # neutral validated contracts, ReadView, primitives, paging, config, budgets, logging, ports
   sources/               # explicit document capture and Git history capture
   parsing/               # pure enrichment, structural ontology packs, Python/TS/MD/Git/registry
-  context/               # scoped empty/in-memory/graph-backed context selection
+  context/               # pinned empty/in-memory/graph-backed context selection
   extraction/            # neutral schema/profile/validation seam, simple extract(), prior context, GLiNER, fakes
-  staging/               # durable candidate review journals (governed path)
-  resolution/            # pluggable entity linkers, qualified identities, reviewed reversible merges
+  staging/               # opt-in KG proposal staging ledger (StagingStore) & KnowledgeStaging workflow
+  resolution/            # pluggable entity linkers, qualified identities, reversible merges
   embeddings/            # hybrid/vector index contracts, budgets, HashEmbeddings
   retrieval/             # unified RetrievalContext, SQL filter pushdown, bounded reasoning, hybrid projection
-  integrations/          # LLMProvider/LLMProviderFactory (OpenAI/Ollama) and LanceDB sidecars
-  processing/            # ontology lifecycle/induction, JERE agent, general entity linking
-  storage/               # GestaltDB persistence, mappers, scoped readers, incremental sync, local supports
-  runtime/               # governed publication, amendments, SQLite job queue and managed worker
+  integrations/          # LLMProvider/LLMProviderFactory (OpenAI/Ollama), Docling, and LanceDB sidecars
+  processing/            # ontology compilation/induction/TBox hybrid index, JERE & agentic loops, entity linking
+  storage/               # GestaltDB persistence, mappers, pinned ReadView readers, incremental sync, point/epistemic reasoning
+  runtime/               # atomic staged publication, support revisions, reversible merges, synthesis
 ```

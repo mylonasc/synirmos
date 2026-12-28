@@ -45,15 +45,24 @@ pre-refactor graph with its existing index. Source: 54,006 physical lines
 review. The full gate passed (91.04% coverage, 1,296 library/example tests, 3 opt-in
 skips, installed-wheel smoke), as did 54 Studio tests. Reviewed-identity search: [#239](https://github.com/mylonasc/synirmos/issues/239).
 
-**Authorization phase-out, slice 1 ([#241](https://github.com/mylonasc/synirmos/issues/241)):**
-Local reads, sidecar sync, and extraction context use a dataset pin and bounds
-instead of a caller grant. Local writes keep integrity checks without a policy
-or synthetic actor. The local v2 layout rejects v1; indexes are dataset-bound.
-This slice removes `storage.write_admission` (−1 module, −64 physical source
-lines, unchanged class count). Ruff, 227 focused regressions and 54 Studio tests
-passed. The legacy hosted facade still enforces its own checks. Next: retire it
-and its authorization contracts, keeping useful lifecycle operations over
-`KnowledgeBase`.
+**Authorization phase-out & lifecycle simplification ([#241](https://github.com/mylonasc/synirmos/issues/241), [#239](https://github.com/mylonasc/synirmos/issues/239)):**
+Retired `synirmos.facade`, `synirmos.governance`, `storage/write_policy.py`,
+`ScopeGrant`, `ScopeRequest`, `GraphScope`, `WritePolicy`, `WritePolicyError`,
+`TrustedAccess`, and `scoped_session`, and moved the SQLite job queue
+(`runtime/jobs.py`, `job_worker.py`, `extraction_jobs.py`) into Studio
+(`apps/kg-onto-studio-full/src/kg_onto_studio_full/job_runtime/`). Local and
+staged workflows now share `KnowledgeBase` and neutral `ReadView` pins, with
+opt-in KG/ontology lifecycle staging (`KnowledgeBase.staging` / `synirmos.staging`,
+`publish_ontology`, `stage_ontology_induction`, `apply_ontology_induction`),
+bounded reasoning, reversible merges, and synthesis directly on `KnowledgeBase`.
+`ReviewedSameAs` equivalence projection/bridging is opt-in
+(`include_equivalence=False` default, [#239](https://github.com/mylonasc/synirmos/issues/239)).
+`read_view_recipe` is now checked on incremental index sync and pin lookup.
+Metrics: **161 modules** (−5), **52,005 physical source lines** (−2,001;
+41,804 SLOC, −1,621), **35,815 test lines** (−2,434), **6,186 docs MD lines** (−5).
+Verified with full library tests (≥90% coverage), 56 example/notebook tests
+(all 24 notebooks + Drammar Sherlock), 120 Studio tests (94 full + 26 studio),
+and installed-wheel smoke.
 
 ## Decision and motivation
 
