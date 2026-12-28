@@ -10,7 +10,7 @@ from pydantic import TypeAdapter
 from ..core.budgets import BudgetLedger
 from ..core.contracts import SHA256
 from ..core.extraction import is_positive_world_claim
-from ..core.graph import ApprovalStatus, GraphScope
+from ..core.graph import ReadView
 from ..core.ports.knowledge import KnowledgeReader, ReadSessionClosedError
 from ..embeddings.budgeted import BudgetedEmbeddings
 from ..embeddings.hybrid import IndexIdentity, ItemKind, MetadataFilter, SearchMode, VectorReference
@@ -236,7 +236,7 @@ class HybridVectorGraphStore:
             raise StaleIndexError("index generation is missing; build it explicitly")
         return path
 
-    def build(self, scope: GraphScope, ledger: BudgetLedger) -> LanceDBGeneration:
+    def build(self, scope: ReadView, ledger: BudgetLedger) -> LanceDBGeneration:
         """Build or verify the exact generation; never reuse a retired generation."""
         with self._lock, self._readers.open(scope) as session:
             prepared = self.indexer.prepare(session.reader)
@@ -269,8 +269,6 @@ class HybridVectorGraphStore:
             ) as session,
         ):
             scope = session.scope
-            if not self.indexer.allow_proposed and scope.approvals != (ApprovalStatus.APPROVED,):
-                raise ValueError("graph hybrid retrieval requires an approved-only scope")
             path = self._available(generation_id)
             if not path.is_dir():
                 raise StaleIndexError("index generation is missing; build it explicitly")
@@ -294,10 +292,8 @@ class HybridVectorGraphStore:
                 candidates.close()
 
     @contextmanager
-    def open_candidates(self, scope: GraphScope, generation_id: str, *, ledger: BudgetLedger):
+    def open_candidates(self, scope: ReadView, generation_id: str, *, ledger: BudgetLedger):
         """Rank without rebuilding the graph projection. Trust the private, sealed sidecar."""
-        if not self.indexer.allow_proposed and scope.approvals != (ApprovalStatus.APPROVED,):
-            raise ValueError("graph hybrid retrieval requires an approved-only scope")
         with self._lock, self._readers.open(scope) as session:
             path = self._available(generation_id)
             if not path.is_dir():
@@ -323,7 +319,7 @@ class HybridVectorGraphStore:
 
     def search(
         self,
-        scope: GraphScope,
+        scope: ReadView,
         generation_id: str,
         query: str,
         *,
@@ -352,7 +348,7 @@ class HybridVectorGraphStore:
             return hits
 
     def resolve(
-        self, scope: GraphScope, reference: VectorReference, *, ledger: BudgetLedger
+        self, scope: ReadView, reference: VectorReference, *, ledger: BudgetLedger
     ) -> GraphRecord:
         """Resolve a generation-qualified item without an embedding model call."""
         with self._lock, self._readers.open(scope) as session:

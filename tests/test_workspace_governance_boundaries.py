@@ -12,12 +12,11 @@ import pytest
 
 import synirmos
 from synirmos import KnowledgeBase, Ontology, Pipeline
-from synirmos import governance as gov
 from synirmos.core.budgets import BudgetLedger
-from synirmos.core.contracts import json_fingerprint
+from synirmos.core.extraction import ReviewDecision
 from synirmos.core.graph import ApprovalStatus
 from synirmos.core.models import Budgets
-from synirmos.core.temporal import ReadPoint, RevisionTiming, ValidInterval
+from synirmos.core.temporal import RevisionTiming, ValidInterval
 from synirmos.embeddings.hash import HashEmbeddings
 from synirmos.extraction.fakes import CapitalizedMentionFake
 from synirmos.extraction.simple import extract
@@ -26,8 +25,12 @@ from synirmos.processing.ontology.document import OntologyDocument
 from synirmos.processing.ontology.models import OntologyClass, OntologyProperty
 from synirmos.resolution.linking import ExactNameEntityLinker, apply_link_proposals
 from synirmos.retrieval.graph_hybrid import GraphHybridIndexer
-from synirmos.retrieval.local import _embedder_config, _load_pins, _local_scope, resolve_read_point
+from synirmos.retrieval.local import _embedder_config, _load_pins, _local_view, resolve_read_point
+from synirmos.retrieval.retriever import retrieve
+from synirmos.storage.composition import open_graph_store
+from synirmos.storage.document import document_profile
 from synirmos.storage.hybrid import HybridVectorGraphStore, StaleIndexError
+from synirmos.storage.mappings.ontology import GraphOntologyContextProvider
 
 HAS_LANCEDB = importlib.util.find_spec("lancedb") is not None
 AT = datetime(2026, 2, 1, tzinfo=UTC)
@@ -110,7 +113,6 @@ def test_top_level_synirmos_retires_governed_exports_and_ergonomics(tmp_path: Pa
         assert name not in dir(synirmos)
         with pytest.raises(AttributeError):
             getattr(synirmos, name)
-        assert getattr(gov, name) is not None
 
     init_mod = importlib.import_module("synirmos")
     for forbidden in ("Synirmos", "WritePolicy", "TrustedAccess", "StagingStore", "SqliteJobQueue"):
@@ -167,33 +169,15 @@ def test_synchronous_extraction_and_linking_without_job_queue() -> None:
     assert callable(apply_link_proposals) and ExactNameEntityLinker is not None
 
 
-def test_governance_namespace_isolated_from_local_workspace(tmp_path: Path) -> None:
-    """synirmos.governance exposes explicit governed & queue APIs and isolates store formats."""
-    assert {"Synirmos", "SqliteJobQueue", "JobDispatcher", "StagingStore"} <= set(dir(gov))
-    with pytest.raises(AttributeError):
-        _ = gov.NoSuchGovernanceExport
-
-    governed_dir = tmp_path / "governed-store"
-    source = "documents:governed"
-    collections = gov.KnowledgeStore.collections_for(source, include_resolved=True)
-    policy = gov.WritePolicy(
-        principal_id="gov-writer",
-        authorization_fingerprint=json_fingerprint("gov-write"),
-        source_instances=("ontology:releases", source, "resolution:canonical"),
-        collection_ids=collections,
-        approvals=(ApprovalStatus.APPROVED,),
-    )
-    access = gov.TrustedAccess(
-        principal_id="gov-reader",
-        authorization_fingerprint=json_fingerprint("gov-read"),
-        source_instances=("ontology:releases", source, "resolution:canonical"),
-        collection_ids=collections,
-    )
-    point = ReadPoint(valid_time=AT, info_horizon=AT)
+def test_opt_in_staging_workflow_over_knowledge_base(tmp_path: Path) -> None:
+    """Opt-in KnowledgeBase staging isolates unapproved proposals until explicitly applied."""
+    kb_dir = tmp_path / "staged-kb"
     timing = RevisionTiming(valid=ValidInterval(start=AT), observed_at=AT, info_horizon=AT)
 
-    with gov.Synirmos.open(governed_dir, run_id="gov-store") as kg:
-        reg = kg.ontologies.blank(at=AT)
+    with KnowledgeBase.open(kb_dir, run_id="staged-store") as kb:
+        from synirmos.processing.ontology.registry import OntologyRegistry
+
+        reg = OntologyRegistry(updated_at=AT)
         reg, _ = reg.register_class(OntologyClass(class_id="onto:org", name="Organization"), at=AT)
         reg, _ = reg.register_class(OntologyClass(class_id="onto:person", name="Person"), at=AT)
         reg, _ = reg.register_property(
@@ -206,97 +190,76 @@ def test_governance_namespace_isolated_from_local_workspace(tmp_path: Path) -> N
             ),
             at=AT,
         )
-        release = kg.ontologies.publish(
-            OntologyDocument.from_registry(reg, version="v1"), at=AT, policy=policy
-        )
-        doc = kg.ingest_document(
+        release = kb.publish_ontology(OntologyDocument.from_registry(reg, version="v1"), at=AT)
+        doc = kb.ingest_document(
             "note-1",
             "Note 1",
             "Harbor employs Ada.",
-            source_instance=source,
-            policy=policy,
             timing=timing,
             approval=ApprovalStatus.APPROVED,
             media_type="text/plain",
         )
-        publisher = kg.publisher(
-            ontology=release, policy=policy, staging_path=tmp_path / "staging.jsonl"
-        )
-        with kg.session(ontology=release, access=access, known_at=point) as before:
-            proposal = publisher.propose(
-                doc, CapitalizedMentionFake(publisher.schema), session=before
+        staging = kb.staging(tmp_path / "staging.jsonl", release=release)
+        with kb.read_view(as_of=AT, ontology_release=release.activation_id) as before:
+            proposal = staging.propose(
+                doc, CapitalizedMentionFake(staging.schema), scope=before.scope
             )
             assert not proposal.gaps
-            trace = publisher.publish(
-                proposal,
-                decision=gov.ReviewDecision(
-                    decision_id="rev:1",
-                    actor_id="reviewer:1",
-                    decided_at=AT,
-                    status=ApprovalStatus.APPROVED,
-                    rationale="Verified against note.",
-                ),
+            staged_id = staging.stage(proposal)
+            # Staged proposals live outside the graph until explicitly applied.
+            before_result = retrieve(
+                "Harbor",
+                before.scope,
+                reader=before.reader,
+                ontology=GraphOntologyContextProvider(),
             )
-            assert trace.decision_id == "rev:1" and not before.retrieve("Harbor")["traversed"]
+            assert not before_result["traversed"]
 
-        with kg.session(ontology=release, access=access, known_at=point) as after:
-            approved = after.retrieve("Harbor")
+        receipt = staging.apply(
+            staged_id,
+            decision=ReviewDecision(
+                decision_id="rev:1",
+                actor_id="reviewer:1",
+                decided_at=AT,
+                status=ApprovalStatus.APPROVED,
+                rationale="Verified against note.",
+            ),
+        )
+        assert receipt.decision_id == "rev:1"
+
+        with kb.read_view(as_of=AT, ontology_release=release.activation_id) as after:
+            approved = retrieve(
+                "Harbor",
+                after.scope,
+                reader=after.reader,
+                ontology=GraphOntologyContextProvider(),
+            )
             assert approved["status"] == "complete"
             assert any(pred == "onto:employs" for _, pred, _ in approved["traversed"])
-
-    with pytest.raises(ValueError, match="local workspace"):
-        with KnowledgeBase.open(governed_dir):
-            pass
-
-    queue = gov.SqliteJobQueue(tmp_path / "jobs.sqlite3")
-    queue.submit(gov.JobSpec(job_id="j1", tasks=(gov.TaskSpec(task_id="t1", kind="extract"),)))
-    claim = queue.claim()
-    assert claim is not None and claim.spec.task_id == "t1"
-    queue.finish(claim, gov.TaskResult(output_ref="ok"))
-    assert queue.snapshot("j1").tasks[0].status == "succeeded"
 
 
 def test_incompatible_and_corrupted_stores_refused_without_destructive_upgrade(
     tmp_path: Path,
 ) -> None:
-    """Incompatible governed stores, user directories, and corrupt markers fail closed safely."""
-    governed_dir = tmp_path / "governed"
-    source = "documents:existing"
-    collections = gov.KnowledgeStore.collections_for(source)
-    policy = gov.WritePolicy(
-        principal_id="owner",
-        authorization_fingerprint=json_fingerprint("owner-write"),
-        source_instances=("ontology:releases", source),
-        collection_ids=collections,
-        approvals=(ApprovalStatus.APPROVED,),
-    )
-    with gov.Synirmos.open(governed_dir, run_id="existing") as kg:
-        kg.ingest_text(
-            "existing-note",
-            "Existing",
-            "Existing governed data.",
-            source_instance=source,
-            policy=policy,
-            timing=RevisionTiming(valid=ValidInterval(start=AT), observed_at=AT, info_horizon=AT),
-            approval=ApprovalStatus.APPROVED,
-        )
+    """Incompatible unmarked stores, user directories, and corrupt markers fail closed safely."""
+    unmarked_dir = tmp_path / "unmarked"
+    with open_graph_store(unmarked_dir, profile=document_profile(), run_id="existing"):
+        pass
 
     before_files = sorted(
-        (p.relative_to(governed_dir).as_posix(), p.stat().st_size)
-        for p in governed_dir.rglob("*")
+        (p.relative_to(unmarked_dir).as_posix(), p.stat().st_size)
+        for p in unmarked_dir.rglob("*")
         if p.is_file()
     )
     with pytest.raises(ValueError, match="local workspace"):
-        with KnowledgeBase.open(governed_dir):
+        with KnowledgeBase.open(unmarked_dir):
             pass
     after_files = sorted(
-        (p.relative_to(governed_dir).as_posix(), p.stat().st_size)
-        for p in governed_dir.rglob("*")
+        (p.relative_to(unmarked_dir).as_posix(), p.stat().st_size)
+        for p in unmarked_dir.rglob("*")
         if p.is_file()
     )
     assert before_files == after_files
-    with gov.Synirmos.open(governed_dir) as reopened_gov:
-        assert reopened_gov is not None
 
     user_dir = tmp_path / "user-data"
     user_dir.mkdir()
@@ -310,7 +273,7 @@ def test_incompatible_and_corrupted_stores_refused_without_destructive_upgrade(
     corrupt_dir = tmp_path / "corrupt-kb"
     with KnowledgeBase.open(corrupt_dir) as kb:
         kb.ingest_text("Original content.", key="k1")
-    marker = corrupt_dir / ".synirmos-local-v1"
+    marker = corrupt_dir / ".synirmos-local-v2"
     marker.write_text("0" * 32, encoding="ascii")
     with pytest.raises(ValueError, match="local workspace"):
         with KnowledgeBase.open(corrupt_dir):
@@ -401,14 +364,12 @@ def test_local_sync_lifecycle_crash_old_reader_and_withdrawal(
         pin_entry = _load_pins(kb._index_dir)["current"]
         assert pin_entry["generation_id"] == gen_b
         point_b = resolve_read_point(as_of=datetime.fromisoformat(pin_entry["valid_time"])).point
-        scope_b = _local_scope(
-            kb._graph, kb._policy, point_b, through_commit=pin_entry["commit_horizon"]
-        )
+        scope_b = _local_view(kb._graph, point_b, through_commit=pin_entry["commit_horizon"])
         cfg = _embedder_config(embedder, fallback_dimension=32)
         owner = HybridVectorGraphStore(
             kb._graph,
             kb._index_dir,
-            GraphHybridIndexer(cfg, LanceDBHybridIndex, embedder, allow_proposed=True),
+            GraphHybridIndexer(cfg, LanceDBHybridIndex, embedder),
         )
         with owner.open_candidates(scope_b, gen_b, ledger=BudgetLedger(Budgets())) as old_view:
             replaced = kb.replace_text(

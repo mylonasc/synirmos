@@ -3,13 +3,13 @@
 from __future__ import annotations
 
 from ..core.extraction import is_positive_world_claim
-from ..core.graph import ApprovalStatus, GraphScope, RelationshipRecord
+from ..core.graph import ReadView, RelationshipRecord
 
 __all__ = ["citations", "positive_edge", "require_arguments"]
 
 
 def require_arguments(
-    scope: GraphScope,
+    scope: ReadView,
     reader,
     expected_release_id: str | None,
     top_k: int,
@@ -25,8 +25,6 @@ def require_arguments(
         raise ValueError("retrieval bounds must be positive integers (hops may be zero)")
     if reader.scope != scope:
         raise ValueError("retrieval scope differs from the borrowed reader")
-    if scope.approvals != (ApprovalStatus.APPROVED,):
-        raise ValueError("retrieval requires an approved-only scope")
     if expected_release_id is not None and (
         not isinstance(expected_release_id, str) or not expected_release_id.strip()
     ):

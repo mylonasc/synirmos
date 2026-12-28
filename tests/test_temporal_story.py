@@ -12,13 +12,12 @@ from synirmos.core.models import GraphSettings
 from synirmos.core.reasoning import EpistemicQuery, GroundFact
 from synirmos.core.supports import PublishedSupportRef, ReviewedSupportChange
 from synirmos.core.temporal import RevisionTiming, ValidInterval
-from synirmos.facade import KnowledgeStore, PublishedRelease, Session
+from synirmos.runtime.supports import revise_published_support
 from synirmos.sources.text_document import capture_text
 from synirmos.storage.backends.gestaltdb import GestaltGraphStore
 from synirmos.storage.mappings.evidence import EvidenceMapper
 from synirmos.storage.mappings.ontology import GraphOntologyContextProvider
 from synirmos.storage.point_reasoning import GestaltPointReasoningSession
-from synirmos.storage.write_policy import WritePolicy
 from tests.test_reviewed_equality import (
     ALIAS,
     DECISION,
@@ -43,17 +42,6 @@ BELIEF = ClaimFrame(epistemic_world="alice:belief", holder_agent_id="alice")
 DENIED = REVIEW + timedelta(hours=1)
 FLASHBACK = REVIEW + timedelta(hours=2)
 WITHDRAWN = REVIEW + timedelta(hours=3)
-
-
-def _policy(story):
-    return WritePolicy(
-        principal_id="editor",
-        authorization_fingerprint=story.scope.authorization_fingerprint,
-        source_instances=story.scope.source_instances,
-        collection_ids=story.scope.collection_ids,
-        approvals=(ApprovalStatus.APPROVED,),
-        ontology_release=story.scope.snapshot.ontology_release,
-    )
 
 
 def _append(story, reads, key, text, at, polarity, frame=None):
@@ -87,8 +75,7 @@ def _append(story, reads, key, text, at, polarity, frame=None):
         ),
     )
     evidence_mapper = EvidenceMapper()
-    policy = _policy(story).model_copy(update={"ontology_release": None})
-    story.store.writer(profile=evidence_mapper.profile, policy=policy).write(
+    story.store.writer(profile=evidence_mapper.profile).write(
         GraphWriteBatch(
             context=evidence_mapper.context(run_id="t", operation_id=key),
             entities=(evidence_mapper.project(evidence),),
@@ -119,7 +106,7 @@ def _append(story, reads, key, text, at, polarity, frame=None):
             update={"reviewed_at": at, "timing": timing.model_copy(update={"valid": VALID})}
         ),
     )
-    story.store.writer(profile=mapper.profile, policy=policy).write(
+    story.store.writer(profile=mapper.profile).write(
         GraphWriteBatch(
             context=mapper.context(run_id="t", capture_id=revision.revision_id),
             relationships=(claim,),
@@ -153,9 +140,9 @@ def _inspect(story, scope, reads):
 
 
 def _withdraw(story, scope, relationship_id):
+    mapper = story.mappers[-1]
     with story.sessions().open(scope) as inner:
-        policy = GraphOntologyContextProvider().select_pinned(reader=inner.reader)
-        session = Session(inner, ontology=PublishedRelease(policy.release, policy.activation_id))
+        ontology = GraphOntologyContextProvider().select_pinned(reader=inner.reader)
         graph = inner.reader.read(ContextRequest(subject_id="review", scope=scope))
         target = next(r for r in graph.relationships if r.relationship_id == relationship_id)
         change = ReviewedSupportChange(
@@ -165,9 +152,15 @@ def _withdraw(story, scope, relationship_id):
                 "withdraw:denial", WITHDRAWN, rationale="The roster disproves the denial"
             ),
         )
-        KnowledgeStore(story.store, run_id="t").revise_support(
-            session, change, policy=_policy(story)
+        revise_published_support(
+            change,
+            reader=inner.reader,
+            ontology=ontology,
+            mapper=mapper,
+            writer=story.store.writer(profile=mapper.profile),
+            run_id="t",
         )
+    story.store.prepare_reads()
 
 
 def test_temporal_story(story, tmp_path):

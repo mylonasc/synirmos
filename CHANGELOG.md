@@ -5,6 +5,39 @@ available on PyPI.
 
 ## [Unreleased]
 
+### Breaking Changes (Governance & Authorization Phase-Out, #241, #239)
+
+- **Retired hosted governance & authorization stack (#241):** Removed
+  `synirmos.governance`, `synirmos.facade` (`Synirmos`, `KnowledgeStore`,
+  `KnowledgePublisher`, `OntologyGateway`, `Session`, `TrustedAccess`),
+  `synirmos.storage.write_policy` (`WritePolicy`, `WritePolicyError`),
+  `ScopeGrant`, `ScopeRequest`, `GraphScope`, and `scoped_session`.
+  `KnowledgeBase` is now the single supported graph entry point, all reads use
+  neutral `ReadView(snapshot, limits)`, and `GestaltGraphStore.writer(profile=...)`
+  validates graph/profile/history/endpoint invariants without caller principals
+  or authorization metadata. Local workspace v2 refuses legacy v1 and unmarked
+  directories without modification.
+- **Moved SQLite job queue into Studio (#241):** Moved `SqliteJobQueue`,
+  `JobDispatcher`, `PassageArtifacts`, and `PassageJobHandlers` out of
+  `synirmos.runtime` into `apps/kg-onto-studio-full/src/kg_onto_studio_full/job_runtime/`.
+- **Opt-in lifecycle staging & reasoning directly over `KnowledgeBase`:**
+  Added policy-free `kb.staging(...)` (`synirmos.staging.KnowledgeStaging`),
+  `kb.ingest_document(...)`, `kb.publish_ontology(...)`, `kb.select_ontology(...)`,
+  `kb.stage_ontology_induction(...)`, `kb.apply_ontology_induction(...)`,
+  `kb.read_view(...)`, `kb.reasoning(...)`, `kb.publish_rule_pack(...)`,
+  `kb.publish_world_accessibility(...)`, `kb.merge_entities(...)` /
+  `kb.unmerge_entities(...)`, `kb.record_synthesis(...)` /
+  `kb.retract_synthesis(...)`, and `kb.revise_support(...)`. Freed ontology
+  induction, point reasoning, rolling discourse context, and indexed retrieval
+  from `GraphScope` / `ApprovalStatus.APPROVED` gates.
+- **Isolated `ReviewedSameAs` equivalence projection (#239):** Ordinary shared
+  search projection and traversal no longer consult `ReviewedSameAs` by default;
+  pass `include_equivalence=True` on `GraphHybridIndexer` and `retrieve_indexed`
+  when opting into reversible entity equivalence bridging.
+- **Dataset- and recipe-bound index pins:** Local LanceDB index sidecars verify
+  both `database_id` and `read_view_recipe` on status checks, fast no-op sync,
+  and retrieval, refusing copied or recipe-mismatched sidecars cleanly.
+
 ## [0.7.0] - 2026-12-27
 
 ### Breaking Changes (Priority Architecture Simplification, Epic #154)

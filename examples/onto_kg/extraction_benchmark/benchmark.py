@@ -36,19 +36,18 @@ from uuid import uuid4
 
 from pydantic import SecretStr
 
+from synirmos import KnowledgeBase
 from synirmos.context.providers import GraphContextProvider
 from synirmos.core.context import ContextRequest, ExposureSet, KnowledgeQuery
-from synirmos.core.contracts import json_fingerprint
 from synirmos.core.extraction import ExtractionLimits, ReviewDecision
 from synirmos.core.graph import ApprovalStatus
 from synirmos.core.limits import ReadLimits
 from synirmos.core.linking import LinkingContext, LinkingPolicy
 from synirmos.core.models import LLMSettings
-from synirmos.core.temporal import ReadPoint, RevisionTiming, ValidInterval
+from synirmos.core.temporal import RevisionTiming, ValidInterval
 from synirmos.extraction.correction import CorrectingExtractor
 from synirmos.extraction.fakes import CapitalizedMentionFake
 from synirmos.extraction.profiles import allowlist_for_schema
-from synirmos.facade import KnowledgeStore, TrustedAccess, ValidatedProposal
 from synirmos.integrations.llm_providers import (
     ChatModelConfig,
     LLMProviderFactory,
@@ -67,15 +66,14 @@ from synirmos.processing.ontology.models import (
     OntologyProperty,
     PropertyEntailment,
 )
+from synirmos.processing.ontology.registry import OntologyRegistry
 from synirmos.resolution import (
     CompositeEntityLinker,
     ExactNameEntityLinker,
     FuzzyNameEntityLinker,
     apply_link_proposals,
 )
-from synirmos.storage.composition import open_graph_store
-from synirmos.storage.ontology import ontology_bundle_profile
-from synirmos.storage.write_policy import WritePolicy
+from synirmos.staging import ValidatedProposal
 
 # -- Self-contained 4-chapter Aurora field report corpus & ground truth ------
 
@@ -233,8 +231,8 @@ class StrategyResult:
     chapters: list[ChapterDiagnostics]
 
 
-def _build_ontology(store: KnowledgeStore, *, policy: WritePolicy, at: datetime):
-    registry = store.ontologies.blank(at=at)
+def _build_ontology(kb: KnowledgeBase, *, at: datetime):
+    registry = OntologyRegistry(updated_at=at)
     for cls in (
         OntologyClass(class_id=PERSON, name="Person", definition="A named person."),
         OntologyClass(class_id=ORG, name="Organization", definition="A named institution."),
@@ -302,7 +300,7 @@ def _build_ontology(store: KnowledgeStore, *, policy: WritePolicy, at: datetime)
     ):
         registry, _ = registry.register_property(prop, at=at)
     doc = OntologyDocument.from_registry(registry, version="v1")
-    return store.ontologies.publish(doc, at=at, policy=policy)
+    return kb.publish_ontology(doc, at=at, created_by="bench")
 
 
 def _extract_adapter_stats(extractor: Any) -> dict[str, Any]:
@@ -345,18 +343,8 @@ def run_strategy(
     """Run one extraction strategy across all 4 Aurora chapters and score end-to-end."""
     source_instance = "documents:bench"
     resolved_instance = "resolution:canonical"
-    ontology_instance = "ontology:releases"
     run_id = f"bench:{strategy_name}"
-    authority = {
-        "principal_id": "bench-runner",
-        "authorization_fingerprint": json_fingerprint(run_id),
-        "source_instances": (ontology_instance, source_instance, resolved_instance),
-        "collection_ids": KnowledgeStore.collections_for(source_instance, include_resolved=True),
-    }
-    access = TrustedAccess(
-        **authority, limits=ReadLimits(max_results=4096, max_output_bytes=8_388_608)
-    )
-    policy = WritePolicy(**authority, approvals=(ApprovalStatus.APPROVED,))
+    read_limits = ReadLimits(max_results=4096, max_output_bytes=8_388_608)
 
     linking_policy = LinkingPolicy(
         auto_link_threshold=0.90,
@@ -371,13 +359,9 @@ def run_strategy(
     with tempfile.TemporaryDirectory(prefix=f"synirmos-bench-{strategy_name}-") as tmp:
         root = Path(tmp)
         staging_path = root / "staging.jsonl"
-        with open_graph_store(
-            root / "graph", profile=ontology_bundle_profile(), run_id=run_id, reopen=True
-        ) as graph_store:
-            kg = KnowledgeStore(graph_store, run_id=run_id)
+        with KnowledgeBase.open(root / "kb", run_id=run_id) as kb:
             t0 = datetime.now(UTC)
-            release = _build_ontology(kg, policy=policy, at=t0)
-            graph_store.prepare_reads()
+            release = _build_ontology(kb, at=t0)
 
             parser = TextParser()
             chunker = LangChainChunker(
@@ -385,12 +369,11 @@ def run_strategy(
                 section_parser=parser,
             )
             raw_bytes = AURORA_MARKDOWN.encode("utf-8")
-            added = kg.ingest_document(
+            added = kb.ingest_document(
                 "aurora-bench",
                 "Aurora field report (4 chapters)",
                 raw_bytes,
                 source_instance=source_instance,
-                policy=policy,
                 timing=RevisionTiming(
                     valid=ValidInterval(start=t0), observed_at=t0, info_horizon=t0
                 ),
@@ -399,7 +382,6 @@ def run_strategy(
                 parser=parser,
                 chunker=chunker,
             )
-            graph_store.prepare_reads()
             assert len(added.chunks) == 4, f"Expected 4 chunks, got {len(added.chunks)}"
 
             # Cold load / setup measurement
@@ -416,11 +398,18 @@ def run_strategy(
             extract_started = perf_counter()
 
             for idx, chunk_record in enumerate(added.chunks):
-                now_pt = ReadPoint(valid_time=datetime.now(UTC), info_horizon=datetime.now(UTC))
+                now_ts = datetime.now(UTC)
                 subject = added.subject(chunk_record)
-                publisher = kg.publisher(ontology=release, policy=policy, staging_path=staging_path)
+                staging = kb.staging(
+                    staging_path, release=release, source_instance=resolved_instance
+                )
 
-                with kg.session(ontology=release, access=access, known_at=now_pt) as session:
+                with kb.read_view(
+                    valid_time=now_ts,
+                    info_horizon=now_ts,
+                    ontology_release=release.activation_id,
+                    limits=read_limits,
+                ) as session:
                     available = GraphContextProvider().select(
                         ContextRequest(
                             subject_id="bench", scope=session.scope, query=KnowledgeQuery()
@@ -450,12 +439,12 @@ def run_strategy(
                         exposure = ExposureSet(scope=session.scope)
 
                     ch_start = perf_counter()
-                    proposal = publisher.propose(
-                        subject,
+                    proposal = staging.propose(
+                        added,
                         extractor,
-                        original=raw_bytes,
-                        session=session,
+                        scope=session.scope,
                         exposure=exposure,
+                        target=chunk_record,
                         limits=ExtractionLimits(
                             max_entities=32, max_relations=48, max_evidence_spans=96
                         ),
@@ -486,11 +475,13 @@ def run_strategy(
 
                     # Stage, auto-approve, and publish if progressive_context is enabled
                     if linked_candidates.entities or linked_candidates.relations:
-                        staged_id = publisher.stage(
+                        staged_id = staging.stage(
                             ValidatedProposal(
                                 candidates=linked_candidates,
                                 gaps=proposal.gaps,
-                                original=raw_bytes,
+                                data=raw_bytes,
+                                document_id=added.document_id,
+                                subject=subject,
                             )
                         )
                         decision = ReviewDecision(
@@ -501,8 +492,11 @@ def run_strategy(
                             rationale="Benchmark auto-approval.",
                         )
                         if progressive_context:
-                            publisher.publish(staged_id, decision=decision, original=raw_bytes)
-                            graph_store.prepare_reads()
+                            staging.apply(
+                                staged_id,
+                                decision=decision,
+                                reads={added.revision.revision_id: raw_bytes},
+                            )
 
                 # Score against chapter ground truth (normalized surfaces)
                 gold_ent, gold_rel = _gold_for_chapter(idx)
@@ -595,8 +589,13 @@ def run_strategy(
                 )
 
             total_extract_s = perf_counter() - extract_started
-            final_pt = ReadPoint(valid_time=datetime.now(UTC), info_horizon=datetime.now(UTC))
-            with kg.session(ontology=release, access=access, known_at=final_pt) as session:
+            final_ts = datetime.now(UTC)
+            with kb.read_view(
+                valid_time=final_ts,
+                info_horizon=final_ts,
+                ontology_release=release.activation_id,
+                limits=read_limits,
+            ) as session:
                 final_ctx = GraphContextProvider().select(
                     ContextRequest(
                         subject_id="bench:final", scope=session.scope, query=KnowledgeQuery()

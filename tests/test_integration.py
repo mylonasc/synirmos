@@ -5,9 +5,9 @@ from datetime import UTC, datetime, timedelta
 import pytest
 
 from synirmos.core.context import ContextRequest
-from synirmos.core.contracts import SourceKey, json_fingerprint
+from synirmos.core.contracts import SourceKey
 from synirmos.core.documents import SourceSpan, TextDocument
-from synirmos.core.graph import ApprovalStatus, ScopeGrant, ScopeRequest
+from synirmos.core.graph import ApprovalStatus, ReadView
 from synirmos.core.models import GraphSettings
 from synirmos.core.temporal import ReadPoint, RevisionTiming, ValidInterval
 from synirmos.parsing.chunking import ChunkingSettings, LangChainChunker
@@ -25,7 +25,6 @@ from synirmos.storage.mappings.document import DocumentMapper
 from synirmos.storage.mappings.ontology import GraphOntologyContextProvider, OntologyMapper
 from synirmos.storage.mappings.resolved import ResolvedMapper
 from synirmos.storage.readers import GestaltReadSessionFactory
-from synirmos.storage.write_policy import WritePolicy
 from tests.test_publication import WORKS, _merge_operation, _scope, publish_corpus
 
 NOW = datetime(2026, 11, 28, tzinfo=UTC)
@@ -96,31 +95,10 @@ def test_synthetic_corpus_passes_indexing_resolution_replay_and_retrieval(tmp_pa
     document_mapper = DocumentMapper("docs:test", approval=ApprovalStatus.APPROVED)
     ontology_mapper = OntologyMapper()
     resolved_mapper = ResolvedMapper()
-    doc_policy = WritePolicy(
-        principal_id="t",
-        authorization_fingerprint=json_fingerprint("p"),
-        source_instances=(document_mapper.source_instance,),
-        collection_ids=(document_mapper.collection_id,),
-        approvals=(ApprovalStatus.APPROVED,),
-    )
-    onto_policy = WritePolicy(
-        principal_id="t",
-        authorization_fingerprint=json_fingerprint("p"),
-        source_instances=(ontology_mapper.source_instance,),
-        collection_ids=(ontology_mapper.collection_id,),
-        approvals=(ApprovalStatus.APPROVED,),
-    )
-    res_policy = WritePolicy(
-        principal_id="t",
-        authorization_fingerprint=json_fingerprint("p"),
-        source_instances=(resolved_mapper.source_instance, document_mapper.source_instance),
-        collection_ids=(resolved_mapper.collection_id, document_mapper.collection_id),
-        approvals=(ApprovalStatus.APPROVED,),
-    )
     with GestaltGraphStore.create(
         GraphSettings(path=str(tmp_path / "g")), run_id="t", node_indexes=("prov_run_id",)
     ) as store:
-        o_writer = store.writer(profile=ontology_mapper.profile, policy=onto_policy)
+        o_writer = store.writer(profile=ontology_mapper.profile)
         o_context = ontology_mapper.context(run_id="t", capture_id="v1")
         for batch in iter_write_batches(
             ontology_mapper.project(release),
@@ -128,7 +106,7 @@ def test_synthetic_corpus_passes_indexing_resolution_replay_and_retrieval(tmp_pa
             payload_size=o_writer.encoded_payload_bytes,
         ):
             o_writer.write(batch)
-        d_writer = store.writer(profile=document_mapper.profile, policy=doc_policy)
+        d_writer = store.writer(profile=document_mapper.profile)
         data_by_revision = {c.revision.revision_id: c.data for c in captures}
         for key in ("one", "two"):
             revision = next(
@@ -152,7 +130,7 @@ def test_synthetic_corpus_passes_indexing_resolution_replay_and_retrieval(tmp_pa
         mapping = ResolutionMap()
         ada, _ = mapping.resolve("docs:test:ada:1", "onto:person", "Ada")
         assert mapping.resolve("docs:test:ada:1", "onto:person", "Ada")[0] == ada
-        r_writer = store.writer(profile=resolved_mapper.profile, policy=res_policy)
+        r_writer = store.writer(profile=resolved_mapper.profile)
         vis = corpus["captures"][0].revision.timing
         from synirmos.core.graph import Visibility
 
@@ -205,23 +183,7 @@ def test_synthetic_corpus_passes_indexing_resolution_replay_and_retrieval(tmp_pa
             point=point,
             ontology_release=ontology_mapper.release_id(release.version),
         )
-        grant = ScopeGrant(
-            principal_id="u",
-            authorization_fingerprint=json_fingerprint("a"),
-            snapshot=pin,
-            collection_ids=(
-                resolved_mapper.collection_id,
-                document_mapper.collection_id,
-                ontology_mapper.collection_id,
-            ),
-            source_instances=(
-                resolved_mapper.source_instance,
-                document_mapper.source_instance,
-                ontology_mapper.source_instance,
-            ),
-            approvals=(ApprovalStatus.APPROVED,),
-        )
-        scope = grant.restrict(ScopeRequest(point=point))
+        scope = ReadView(snapshot=pin)
         if indexed:
             got = _indexed_result(store, tmp_path, scope)
         else:
@@ -253,21 +215,11 @@ def _indexed_result(store, tmp_path, scope):
 
 
 def _publish_isolation_passages(store, mapper, timing):
-    """Use a shared search term so an accidental leak can actually rank."""
-    policy = WritePolicy(
-        principal_id="t",
-        authorization_fingerprint=json_fingerprint("isolation control"),
-        source_instances=(mapper.source_instance,),
-        collection_ids=(mapper.collection_id,),
-        approvals=(ApprovalStatus.APPROVED, ApprovalStatus.PROPOSED),
-    )
+    """Use a shared search term so a future-horizon leak can actually rank."""
     later = timing.info_horizon + timedelta(days=1)
     future_timing = RevisionTiming(valid=timing.valid, observed_at=later, info_horizon=later)
     ids = {}
-    for key, approval, clock in (
-        ("Proposed", ApprovalStatus.PROPOSED, timing),
-        ("Future", ApprovalStatus.APPROVED, future_timing),
-    ):
+    for key, approval, clock in (("Future", ApprovalStatus.APPROVED, future_timing),):
         decoy = capture_text(
             f"Ada works at {key}",
             document=TextDocument(
@@ -288,7 +240,6 @@ def _publish_isolation_passages(store, mapper, timing):
                 decoy.revision, TextParser().parse(decoy.revision, decoy.data), chunks, decoy.data
             ),
             mapper=scoped_mapper,
-            policy=policy,
             run_id="t",
             capture_id=decoy.revision.revision_id,
         )
@@ -298,7 +249,7 @@ def _publish_isolation_passages(store, mapper, timing):
     return ids, later
 
 
-def _isolation_scope(store, mappers, *, at=None, include_proposed=False):
+def _isolation_scope(store, mappers, *, at=None):
     scope = _scope(store, mappers)
     point = scope.snapshot.point if at is None else ReadPoint(valid_time=at, info_horizon=at)
     pin = GestaltReadSessionFactory(store).pin(
@@ -306,14 +257,7 @@ def _isolation_scope(store, mappers, *, at=None, include_proposed=False):
         graph_profile_fingerprint=scope.snapshot.graph_profile_fingerprint,
         ontology_release=mappers[1].release_id("v1"),
     )
-    return scope.model_copy(
-        update={
-            "snapshot": pin,
-            "approvals": (ApprovalStatus.APPROVED, ApprovalStatus.PROPOSED)
-            if include_proposed
-            else scope.approvals,
-        }
-    )
+    return scope.model_copy(update={"snapshot": pin})
 
 
 @pytest.mark.parametrize("indexed", [False, True], ids=["lexical", "indexed"])
@@ -334,9 +278,9 @@ def test_synthetic_corpus_cites_approved_claim_without_leaking_other_records(tmp
 
         decoys, later = _publish_isolation_passages(store, mappers[0], captured.revision.timing)
         scope = _isolation_scope(store, mappers)
-        # Both decoys exist in this commit prefix, and a deliberately relaxed
-        # control sees them. The real queries below keep the original grant.
-        control = _isolation_scope(store, mappers, at=later, include_proposed=True)
+        # Future decoy exists in this commit prefix, and a later-horizon control sees it,
+        # while the staged-but-unapplied proposal ("Pending") is never in the graph at all.
+        control = _isolation_scope(store, mappers, at=later)
         assert control.snapshot.commit_horizon == scope.snapshot.commit_horizon
         with GestaltReadSessionFactory(store).open(control) as session:
             records = session.reader.read(

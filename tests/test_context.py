@@ -16,10 +16,9 @@ from synirmos.core.graph import (
     EntityRecord,
     EntityWrite,
     Properties,
+    ReadView,
     RelationshipRecord,
     RelationshipWrite,
-    ScopeGrant,
-    ScopeRequest,
     SnapshotPin,
     VersionIntent,
     Visibility,
@@ -31,7 +30,6 @@ from synirmos.core.temporal import ReadPoint, RevisionTiming, ValidInterval
 from synirmos.storage.backends.gestaltdb import GestaltGraphStore
 from synirmos.storage.document import document_profile
 from synirmos.storage.readers import GestaltReadSessionFactory
-from synirmos.storage.write_policy import WritePolicy
 
 NOW = datetime(2026, 11, 28, tzinfo=UTC)
 EARLIER = NOW - timedelta(days=1)
@@ -69,6 +67,7 @@ def grant(
     store=None,
     through_commit=None,
 ):
+    del scope_collections, sources, approvals
     point = point or ReadPoint(valid_time=NOW, info_horizon=NOW)
     pin = SnapshotPin(
         database_id="test:db",
@@ -83,24 +82,7 @@ def grant(
             graph_profile_fingerprint=document_profile().fingerprint,
             through_commit=through_commit,
         )
-    grant = ScopeGrant(
-        principal_id="test:user",
-        authorization_fingerprint=json_fingerprint("auth"),
-        snapshot=pin,
-        collection_ids=scope_collections,
-        source_instances=sources,
-        approvals=approvals,
-        limits=limits or ReadLimits(),
-    )
-    return grant.restrict(
-        ScopeRequest(
-            point=point,
-            collection_ids=None if scope_collections else (),
-            source_instances=None if sources else (),
-            approvals=approvals,
-            limits=limits or ReadLimits(),
-        )
-    )
+    return ReadView(snapshot=pin, limits=limits or ReadLimits())
 
 
 def record(entity_id, visibility, properties=None, version="v:1"):
@@ -165,16 +147,7 @@ def world(tmp_path):
         # Write synthetic entities through the neutral writer with document profile replaced by minimal labels.
 
         profile = document_profile()
-        writer = store.writer(
-            profile=profile,
-            policy=WritePolicy(
-                principal_id="test:app",
-                authorization_fingerprint=json_fingerprint("p"),
-                source_instances=(vis.source_instance,),
-                collection_ids=tuple(vis.collection_ids),
-                approvals=(ApprovalStatus.APPROVED,),
-            ),
-        )
+        writer = store.writer(profile=profile)
         # Use writer directly with custom writes bound to the same test scope.
         batch_items = [write_for(ada), write_for(acme), edge_write_for(link)]
         from synirmos.core.graph import WriteContext
@@ -234,16 +207,7 @@ def test_future_observations_invisible_and_older_version_wins(tmp_path):
         GraphSettings(path=str(tmp_path / "g")), run_id="test", node_indexes=("prov_run_id",)
     ) as store:
         profile = document_profile()
-        writer = store.writer(
-            profile=profile,
-            policy=WritePolicy(
-                principal_id="t",
-                authorization_fingerprint=json_fingerprint("p"),
-                source_instances=(vis_old.source_instance,),
-                collection_ids=tuple(vis_old.collection_ids),
-                approvals=(ApprovalStatus.APPROVED,),
-            ),
-        )
+        writer = store.writer(profile=profile)
         from synirmos.core.graph import GraphWriteBatch, WriteContext
 
         for rec in (old, future):
@@ -263,20 +227,12 @@ def test_future_observations_invisible_and_older_version_wins(tmp_path):
             assert all(e.properties.to_dict()["title"] == "old" for e in got.entities)
 
 
-def test_collection_approval_endpoint_filtering_and_staged_excluded(world):
+def test_temporal_endpoint_filtering(world):
     store, scope, (ada, acme, link) = world
-    hidden_collection = grant(scope_collections=("other:col",))
+    future = record("entity:future", visibility(observed=LATER, horizon=LATER))
     assert (
-        InMemoryContextProvider(entities=(ada,))
-        .select(ContextRequest(subject_id=ada.entity_id, scope=hidden_collection))
-        .entities
-        == ()
-    )
-    staged_scope = grant(approvals=(ApprovalStatus.APPROVED,))
-    staged = record("entity:staged", visibility(approval=ApprovalStatus.PROPOSED))
-    assert (
-        InMemoryContextProvider(entities=(staged,))
-        .select(ContextRequest(subject_id=staged.entity_id, scope=staged_scope))
+        InMemoryContextProvider(entities=(future,))
+        .select(ContextRequest(subject_id=future.entity_id, scope=scope))
         .entities
         == ()
     )
@@ -329,14 +285,7 @@ def test_pinned_view_survives_concurrent_writes_and_close_invalidates(tmp_path):
         GraphSettings(path=str(tmp_path / "g")), run_id="test", node_indexes=("prov_run_id",)
     ) as store:
         profile = document_profile()
-        policy = WritePolicy(
-            principal_id="t",
-            authorization_fingerprint=json_fingerprint("p"),
-            source_instances=(vis.source_instance,),
-            collection_ids=tuple(vis.collection_ids),
-            approvals=(ApprovalStatus.APPROVED,),
-        )
-        writer = store.writer(profile=profile, policy=policy)
+        writer = store.writer(profile=profile)
         from synirmos.core.graph import GraphWriteBatch, WriteContext
 
         ctx = WriteContext(
@@ -415,29 +364,20 @@ def test_no_hidden_repair_and_candidate_work_reported(tmp_path):
 def test_provider_boundaries_are_explicit_and_fail_closed(world):
     store, scope, (ada, acme, link) = world
     provider = InMemoryContextProvider(entities=(ada,))
-    assert (
-        provider.select(
-            ContextRequest(subject_id=ada.entity_id, scope=grant(scope_collections=()))
-        ).entities
-        == ()
-    )
+    earlier = grant(point=ReadPoint(valid_time=EARLIER, info_horizon=EARLIER))
+    assert provider.select(ContextRequest(subject_id=ada.entity_id, scope=earlier)).entities == ()
     assert GraphContextProvider().artifact.implementation.endswith("GraphContextProvider")
     with pytest.raises(ValueError, match="same scope"):
         GraphContextProvider().select(ContextRequest(subject_id=ada.entity_id, scope=scope))
+    other_view = grant(limits=ReadLimits(max_results=1))
     with GestaltReadSessionFactory(store).open(scope) as session:
         with pytest.raises(ValueError, match="broaden"):
             GraphContextProvider().select(
-                ContextRequest(
-                    subject_id=ada.entity_id, scope=grant(scope_collections=("other:col",))
-                ),
+                ContextRequest(subject_id=ada.entity_id, scope=other_view),
                 reader=session.reader,
             )
         with pytest.raises(ValueError, match="differs"):
-            session.reader.read(
-                ContextRequest(
-                    subject_id=ada.entity_id, scope=grant(scope_collections=("other:col",))
-                )
-            )
+            session.reader.read(ContextRequest(subject_id=ada.entity_id, scope=other_view))
     continuation = (
         InMemoryContextProvider(entities=(ada, acme))
         .select(
@@ -462,9 +402,9 @@ def test_provider_boundaries_are_explicit_and_fail_closed(world):
         ).entities
         == ()
     )
-    staged = record("s", visibility(approval=ApprovalStatus.PROPOSED))
+    future = record("s", visibility(observed=LATER))
     assert (
-        InMemoryContextProvider(entities=(staged,))
+        InMemoryContextProvider(entities=(future,))
         .select(ContextRequest(subject_id="s", scope=scope))
         .entities
         == ()
@@ -478,11 +418,11 @@ def test_provider_boundaries_are_explicit_and_fail_closed(world):
         .entities
         == ()
     )
-    # Invisible evidence also drops dependents.
+    # Invisible (post-horizon) evidence also drops dependents.
     hidden = EvidenceRecord(
         evidence_id="missing",
         version_id="v:1",
-        visibility=visibility(source="other", collections=("other:col",)),
+        visibility=visibility(observed=LATER),
         properties=Properties({"q": "x"}),
     )
     assert (
@@ -501,7 +441,7 @@ def test_graph_reader_filters_capabilities_and_invalid_edges(world):
     with GestaltReadSessionFactory(store).open(scope) as session:
         assert session.scope == scope and session.reader.scope == scope
         assert session.reader.capabilities.candidate_limit is False
-        empty_scope = grant(store=store, scope_collections=())
+        empty_scope = grant(store=store, through_commit=0)
         with GestaltReadSessionFactory(store).open(empty_scope) as empty_session:
             assert (
                 empty_session.reader.read(
@@ -606,16 +546,7 @@ def test_graph_reader_rejects_invalid_payloads_retractions_and_closed_use(tmp_pa
         GraphSettings(path=str(tmp_path / "h")), run_id="t", node_indexes=("prov_run_id",)
     ) as store:
         profile = document_profile()
-        writer = store.writer(
-            profile=profile,
-            policy=WritePolicy(
-                principal_id="t",
-                authorization_fingerprint=json_fingerprint("p"),
-                source_instances=(vis.source_instance,),
-                collection_ids=tuple(vis.collection_ids),
-                approvals=(ApprovalStatus.APPROVED,),
-            ),
-        )
+        writer = store.writer(profile=profile)
         from synirmos.core.graph import GraphWriteBatch, WriteContext, WriteOperation
 
         target = record("victim", vis)
@@ -658,7 +589,7 @@ def test_knowledge_query_direction_conformance(tmp_path):
     )
 
     vis = visibility()
-    hidden_vis = visibility(collections=("other:col",))
+    hidden_vis = visibility(observed=LATER, horizon=LATER)
     ent_a = record("entity:a", vis)
     ent_b = record("entity:b", vis)
     ent_c = record("entity:c", vis)
@@ -707,16 +638,7 @@ def test_knowledge_query_direction_conformance(tmp_path):
         GraphSettings(path=str(tmp_path / "dir")), run_id="t", node_indexes=("prov_run_id",)
     ) as store:
         profile = document_profile()
-        writer = store.writer(
-            profile=profile,
-            policy=WritePolicy(
-                principal_id="t",
-                authorization_fingerprint=json_fingerprint("p"),
-                source_instances=(vis.source_instance,),
-                collection_ids=(*vis.collection_ids, "other:col"),
-                approvals=(ApprovalStatus.APPROVED,),
-            ),
-        )
+        writer = store.writer(profile=profile)
         ctx = WriteContext(
             run_id="t",
             operation_id="op:dir",

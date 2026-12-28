@@ -14,14 +14,7 @@ from __future__ import annotations
 from ..core.contracts import contract_id
 from ..core.extraction import ReviewDecision
 from ..core.graph import ApprovalStatus
-
-
-def normalize(name: str) -> str:
-    """Normalized display form for candidate lookup only; never entity identity."""
-
-    if not isinstance(name, str) or not name.strip():
-        raise ValueError("resolution names must be nonblank strings")
-    return " ".join(name.strip().lower().split())
+from ..core.linking import normalize
 
 
 def _mention_id(mention_id: str) -> str:

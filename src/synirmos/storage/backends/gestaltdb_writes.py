@@ -23,13 +23,13 @@ from ...core.graph import (
     GraphWriteBatch,
     RelationshipWrite,
     WriteContext,
+    WriteHistoryLimits,
     WriteLimits,
     WriteOperation,
 )
 from ...core.ports.graph import WriteReceipt
 from ..errors import GraphError, IndexNotReadyError
 from ..profiles import require_capabilities, validate_record
-from ..write_policy import WriteHistoryLimits, WritePolicy, WritePolicyError
 
 if TYPE_CHECKING:
     from .gestaltdb import GestaltGraphStore
@@ -224,7 +224,6 @@ class _Admission:
     """One transaction's bounded native-history admission and decode reuse."""
 
     db: GraphDB
-    policy: WritePolicy
     limits: WriteHistoryLimits
     audits: dict[str, StoredWrite] = field(default_factory=dict)
     commits: dict[int, Mapping] = field(default_factory=dict)
@@ -263,7 +262,6 @@ class _Admission:
         except ValueError as exc:
             raise WriteConflictError("Invalid neutral audit payload") from exc
         _verify_version(audit, version)
-        self.policy.check(audit.write.visibility)
         self.audits[version.version_id] = audit
         return audit
 
@@ -324,7 +322,6 @@ class GestaltGraphWriter:
         owner: GestaltGraphStore,
         *,
         profile: GraphProfile,
-        policy: WritePolicy,
         limits: WriteLimits | None = None,
         history_limits: WriteHistoryLimits | None = None,
     ) -> None:
@@ -339,7 +336,6 @@ class GestaltGraphWriter:
             )
         self._owner = owner
         self.profile = GraphProfile.model_validate(profile.model_dump(mode="json"))
-        self.policy = WritePolicy.model_validate(policy.model_dump(mode="json"))
         self.limits = WriteLimits.model_validate((limits or WriteLimits()).model_dump(mode="json"))
         self.history_limits = WriteHistoryLimits.model_validate(
             (history_limits or WriteHistoryLimits()).model_dump(mode="json")
@@ -355,8 +351,6 @@ class GestaltGraphWriter:
             )
         if batch.context.mapping != self.profile.mapping:
             raise WriteConflictError("Write context mapping differs from writer profile")
-        if batch.context.ontology_release != self.policy.ontology_release:
-            raise WritePolicyError("Write context ontology release differs from trusted policy")
         writes = tuple(
             StoredWrite.stamped(context=batch.context, write=w, knowledge_stamped=True)
             for w in (*batch.entities, *batch.relationships)
@@ -370,7 +364,6 @@ class GestaltGraphWriter:
             raise WriteConflictError("One batch cannot write the same logical destination twice")
         for audit in writes:
             validate_record(audit.write, self.profile)
-            self.policy.check(audit.write.visibility)
         return writes
 
     def _fresh(self, writes: tuple[StoredWrite, ...], admission: _Admission) -> list[StoredWrite]:
@@ -496,7 +489,7 @@ class GestaltGraphWriter:
             for endpoint in (audit.write.source_id, audit.write.target_id):
                 node = proposed.get(endpoint) or admission.destination("node", endpoint)
                 if node is None or node.write.intent.operation == WriteOperation.RETRACT:
-                    raise WritePolicyError("Relationship endpoint is missing or retracted")
+                    raise WriteConflictError("Relationship endpoint is missing or retracted")
 
     @staticmethod
     def _encoded_bytes(db: GraphDB, fresh: list[StoredWrite], metadata: dict) -> int:
@@ -515,8 +508,6 @@ class GestaltGraphWriter:
                 "format": FORMAT,
                 "intents": {a.version_id: a.model_dump_json() for a in writes},
             },
-            "principal_id": self.policy.principal_id,
-            "authorization_fingerprint": self.policy.authorization_fingerprint,
             "run_id": context.run_id,
         }
 
@@ -569,7 +560,7 @@ class GestaltGraphWriter:
         if writes:
             with self._owner._db.transaction() as db:
                 self._check_indexes(db)
-                admission = _Admission(db, self.policy, self.history_limits)
+                admission = _Admission(db, self.history_limits)
                 fresh = self._fresh(writes, admission)
                 self._endpoints(fresh, admission)
                 if fresh:

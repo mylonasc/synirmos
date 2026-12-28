@@ -12,7 +12,7 @@ from ..core.context import ContextRequest, ContextResult
 from ..core.contracts import ArtifactSpec, json_fingerprint
 from ..core.graph import (
     EntityRecord,
-    GraphScope,
+    ReadView,
     RelationshipRecord,
     SnapshotPin,
     WriteOperation,
@@ -146,7 +146,7 @@ def current_commit(store, point: ReadPoint, graph_profile_fingerprint: str) -> i
 class GestaltScopedReader:
     """Borrow authenticated history/audit reads from an owned native snapshot."""
 
-    def __init__(self, store, scope: GraphScope, snapshot, view) -> None:
+    def __init__(self, store, scope: ReadView, snapshot, view) -> None:
         self._store, self._scope = store, scope
         self._snapshot, self._view = snapshot, view
         self._closed = False
@@ -161,7 +161,7 @@ class GestaltScopedReader:
         self.ontology_policy_memo: dict[str, object] = {}
 
     @property
-    def scope(self) -> GraphScope:
+    def scope(self) -> ReadView:
         return self._scope
 
     @property
@@ -577,13 +577,13 @@ class PinnedReadSession:
     def __init__(
         self,
         store,
-        scope: GraphScope,
+        scope: ReadView,
         *,
         _stack: ExitStack | None = None,
         _snapshot: object | None = None,
         _view: object | None = None,
     ) -> None:
-        # Negotiate before index checks, snapshot opening or native authentication.
+        # Negotiate before index checks, snapshot opening or native verification.
         READ_CAPABILITIES.require(scope.limits)
         if scope.snapshot.commit_horizon is None:
             raise ValueError(
@@ -616,7 +616,7 @@ class PinnedReadSession:
         self._scope, self._closed = scope, False
 
     @property
-    def scope(self) -> GraphScope:
+    def scope(self) -> ReadView:
         return self._scope
 
     @property
@@ -665,7 +665,7 @@ class GestaltReadSessionFactory:
                 view, point, graph_profile_fingerprint, ontology_release, rule_pack_id, event_end
             )
 
-    def open(self, scope: GraphScope) -> PinnedReadSession:
+    def open(self, scope: ReadView) -> PinnedReadSession:
         return PinnedReadSession(self._store, scope)
 
     def open_pinned(

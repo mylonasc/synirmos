@@ -635,7 +635,7 @@ def _var(name: str) -> RuleVariable:
 def build_narrative_rule_pack(*, ontology_activation: str, created_at: datetime) -> RulePack:
     """Versioned positive Horn RulePack for Drammar BDI, OCC, and detective reasoning.
 
-    Evaluated alongside the native ontology axioms via ``Session.reasoning().evaluate(...)``,
+    Evaluated alongside the native ontology axioms via ``kb.reasoning(session).evaluate(...)``,
     with optional read-time ``EqualityPolicy`` for reviewed identity merges.
     """
 
@@ -735,7 +735,7 @@ def build_alibi_rule_pack(*, ontology_activation: str, created_at: datetime) -> 
 
     Evaluated directly over story-world ``ValidInterval`` edges and typed
     ``onto:region`` attributes inside the LMDB graph via
-    ``Session.reasoning().evaluate_range(window=...)`` — comparing typed region
+    ``kb.reasoning(session).evaluate_range(window=...)`` — comparing typed region
     literals with ``RuleComparison(operator="!=")``.
     """
 

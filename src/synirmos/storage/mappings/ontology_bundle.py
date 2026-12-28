@@ -35,13 +35,17 @@ from ...processing.ontology.rdf import manifest_fingerprint
 from ...processing.ontology.registry import OntologyRegistry
 from ..batches import MappingItem
 from ..errors import ReadIntegrityError
-from ..ontology import ontology_bundle_profile, record_fingerprint
+from ..ontology import (
+    DEFAULT_MAX_CHUNK_BYTES,
+    ontology_bundle_profile,
+    record_fingerprint,
+    split_utf8_chunks,
+)
 
 FORMAT_V4 = "synirmos-ontology-release-v4"
 
 #: Documents above this size split into content-addressed chunk records so
 #: every single record stays far below the default 1 MiB publication budget.
-DEFAULT_MAX_CHUNK_BYTES = 256 * 1024
 
 
 @dataclass(frozen=True)
@@ -122,7 +126,7 @@ class OntologyBundleMapper:
             chunks: list[dict] = []
             payload: dict = {"document": raw.decode("utf-8")}
         else:
-            parts = _split_utf8_chunks(raw, self.max_chunk_bytes)
+            parts = split_utf8_chunks(raw, self.max_chunk_bytes)
             chunks = [
                 {
                     "index": index,
@@ -200,25 +204,6 @@ class OntologyBundleMapper:
             version_key=contract_id("intent", FORMAT_V4, self.profile.fingerprint, value.entity_id)
         )
         return EntityWrite.model_validate(value.model_dump(mode="json") | {"intent": intent})
-
-
-def _split_utf8_chunks(raw: bytes, max_chunk_bytes: int) -> list[bytes]:
-    """Split UTF-8 bytes into chunks of at most ``max_chunk_bytes`` on codepoint boundaries."""
-    if max_chunk_bytes < 4:
-        raise ValueError("max_chunk_bytes must be at least 4 to hold any UTF-8 codepoint")
-    parts: list[bytes] = []
-    start = 0
-    total = len(raw)
-    while start < total:
-        end = min(start + max_chunk_bytes, total)
-        if end < total:
-            while end > start and 0x80 <= raw[end] <= 0xBF:
-                end -= 1
-            if end == start:
-                raise ValueError("invalid UTF-8 sequence in ontology document")
-        parts.append(raw[start:end])
-        start = end
-    return parts
 
 
 def _registry_for(release: OntologyRelease) -> OntologyRegistry:
@@ -313,7 +298,6 @@ def publish_bundle_release(
     release: OntologyRelease,
     *,
     mapper,
-    policy,
     run_id: str,
     limits=None,
     document: OntologyDocument | None = None,
@@ -331,7 +315,6 @@ def publish_bundle_release(
         store,
         mapper.project(release, document=document),
         mapper=mapper,
-        policy=policy,
         run_id=run_id,
         capture_id=release.version,
         limits=limits,
@@ -340,7 +323,7 @@ def publish_bundle_release(
 
 
 def migrate_release_to_bundle(
-    store, release: OntologyRelease, *, mapper=None, policy, run_id: str, limits=None
+    store, release: OntologyRelease, *, mapper=None, run_id: str, limits=None
 ) -> OntologyRelease:
     """Republish an already-loaded (e.g. v3) release through the bundle layout."""
 
@@ -348,7 +331,6 @@ def migrate_release_to_bundle(
         store,
         release,
         mapper=mapper or OntologyBundleMapper(),
-        policy=policy,
         run_id=run_id,
         limits=limits,
     )

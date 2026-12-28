@@ -221,7 +221,10 @@ def _owner(
             vector_search=recipe["vector_search"],
         )
         indexer = GraphHybridIndexer(
-            config, LanceDBHybridIndex, OfflineEmbeddings(recipe["dimension"])
+            config,
+            LanceDBHybridIndex,
+            OfflineEmbeddings(recipe["dimension"]),
+            include_equivalence=True,
         )
         return HybridVectorGraphStore(w.store, w.root / "index", indexer)
 
@@ -239,7 +242,7 @@ def _owner(
             vector_search=recipe["vector_search"],
         )
         embedder = ProviderEmbeddings(w, recipe, resolved=resolved)
-        indexer = GraphHybridIndexer(config, LanceDBHybridIndex, embedder)
+        indexer = GraphHybridIndexer(config, LanceDBHybridIndex, embedder, include_equivalence=True)
         return HybridVectorGraphStore(w.store, w.root / "index", indexer)
 
     provider = _provider_for_recipe(w, recipe)
@@ -266,6 +269,7 @@ def _owner(
         built_indexer.config,
         LanceDBHybridIndex,
         ProviderEmbeddings(w, recipe, provider=provider, resolved=resolved),
+        include_equivalence=True,
     )
     return HybridVectorGraphStore(w.store, w.root / "index", indexer)
 
@@ -392,6 +396,7 @@ def search(
                     candidates=view,
                     mode=mode,
                     include_inferred=include_inferred,
+                    include_equivalence=True,
                     ontology=GraphOntologyContextProvider(expected_release=release.release),
                     **bounds,
                 )

@@ -8,11 +8,9 @@ LMDB only, no agent/model/network).
 
 ## Scope before ranking
 
-Providers filter by `GraphScope.includes` before any text/predicate ranking:
-source instance, collection, approval and `ReadPoint` (valid time plus
-information horizon). Empty scope means none, never an implicit wildcard.
-Staged (`proposed`) records are excluded by default approval sets. Future
-observations stay invisible even with an old valid time; the older visible
+Providers filter by `ReadView.includes` before any text/predicate ranking:
+`ReadPoint` (valid time plus information horizon) and pinned commit horizon.
+Future observations stay invisible even with an old valid time; the older visible
 version wins by `(valid.start, info_horizon, observed_at, commit, ordinal)`. A retraction wins
 only when its own authenticated neutral audit timing/visibility is eligible at
 the requested point. Later corrections/reassertions may establish a new winner.
@@ -27,10 +25,10 @@ cursor). Final continuation pages return only remaining groups/dependencies.
 
 ## Pinned sessions, no hidden work
 
-The trusted application obtains a v2 pin using
+The application obtains a v2 pin using
 `factory.pin(point=point, graph_profile_fingerprint=profile.fingerprint)` and
-places that pin in its finite `ScopeGrant`. `through_commit=None` explicitly
-captures latest; `through_commit=0` captures an empty prefix. Supplying an
+places that pin in a bounded `ReadView` (or opens `with kb.read_view(...) as session:`).
+`through_commit=None` explicitly captures latest; `through_commit=0` captures an empty prefix. Supplying an
 invented pin, missing horizon, wrong database, changed profile/point/release or
 unmatched native provenance fails. `open(scope)` never replaces a supplied pin
 with latest. Pin capture is native authenticated work, not a zero-cost operation
@@ -141,11 +139,11 @@ conflict on its immutable retry key. Do not overwrite the old version.
 
 ## Cited point reasoning
 
-With an open `KnowledgeStore.session(...)` using an explicit ontology activation,
+With an open `kb.read_view(...)` session pinning an explicit ontology activation,
 pass the original bytes keyed by immutable revision ID:
 
 ```python
-reasoning = session.reasoning(frozen_reads={revision_id: original_bytes})
+reasoning = kb.reasoning(session, frozen_reads={revision_id: original_bytes})
 result = reasoning.evaluate(predicate="onto:employs")
 ```
 
@@ -167,12 +165,10 @@ LMDB example.
 
 `RulePack` adds bounded positive Horn rules to the exact ontology activation
 declared by the pack. Create rules with `RuleAtom` and explicit `RuleVariable`
-terms (plain strings are entity constants). A trusted host calls
-`store.publish_rule_pack(pack, policy=write_policy)` and passes the returned ID
-as `rule_pack_id=` to `store.session(...)`. The default RulePack source is
-`reasoning:rule-packs`; include its source and `RulePackMapper.collection_id`
-in the grant. This operation is explicit publication by the trusted host, not
-approval of a model-supplied pack.
+terms (plain strings are entity constants). Call `kb.publish_rule_pack(pack)`
+and pass the returned ID as `rule_pack_id=` to `kb.read_view(...)`. The default
+RulePack source is `reasoning:rule-packs`. This operation is explicit
+publication by the caller, not automatic activation of a model-supplied pack.
 
 The exact ID participates in the snapshot pin. The reader authenticates the
 artifact at the information cutoff and the same commit prefix; a missing,
@@ -215,22 +211,21 @@ Direct atom status is `supported`, `refuted`, `both`, or `unknown`. An
 incomplete input returns `status=None` with a gap; it does not assert absence.
 Modal queries support one `BELIEVES`, `KNOWS`, `POSSIBLE`, or `NECESSARY`
 operator over a ground atom. Belief and knowledge use that agent's held claims.
-A trusted host publishes an explicit `WorldAccessibility` with
-`store.publish_world_accessibility(link, timing=timing, policy=write_policy)`.
-The default source is `reasoning:world-access`; the link source and collection
-must also be granted. A missing link does not authorize access and evaluates
-to `unknown`. The response identifies audited accessibility versions and
+Publish an explicit `WorldAccessibility` with
+`kb.publish_world_accessibility(link, timing=timing)`. The default source is
+`reasoning:world-access`. A missing link does not imply accessibility and
+evaluates to `unknown`. The response identifies audited accessibility versions and
 cites observed claim supports, not RulePack-derived facts. This adapter does
 not expose range modal queries or nested modal formulas.
 
 ### Finite event windows
 
-A trusted host can issue a range-capable pin using `event_end=` on
-`store.session(...)` or `GestaltReadSessionFactory.pin(...)`. The authorized
-window is `[known_at.valid_time, event_end)` with one fixed information cutoff
-and commit prefix. The end is part of the pin identity. Ordinary point reads
-still use the original point; a point-only pin cannot authorize a range, and
-an explicit range cannot be widened by the consumer. See
+Issue a range-capable pin using `event_end=` on `kb.read_view(...)` or
+`GestaltReadSessionFactory.pin(...)`. The pinned window is
+`[point.valid_time, event_end)` with one fixed information cutoff and commit
+prefix. The end is part of the pin identity. Ordinary point reads still use the
+original point; a point-only pin cannot serve a range, and an explicit range
+cannot be widened by the consumer. See
 `tests/test_range_reads.py` for the audited segment and citation conformance
 checks.
 

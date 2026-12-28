@@ -16,7 +16,6 @@ from gestaltdb.reasoning.protocols import Evidence
 from gestaltdb.reasoning.typed import TypedFact
 
 from ..core.context import ContextRequest, ResultStatus
-from ..core.graph import ApprovalStatus
 from ..core.limits import ReadUsage
 from ..core.ports.knowledge import KnowledgeReader
 from ..core.reasoning import (
@@ -190,13 +189,8 @@ class GestaltPointReasoningSession:
         self._compiler = NativeOntologyCompiler()
         self._program_context = None
         self._scope = reader.scope
-        if (
-            self._scope.approvals != (ApprovalStatus.APPROVED,)
-            or self._scope.snapshot.ontology_release is None
-        ):
-            raise ValueError(
-                "point reasoning requires approved-only scope with an exact ontology pin"
-            )
+        if self._scope.snapshot.ontology_release is None:
+            raise ValueError("point reasoning requires an exact ontology pin")
 
     def _pinned_program_context(self):
         # One immutable pin per session: after the first authenticated load the

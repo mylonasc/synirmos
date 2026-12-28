@@ -20,7 +20,7 @@ from ...core.contracts import (
 )
 from ...core.documents import SourceSpan
 from ...core.extraction import EvidenceSpan, ExtractionSubject
-from ...core.graph import ApprovalStatus, GraphScope, SnapshotPin
+from ...core.graph import ReadView, SnapshotPin
 from ...core.ports.knowledge import KnowledgeReader
 from .artifacts import validate_release
 from .models import OntologyRelease
@@ -127,7 +127,7 @@ def _ground(draft: _Draft, sample: Sequence[CorpusPassage]) -> InducedTerm:
 def run_induction(
     sample: Sequence[CorpusPassage],
     *,
-    scope: GraphScope,
+    scope: ReadView,
     release: OntologyRelease,
     release_id: str,
     model: ArtifactSpec,
@@ -148,8 +148,6 @@ def run_induction(
     limits = limits if limits is not None else InductionLimits()
     if not release_id.strip() or scope.snapshot.ontology_release != release_id:
         raise ValueError("base release must match the pinned release ID")
-    if any(approval != ApprovalStatus.APPROVED for approval in scope.approvals):
-        raise ValueError("induction scope must be approved-only")
     if (reader is None) != (query is None):
         raise ValueError("KG context requires both a reader and an explicit query")
     if reader is not None and reader.scope != scope:

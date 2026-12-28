@@ -97,13 +97,13 @@ is not included in FTS. Include metadata values in `text` if they should be
 keywords as well.
 
 Build an immutable generation at a new local path and reopen using the **same**
-`IndexIdentity` and embedding configuration. Use the exact authorized scope's
-fingerprint (for example, a verified `GraphScope.fingerprint`, including its
+`IndexIdentity` and embedding configuration. Use the exact read view's
+fingerprint (for example, a verified `ReadView.fingerprint`, including its
 pin), a fingerprint naming the projection/corpus generation, and one naming the
 provider, model revision, output dimensions and options affecting vectors. Do
 not include credentials. These identities are caller assertions; the adapter
-checks the stored identity and vector dimension, not the provider's true weights
-or the caller's authorization. Store distinct scope generations separately.
+checks the stored identity and vector dimension, not the provider's true weights.
+Store distinct scope generations separately.
 
 ```python
 index = LanceDBHybridIndex.build(path, identity, approved_items, embedder)

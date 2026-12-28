@@ -14,19 +14,16 @@ from unittest.mock import patch
 
 from gestaltdb.temporal_engine import TemporalEngine
 
+from synirmos import KnowledgeBase
 from synirmos.core.budgets import BudgetLedger
 from synirmos.core.contracts import json_fingerprint
 from synirmos.core.models import Budgets
-from synirmos.core.temporal import ReadPoint
 from synirmos.embeddings.hybrid import IndexerConfig
-from synirmos.facade import open_graph_store
-from synirmos.governance import Synirmos
 from synirmos.integrations.lancedb import LanceDBHybridIndex
 from synirmos.retrieval.graph_hybrid import DEFAULT_PROJECTION, GraphHybridIndexer
 from synirmos.retrieval.indexed import retrieve_indexed
 from synirmos.storage.hybrid import HybridVectorGraphStore
 from synirmos.storage.mappings.ontology import GraphOntologyContextProvider
-from synirmos.storage.ontology import ontology_bundle_profile
 from synirmos.storage.readers import GestaltScopedReader
 
 from . import reference_workloads as w
@@ -91,15 +88,6 @@ def measure(root: Path) -> dict:
 
     path = root / "indexed"
     release, docs = w.seed_technical(path)
-    with (
-        Synirmos.open(path) as kg,
-        kg.session(
-            ontology=release,
-            access=w.access(w.APOLLO),
-            known_at=ReadPoint(valid_time=w.AT, info_horizon=w.AT),
-        ) as session,
-    ):
-        scope = session.scope
 
     config = IndexerConfig(
         provider="fixture",
@@ -111,17 +99,27 @@ def measure(root: Path) -> dict:
     )
     indexer = GraphHybridIndexer(config, LanceDBHybridIndex, CountedHash(counts))
     ledger = BudgetLedger(Budgets())
-    with open_graph_store(
-        path, profile=ontology_bundle_profile(), run_id="s0", reopen=True
-    ) as graph:
-        owner = HybridVectorGraphStore(graph, root / "index", indexer)
+    with KnowledgeBase.open(path, run_id="s0") as kb:
+        with kb.read_view(
+            valid_time=w.AT,
+            info_horizon=w.AT,
+            ontology_release=release.activation_id,
+        ) as session:
+            scope = session.scope
+        owner = HybridVectorGraphStore(kb.graph, root / "index", indexer)
         generation = sample("build", lambda: owner.build(scope, ledger))
         sample("repeat_build", lambda: owner.build(scope, ledger))
         with owner.open_candidates(scope, generation.generation_id, ledger=ledger) as view:
             provider = GraphOntologyContextProvider()
 
             def ask():
-                return retrieve_indexed(w.QUERY, candidates=view, ontology=provider, top_k=1)
+                return retrieve_indexed(
+                    w.QUERY,
+                    candidates=view,
+                    ontology=provider,
+                    top_k=1,
+                    metadata_filter=lambda meta: meta.get("source_instance") == w.APOLLO,
+                )
 
             expected = docs[w.APOLLO, "guide"].chunks[0].occurrence_id
             results = [sample(f"query{i}", ask) for i in range(6)]

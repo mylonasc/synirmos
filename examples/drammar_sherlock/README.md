@@ -12,8 +12,8 @@ CPU**; `--fixture` overrides it with the deterministic hard-coded walkthrough
 
 ## What it demonstrates
 
-1. **Full-novel ingestion with the simplified `0.6.1` facade** (`Synirmos.open`,
-   `KnowledgeStore.ingest_document`, `TextParser`, `LangChainChunker`) over the
+1. **Full-novel ingestion with `KnowledgeBase`** (`KnowledgeBase.open`,
+   `KnowledgeBase.ingest_document`, `TextParser`, `LangChainChunker`) over the
    SHA-256-pinned public-domain novel
    [`assets/hound_of_the_baskervilles.txt`](assets/hound_of_the_baskervilles.txt).
 2. **Native Drammar narrative ontology** ([`drammar_ontology.py`](drammar_ontology.py)):
@@ -34,12 +34,12 @@ CPU**; `--fixture` overrides it with the deterministic hard-coded walkthrough
      irony).
    - `drammar-alibi-rules-v1`: 2 spatio-temporal alibi rules comparing typed
      `onto:region` literals via `RuleComparison(operator="!=")`.
-4. **Closed-world validation & durable review** (`KnowledgePublisher` via
-   `kg.publisher()`), including explicit rejection of an invalid Drammar triple
+4. **Closed-world validation & durable review** (`KnowledgeStaging` via
+   `kb.staging()`), including explicit rejection of an invalid Drammar triple
    (`PhysicalClue --[has_goal]--> Goal`) as an `extraction-schema-violation`
    `CoverageGap`.
-5. **Single-store bitemporal detective deduction** (`kg.merge_entities` +
-   `Session.reasoning().evaluate(equality=EqualityPolicy())`):
+5. **Single-store bitemporal detective deduction** (`kb.merge_entities` +
+   `kb.reasoning(session).evaluate(equality=EqualityPolicy())`):
    - **Chapter 12 (`info_horizon` = day 12)**: `"Jack Stapleton"` and
      `"Rodger Baskerville Line"` are not yet linked; the reasoner infers
      **zero** inheritance motives for Stapleton.
@@ -54,7 +54,7 @@ CPU**; `--fixture` overrides it with the deterministic hard-coded walkthrough
      `ProofLeaf` traces and verbatim `QuoteCitation`s from Chapters 2, 3, 13,
      and 15.
 6. **Graph-backed spatio-temporal alibi reasoning**
-   (`Session.reasoning().evaluate_range(window=ValidInterval(Oct 1, Oct 6))`):
+   (`kb.reasoning(session).evaluate_range(window=ValidInterval(Oct 1, Oct 6))`):
    - **At Chapter 5's `info_horizon`**: Barrymore's Chapter 5 telegram clears
      him of the Oct 3 Regent Street shadowing (`"Devonshire" != "London"`) on
      `[1889-10-03, 1889-10-04)` with verbatim Ch. 4 + Ch. 5 quotes; Stapleton's
@@ -65,7 +65,7 @@ CPU**; `--fixture` overrides it with the deterministic hard-coded walkthrough
      Street Shadowing)` on `[1889-10-03, 1889-10-04)` with verbatim Ch. 4 +
      Ch. 15 quotes.
 7. **Native epistemic dramatic irony** (`epistemic_world` / `holder_agent_id` +
-   `kg.publish_world_accessibility` + `Session.reasoning().evaluate_epistemic`):
+   `WorldAccessMapper` + `kb.reasoning(session).evaluate_epistemic`):
    - Dr. Watson `BELIEVES` Beryl is Stapleton's sister (`supported`, citing
      Ch. 7 `"introducing you to my sister"`), while shared world truth refutes
      it (`refuted`, citing Ch. 12 `"in reality his wife."`), and ordinary
@@ -89,7 +89,7 @@ CPU**; `--fixture` overrides it with the deterministic hard-coded walkthrough
 | --- | --- |
 | [`drammar_ontology.py`](drammar_ontology.py) | Native 22-class / 33-property Drammar ontology + 2 versioned `RulePack`s |
 | [`annotations.py`](annotations.py) | Curated verbatim Conan Doyle scene quotes, typed attributes, and 1889 story intervals |
-| [`pipeline.py`](pipeline.py) | End-to-end single-store `0.6.1` walkthrough (`Synirmos.open()` → reasoning → retrieval) |
+| [`pipeline.py`](pipeline.py) | End-to-end single-store walkthrough (`KnowledgeBase.open()` → staging → reasoning → retrieval) |
 | [`viewer.py`](viewer.py) | Offline interactive HTML workbench (temporal scrubber, KG-Studio citation reader, 7 reasoning Q&As, tooltips) |
 | [`tests/test_drammar_sherlock.py`](tests/test_drammar_sherlock.py) | Offline regression suite (including AST guard asserting zero `gestaltdb` imports and HTML payload checks) |
 | [`DESIGN.md`](DESIGN.md) | Drammar modeling design and how `0.5.0`–`0.6.1` closed all 9 pre-0.5.0 gaps |

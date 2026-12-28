@@ -8,15 +8,16 @@ from langsmith import tracing_context
 from synirmos.core.context import ContextResult, ExposureSet
 from synirmos.core.contracts import contract_id
 from synirmos.core.extraction import ExtractionLimits, ExtractionOperation, ExtractionSubject
-from synirmos.core.graph import GraphScope
+from synirmos.core.graph import ReadView
 from synirmos.core.ports.extraction import ExtractionActivity, observe_extraction
 from synirmos.extraction.correction import CorrectingExtractor
 from synirmos.extraction.fakes import CapitalizedMentionFake
 from synirmos.extraction.profiles import profile_for_extractor, propose_and_validate
-from synirmos.governance import PassageArtifact, PublishedRelease, TaskProgress
 from synirmos.processing.ontology.compiler import compile_schema, correction_policy_for_release
+from synirmos.staging import PublishedRelease
 
 from . import models, workflow
+from .job_runtime import PassageArtifact, TaskProgress
 from .workspace import RESOLVED
 
 
@@ -34,7 +35,7 @@ class PassageInputs:
     root: Path
 
 
-def prepare(w, record, chunk, scope: GraphScope) -> PassageInputs:
+def prepare(w, record, chunk, scope: ReadView) -> PassageInputs:
     source = w.get("source", record["source_id"])
     subject, original = w.subject(source, chunk)
     config = models.get(w)

@@ -22,12 +22,14 @@ GestaltDB transaction. See the [structural graph guide](docs/STRUCTURAL_GRAPH.md
 
 ## Local workspace
 
-`KnowledgeBase.open(path)` is the S1A entry point for a trusted, single-owner
-local directory. It creates a `graph/` subdirectory with a private local-v1 marker
-and a distinct source identity. Keep the entire directory together. The marker
-distinguishes formats; it does not authenticate users. Use one writer and a
-trusted filesystem. Existing `Synirmos.open` stores and shared hosts retain
-explicit grants and policies; no automatic adoption or format conversion.
+`KnowledgeBase.open(path)` is the single graph entry point for a trusted local
+workspace directory. Its v2 marker distinguishes the dataset from legacy v1 and
+unmarked directories; it is not an access control. Reads select committed data
+at a bounded neutral `ReadView` snapshot, and writes validate graph, profile,
+evidence, and history invariants without caller principals or write policies.
+Applications that need multi-tenant isolation select or prepare separate
+datasets outside Synirmos before opening them. Legacy v1 workspaces are refused
+without modifying existing data. See [#241](https://github.com/mylonasc/synirmos/issues/241).
 
 `ingest_text(text, key=...)` captures UTF-8 plain text with proposed visibility.
 Validity defaults to first capture. Backdating `valid_from` never backdates
@@ -91,25 +93,21 @@ importer. See the [documentation](docs/README.md) for supported workflows.
 
 | Package | Responsibility |
 | --- | --- |
-| `synirmos.workspace` | Ordinary single-owner local workspace (`KnowledgeBase.open`, `ingest`, `ingest_text`, `replace_text`, `cypher`, `sync_index`, `retrieve`) |
-| `synirmos.ontology` | Direct definition, structural packs, composition, vocabulary and extraction/native compilation without lifecycle administration |
+| `synirmos.workspace` | Single workspace entry point (`KnowledgeBase.open`, `ingest`, `ingest_text`, `replace_text`, `cypher`, `sync_index`, `retrieve`, `subgraph`, plus opt-in `staging`, `publish_ontology`, `stage_ontology_induction`, `apply_ontology_induction`, `read_view`, `reasoning`) |
+| `synirmos.ontology` | Direct definition, structural packs, composition, vocabulary, TBox indexing, and extraction/native compilation |
 | `synirmos.pipeline` | Declarative acquisition & context-assisted extraction pipeline (`Pipeline`, no job queue) |
-| `synirmos.governance` | Explicit application governance, review journals, approved publication, specialist reasoning contracts, and durable SQLite job dispatch (`Synirmos`, `KnowledgePublisher`, `StagingStore`, `SqliteJobQueue`, `JobDispatcher`) |
-| `synirmos.facade` | Governed store/session/publisher implementation re-exported via `synirmos.governance` |
-| `synirmos.core` | Validated contracts, primitives, paging, identity, provenance, configuration, budgets, events, ports |
+| `synirmos.core` | Validated contracts, neutral `ReadView`, primitives, paging, identity, provenance, configuration, budgets, events, ports |
 | `synirmos.sources` | Explicit document capture/projections, Git history and bounded GitHub evidence discovery |
 | `synirmos.parsing` | Pure shared document parsing, source maps and deterministic chunking |
-| `synirmos.context` | Scoped empty/in-memory/graph-backed context selection |
-| `synirmos.extraction` | Neutral schema/profile/proposer validation seam, GLiNER adapter and explicit test fakes |
-| `synirmos.staging` / `synirmos.resolution` | Durable reviews, qualified identities, reviewed reversible merges |
-| `synirmos.processing` | Ontology lifecycle/induction, JERE agent, repository content, topic labeling, enrichment, linking |
-| `synirmos.storage` | Temporal graph mapping, persistence, scoped MVCC readers, bounded reasoning, backend capabilities |
+| `synirmos.context` | Pinned empty/in-memory/graph-backed context selection |
+| `synirmos.extraction` | Neutral schema/profile/proposer validation seam, GLiNER / GLiNER-RelEx adapters, ontology slicing, prior context, and test fakes |
+| `synirmos.staging` / `synirmos.resolution` | Opt-in external proposal staging (`StagingStore`, `KnowledgeStaging`), entity linking/disambiguation, qualified identities, reversible merges |
+| `synirmos.processing` | Ontology compilation/induction/TBox hybrid search, JERE & agentic extraction loops, linking |
+| `synirmos.storage` | Temporal graph mapping, persistence, pinned MVCC `ReadView` readers, incremental sync, bounded point/epistemic reasoning |
 | `synirmos.embeddings` | Embedding and search-index contracts, bounded reference search and embedding budgets |
-| `synirmos.retrieval` | Graph projections, ranked references, ontology-guided traversal, source citations and snapshots |
-| `synirmos.integrations` | Optional adapters for model providers and hybrid search backends |
-| `synirmos.platform_integrations` | Provider-neutral hosting contracts and explicit GitLab/Jira placeholders |
-| `synirmos.runtime` | Durable journals, checkpoints, temporal replay, reviewed publication/amendments, process workers |
-| `synirmos.reporting` | Read-only inspection, SVG visualization, evaluation metrics |
+| `synirmos.retrieval` | Graph projections, ranked references, ontology-guided traversal, unified TBox+ABox search, source citations and snapshots |
+| `synirmos.integrations` | Optional adapters for model providers (OpenAI/Ollama), Docling PDF conversion, and LanceDB hybrid search |
+| `synirmos.runtime` | Atomic staged publication, support amendments, reversible entity merges, and cross-passage synthesis |
 
 The core depends on neither providers nor outer layers. Implementation modules
 use canonical domain-package imports, not aliases at the package root.

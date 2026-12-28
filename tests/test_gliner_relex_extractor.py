@@ -23,8 +23,7 @@ from synirmos.core.documents import TextDocument
 from synirmos.core.extraction import ExtractionLimits, ExtractionOperation
 from synirmos.core.graph import (
     ApprovalStatus,
-    ScopeGrant,
-    ScopeRequest,
+    ReadView,
     SnapshotPin,
     Visibility,
 )
@@ -99,13 +98,7 @@ def _operation(text: str, schema, *, limits: ExtractionLimits | None = None):
         point=point,
         ontology_release="v1",
     )
-    scope = ScopeGrant(
-        principal_id="u",
-        authorization_fingerprint=json_fingerprint("a"),
-        snapshot=pin,
-        collection_ids=("relex:test:col",),
-        source_instances=("relex:test",),
-    ).restrict(ScopeRequest(point=point))
+    scope = ReadView(snapshot=pin)
     profile = profile_for_schema(
         schema,
         ontology_release="v1",

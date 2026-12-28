@@ -8,7 +8,6 @@ import pytest
 from synirmos.core.context import ContextRequest
 from synirmos.core.contracts import json_fingerprint
 from synirmos.core.graph import (
-    ApprovalStatus,
     GraphWriteBatch,
     VersionIntent,
     WriteContext,
@@ -22,7 +21,6 @@ from synirmos.storage.backends.gestaltdb import GestaltGraphStore
 from synirmos.storage.document import document_profile
 from synirmos.storage.errors import ReadIntegrityError
 from synirmos.storage.readers import GestaltReadSessionFactory
-from synirmos.storage.write_policy import WritePolicy
 from tests.test_context import (
     LATER,
     NOW,
@@ -41,16 +39,7 @@ def graph(tmp_path):
         GraphSettings(path=str(tmp_path / "g")), run_id="test", node_indexes=("prov_run_id",)
     ) as store:
         profile = document_profile()
-        writer = store.writer(
-            profile=profile,
-            policy=WritePolicy(
-                principal_id="test",
-                authorization_fingerprint=json_fingerprint("p"),
-                source_instances=("documents:test",),
-                collection_ids=("documents:test:col",),
-                approvals=(ApprovalStatus.APPROVED,),
-            ),
-        )
+        writer = store.writer(profile=profile)
         number = 0
 
         def publish(*values):

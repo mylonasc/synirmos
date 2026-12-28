@@ -8,7 +8,7 @@
 
 ## 1. Problem Statement & Core Constraints
 
-Synirmos's `#154` architecture cleanly separates ordinary local workflows (`KnowledgeBase`, `Ontology`, `Pipeline`, `RetrievalContext`) from governed workflows (`synirmos.governance`). However, **large open-world ontologies (1,000s–50,000+ classes/properties)** and **large ingested knowledge graphs (100,000+ entities/relations/passages)** expose hard structural bottlenecks across four layers:
+Synirmos's `#154` / `#241` architecture centers on a single embedded workflow (`KnowledgeBase`, `Ontology`, `Pipeline`, `RetrievalContext`) with opt-in lifecycle staging (`kb.staging`, `synirmos.staging`). However, **large open-world ontologies (1,000s–50,000+ classes/properties)** and **large ingested knowledge graphs (100,000+ entities/relations/passages)** expose hard structural bottlenecks across four layers:
 
 | Layer | Current Bottleneck | Affected Files |
 | --- | --- | --- |

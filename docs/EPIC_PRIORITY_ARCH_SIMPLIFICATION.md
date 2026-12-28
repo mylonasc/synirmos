@@ -32,7 +32,37 @@ and retire directly superseded code/docs in-slice as new paths reach parity.
 | S8 governance separation & consumer migration [#163](https://github.com/mylonasc/synirmos/issues/163) ([PR #183](https://github.com/mylonasc/synirmos/pull/183)) | Merged `9f7c018` · closed | **40,896 (31,995)** | **32,526** | **5,740** | 1,159 tests (91.30%), 53 example tests, 42 Studio tests, wheel smoke; `synirmos.governance`, migrated Studio/S0/notebooks/wheel smoke, S6+S7+S8 crash/withdrawal fix & [MIGRATION.md](MIGRATION.md) |
 | S9 retire superseded exports & release verification [#164](https://github.com/mylonasc/synirmos/issues/164) (`feat/s9-retire-and-verify`) | Open | **40,857 (31,995)** | **32,723** | **5,744** | 1,163 tests (91.31%), 53 example tests, 42 Studio tests, wheel smoke; top-level governance exports retired, store refusal tests, S0 vs S9 [release evidence](S9_RELEASE_EVIDENCE.md), `README`/`CHANGELOG`/`AGENTS` reconciled |
 
-**Next:** merge S9 PR after review, close `#164`, and request user approval before closing epic `#154` and merging `priority-api-simplifications` into `main`.
+**Status:** S9 and #154 are closed. The table above records the historical integration milestones.
+
+**Local/governance boundary follow-up (from 0.7.0):** `KnowledgeBase` now opens
+the embedded graph directly. The local and hosted entry points reuse document
+projection and storage-level admission without loading the hosted facade on the
+local path. Git comparisons can carry an observed author name without creating
+a person or merge decision. Verified local/hosted isolation and reopening a
+pre-refactor graph with its existing index. Source: 54,006 physical lines
+(43,425 source lines in `scripts/metrics.py`); tests: 38,249 lines; Markdown:
+6,191 lines. [PR #240](https://github.com/mylonasc/synirmos/pull/240) is open for
+review. The full gate passed (91.04% coverage, 1,296 library/example tests, 3 opt-in
+skips, installed-wheel smoke), as did 54 Studio tests. Reviewed-identity search: [#239](https://github.com/mylonasc/synirmos/issues/239).
+
+**Authorization phase-out & lifecycle simplification ([#241](https://github.com/mylonasc/synirmos/issues/241), [#239](https://github.com/mylonasc/synirmos/issues/239)):**
+Retired `synirmos.facade`, `synirmos.governance`, `storage/write_policy.py`,
+`ScopeGrant`, `ScopeRequest`, `GraphScope`, `WritePolicy`, `WritePolicyError`,
+`TrustedAccess`, and `scoped_session`, and moved the SQLite job queue
+(`runtime/jobs.py`, `job_worker.py`, `extraction_jobs.py`) into Studio
+(`apps/kg-onto-studio-full/src/kg_onto_studio_full/job_runtime/`). Local and
+staged workflows now share `KnowledgeBase` and neutral `ReadView` pins, with
+opt-in KG/ontology lifecycle staging (`KnowledgeBase.staging` / `synirmos.staging`,
+`publish_ontology`, `stage_ontology_induction`, `apply_ontology_induction`),
+bounded reasoning, reversible merges, and synthesis directly on `KnowledgeBase`.
+`ReviewedSameAs` equivalence projection/bridging is opt-in
+(`include_equivalence=False` default, [#239](https://github.com/mylonasc/synirmos/issues/239)).
+`read_view_recipe` is now checked on incremental index sync and pin lookup.
+Metrics: **161 modules** (−5), **52,005 physical source lines** (−2,001;
+41,804 SLOC, −1,621), **35,815 test lines** (−2,434), **6,186 docs MD lines** (−5).
+Verified with full library tests (≥90% coverage), 56 example/notebook tests
+(all 24 notebooks + Drammar Sherlock), 120 Studio tests (94 full + 26 studio),
+and installed-wheel smoke.
 
 ## Decision and motivation
 

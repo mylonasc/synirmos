@@ -10,7 +10,7 @@ from datetime import UTC, datetime, timedelta
 from synirmos.core.contracts import ArtifactSpec, SourceKey, json_fingerprint
 from synirmos.core.documents import SourceSpan, TextDocument
 from synirmos.core.extraction import ExtractionSubject
-from synirmos.core.graph import ApprovalStatus, GraphScope, SnapshotPin, Visibility
+from synirmos.core.graph import ApprovalStatus, ReadView, SnapshotPin, Visibility
 from synirmos.core.temporal import ReadPoint, RevisionTiming, ValidInterval
 from synirmos.processing.ontology.compiler import compile_schema
 from synirmos.processing.ontology.induction import CorpusPassage, run_induction
@@ -59,11 +59,7 @@ def main() -> None:
     release = registry.release("v1", at=now, created_by="demo reviewer")
     fingerprint = json_fingerprint("offline fixture")
     release_id = "fixture:release:v1"
-    scope = GraphScope(
-        principal_id="demo reviewer",
-        authorization_fingerprint=fingerprint,
-        source_instances=(source,),
-        collection_ids=("papers",),
+    scope = ReadView(
         snapshot=SnapshotPin(
             database_id="fixture",
             snapshot_id="one",

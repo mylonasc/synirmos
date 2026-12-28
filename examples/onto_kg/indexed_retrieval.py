@@ -3,18 +3,17 @@
 from pathlib import Path
 from tempfile import TemporaryDirectory
 
+from synirmos import KnowledgeBase
 from synirmos.core.budgets import BudgetLedger
 from synirmos.core.contracts import json_fingerprint
 from synirmos.core.models import Budgets
 from synirmos.embeddings.hash import hash_embedding
 from synirmos.embeddings.hybrid import IndexerConfig
-from synirmos.facade import Synirmos
 from synirmos.integrations.lancedb import LanceDBHybridIndex
 from synirmos.retrieval.graph_hybrid import DEFAULT_PROJECTION, GraphHybridIndexer
 from synirmos.retrieval.indexed import retrieve_indexed
 from synirmos.storage.hybrid import HybridVectorGraphStore
 from synirmos.storage.mappings.ontology import GraphOntologyContextProvider
-from synirmos.storage.ontology import ontology_bundle_profile
 
 from .simplified_lifecycle import seed
 
@@ -28,17 +27,10 @@ class FixtureEmbeddings:
 
 
 def main() -> dict:
-    from synirmos.facade import open_graph_store
-
     with TemporaryDirectory(prefix="synirmos-indexed-") as directory:
         root = Path(directory)
-        graph_path = root / "graph"
-        published, access, point = seed(graph_path)
-        with (
-            Synirmos.open(graph_path) as kg,
-            kg.session(ontology=published, access=access, known_at=point) as session,
-        ):
-            scope = session.scope
+        kb_path = root / "kb"
+        published, point, _ = seed(kb_path)
 
         recipe = IndexerConfig(
             provider="fixture",
@@ -50,10 +42,14 @@ def main() -> dict:
         )
         indexer = GraphHybridIndexer(recipe, LanceDBHybridIndex, FixtureEmbeddings())
         ledger = BudgetLedger(Budgets())
-        with open_graph_store(
-            graph_path, profile=ontology_bundle_profile(), run_id="demo", reopen=True
-        ) as graph:
-            owner = HybridVectorGraphStore(graph, root / "index", indexer)
+        with KnowledgeBase.open(kb_path, run_id="demo") as kb:
+            with kb.read_view(
+                valid_time=point.valid_time,
+                info_horizon=point.info_horizon,
+                ontology_release=published.activation_id,
+            ) as session:
+                scope = session.scope
+            owner = HybridVectorGraphStore(kb.graph, root / "index", indexer)
             generation = owner.build(scope, ledger)
             with owner.open_candidates(scope, generation.generation_id, ledger=ledger) as view:
                 (hit,) = view.search("artifact", kind="chunk", mode="lexical")

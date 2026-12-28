@@ -10,12 +10,9 @@ from datetime import timedelta
 
 import pytest
 
-from synirmos.core.contracts import json_fingerprint
 from synirmos.core.graph import (
     ApprovalStatus,
-    GraphWriteBatch,
-    ScopeGrant,
-    ScopeRequest,
+    ReadView,
 )
 from synirmos.core.models import GraphSettings
 from synirmos.processing.ontology.artifacts import (
@@ -37,7 +34,6 @@ from synirmos.storage.mappings.ontology import (
     load_active_release,
 )
 from synirmos.storage.readers import GestaltReadSessionFactory
-from synirmos.storage.write_policy import WritePolicy, WritePolicyError
 from tests.test_context import NOW
 from tests.test_ontology_compilation import inherited_registry
 from tests.test_ontology_persistence import T1, T2, registry_v1, scope_at
@@ -228,13 +224,7 @@ def test_same_version_across_sources_needs_an_explicit_release_pin(store):
     point = scope_at(store, T1, T1).snapshot.point
     factory = GestaltReadSessionFactory(store)
     pin = factory.pin(point=point, graph_profile_fingerprint=one.profile.fingerprint)
-    scope = ScopeGrant(
-        principal_id="test",
-        authorization_fingerprint=json_fingerprint("a"),
-        snapshot=pin,
-        source_instances=(one.source_instance, two.source_instance),
-        collection_ids=(one.collection_id, two.collection_id),
-    ).restrict(ScopeRequest(point=point))
+    scope = ReadView(snapshot=pin)
     with pytest.raises(ValueError, match="ambiguous active"):
         load_active_release(store, scope)
     pinned = factory.pin(
@@ -245,39 +235,14 @@ def test_same_version_across_sources_needs_an_explicit_release_pin(store):
     assert load_active_release(store, scope.model_copy(update={"snapshot": pinned})) == release
 
 
-# 8. Approval and authorization ---------------------------------------------
-
-
-def test_authorization_denies_publication_and_selection(store):
-    release, _ = versions()
-    mapper = OntologyMapper()
-    denying = WritePolicy(
-        principal_id="test",
-        authorization_fingerprint=json_fingerprint("p"),
-        source_instances=(mapper.source_instance,),
-        collection_ids=("other:collection",),
-        approvals=(ApprovalStatus.APPROVED,),
-    )
-    writer = store.writer(profile=mapper.profile, policy=denying)
-    first = next(iter(mapper.project(release)))
-    with pytest.raises(WritePolicyError):
-        writer.write(
-            GraphWriteBatch(
-                context=mapper.context(run_id="t", capture_id=release.version),
-                entities=(first,),
-            )
-        )
-    write(store, release)
-    denied = scope_at(store, T1, T1).model_copy(update={"source_instances": ("other:source",)})
-    with pytest.raises(ValueError, match="no approved"):
-        load_active_release(store, denied)
+# 8. Approval status --------------------------------------------------------
 
 
 def test_unapproved_release_is_never_selected_as_policy(store):
     release, _ = versions()
     mapper = OntologyMapper(approval=ApprovalStatus.PROPOSED)
     write(store, release, mapper)
-    scope = scope_at(store, T1, T1).model_copy(update={"approvals": (ApprovalStatus.PROPOSED,)})
+    scope = scope_at(store, T1, T1)
     with pytest.raises(ValueError, match="no approved"):
         load_active_release(store, scope)
 

@@ -6,7 +6,7 @@ from types import TracebackType
 from typing import Protocol, Self, runtime_checkable
 
 from ..context import ContextRequest, ContextResult
-from ..graph import GraphScope
+from ..graph import ReadView
 from ..limits import ReadCapabilities
 
 
@@ -26,7 +26,7 @@ class KnowledgeReader(Protocol):
     """
 
     @property
-    def scope(self) -> GraphScope: ...
+    def scope(self) -> ReadView: ...
 
     @property
     def capabilities(self) -> ReadCapabilities: ...
@@ -44,7 +44,7 @@ class ReadSession(Protocol):
     """
 
     @property
-    def scope(self) -> GraphScope: ...
+    def scope(self) -> ReadView: ...
 
     @property
     def reader(self) -> KnowledgeReader: ...
@@ -63,7 +63,7 @@ class ReadSession(Protocol):
 
 @runtime_checkable
 class ReadSessionFactory(Protocol):
-    def open(self, scope: GraphScope) -> ReadSession: ...
+    def open(self, scope: ReadView) -> ReadSession: ...
 
 
 @runtime_checkable

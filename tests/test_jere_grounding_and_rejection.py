@@ -13,7 +13,7 @@ from synirmos.core.context import ExposureSet
 from synirmos.core.contracts import SourceKey, json_fingerprint
 from synirmos.core.documents import SourceSpan, TextDocument
 from synirmos.core.extraction import ExtractionOperation
-from synirmos.core.graph import ApprovalStatus, ScopeGrant, ScopeRequest, SnapshotPin, Visibility
+from synirmos.core.graph import ApprovalStatus, ReadView, SnapshotPin, Visibility
 from synirmos.core.models import LLMSettings
 from synirmos.core.temporal import ReadPoint, RevisionTiming, ValidInterval
 from synirmos.extraction.fakes import scripted_chat_model
@@ -93,14 +93,7 @@ def _build_operation(text: str, extractor: JereExtractor, ontology: Ontology):
         ontology_release="rel:hound-v1",
         graph_profile_fingerprint=json_fingerprint("profile:hound"),
     )
-    scope = ScopeGrant(
-        snapshot=pin,
-        principal_id="tester",
-        authorization_fingerprint=json_fingerprint("auth"),
-        source_instances=("documents:hound",),
-        collection_ids=("collection:hound",),
-        approvals=(ApprovalStatus.APPROVED,),
-    ).restrict(ScopeRequest(point=ReadPoint(valid_time=AT, info_horizon=AT)))
+    scope = ReadView(snapshot=pin)
     profile = profile_for_extractor(extractor, ontology.schema, ontology_release="rel:hound-v1")
     return (
         ExtractionOperation(

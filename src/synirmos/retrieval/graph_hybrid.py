@@ -8,7 +8,7 @@ from ..core.budgets import BudgetLedger
 from ..core.context import ContextRequest, ContextResult, EvidenceRecord, ResultStatus
 from ..core.contracts import ArtifactSpec, contract_id, json_fingerprint
 from ..core.extraction import ClaimPolarity
-from ..core.graph import ApprovalStatus, EntityRecord, RelationshipRecord
+from ..core.graph import EntityRecord, RelationshipRecord
 from ..core.models import CoverageGap, CoverageStatus
 from ..core.ports.knowledge import KnowledgeReader
 from ..embeddings.budgeted import BudgetedEmbeddings
@@ -146,10 +146,8 @@ class GraphHybridUnavailable(RuntimeError):
         super().__init__("hybrid indexing requires a complete, gap-free graph selection")
 
 
-def _read(reader: KnowledgeReader, *, allow_proposed: bool = False) -> ContextResult:
+def _read(reader: KnowledgeReader) -> ContextResult:
     scope = reader.scope
-    if not allow_proposed and scope.approvals != (ApprovalStatus.APPROVED,):
-        raise ValueError("graph hybrid retrieval requires an approved-only scope")
     request = ContextRequest(subject_id=_PROJECTION, scope=scope)
     result = reader.read(request)
     if result.request != request:
@@ -364,12 +362,16 @@ def evidence_filter_metadata(
     return meta
 
 
-def _project(context: ContextResult) -> dict[str, tuple[IndexItem, GraphRecord]]:
+def _project(
+    context: ContextResult, *, include_equivalence: bool = False
+) -> dict[str, tuple[IndexItem, GraphRecord]]:
     entities = {entity.entity_id: entity for entity in context.entities}
     props_by_id = {entity.entity_id: entity.properties.to_dict() for entity in context.entities}
     evidence_by_id = {ev.evidence_id: ev for ev in context.evidence}
     ev_props_by_id = {ev.evidence_id: ev.properties.to_dict() for ev in context.evidence}
-    same_as_peers, same_as_decisions = _same_as_groups(context.entities)
+    same_as_peers, same_as_decisions = (
+        _same_as_groups(context.entities) if include_equivalence else ({}, {})
+    )
     parent_by_child: dict[str, str] = {}
     for entity in context.entities:
         owner = props_by_id[entity.entity_id].get("owner")
@@ -501,8 +503,13 @@ def _project(context: ContextResult) -> dict[str, tuple[IndexItem, GraphRecord]]
     return projected
 
 
-def _project_with_text(context: ContextResult, text_projection: GraphTextProjection | None):
-    projected = _project(context)
+def _project_with_text(
+    context: ContextResult,
+    text_projection: GraphTextProjection | None,
+    *,
+    include_equivalence: bool = False,
+):
+    projected = _project(context, include_equivalence=include_equivalence)
     if text_projection is not None:
         for key, (item, record) in projected.items():
             text = text_projection(context, record, item.text)
@@ -543,7 +550,7 @@ class GraphHybridIndexer:
     backend: type[HybridIndex]
     embedder: EmbeddingModel
     text_projection: GraphTextProjection | None = None
-    allow_proposed: bool = False
+    include_equivalence: bool = False
 
     def __post_init__(self) -> None:
         if (self.config.projection == DEFAULT_PROJECTION) != (self.text_projection is None):
@@ -552,8 +559,10 @@ class GraphHybridIndexer:
             )
 
     def prepare(self, reader: KnowledgeReader) -> PreparedGraphIndex:
-        context = _read(reader, allow_proposed=self.allow_proposed)
-        projected = _project_with_text(context, self.text_projection)
+        context = _read(reader)
+        projected = _project_with_text(
+            context, self.text_projection, include_equivalence=self.include_equivalence
+        )
         identity = IndexIdentity(
             scope_fingerprint=context.request.scope.fingerprint,
             projection_fingerprint=json_fingerprint(

@@ -7,7 +7,7 @@ from langsmith import tracing_context
 
 from synirmos.core.context import KnowledgeQuery
 from synirmos.core.contracts import ArtifactSpec, json_fingerprint
-from synirmos.core.graph import ApprovedVersionReview, ScopeGrant, ScopeRequest
+from synirmos.core.graph import ApprovedVersionReview, ReadView
 from synirmos.core.logging import get_logger, log_stage
 from synirmos.core.reasoning import EqualityPolicy
 from synirmos.core.supports import (
@@ -28,15 +28,20 @@ from synirmos.processing.ontology.induction_review import (
 )
 from synirmos.processing.ontology.rdf import DEFAULT_BASE_IRI
 from synirmos.processing.ontology.registry import OntologyRegistry
+from synirmos.runtime.equality import merge_reviewed_equality, unmerge_reviewed_equality
+from synirmos.runtime.supports import revise_published_support
 from synirmos.storage.mappings.equality import EqualityMapper
 from synirmos.storage.mappings.induced_release import publish_induced_release
+from synirmos.storage.mappings.ontology import GraphOntologyContextProvider
 from synirmos.storage.mappings.ontology_bundle import OntologyBundleMapper
+from synirmos.storage.mappings.resolved import ResolvedMapper
+from synirmos.storage.point_reasoning import GestaltPointReasoningSession
 from synirmos.storage.readers import GestaltReadSessionFactory
 
 from . import models
 from .demo import METHOD, SAMPLES
 from .workflow import context
-from .workspace import ACTOR, APPROVED, POLICY, RUN, Workbench, now, point
+from .workspace import ACTOR, READ_LIMITS, RESOLVED, RUN, Workbench, now, point
 
 _LOGGER = get_logger("kg_onto_studio_full.maintenance")
 IDENTITY = EqualityMapper()
@@ -160,14 +165,7 @@ def evolve(w: Workbench, handle: str, *, version: str, decisions: list[TermDecis
     pin = GestaltReadSessionFactory(w.store).pin(
         point=point(at), graph_profile_fingerprint=mapper.profile.fingerprint
     )
-    scope = ScopeGrant(
-        principal_id=ACTOR,
-        authorization_fingerprint=POLICY.authorization_fingerprint,
-        source_instances=(mapper.source_instance,),
-        collection_ids=(mapper.collection_id,),
-        approvals=(APPROVED,),
-        snapshot=pin,
-    ).restrict(ScopeRequest(point=point(at)))
+    scope = ReadView(snapshot=pin, limits=READ_LIMITS)
     review = InductionReview(
         stage_fingerprint=handle, reviewer=ACTOR, reviewed_at=at, decisions=tuple(decisions)
     )
@@ -183,7 +181,6 @@ def evolve(w: Workbench, handle: str, *, version: str, decisions: list[TermDecis
         review,
         current_scope=scope,
         mapper=mapper,
-        policy=POLICY,
         version=version,
         at=at,
         audit_path=target / "review.json",
@@ -200,7 +197,7 @@ def evolve(w: Workbench, handle: str, *, version: str, decisions: list[TermDecis
         supersedes=release.supersedes,
         base_iri=base_iri,
     )
-    w.kg.ontologies.export(document, target, "ontology")
+    document.write(target, "ontology")
     release_id = mapper.release_id(version)
     record = w.put(
         "release",
@@ -244,7 +241,7 @@ def _current_decision(session, left, right):
 
 
 def retract_support(w, relationship_id, version_id, rationale):
-    with w.session(None) as (session, release):
+    with w.session(None) as (session, _release):
         result = context(session, KnowledgeQuery(relationship_ids=(relationship_id,)))
         edge = next((r for r in result.relationships if r.relationship_id == relationship_id), None)
         if edge is None or edge.version_id != version_id:
@@ -254,10 +251,17 @@ def retract_support(w, relationship_id, version_id, rationale):
             review=_review(rationale),
             valid=edge.visibility.timing.valid,
         )
-        w.kg.revise_support(
-            session,
+        ont = GraphOntologyContextProvider().select_pinned(reader=session.reader)
+        predicates = tuple(sorted(p.property_id for p in ont.release.properties))
+        mapper = ResolvedMapper(source_instance=RESOLVED, domain_predicates=predicates)
+        writer = w.store.writer(profile=mapper.profile)
+        revise_published_support(
             change,
-            policy=POLICY.model_copy(update={"ontology_release": release.activation_id}),
+            reader=session.reader,
+            ontology=ont,
+            mapper=mapper,
+            writer=writer,
+            run_id=RUN,
         )
     w.store.prepare_reads()
     return {"decision": change.review, "target": change.target}
@@ -275,7 +279,7 @@ def decide_identity(w, *, left, right, rationale, revision=None):
     pair = IDENTITY.link_id(left, right)
     if revision and revision.get("entity_id") != pair:
         raise ValueError("That revision target belongs to a different identity decision")
-    with w.session(None) as (session, release):
+    with w.session(None) as (session, _release):
         current = _current_decision(session, left, right)
         if current is None and revision:
             raise ValueError(
@@ -300,17 +304,22 @@ def decide_identity(w, *, left, right, rationale, revision=None):
             valid=ValidInterval(start=session.scope.snapshot.point.valid_time),
             revision=PublishedEqualityRef.model_validate(revision) if revision else None,
         )
-        w.kg.merge_entities(
-            session,
+        ont = GraphOntologyContextProvider().select_pinned(reader=session.reader)
+        writer = w.store.writer(profile=IDENTITY.profile)
+        merge_reviewed_equality(
             decision,
-            policy=POLICY.model_copy(update={"ontology_release": release.activation_id}),
+            reader=session.reader,
+            ontology=ont,
+            mapper=IDENTITY,
+            writer=writer,
+            run_id=RUN,
         )
     w.store.prepare_reads()
     return {"decision": decision.decision, "revised": current is not None}
 
 
 def undo_identity(w, *, record_id, version_id, rationale):
-    with w.session(None) as (session, release):
+    with w.session(None) as (session, _release):
         result = context(session, KnowledgeQuery(entity_ids=(record_id,)))
         record = next(
             (
@@ -329,10 +338,15 @@ def undo_identity(w, *, record_id, version_id, rationale):
             review=_review(rationale),
             valid=record.visibility.timing.valid,
         )
-        w.kg.unmerge_entities(
-            session,
+        ont = GraphOntologyContextProvider().select_pinned(reader=session.reader)
+        writer = w.store.writer(profile=IDENTITY.profile)
+        unmerge_reviewed_equality(
             change,
-            policy=POLICY.model_copy(update={"ontology_release": release.activation_id}),
+            reader=session.reader,
+            ontology=ont,
+            mapper=IDENTITY,
+            writer=writer,
+            run_id=RUN,
         )
     w.store.prepare_reads()
     return {"decision": change.review, "target": change.target}
@@ -340,6 +354,6 @@ def undo_identity(w, *, record_id, version_id, rationale):
 
 def reason(w, session, predicate):
     frozen = {r["id"]: r["text"].encode("utf-8") for r in w.rows("source")}
-    return session.reasoning(frozen_reads=frozen).evaluate(
-        predicate=predicate, equality=EqualityPolicy()
-    )
+    return GestaltPointReasoningSession(
+        session.reader, GraphOntologyContextProvider(), frozen_reads=frozen
+    ).evaluate(predicate=predicate, equality=EqualityPolicy())

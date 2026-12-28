@@ -68,6 +68,7 @@ def test_two_parents_and_diffs_emit_composable_graph_facts(workload, tmp_path):
 
 
 def test_scoping_before_top_one_and_citation(workload, tmp_path):
+    pytest.importorskip("lancedb")
     result = workload.technical(tmp_path / "graph")
     assert result["apollo"]["status"] == "complete"
     assert "no longer" in workload.quotes(result["both"])[0]

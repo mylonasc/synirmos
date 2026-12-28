@@ -20,8 +20,7 @@ from synirmos.core.extraction import (
 from synirmos.core.graph import (
     ApprovalStatus,
     EntityRecord,
-    ScopeGrant,
-    ScopeRequest,
+    ReadView,
     SnapshotPin,
     Visibility,
 )
@@ -148,13 +147,7 @@ def _operation(text: str, schema):
         point=point,
         ontology_release="rel:corr-v1",
     )
-    scope = ScopeGrant(
-        principal_id="u",
-        authorization_fingerprint=json_fingerprint("a"),
-        snapshot=pin,
-        collection_ids=("col:demo",),
-        source_instances=("demo",),
-    ).restrict(ScopeRequest(point=point))
+    scope = ReadView(snapshot=pin)
 
     class _StubExtractor:
         def propose(self, operation: ExtractionOperation, *, run_id: str) -> ExtractionCandidates:

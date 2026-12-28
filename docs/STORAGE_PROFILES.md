@@ -136,31 +136,27 @@ with independently owned handles concurrently.
 
 ## Neutral transactional writer
 
-Call `store.writer(profile=profile, policy=trusted_policy, limits=WriteLimits(...))`
-to borrow a `GraphWriter`. Supply `core.graph.EntityWrite`/`RelationshipWrite` in
-a `GraphWriteBatch`, with the **effective** profile mapping/fingerprint in its
-`WriteContext`. The owner retains handle lifetime; closing it invalidates borrowed
-writers. The verified backend is LMDB only; other backends fail explicitly.
-Required capability names are `temporal`, `transaction`, `atomic_history_current`,
-`indexes` and `json_properties`; undeclared capabilities fail closed.
+Call `store.writer(profile=profile, limits=WriteLimits(...))` to borrow a
+`GraphWriter`. Supply `core.graph.EntityWrite`/`RelationshipWrite` in a
+`GraphWriteBatch`, with the **effective** profile mapping/fingerprint in its
+`WriteContext`. The owner retains handle lifetime; closing it invalidates
+borrowed writers. The verified backend is LMDB only; other backends fail
+explicitly. Required capability names are `temporal`, `transaction`,
+`atomic_history_current`, `indexes` and `json_properties`; undeclared
+capabilities fail closed.
 
-Runtime authenticates the application principal and issues `WritePolicy` with
-finite source instances, collections, approval statuses and an exact optional
-ontology release. Constructing/deserializing this value is not authentication,
-review or authority. Every record's source, **all** collection memberships and
-approval status must fit policy. A batch cannot override record provenance;
-domain properties cannot supply `prov_*`/`type` keys. Profile/mapping/release/run
-conflicts fail before mutation. Truth, actual evidence exposure and ontology-
-guided admissibility remain validation/approval responsibilities, not this policy.
+A batch cannot override record provenance; domain properties cannot supply
+`prov_*`/`type` keys. Profile/mapping/release/run conflicts fail before
+mutation. Truth, actual evidence exposure, and ontology-guided admissibility
+remain validation/staging responsibilities. Multi-user authorization belongs in
+host applications rather than in `GraphWriter`.
 
 The writer also checks authenticated retained destination history and referenced
 endpoints. It rejects unmanaged/current-only or old-format collisions rather
-than silently treating them as neutral records. Conservatively, **all retained
-versions** of a destination must fit authority. A forged incoming source or
-collection cannot overwrite/retract an inaccessible existing entity, including
-a previously retracted one. Endpoints for new edges must exist (or be asserted
-in this batch), be policy-admitted and not retracted. One batch admits at most
-one write per `(kind, logical_id)`; same-batch correction chains are not supported.
+than silently treating them as neutral records. Endpoints for new edges must
+exist (or be asserted in this batch) and not be retracted. One batch admits at
+most one write per `(kind, logical_id)`; same-batch correction chains are not
+supported.
 
 One native transaction performs admission, `commit_versions` and current-node/
 edge updates. Corrections retain native supersession semantics. The adapter uses

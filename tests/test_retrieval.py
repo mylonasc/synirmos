@@ -2,7 +2,6 @@
 
 from datetime import UTC, datetime
 
-from synirmos.core.contracts import json_fingerprint
 from synirmos.core.graph import (
     ApprovalStatus,
     Properties,
@@ -17,7 +16,6 @@ from synirmos.storage.backends.gestaltdb import GestaltGraphStore
 from synirmos.storage.batches import iter_write_batches
 from synirmos.storage.mappings.ontology import GraphOntologyContextProvider, OntologyMapper
 from synirmos.storage.mappings.resolved import ResolvedMapper
-from synirmos.storage.write_policy import WritePolicy
 
 NOW = datetime(2026, 11, 28, tzinfo=UTC)
 T1 = datetime(2026, 11, 20, tzinfo=UTC)
@@ -29,20 +27,6 @@ def test_tag_toggle_uses_verified_same_pin_policy_and_reports_uncited_fixture(tm
 
     ontology = OntologyMapper()
     resolved = ResolvedMapper(domain_predicates=("onto:works_for",))
-    o_policy = WritePolicy(
-        principal_id="t",
-        authorization_fingerprint=json_fingerprint("p"),
-        source_instances=(ontology.source_instance,),
-        collection_ids=(ontology.collection_id,),
-        approvals=(ApprovalStatus.APPROVED,),
-    )
-    r_policy = WritePolicy(
-        principal_id="t",
-        authorization_fingerprint=json_fingerprint("p"),
-        source_instances=(resolved.source_instance,),
-        collection_ids=(resolved.collection_id,),
-        approvals=(ApprovalStatus.APPROVED,),
-    )
     registry = OntologyRegistry(updated_at=T1)
     registry, _ = registry.register_class(
         OntologyClass(class_id="onto:person", name="Person"), at=T1
@@ -64,7 +48,7 @@ def test_tag_toggle_uses_verified_same_pin_policy_and_reports_uncited_fixture(tm
     with GestaltGraphStore.create(
         GraphSettings(path=str(tmp_path / "g")), run_id="t", node_indexes=("prov_run_id",)
     ) as store:
-        o_writer = store.writer(profile=ontology.profile, policy=o_policy)
+        o_writer = store.writer(profile=ontology.profile)
         o_context = ontology.context(run_id="t", capture_id="v1")
         for batch in iter_write_batches(
             ontology.project(v1), context=o_context, payload_size=o_writer.encoded_payload_bytes
@@ -78,7 +62,7 @@ def test_tag_toggle_uses_verified_same_pin_policy_and_reports_uncited_fixture(tm
             approval=ApprovalStatus.APPROVED,
             timing=timing,
         )
-        r_writer = store.writer(profile=resolved.profile, policy=r_policy)
+        r_writer = store.writer(profile=resolved.profile)
         r_context = resolved.context(run_id="t", capture_id="data")
         chunk = resolved.chunk_node("chunk:ada", visibility=vis_resolved)
         ada = resolved.entity(
@@ -128,7 +112,7 @@ def test_tag_toggle_uses_verified_same_pin_policy_and_reports_uncited_fixture(tm
         ):
             r_writer.write(batch)
         store.prepare_reads()
-        from synirmos.core.graph import ScopeGrant, ScopeRequest
+        from synirmos.core.graph import ReadView
         from synirmos.core.temporal import ReadPoint
         from synirmos.storage.mappings.ontology import load_active_release
         from synirmos.storage.readers import GestaltReadSessionFactory
@@ -139,15 +123,7 @@ def test_tag_toggle_uses_verified_same_pin_policy_and_reports_uncited_fixture(tm
                 graph_profile_fingerprint=resolved.profile.fingerprint,
                 point=point,
             )
-            grant = ScopeGrant(
-                principal_id="u",
-                authorization_fingerprint=json_fingerprint("a"),
-                snapshot=pin,
-                collection_ids=(resolved.collection_id, ontology.collection_id),
-                source_instances=(resolved.source_instance, ontology.source_instance),
-                approvals=(ApprovalStatus.APPROVED,),
-            )
-            return grant.restrict(ScopeRequest(point=point))
+            return ReadView(snapshot=pin)
 
         def onto_scope_at(valid, horizon):
             point = ReadPoint(valid_time=valid, info_horizon=horizon)
@@ -155,15 +131,7 @@ def test_tag_toggle_uses_verified_same_pin_policy_and_reports_uncited_fixture(tm
                 graph_profile_fingerprint=ontology.profile.fingerprint,
                 point=point,
             )
-            grant = ScopeGrant(
-                principal_id="u",
-                authorization_fingerprint=json_fingerprint("a"),
-                snapshot=pin,
-                collection_ids=(ontology.collection_id,),
-                source_instances=(ontology.source_instance,),
-                approvals=(ApprovalStatus.APPROVED,),
-            )
-            return grant.restrict(ScopeRequest(point=point))
+            return ReadView(snapshot=pin)
 
         with GestaltReadSessionFactory(store).open(scope_at(NOW, NOW)) as session:
             release = load_active_release(store, onto_scope_at(T1, T1))

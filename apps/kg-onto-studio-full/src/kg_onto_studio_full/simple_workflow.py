@@ -990,7 +990,7 @@ def _graph_viz_payload(
 ) -> dict[str, Any]:
     """Project a scoped, paginated ``kb.subgraph()`` page for ``mountGraphSourcesViz``."""
     ontology_dict = meta.get("ontology") or {}
-    active_ont = kb._ontology
+    active_ont = kb.ontology
     is_large = large_onto.is_large_ontology(active_ont, meta)
     classes = (
         []
@@ -1518,7 +1518,7 @@ def get_entity_citations(w: Workbench | Path, entity_id: str) -> dict[str, Any]:
     meta = _load_meta(ws_root)
     ontology = _load_active_ontology(ws_root, meta)
     with _open_kb(ws_root, ontology, meta=meta) as kb:
-        graph = kb._graph
+        graph = kb.graph
         found = graph.get_nodes_batch([entity_id])
         if entity_id not in found:
             raise Missing(f"Unknown entity: {entity_id}")
@@ -1962,7 +1962,7 @@ def replace_text(
         if pipeline is not None:
             at = report.document.observed_at
             timing = RevisionTiming(valid=ValidInterval(start=at), observed_at=at, info_horizon=at)
-            source_key = SourceKey(source_instance=kb._source, native_key=key)
+            source_key = SourceKey(source_instance=kb.source_instance, native_key=key)
             captured = capture_text(
                 text,
                 document=TextDocument(key=source_key, title=key),
@@ -1972,8 +1972,8 @@ def replace_text(
             revision = captured.revision.model_copy(update={"supersedes_revision_id": replacing})
             captured = replace(captured, revision=revision)
             visibility = Visibility(
-                source_instance=kb._source,
-                collection_ids=kb._policy.collection_ids,
+                source_instance=kb.source_instance,
+                collection_ids=kb.collection_ids,
                 timing=timing,
                 approval=ApprovalStatus.PROPOSED,
             )

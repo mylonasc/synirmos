@@ -7,7 +7,7 @@ import pytest
 from synirmos.core.contracts import SourceKey, json_fingerprint
 from synirmos.core.documents import ContentMismatchError, TextDocument
 from synirmos.core.extraction import ExtractionOperation, ExtractionProfile, ReviewDecision
-from synirmos.core.graph import ApprovalStatus, ScopeGrant, ScopeRequest, SnapshotPin, Visibility
+from synirmos.core.graph import ApprovalStatus, ReadView, SnapshotPin, Visibility
 from synirmos.core.models import CoverageGap, CoverageStatus, GraphSettings
 from synirmos.core.temporal import ReadPoint, RevisionTiming, ValidInterval
 from synirmos.extraction.fakes import CapitalizedMentionFake
@@ -63,13 +63,7 @@ def operation_for(text, schema, source="guide:test", key="one"):
         point=point,
         ontology_release="v1",
     )
-    scope = ScopeGrant(
-        principal_id="u",
-        authorization_fingerprint=json_fingerprint("a"),
-        snapshot=pin,
-        collection_ids=(f"{source}:col",),
-        source_instances=(source,),
-    ).restrict(ScopeRequest(point=point))
+    scope = ReadView(snapshot=pin)
     from synirmos.core.context import ExposureSet
 
     exposure = ExposureSet(scope=scope, contexts=())
