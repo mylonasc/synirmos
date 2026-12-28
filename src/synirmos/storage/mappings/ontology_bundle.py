@@ -298,7 +298,6 @@ def publish_bundle_release(
     release: OntologyRelease,
     *,
     mapper,
-    policy,
     run_id: str,
     limits=None,
     document: OntologyDocument | None = None,
@@ -316,7 +315,6 @@ def publish_bundle_release(
         store,
         mapper.project(release, document=document),
         mapper=mapper,
-        policy=policy,
         run_id=run_id,
         capture_id=release.version,
         limits=limits,
@@ -325,7 +323,7 @@ def publish_bundle_release(
 
 
 def migrate_release_to_bundle(
-    store, release: OntologyRelease, *, mapper=None, policy, run_id: str, limits=None
+    store, release: OntologyRelease, *, mapper=None, run_id: str, limits=None
 ) -> OntologyRelease:
     """Republish an already-loaded (e.g. v3) release through the bundle layout."""
 
@@ -333,7 +331,6 @@ def migrate_release_to_bundle(
         store,
         release,
         mapper=mapper or OntologyBundleMapper(),
-        policy=policy,
         run_id=run_id,
         limits=limits,
     )

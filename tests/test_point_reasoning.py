@@ -5,11 +5,9 @@ from datetime import timedelta
 import pytest
 
 from synirmos.core.context import ContextRequest, KnowledgeQuery
-from synirmos.core.graph import ApprovalStatus
 from synirmos.core.ports.knowledge import ReadSessionClosedError
 from synirmos.core.reasoning import PointReasoningLimits, ReasoningLimitExceeded
 from synirmos.core.temporal import ReadPoint, ValidInterval
-from synirmos.facade import PublishedRelease, Session
 from synirmos.storage.mappings.ontology import GraphOntologyContextProvider
 from synirmos.storage.point_reasoning import GestaltPointReasoningSession
 from synirmos.storage.readers import GestaltReadSessionFactory
@@ -58,8 +56,9 @@ def test_cited_point_inference_uses_late_ontology_at_the_same_pin(world):
     with factory.open(scope) as inner:
         policy = GraphOntologyContextProvider().select_pinned(reader=inner.reader)
         assert policy.release.created_at == NOW > STORY
-        session = Session(inner, ontology=PublishedRelease(policy.release, policy.activation_id))
-        reasoning = session.reasoning(frozen_reads=data)
+        reasoning = GestaltPointReasoningSession(
+            inner.reader, GraphOntologyContextProvider(), frozen_reads=data
+        )
         (observed,) = reasoning.evaluate(predicate=WORKS).observed
         result = reasoning.evaluate(predicate=EMPLOYS)
         assert result.complete and not result.observed and result.snapshot == scope.snapshot
@@ -151,11 +150,3 @@ def test_ontology_clock_does_not_authorize_story_records_or_later_policy(world):
                 GestaltPointReasoningSession(
                     session.reader, GraphOntologyContextProvider(), frozen_reads={}
                 ).evaluate()
-    mixed = scope.model_copy(
-        update={"approvals": (ApprovalStatus.APPROVED, ApprovalStatus.PROPOSED)}
-    )
-    with factory.open(mixed) as session:
-        with pytest.raises(ValueError, match="approved-only"):
-            GestaltPointReasoningSession(
-                session.reader, GraphOntologyContextProvider(), frozen_reads={}
-            )

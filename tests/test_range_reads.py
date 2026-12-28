@@ -87,8 +87,8 @@ def test_point_or_changed_range_does_not_authorize_expansion(world):
         factory.open(forged)
 
 
-def test_positive_range_ontology_and_out_of_grant_boundaries(world):
-    store, _, captured, mappers = world
+def test_positive_range_ontology_and_out_of_horizon_boundaries(world):
+    store, _, captured, _ = world
     factory = GestaltReadSessionFactory(store)
     scope = _range_scope(world)
 
@@ -103,14 +103,8 @@ def test_positive_range_ontology_and_out_of_grant_boundaries(world):
     full = run(scope)
     assert full.complete and len(full.inferred) == 1
     assert full.inferred[0].valid == ValidInterval(start=STORY, end=STORY + timedelta(days=1))
-    restricted = scope.model_copy(
-        update={
-            "source_instances": tuple(
-                item for item in scope.source_instances if item != mappers[-1].source_instance
-            )
-        }
-    )
-    result = run(restricted)
+    before_review = _range_scope(world, known=NOW)
+    result = run(before_review)
     assert result.complete and result.segments == (WINDOW,) and not result.inferred
 
 

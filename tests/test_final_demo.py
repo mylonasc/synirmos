@@ -37,7 +37,6 @@ from synirmos.storage.mappings.evidence import EvidenceMapper
 from synirmos.storage.mappings.ontology import GraphOntologyContextProvider, OntologyMapper
 from synirmos.storage.mappings.resolved import ResolvedMapper
 from synirmos.storage.readers import GestaltReadSessionFactory
-from synirmos.storage.write_policy import WritePolicy
 
 NOW = datetime(2026, 11, 28, tzinfo=UTC)
 LATER = NOW + timedelta(days=1)
@@ -95,7 +94,7 @@ def test_final_demo_runs_offline_with_cited_evidence_and_policy_change(tmp_path)
     store = StagingStore(tmp_path / "staging.jsonl")
     from synirmos.core.context import ExposureSet
     from synirmos.core.extraction import ExtractionOperation, ExtractionProfile
-    from synirmos.core.graph import ScopeGrant, ScopeRequest, SnapshotPin, Visibility
+    from synirmos.core.graph import ReadView, SnapshotPin, Visibility
     from synirmos.core.temporal import ReadPoint
 
     staged_ids = []
@@ -127,13 +126,7 @@ def test_final_demo_runs_offline_with_cited_evidence_and_policy_change(tmp_path)
                 point=point,
                 ontology_release="v1",
             )
-            scope = ScopeGrant(
-                principal_id="u",
-                authorization_fingerprint=json_fingerprint("a"),
-                snapshot=pin,
-                collection_ids=("demo:col",),
-                source_instances=("demo:corpus",),
-            ).restrict(ScopeRequest(point=point))
+            scope = ReadView(snapshot=pin)
             profile = ExtractionProfile(
                 task=_spec("task"),
                 model=_spec("model"),
@@ -160,28 +153,14 @@ def test_final_demo_runs_offline_with_cited_evidence_and_policy_change(tmp_path)
     resolved_mapper = ResolvedMapper(domain_predicates=("onto:works_for",))
     evidence_mapper = EvidenceMapper()
     mappers = (document_mapper, ontology_mapper, resolved_mapper)
-    policy = WritePolicy(
-        principal_id="demo",
-        authorization_fingerprint=json_fingerprint("p"),
-        source_instances=tuple(m.source_instance for m in mappers),
-        collection_ids=tuple(m.collection_id for m in mappers),
-        approvals=(ApprovalStatus.APPROVED,),
-    )
-    evidence_policy = WritePolicy(
-        principal_id="demo",
-        authorization_fingerprint=json_fingerprint("p"),
-        source_instances=("demo:corpus",),
-        collection_ids=("demo:col",),
-        approvals=(ApprovalStatus.APPROVED,),
-    )
     with GestaltGraphStore.create(
         GraphSettings(path=str(tmp_path / "g")), run_id="demo", node_indexes=("prov_run_id",)
     ) as db:
         writers = {
-            "document": db.writer(profile=document_mapper.profile, policy=policy),
-            "ontology": db.writer(profile=ontology_mapper.profile, policy=policy),
-            "resolved": db.writer(profile=resolved_mapper.profile, policy=policy),
-            "evidence": db.writer(profile=evidence_mapper.profile, policy=evidence_policy),
+            "document": db.writer(profile=document_mapper.profile),
+            "ontology": db.writer(profile=ontology_mapper.profile),
+            "resolved": db.writer(profile=resolved_mapper.profile),
+            "evidence": db.writer(profile=evidence_mapper.profile),
         }
         from synirmos.core.context import EvidenceRecord
         from synirmos.core.contracts import contract_id
@@ -356,26 +335,17 @@ def test_final_demo_runs_offline_with_cited_evidence_and_policy_change(tmp_path)
 
 
 def _reader_scope(db, mappers, point):
-    from synirmos.core.graph import ScopeGrant, ScopeRequest
+    from synirmos.core.graph import ReadView
     from synirmos.core.limits import ReadLimits
     from synirmos.storage.readers import GestaltReadSessionFactory
 
-    document_mapper, ontology_mapper, resolved_mapper = mappers
+    _, _, resolved_mapper = mappers
     pin = GestaltReadSessionFactory(db).pin(
         graph_profile_fingerprint=resolved_mapper.profile.fingerprint, point=point
     )
     # Bounded but generous for the tiny demo corpus; still explicit, not unbounded.
     limits = ReadLimits(max_results=1000, max_output_bytes=1024 * 1024)
-    grant = ScopeGrant(
-        principal_id="u",
-        authorization_fingerprint=json_fingerprint("a"),
-        snapshot=pin,
-        collection_ids=(*tuple(m.collection_id for m in mappers), "demo:col"),
-        source_instances=(*tuple(m.source_instance for m in mappers), "demo:corpus"),
-        approvals=(ApprovalStatus.APPROVED,),
-        limits=limits,
-    )
-    return grant.restrict(ScopeRequest(point=point, limits=limits))
+    return ReadView(snapshot=pin, limits=limits)
 
 
 def _spec(name):

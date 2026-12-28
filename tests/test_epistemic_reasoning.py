@@ -4,7 +4,7 @@ import pytest
 
 from synirmos.core.context import ContextRequest
 from synirmos.core.extraction import ClaimFrame, ClaimPolarity
-from synirmos.core.graph import ApprovalStatus, GraphWriteBatch
+from synirmos.core.graph import GraphWriteBatch
 from synirmos.core.reasoning import (
     EpistemicQuery,
     GroundFact,
@@ -12,12 +12,11 @@ from synirmos.core.reasoning import (
     ReasoningLimitExceeded,
     WorldAccessibility,
 )
-from synirmos.facade import KnowledgeStore
+from synirmos.storage.composition import publish_items
 from synirmos.storage.mappings.accessibility import WorldAccessMapper
 from synirmos.storage.mappings.ontology import GraphOntologyContextProvider
 from synirmos.storage.point_reasoning import GestaltPointReasoningSession
 from synirmos.storage.readers import GestaltReadSessionFactory
-from synirmos.storage.write_policy import WritePolicy
 from tests.test_publication import TIMING, WORKS, _scope, publish_corpus
 
 
@@ -58,20 +57,11 @@ def _claim(world, frame, polarity, key):
     )
 
 
-def _read_scope(world, *, include_links=True, through=None):
+def _read_scope(world, *, through=None):
     store, _, mappers, *_ = world
-    scope = _scope(
+    return _scope(
         store, mappers, ontology_release=mappers[1].release_id("v1"), through_commit=through
     )
-    if include_links:
-        mapper = WorldAccessMapper()
-        scope = scope.model_copy(
-            update={
-                "source_instances": (*scope.source_instances, mapper.source_instance),
-                "collection_ids": (*scope.collection_ids, mapper.collection_id),
-            }
-        )
-    return scope
 
 
 def _evaluate(world, scope, *, operator=None, agent=None, query_world="world", max_states=256):
@@ -116,7 +106,7 @@ def test_signed_world_status_is_four_valued_and_quote_verified(world):
     assert len(tuple(store._db.temporal.iter_temporal_commits())) == after_commits
 
 
-def test_explicit_modal_accessibility_is_pinned_and_grant_filtered(world):
+def test_explicit_modal_accessibility_is_pinned(world):
     store, _, *_ = world
     _claim(
         world,
@@ -127,19 +117,23 @@ def test_explicit_modal_accessibility_is_pinned_and_grant_filtered(world):
     _claim(world, ClaimFrame(), ClaimPolarity.NEGATIVE, "objective:denied")
     old = _read_scope(world)
     mapper = WorldAccessMapper()
-    policy = WritePolicy(
-        principal_id="host",
-        authorization_fingerprint=old.authorization_fingerprint,
-        source_instances=(mapper.source_instance,),
-        collection_ids=(mapper.collection_id,),
-        approvals=(ApprovalStatus.APPROVED,),
-    )
-    owner = KnowledgeStore(store, run_id="t")
     link = WorldAccessibility(
         from_world="world", to_world="alice:other", agent="alice", kind="belief"
     )
-    link_id = owner.publish_world_accessibility(link, timing=TIMING, policy=policy)
-    assert owner.publish_world_accessibility(link, timing=TIMING, policy=policy) == link_id
+
+    def publish_link():
+        item = mapper.project(link, TIMING)
+        publish_items(
+            store,
+            (item,),
+            mapper=mapper,
+            run_id="t",
+            capture_id=item.entity_id,
+        )
+        return item.entity_id
+
+    link_id = publish_link()
+    assert publish_link() == link_id
     new = _read_scope(world)
     believes = _evaluate(world, new, operator="BELIEVES", agent="alice")
     assert believes.status == "supported" and not believes.gaps
@@ -148,11 +142,5 @@ def test_explicit_modal_accessibility_is_pinned_and_grant_filtered(world):
     assert _evaluate(world, new).status == "refuted"
     assert _evaluate(world, new, operator="KNOWS", agent="alice").status == "unknown"
     assert _evaluate(world, old, operator="BELIEVES", agent="alice").status == "unknown"
-    assert (
-        _evaluate(
-            world, _read_scope(world, include_links=False), operator="BELIEVES", agent="alice"
-        ).status
-        == "unknown"
-    )
     with pytest.raises(ReasoningLimitExceeded, match="max_states"):
         _evaluate(world, new, operator="BELIEVES", agent="alice", max_states=1)

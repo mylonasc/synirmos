@@ -4,7 +4,6 @@ import pytest
 
 from synirmos.core.budgets import BudgetExceeded, BudgetLedger
 from synirmos.core.contracts import json_fingerprint
-from synirmos.core.graph import ApprovalStatus
 from synirmos.core.limits import ReadLimits
 from synirmos.core.models import Budgets
 from synirmos.core.ports.knowledge import ReadSessionClosedError
@@ -109,7 +108,7 @@ def test_pinned_graph_roundtrip_returns_native_records_and_evidence(graph_store,
         ontology_release="next",
     )
     for changed in (
-        scope.model_copy(update={"authorization_fingerprint": json_fingerprint("new grant")}),
+        scope.model_copy(update={"limits": ReadLimits(max_results=scope.limits.max_results + 1)}),
         scope.model_copy(update={"snapshot": new_release_pin}),
     ):
         with pytest.raises(StaleIndexError, match="scope or recipe"):
@@ -132,7 +131,7 @@ def test_pinned_graph_roundtrip_returns_native_records_and_evidence(graph_store,
         restarted.build(scope, ledger)
 
 
-def test_incomplete_or_unapproved_graph_admission_precedes_sidecar_and_model(graph_store, tmp_path):
+def test_incomplete_graph_admission_precedes_sidecar_and_model(graph_store, tmp_path):
     _, _, scope = curated_graph(graph_store)
     model = HashModel()
     ledger = BudgetLedger(Budgets())
@@ -142,9 +141,6 @@ def test_incomplete_or_unapproved_graph_admission_precedes_sidecar_and_model(gra
     with pytest.raises(GraphHybridUnavailable) as failure:
         owner.build(constrained, ledger)
     assert failure.value.gaps and failure.value.usage.results == 2
-    unauthorized = scope.model_copy(update={"approvals": (ApprovalStatus.PROPOSED,)})
-    with pytest.raises(ValueError, match="approved-only"):
-        owner.build(unauthorized, ledger)
     assert not model.documents and not root.exists()
 
 
@@ -169,7 +165,7 @@ def test_candidates_rank_without_graph_projection(graph_store, tmp_path, monkeyp
         assert not model.queries
     with pytest.raises(ReadSessionClosedError):
         candidates.search("Ada")
-    changed = scope.model_copy(update={"authorization_fingerprint": json_fingerprint("different")})
+    changed = scope.model_copy(update={"limits": ReadLimits(max_results=5)})
     with (
         pytest.raises(StaleIndexError, match="scope or recipe"),
         owner.open_candidates(changed, key, ledger=ledger),

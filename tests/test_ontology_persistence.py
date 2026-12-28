@@ -2,7 +2,6 @@
 
 from datetime import UTC, datetime
 
-from synirmos.core.contracts import json_fingerprint
 from synirmos.core.graph import ApprovalStatus, GraphWriteBatch
 from synirmos.core.models import GraphSettings
 from synirmos.core.temporal import ReadPoint
@@ -19,7 +18,6 @@ from synirmos.storage.backends.gestaltdb import GestaltGraphStore
 from synirmos.storage.batches import iter_write_batches
 from synirmos.storage.mappings.ontology import OntologyMapper, load_active_release
 from synirmos.storage.ontology import ontology_profile
-from synirmos.storage.write_policy import WritePolicy
 
 T1 = datetime(2026, 11, 20, tzinfo=UTC)
 T2 = datetime(2026, 11, 21, tzinfo=UTC)
@@ -49,28 +47,20 @@ def registry_v1():
 
 
 def scope_at(store, valid, horizon):
-    from synirmos.core.graph import ScopeGrant, ScopeRequest
+    from synirmos.core.graph import ReadView
     from synirmos.storage.readers import GestaltReadSessionFactory
 
-    mapper = OntologyMapper()
     point = ReadPoint(valid_time=valid, info_horizon=horizon)
     pin = GestaltReadSessionFactory(store).pin(
         graph_profile_fingerprint=ontology_profile().fingerprint,
         point=point,
     )
-    grant = ScopeGrant(
-        principal_id="u",
-        authorization_fingerprint=json_fingerprint("a"),
-        snapshot=pin,
-        collection_ids=(mapper.collection_id,),
-        source_instances=(mapper.source_instance,),
-        approvals=(ApprovalStatus.APPROVED,),
-    )
-    return grant.restrict(ScopeRequest(point=point))
+    return ReadView(snapshot=pin)
 
 
-def write_release(store, release, mapper, policy):
-    writer = store.writer(profile=mapper.profile, policy=policy)
+def write_release(store, release, mapper, policy=None):
+    del policy
+    writer = store.writer(profile=mapper.profile)
     context = mapper.context(run_id="t", capture_id=release.version)
     for batch in iter_write_batches(
         mapper.project(release), context=context, payload_size=writer.encoded_payload_bytes
@@ -81,13 +71,6 @@ def write_release(store, release, mapper, policy):
 
 def test_mixed_chain_binding_after_append_and_reopen(tmp_path):
     mapper = OntologyMapper()
-    policy = WritePolicy(
-        principal_id="t",
-        authorization_fingerprint=json_fingerprint("p"),
-        source_instances=(mapper.source_instance,),
-        collection_ids=(mapper.collection_id,),
-        approvals=(ApprovalStatus.APPROVED,),
-    )
     registry = registry_v1()
     original = registry.release("v1", at=T1, created_by="test")
     registry, _ = registry.register_property(
@@ -102,9 +85,9 @@ def test_mixed_chain_binding_after_append_and_reopen(tmp_path):
     mixed = registry.release("v2", at=T2, created_by="test", supersedes="v1")
     settings = GraphSettings(path=str(tmp_path / "mixed"))
     with GestaltGraphStore.create(settings, run_id="t", node_indexes=("prov_run_id",)) as store:
-        write_release(store, original, mapper, policy)
+        write_release(store, original, mapper)
         first = scope_at(store, T1, T1)
-        write_release(store, mixed, mapper, policy)
+        write_release(store, mixed, mapper)
         second = scope_at(store, T2, T2)
     with GestaltGraphStore.open(settings, run_id="replay") as store:
         for scope, expected, version in ((first, original, "1"), (second, mixed, "3")):
@@ -117,18 +100,11 @@ def test_mixed_chain_binding_after_append_and_reopen(tmp_path):
 
 def test_full_ontology_roundtrip(tmp_path):
     mapper = OntologyMapper()
-    policy = WritePolicy(
-        principal_id="t",
-        authorization_fingerprint=json_fingerprint("p"),
-        source_instances=(mapper.source_instance,),
-        collection_ids=(mapper.collection_id,),
-        approvals=(ApprovalStatus.APPROVED,),
-    )
     v1 = registry_v1().release("v1", at=T1, created_by="test")
     with GestaltGraphStore.create(
         GraphSettings(path=str(tmp_path / "g")), run_id="t", node_indexes=("prov_run_id",)
     ) as store:
-        write_release(store, v1, mapper, policy)
+        write_release(store, v1, mapper)
         old = load_active_release(store, scope_at(store, T1, T1))
         assert old.version == "v1" and {c.class_id for c in old.classes} == {
             "onto:person",
@@ -143,8 +119,8 @@ def test_full_ontology_roundtrip(tmp_path):
         registry, _ = registry.deprecate_class("onto:organization", at=T2)
         registry, _ = registry.deprecate_property("onto:works_for", at=T2)
         v2 = registry.release("v2", at=T2, created_by="test", supersedes="v1")
-        write_release(store, v2, mapper, policy)
-        writer = store.writer(profile=mapper.profile, policy=policy)
+        write_release(store, v2, mapper)
+        writer = store.writer(profile=mapper.profile)
         store.prepare_reads()
         still_old = load_active_release(store, scope_at(store, T1, T1))
         assert {c.class_id for c in still_old.classes} == {"onto:person", "onto:organization"}

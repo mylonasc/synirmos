@@ -12,7 +12,6 @@ from ..core.context import ContextRequest, ContextResult
 from ..core.contracts import ArtifactSpec, json_fingerprint
 from ..core.graph import (
     EntityRecord,
-    GraphScope,
     ReadView,
     RelationshipRecord,
     SnapshotPin,
@@ -584,11 +583,6 @@ class PinnedReadSession:
         _snapshot: object | None = None,
         _view: object | None = None,
     ) -> None:
-        # Do not interpret a hosted graph as an unrestricted local dataset.
-        if not isinstance(scope, GraphScope) and (
-            type(scope) is not ReadView or not store._local_dataset
-        ):
-            raise ValueError("a neutral read view requires an opened local workspace")
         # Negotiate before index checks, snapshot opening or native verification.
         READ_CAPABILITIES.require(scope.limits)
         if scope.snapshot.commit_horizon is None:

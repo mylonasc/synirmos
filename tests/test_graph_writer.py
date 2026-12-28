@@ -13,7 +13,6 @@ from pydantic import ValidationError
 
 from synirmos.core.contracts import ArtifactSpec, json_fingerprint
 from synirmos.core.graph import (
-    ApprovalStatus,
     EntityWrite,
     GraphProfile,
     GraphWriteBatch,
@@ -40,7 +39,6 @@ from synirmos.storage.backends.gestaltdb_writes import (
 )
 from synirmos.storage.errors import GraphClosedError, GraphError, IndexNotReadyError
 from synirmos.storage.profiles import ProfileViolationError
-from synirmos.storage.write_policy import WritePolicy, WritePolicyError
 
 VALID = datetime(2026, 11, 1, tzinfo=UTC)
 OBSERVED = datetime(2026, 11, 28, tzinfo=UTC)
@@ -98,21 +96,6 @@ def relationship(**updates):
     )
 
 
-def policy(**updates):
-    return WritePolicy(
-        **(
-            dict(
-                principal_id="application:test",
-                authorization_fingerprint=HASH,
-                source_instances=("text:public",),
-                collection_ids=("collection:notes",),
-                approvals=tuple(ApprovalStatus),
-            )
-            | updates
-        )
-    )
-
-
 @dataclass
 class World:
     store: GestaltGraphStore
@@ -141,7 +124,7 @@ class World:
         )
 
     def writer(self, **updates):
-        return self.store.writer(**(dict(profile=self.profile, policy=policy()) | updates))
+        return self.store.writer(**(dict(profile=self.profile) | updates))
 
     def commits(self):
         return list(self.store._db.temporal.iter_temporal_commits())
@@ -216,7 +199,8 @@ def test_one_native_commit_contains_mixed_batch_and_exact_source_times(world):
     assert receipt.version_keys == ("a:v1", "b:v1", "ab:v1")
     (commit,) = world.commits()
     assert len(commit.versions) == 3
-    assert commit.metadata["principal_id"] == "application:test"
+    assert "principal_id" not in commit.metadata
+    assert "authorization_fingerprint" not in commit.metadata
     assert all(
         version.horizons["knowledge_time"] == as_temporal_instant(OBSERVED)
         for version in commit.versions
@@ -346,33 +330,6 @@ def test_caller_limits_and_unsafe_model_copies_are_revalidated(world):
 
 
 @pytest.mark.parametrize(
-    "updates",
-    [
-        {"source_instances": ()},
-        {"source_instances": ("text:private",)},
-        {"collection_ids": ()},
-        {"collection_ids": ("collection:other",)},
-        {"approvals": ()},
-    ],
-)
-def test_finite_write_policy_denies_ungranted_payloads(world, updates):
-    with pytest.raises(WritePolicyError):
-        world.writer(policy=policy(**updates)).write(world.batch((entity(),)))
-    assert world.commits() == []
-
-
-def test_every_collection_and_approval_status_must_be_granted(world):
-    multi = entity(visibility=visibility(collection_ids=("collection:notes", "collection:private")))
-    with pytest.raises(WritePolicyError):
-        world.writer().write(world.batch((multi,)))
-    approved = entity(visibility=visibility(approval=ApprovalStatus.APPROVED))
-    with pytest.raises(WritePolicyError):
-        world.writer(policy=policy(approvals=(ApprovalStatus.PROPOSED,))).write(
-            world.batch((approved,))
-        )
-
-
-@pytest.mark.parametrize(
     "updates, message",
     [
         ({"profile_fingerprint": json_fingerprint("other")}, "profile fingerprint"),
@@ -384,7 +341,6 @@ def test_every_collection_and_approval_status_must_be_granted(world):
             },
             "mapping",
         ),
-        ({"ontology_release": "unapproved"}, "ontology release"),
         ({"run_id": "wrong-run"}, "Single writer"),
     ],
 )
@@ -408,16 +364,6 @@ def test_profile_validation_is_wired_to_writer(world):
             profile=world.profile.model_copy(update={"required_capabilities": ("native-ann",)})
         )
     assert world.commits() == []
-
-
-def test_existing_destination_authority_cannot_be_forged_with_incoming_visibility(world):
-    private = entity(visibility=visibility(source_instance="text:private"))
-    private_writer = world.writer(policy=policy(source_instances=("text:private",)))
-    private_writer.write(world.batch((private,)))
-    private_writer.write(world.batch((retract(private, "a:retract"),)))
-    with pytest.raises(WritePolicyError):
-        world.writer().write(world.batch((entity(intent=VersionIntent(version_key="a:public")),)))
-    assert len(world.commits()) == 2
 
 
 @pytest.mark.parametrize("history", [False, True])
@@ -648,16 +594,6 @@ def test_caller_encoded_payload_cap_is_not_overridden_by_writer_default(world):
     with pytest.raises(WriteLimitError, match="Encoded native"):
         world.writer().write(batch)
     assert world.commits() == []
-
-
-def test_referenced_endpoint_authority_cannot_be_bypassed_with_public_edge_visibility(world):
-    private = entity("b", visibility=visibility(source_instance="text:private"))
-    world.writer(policy=policy(source_instances=("text:private",))).write(world.batch((private,)))
-    world.writer().write(world.batch((entity(),)))
-    with pytest.raises(WritePolicyError):
-        world.writer().write(world.batch(relationships=(relationship(),)))
-    assert world.store._db.get_edge("relation:ab") is None
-    assert len(world.commits()) == 2
 
 
 def test_relationship_correction_changes_endpoints_without_losing_native_history(world):

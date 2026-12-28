@@ -28,7 +28,6 @@ from synirmos.storage.document import document_profile
 from synirmos.storage.errors import ReadIntegrityError
 from synirmos.storage.mappings.ontology import GraphOntologyContextProvider, OntologyMapper
 from synirmos.storage.readers import GestaltReadSessionFactory
-from synirmos.storage.write_policy import WritePolicy
 from tests.test_context import NOW, visibility
 from tests.test_context_paging import publish_evidence
 from tests.test_ontology_persistence import T1, T2, scope_at
@@ -60,16 +59,7 @@ def curated_graph(store, mapper=None, *, with_denials=False):
     profile = document_profile().model_copy(
         update={"labels": ("Chunk", "Entity"), "predicates": ("MENTIONS", "onto:works_for")}
     )
-    writer = store.writer(
-        profile=profile,
-        policy=WritePolicy(
-            principal_id="test",
-            authorization_fingerprint=json_fingerprint("p"),
-            source_instances=("documents:test",),
-            collection_ids=("documents:test:col",),
-            approvals=(ApprovalStatus.APPROVED,),
-        ),
-    )
+    writer = store.writer(profile=profile)
     entities = tuple(
         EntityWrite(
             entity_id=key,
@@ -120,12 +110,7 @@ def curated_graph(store, mapper=None, *, with_denials=False):
         )
     )
     store.prepare_reads()
-    scope = scope_at(store, NOW, NOW).model_copy(
-        update={
-            "source_instances": (mapper.source_instance, "documents:test"),
-            "collection_ids": (mapper.collection_id, "documents:test:col"),
-        }
-    )
+    scope = scope_at(store, NOW, NOW)
     return release, mapper, scope
 
 
@@ -233,14 +218,6 @@ def test_truncated_context_cannot_be_ranked_as_a_complete_top_k(store):
             retrieve("Ada", scope, reader=session.reader, ontology=GraphOntologyContextProvider())
 
 
-def test_missing_ontology_grant_does_not_fall_back_to_caller_or_current_policy(store):
-    _, _, scope = curated_graph(store)
-    scope = scope.model_copy(update={"source_instances": ("documents:test",)})
-    with GestaltReadSessionFactory(store).open(scope) as session:
-        with pytest.raises(ValueError, match="no approved"):
-            retrieve("Ada", scope, reader=session.reader, ontology=GraphOntologyContextProvider())
-
-
 @pytest.mark.parametrize("proposed", [False, True])
 def test_future_and_unapproved_policies_cannot_be_selected(store, proposed):
     v1, v2 = versions()
@@ -249,10 +226,8 @@ def test_future_and_unapproved_policies_cannot_be_selected(store, proposed):
     )
     write(store, v1 if proposed else v2, mapper)
     scope = scope_at(store, T1, T1)
-    if proposed:
-        scope = scope.model_copy(update={"approvals": (ApprovalStatus.PROPOSED,)})
     with GestaltReadSessionFactory(store).open(scope) as session:
-        with pytest.raises(ValueError, match="approved-only|no approved"):
+        with pytest.raises(ValueError, match="no approved"):
             retrieve("Ada", scope, reader=session.reader, ontology=GraphOntologyContextProvider())
 
 
@@ -374,19 +349,9 @@ def test_invalid_bounds_or_expected_release_fail_before_policy_selection(store, 
 def test_scope_mismatch_fails_without_broadening_the_borrowed_reader(store):
     _, _, scope = curated_graph(store)
     with GestaltReadSessionFactory(store).open(scope) as session:
-        other = scope.model_copy(update={"collection_ids": ("other",)})
+        other = scope.model_copy(update={"limits": ReadLimits(max_results=1)})
         with pytest.raises(ValueError, match="differs from the borrowed"):
             retrieve("Ada", other, reader=session.reader, ontology=GraphOntologyContextProvider())
-
-
-def test_mixed_approval_scope_cannot_admit_proposed_retrieval_data(store):
-    _, _, scope = curated_graph(store)
-    scope = scope.model_copy(
-        update={"approvals": (ApprovalStatus.APPROVED, ApprovalStatus.PROPOSED)}
-    )
-    with GestaltReadSessionFactory(store).open(scope) as session:
-        with pytest.raises(ValueError, match="approved-only"):
-            retrieve("Ada", scope, reader=session.reader, ontology=GraphOntologyContextProvider())
 
 
 @pytest.mark.parametrize("missing_quote", [True, False])

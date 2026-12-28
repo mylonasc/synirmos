@@ -159,13 +159,16 @@ def test_indexed_retrieval_bridges_reviewed_same_as_when_inferred(graph_store, t
     t = unpinned.snapshot.point.valid_time
     timing = RevisionTiming(valid=ValidInterval(start=t), observed_at=t, info_horizon=t)
     # Add alias entity "a_vale" and a ReviewedSameAs decision merging it with "ada".
+    from synirmos.core.graph import ApprovalStatus, GraphWriteBatch, VersionIntent
+    from synirmos.storage.document import document_profile
+
     alias_vis = Visibility(
-        source_instance=unpinned.source_instances[0],
-        collection_ids=(unpinned.collection_ids[0],),
-        approval=unpinned.approvals[0],
+        source_instance="documents:test",
+        collection_ids=("documents:test:col",),
+        approval=ApprovalStatus.APPROVED,
         timing=timing,
     )
-    eq_mapper = EqualityMapper(source_instance=unpinned.source_instances[0])
+    eq_mapper = EqualityMapper(source_instance="documents:test")
     decision = ReviewedSameAs(
         left_id="ada",
         right_id="a_vale",
@@ -179,26 +182,13 @@ def test_indexed_retrieval_bridges_reviewed_same_as_when_inferred(graph_store, t
             "visibility": alias_vis,
         }
     )
-    # Write directly into the curated test store using its open writer policy.
-    from synirmos.core.contracts import json_fingerprint
-    from synirmos.core.graph import ApprovalStatus, GraphWriteBatch, VersionIntent
-    from synirmos.storage.document import document_profile
-    from synirmos.storage.write_policy import WritePolicy
-
-    merged_policy = WritePolicy(
-        principal_id="test",
-        authorization_fingerprint=json_fingerprint("p"),
-        source_instances=unpinned.source_instances,
-        collection_ids=unpinned.collection_ids,
-        approvals=(ApprovalStatus.APPROVED,),
-    )
     profile = document_profile().model_copy(
         update={
             "labels": ("Chunk", "Entity", "ReviewedSameAs"),
             "predicates": ("MENTIONS", "onto:works_for"),
         }
     )
-    writer = graph_store.writer(profile=profile, policy=merged_policy)
+    writer = graph_store.writer(profile=profile)
     writer.write(
         GraphWriteBatch(
             context=eq_mapper.context(run_id="t", record_id="alias-and-merge").model_copy(
@@ -219,30 +209,53 @@ def test_indexed_retrieval_bridges_reviewed_same_as_when_inferred(graph_store, t
     )
     graph_store.prepare_reads()
     scope = _pin(graph_store, unpinned, mapper.release_id(release.version))
-    owner = HybridVectorGraphStore(graph_store, tmp_path, _indexer(HashModel()))
     ledger = BudgetLedger(Budgets())
+
+    # Default projection (include_equivalence=False) never consults ReviewedSameAs (#239).
+    default_owner = HybridVectorGraphStore(graph_store, tmp_path / "default", _indexer(HashModel()))
+    default_key = default_owner.build(scope, ledger).generation_id
+    with default_owner.open_candidates(scope, default_key, ledger=ledger) as candidates:
+        without_opt_in = retrieve_indexed(
+            "A. Vale",
+            candidates=candidates,
+            ontology=GraphOntologyContextProvider(),
+            mode="lexical",
+            include_inferred=True,
+            seed_kinds=("entity",),
+        )
+        assert "a_vale" in without_opt_in["entity_ids"]
+        assert without_opt_in["inference"]["equivalent_entity_ids"] == []
+        assert ("ada", "onto:works_for", "acme") not in [
+            tuple(t) for t in without_opt_in["traversed"]
+        ]
+
+    # Opt-in equivalence projection + traversal bridges "a_vale" -> "ada" -> works_for -> "acme".
+    from dataclasses import replace
+
+    eq_indexer = replace(_indexer(HashModel()), include_equivalence=True)
+    owner = HybridVectorGraphStore(graph_store, tmp_path / "equiv", eq_indexer)
     key = owner.build(scope, ledger).generation_id
 
     with owner.open_candidates(scope, key, ledger=ledger) as candidates:
-        # Without include_inferred, "A. Vale" matches only the alias entity itself.
         direct = retrieve_indexed(
             "A. Vale",
             candidates=candidates,
             ontology=GraphOntologyContextProvider(),
             mode="lexical",
             include_inferred=False,
+            include_equivalence=True,
             seed_kinds=("entity",),
         )
         assert "a_vale" in direct["entity_ids"]
         assert ("ada", "onto:works_for", "acme") not in [tuple(t) for t in direct["traversed"]]
 
-        # With include_inferred=True, ReviewedSameAs bridges "a_vale" -> "ada" -> works_for -> "acme"!
         inferred = retrieve_indexed(
             "A. Vale",
             candidates=candidates,
             ontology=GraphOntologyContextProvider(),
             mode="lexical",
             include_inferred=True,
+            include_equivalence=True,
             seed_kinds=("entity",),
         )
         assert "a_vale" in inferred["entity_ids"]

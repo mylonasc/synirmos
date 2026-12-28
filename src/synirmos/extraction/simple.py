@@ -27,7 +27,7 @@ from ..core.extraction import (
     ExtractionLimits,
     ExtractionOperation,
 )
-from ..core.graph import ApprovalStatus, GraphScope, ReadView, SnapshotPin, Visibility
+from ..core.graph import ApprovalStatus, ReadView, SnapshotPin, Visibility
 from ..core.ports.extraction import Extractor
 from ..core.temporal import ReadPoint, RevisionTiming, ValidInterval
 from ..parsing.ontology import (
@@ -152,8 +152,6 @@ def _build_operation(
         if exposure is not None:
             pt = exposure.scope.snapshot.point
             native_at = min(pt.valid_time, pt.info_horizon)
-            if isinstance(exposure.scope, GraphScope) and exposure.scope.source_instances:
-                native_source = exposure.scope.source_instances[0]
         else:
             native_at = _DEFAULT_TIME
         captured = capture_text(
@@ -182,21 +180,13 @@ def _build_operation(
         timing = revision.timing
         is_native = True
 
-    if exposure is not None and isinstance(exposure.scope, GraphScope):
-        visibility = Visibility(
-            source_instance=source,
-            collection_ids=exposure.scope.collection_ids,
-            approval=exposure.scope.approvals[0],
-            timing=timing,
-        )
-    else:
-        collection = f"{source}:local"
-        visibility = Visibility(
-            source_instance=source,
-            collection_ids=(collection,),
-            approval=ApprovalStatus.PROPOSED,
-            timing=timing,
-        )
+    collection = f"{source}:local"
+    visibility = Visibility(
+        source_instance=source,
+        collection_ids=(collection,),
+        approval=ApprovalStatus.PROPOSED,
+        timing=timing,
+    )
     subject = subject_for_span(revision, span, passage.text, visibility)
     active_exposure = exposure
 

@@ -6,7 +6,7 @@ import pytest
 
 from synirmos.core.context import ContextRequest
 from synirmos.core.extraction import ClaimFrame, ClaimPolarity
-from synirmos.core.graph import ApprovalStatus, GraphWriteBatch, VersionIntent, WriteOperation
+from synirmos.core.graph import GraphWriteBatch, VersionIntent, WriteOperation
 from synirmos.core.reasoning import (
     HornRule,
     PointReasoningLimits,
@@ -18,12 +18,11 @@ from synirmos.core.reasoning import (
     RuleVariable,
 )
 from synirmos.core.temporal import ReadPoint, ValidInterval
-from synirmos.facade import KnowledgeStore
+from synirmos.storage.composition import publish_items
 from synirmos.storage.mappings.ontology import GraphOntologyContextProvider
 from synirmos.storage.mappings.rule_pack import RulePackMapper
 from synirmos.storage.point_reasoning import GestaltPointReasoningSession
 from synirmos.storage.readers import GestaltReadSessionFactory
-from synirmos.storage.write_policy import WritePolicy
 from tests.test_point_reasoning import REVIEW, STORY
 from tests.test_publication import NOW, PRIORITY, WORKS, _scope, publish_corpus
 
@@ -71,19 +70,14 @@ def _publish_pack(case):
         rules=(rule,),
     )
     mapper = RulePackMapper()
-    policy = WritePolicy(
-        principal_id="host",
-        authorization_fingerprint=base.authorization_fingerprint,
-        source_instances=(mapper.source_instance,),
-        collection_ids=(mapper.collection_id,),
-        approvals=(ApprovalStatus.APPROVED,),
+    publish_items(
+        store, (mapper.project(pack),), mapper=mapper, run_id="t", capture_id=pack.fingerprint
     )
-    return KnowledgeStore(store, run_id="t").publish_rule_pack(pack, policy=policy), pack
+    return mapper.identifier(pack), pack
 
 
 def _pin(case, rule_pack, *, known=REVIEW, through=None, at=STORY, end=VALID.end):
     _, factory, _, _, base, *_ = case
-    mapper = RulePackMapper()
     pin = factory.pin(
         point=ReadPoint(valid_time=at, info_horizon=known),
         graph_profile_fingerprint=base.snapshot.graph_profile_fingerprint,
@@ -92,13 +86,7 @@ def _pin(case, rule_pack, *, known=REVIEW, through=None, at=STORY, end=VALID.end
         event_end=end,
         through_commit=through,
     )
-    return base.model_copy(
-        update={
-            "snapshot": pin,
-            "source_instances": (*base.source_instances, mapper.source_instance),
-            "collection_ids": (*base.collection_ids, mapper.collection_id),
-        }
-    )
+    return base.model_copy(update={"snapshot": pin})
 
 
 def _assert_denial(case):

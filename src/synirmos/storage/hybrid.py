@@ -21,7 +21,6 @@ from ..retrieval.graph_hybrid import (
     GraphLink,
     GraphRecord,
     GraphSearchHit,
-    require_index_view,
 )
 from .backends.gestaltdb import GestaltGraphStore
 from .readers import GestaltReadSessionFactory
@@ -270,7 +269,6 @@ class HybridVectorGraphStore:
             ) as session,
         ):
             scope = session.scope
-            require_index_view(scope)
             path = self._available(generation_id)
             if not path.is_dir():
                 raise StaleIndexError("index generation is missing; build it explicitly")
@@ -296,7 +294,6 @@ class HybridVectorGraphStore:
     @contextmanager
     def open_candidates(self, scope: ReadView, generation_id: str, *, ledger: BudgetLedger):
         """Rank without rebuilding the graph projection. Trust the private, sealed sidecar."""
-        require_index_view(scope)
         with self._lock, self._readers.open(scope) as session:
             path = self._available(generation_id)
             if not path.is_dir():

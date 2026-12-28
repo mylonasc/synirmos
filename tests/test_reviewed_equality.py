@@ -9,10 +9,9 @@ from gestaltdb.ontology import TYPE_PREDICATE
 from synirmos.core.context import ContextRequest, KnowledgeQuery
 from synirmos.core.extraction import ClaimFrame, ClaimPolarity
 from synirmos.core.graph import (
-    ApprovalStatus,
     ApprovedVersionReview,
     GraphWriteBatch,
-    ScopeGrant,
+    ReadView,
 )
 from synirmos.core.reasoning import (
     EqualityPolicy,
@@ -30,17 +29,17 @@ from synirmos.core.supports import (
     ReviewedSameAs,
 )
 from synirmos.core.temporal import ReadPoint, ValidInterval
-from synirmos.facade import KnowledgeStore, PublishedRelease, Session
+from synirmos.runtime.equality import merge_reviewed_equality, unmerge_reviewed_equality
 from synirmos.runtime.publication import PublicationError
 from synirmos.storage.backends.gestaltdb import GestaltGraphStore, GraphSettings
 from synirmos.storage.backends.gestaltdb_writes import StoredWrite, native_version_id
+from synirmos.storage.composition import publish_items
 from synirmos.storage.mappings.equality import EqualityMapper, read_decision
 from synirmos.storage.mappings.ontology import GraphOntologyContextProvider
 from synirmos.storage.mappings.resolved import ResolvedMapper
 from synirmos.storage.mappings.rule_pack import RulePackMapper
 from synirmos.storage.point_reasoning import GestaltPointReasoningSession
 from synirmos.storage.readers import GestaltReadSessionFactory
-from synirmos.storage.write_policy import WritePolicy, WritePolicyError
 from tests.test_point_reasoning import EMPLOYS, REVIEW, STORY
 from tests.test_publication import (
     BADGE,
@@ -65,14 +64,14 @@ SIGNALS_MAPPER = ResolvedMapper(domain_predicates=(WORKS, EMPLOYS, REPRESENTS, B
 @dataclass(frozen=True)
 class World:
     store: GestaltGraphStore
-    scope: ScopeGrant
+    scope: ReadView
     works: object
     alias: object
     captured: object
     mappers: tuple
     pack_id: str
 
-    def pin(self, *, known=REVIEW, valid=STORY, through=None, event_end=None) -> ScopeGrant:
+    def pin(self, *, known=REVIEW, valid=STORY, through=None, event_end=None) -> ReadView:
         return self.scope.model_copy(
             update={
                 "snapshot": GestaltReadSessionFactory(self.store).pin(
@@ -90,30 +89,15 @@ class World:
         return GestaltReadSessionFactory(self.store)
 
 
-def _granted(scope: ScopeGrant) -> ScopeGrant:
-    """Decision and rule artifacts must sit inside the read grant to be usable."""
-    extra = (MAPPER, RulePackMapper())
-    return scope.model_copy(
-        update={
-            "source_instances": (*scope.source_instances, *(m.source_instance for m in extra)),
-            "collection_ids": (*scope.collection_ids, *(m.collection_id for m in extra)),
-        }
-    )
+def _granted(scope: ReadView) -> ReadView:
+    return scope
 
 
 def _publish_alias(store, base, works, mapper=None):
     """One separately asserted person the same organization employs."""
+    del base
     mapper = ResolvedMapper(domain_predicates=(WORKS, EMPLOYS)) if mapper is None else mapper
-    writer = store.writer(
-        profile=mapper.profile,
-        policy=WritePolicy(
-            principal_id="alias-host",
-            authorization_fingerprint=base.authorization_fingerprint,
-            source_instances=(mapper.source_instance,),
-            collection_ids=(mapper.collection_id,),
-            approvals=(ApprovalStatus.APPROVED,),
-        ),
-    )
+    writer = store.writer(profile=mapper.profile)
     entity = mapper.entity(
         canonical_id=ALIAS,
         class_id=PERSON,
@@ -154,16 +138,7 @@ def _publish_alias(store, base, works, mapper=None):
 def _bare_entity(world, canonical_id, class_id=PERSON, mapper=None):
     """Another published individual, asserted without any domain relationship."""
     mapper = ResolvedMapper(domain_predicates=(WORKS, EMPLOYS)) if mapper is None else mapper
-    writer = world.store.writer(
-        profile=mapper.profile,
-        policy=WritePolicy(
-            principal_id="alias-host",
-            authorization_fingerprint=world.scope.authorization_fingerprint,
-            source_instances=(mapper.source_instance,),
-            collection_ids=(mapper.collection_id,),
-            approvals=(ApprovalStatus.APPROVED,),
-        ),
-    )
+    writer = world.store.writer(profile=mapper.profile)
     entity = mapper.entity(
         canonical_id=canonical_id,
         class_id=class_id,
@@ -186,16 +161,7 @@ def _bare_entity(world, canonical_id, class_id=PERSON, mapper=None):
 def _assertion(world, source_id, predicate, target_id, operation_id):
     """One published object-property edge, used only as an identity signal."""
     mapper = SIGNALS_MAPPER
-    writer = world.store.writer(
-        profile=mapper.profile,
-        policy=WritePolicy(
-            principal_id="signals-host",
-            authorization_fingerprint=world.scope.authorization_fingerprint,
-            source_instances=(mapper.source_instance,),
-            collection_ids=(mapper.collection_id,),
-            approvals=(ApprovalStatus.APPROVED,),
-        ),
-    )
+    writer = world.store.writer(profile=mapper.profile)
     relation = mapper.domain_relationship(
         source_id,
         predicate,
@@ -237,18 +203,10 @@ def _publish_pack(store, base):
         ),
     )
     mapper = RulePackMapper()
-    record_id = KnowledgeStore(store, run_id="t").publish_rule_pack(
-        pack,
-        policy=WritePolicy(
-            principal_id="rule-host",
-            authorization_fingerprint=base.authorization_fingerprint,
-            source_instances=(mapper.source_instance,),
-            collection_ids=(mapper.collection_id,),
-            approvals=(ApprovalStatus.APPROVED,),
-        ),
+    publish_items(
+        store, (mapper.project(pack),), mapper=mapper, run_id="t", capture_id=pack.fingerprint
     )
-    store.prepare_reads()
-    return record_id
+    return mapper.identifier(pack)
 
 
 @pytest.fixture
@@ -325,29 +283,31 @@ def _review_at(key, at, *, rationale="same person", actor="editor"):
     )
 
 
-def _policy(world, scope):
-    return WritePolicy(
-        principal_id="identity-host",
-        authorization_fingerprint=scope.authorization_fingerprint,
-        source_instances=(MAPPER.source_instance,),
-        collection_ids=(MAPPER.collection_id,),
-        approvals=(ApprovalStatus.APPROVED,),
-        ontology_release=scope.snapshot.ontology_release,
-    )
-
-
-def _review(world, scope, decision, *, unmerge=False, policy=None):
-    """Run one host-approved decision over a session pinned to the review scope."""
+def _review(world, scope, decision, *, unmerge=False):
+    """Run one reviewed decision over a session pinned to the review view."""
     with world.sessions().open(scope) as session:
         ontology = GraphOntologyContextProvider().select_pinned(reader=session.reader)
-        facade = KnowledgeStore(world.store, run_id="t")
-        session_view = Session(
-            session, ontology=PublishedRelease(ontology.release, ontology.activation_id)
-        )
-        granted = _policy(world, scope) if policy is None else policy
+        writer = world.store.writer(profile=MAPPER.profile)
         if unmerge:
-            return facade.unmerge_entities(session_view, decision, policy=granted)
-        return facade.merge_entities(session_view, decision, policy=granted)
+            receipt = unmerge_reviewed_equality(
+                decision,
+                reader=session.reader,
+                ontology=ontology,
+                mapper=MAPPER,
+                writer=writer,
+                run_id="t",
+            )
+        else:
+            receipt = merge_reviewed_equality(
+                decision,
+                reader=session.reader,
+                ontology=ontology,
+                mapper=MAPPER,
+                writer=writer,
+                run_id="t",
+            )
+    world.store.prepare_reads()
+    return receipt
 
 
 def _merge(world, scope=None, *, key="identity:1", known=DECISION, **changes):
@@ -775,38 +735,6 @@ def test_identity_decisions_fail_closed_on_endpoints_timing_and_authority(world)
                 decided_at=REVIEW - timedelta(days=1),
             ),
         )
-
-    denied = _policy(world, world.scope).model_copy(update={"source_instances": ()})
-    fourth, fifth = (
-        _bare_entity(world, "entity:alias-four"),
-        _bare_entity(world, "entity:alias-five"),
-    )
-    with pytest.raises(WritePolicyError, match="denies"):
-        _review(
-            world,
-            world.pin(known=DECISION),
-            ReviewedEqualityMerge(
-                left_id=fourth.entity_id,
-                right_id=fifth.entity_id,
-                valid=VALID,
-                review=ApprovedVersionReview(
-                    decision_id="identity:denied",
-                    actor_id="editor",
-                    rationale="no authority",
-                    decided_at=DECISION,
-                ),
-            ),
-            policy=denied,
-        )
-    # A grant that cannot see the decision collection cannot retract it either.
-    pinned = world.pin(known=DECISION)
-    ungranted = pinned.model_copy(
-        update={
-            "collection_ids": tuple(c for c in pinned.collection_ids if c != MAPPER.collection_id)
-        }
-    )
-    with pytest.raises(PublicationError, match="not the current approved identity decision"):
-        _unmerge(world, ungranted, target=_target(record))
 
 
 def _resolve(world, scope, policy=None):

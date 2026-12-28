@@ -1,32 +1,20 @@
-"""Trusted host composition: open stores, publish items, scope sessions.
-
-S4-01/S4-02/S4-04: these helpers collapse the manual multi-step assembly
-(store settings + indexes, write context + batch loop + reads barrier,
-restrict + open) into single calls. The trusted host still issues grants
-and captures pins; this module does not authenticate or grant authority.
-"""
+"""Graph store composition: open stores, publish items, and open pinned read views."""
 
 from __future__ import annotations
 
 from collections.abc import Callable, Iterable, Iterator
 from contextlib import contextmanager
+from datetime import datetime
 from pathlib import Path
-from typing import TYPE_CHECKING
 
-from ..core.graph import (
-    GraphProfile,
-    ScopeGrant,
-    ScopeRequest,
-    WriteLimits,
-)
+from ..core.graph import GraphProfile, ReadView, WriteLimits
+from ..core.limits import ReadLimits
 from ..core.models import CoverageGap, GraphSettings
+from ..core.temporal import ReadPoint
 from .batches import MappingItem, iter_write_batches
 from .readers import GestaltReadSessionFactory, PinnedReadSession
 
-if TYPE_CHECKING:
-    from .write_policy import WritePolicy
-
-__all__ = ["open_graph_store", "publish_items", "scoped_session"]
+__all__ = ["open_graph_store", "open_read_session", "publish_items"]
 
 LOCAL_WORKSPACE_MARKER = ".synirmos-local-v2"
 LEGACY_WORKSPACE_MARKER = ".synirmos-local-v1"
@@ -71,13 +59,12 @@ def publish_items(
     items: Iterable[MappingItem],
     *,
     mapper,
-    policy: WritePolicy,
     run_id: str,
     capture_id: str,
     limits: WriteLimits | None = None,
     on_gap: Callable[[CoverageGap], None] | None = None,
 ) -> None:
-    """Publish one mapping projection through bounded batches (S4-02).
+    """Publish one mapping projection through bounded batches.
 
     Owns write-context assembly, encoded-size admission and the
     `prepare_reads` barrier on success. Gaps go to ``on_gap`` as encountered
@@ -86,7 +73,7 @@ def publish_items(
     publishing or the callback fails. No aggregate write receipt is returned.
     """
 
-    writer = store.writer(profile=mapper.profile, policy=policy, limits=limits)
+    writer = store.writer(profile=mapper.profile, limits=limits)
     context = mapper.context(run_id=run_id, capture_id=capture_id)
     for batch in iter_write_batches(
         items,
@@ -104,13 +91,26 @@ def publish_items(
 
 
 @contextmanager
-def scoped_session(
+def open_read_session(
     store,
     *,
-    grant: ScopeGrant,
-    request: ScopeRequest,
+    point: ReadPoint,
+    graph_profile_fingerprint: str,
+    limits: ReadLimits | None = None,
+    through_commit: int | None = None,
+    ontology_release: str | None = None,
+    rule_pack_id: str | None = None,
+    event_end: datetime | None = None,
 ) -> Iterator[PinnedReadSession]:
-    """Narrow a trusted host-issued grant and verify its existing pin on open."""
-
-    with GestaltReadSessionFactory(store).open(grant.restrict(request)) as session:
+    """Pin and open a bounded neutral ``ReadView`` session over ``store``."""
+    active_limits = limits or ReadLimits()
+    with GestaltReadSessionFactory(store).open_pinned(
+        point=point,
+        graph_profile_fingerprint=graph_profile_fingerprint,
+        scope_builder=lambda pin: ReadView(snapshot=pin, limits=active_limits),
+        through_commit=through_commit,
+        ontology_release=ontology_release,
+        rule_pack_id=rule_pack_id,
+        event_end=event_end,
+    ) as session:
         yield session

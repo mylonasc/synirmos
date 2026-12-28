@@ -18,7 +18,6 @@ from ..errors import GraphClosedError, GraphError, IndexNotReadyError
 
 if TYPE_CHECKING:
     from ...core.graph import GraphProfile, WriteHistoryLimits, WriteLimits
-    from ..write_policy import WritePolicy
     from .gestaltdb_writes import GestaltGraphWriter
 
 
@@ -36,7 +35,6 @@ class GestaltGraphStore:
         self._db = db
         self._run_id = run_id
         self._closed = False
-        self._local_dataset = False
         self._node_indexes = tuple(node_indexes)
         self._edge_indexes = tuple(edge_indexes)
 
@@ -158,7 +156,6 @@ class GestaltGraphStore:
         self,
         *,
         profile: GraphProfile,
-        policy: WritePolicy | None = None,
         limits: WriteLimits | None = None,
         history_limits: WriteHistoryLimits | None = None,
     ) -> GestaltGraphWriter:
@@ -167,7 +164,6 @@ class GestaltGraphStore:
         return GestaltGraphWriter(
             self,
             profile=profile,
-            policy=policy,
             limits=limits,
             history_limits=history_limits,
         )

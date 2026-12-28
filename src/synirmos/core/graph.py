@@ -148,69 +148,11 @@ class ReadView(ContractModel):
         return visibility.available_at <= self.snapshot.point.info_horizon
 
 
-class ScopeRequest(ContractModel):
-    """None selects all *granted* IDs; an empty tuple selects none."""
-
-    point: ReadPoint
-    collection_ids: tuple[NonBlank, ...] | None = None
-    source_instances: tuple[NonBlank, ...] | None = None
-    approvals: tuple[ApprovalStatus, ...] = (ApprovalStatus.APPROVED,)
-    limits: ReadLimits = Field(default_factory=ReadLimits)
-
-    @field_validator("collection_ids", "source_instances", "approvals")
-    @classmethod
-    def canonical_selection(cls, values: tuple | None) -> tuple | None:
-        return None if values is None else tuple(sorted(set(values)))
-
-
-class ScopeGrant(ContractModel):
-    """Trusted application's finite grant. Never accept this value from an agent.
-
-    Runtime authenticates the principal/policy and selects the pin before making
-    this value. Constructing/deserializing it is not authentication. Every scope
-    dimension is explicit; no implicit global collection/source wildcard exists.
-    """
-
-    principal_id: NonBlank
-    authorization_fingerprint: SHA256
-    snapshot: SnapshotPin
-    collection_ids: tuple[NonBlank, ...]
-    source_instances: tuple[NonBlank, ...]
-    approvals: tuple[ApprovalStatus, ...] = (ApprovalStatus.APPROVED,)
-    limits: ReadLimits = Field(default_factory=ReadLimits)
-
-    @field_validator("collection_ids", "source_instances", "approvals")
-    @classmethod
-    def canonical_selection(cls, values: tuple) -> tuple:
-        return tuple(sorted(set(values)))
-
-    def restrict(self, request: ScopeRequest) -> GraphScope:
-        if request.point != self.snapshot.point:
-            raise ValueError("request point must match the trusted snapshot pin")
-        return GraphScope(
-            principal_id=self.principal_id,
-            authorization_fingerprint=self.authorization_fingerprint,
-            snapshot=self.snapshot,
-            collection_ids=tuple(
-                value
-                for value in self.collection_ids
-                if request.collection_ids is None or value in request.collection_ids
-            ),
-            source_instances=tuple(
-                value
-                for value in self.source_instances
-                if request.source_instances is None or value in request.source_instances
-            ),
-            approvals=tuple(value for value in self.approvals if value in request.approvals),
-            limits=self.limits.intersect(request.limits),
-        )
-
-
 class Visibility(ContractModel):
     """Membership/evidence metadata for one payload version, not merged fields."""
 
     source_instance: NonBlank
-    collection_ids: tuple[NonBlank, ...]
+    collection_ids: tuple[NonBlank, ...] = ()
     approval: ApprovalStatus = ApprovalStatus.PROPOSED
     timing: RevisionTiming
     reviewed_at: datetime | None = None
@@ -236,22 +178,6 @@ class Visibility(ContractModel):
         if self.reviewed_at is None:
             fields.pop("reviewed_at", None)
         return fields
-
-
-class GraphScope(ScopeGrant, ReadView):
-    """Effective read selection for the remaining hosted workflow, not for local workspaces."""
-
-    @property
-    def is_empty(self) -> bool:
-        return not (self.collection_ids and self.source_instances and self.approvals)
-
-    def _admits(self, visibility: Visibility) -> bool:
-        return (
-            visibility.source_instance in self.source_instances
-            and bool(set(visibility.collection_ids).intersection(self.collection_ids))
-            and visibility.approval in self.approvals
-            and super()._admits(visibility)
-        )
 
 
 class EntityValue(ContractModel):

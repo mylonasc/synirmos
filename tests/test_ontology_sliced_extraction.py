@@ -26,7 +26,7 @@ from synirmos.core.context import ExposureSet
 from synirmos.core.contracts import SourceKey, json_fingerprint
 from synirmos.core.documents import SourceSpan, TextDocument
 from synirmos.core.extraction import ExtractionOperation, ReviewDecision
-from synirmos.core.graph import ApprovalStatus, ScopeGrant, ScopeRequest, SnapshotPin, Visibility
+from synirmos.core.graph import ApprovalStatus, ReadView, SnapshotPin, Visibility
 from synirmos.core.models import LLMSettings
 from synirmos.core.temporal import ReadPoint, RevisionTiming, ValidInterval
 from synirmos.embeddings.hash import HashEmbeddings
@@ -35,7 +35,6 @@ from synirmos.extraction.ontology_selection import select_upper_branch_classes
 from synirmos.extraction.profiles import profile_for_extractor, propose_and_validate
 from synirmos.extraction.simple import extract
 from synirmos.extraction.subjects import subject_for_span
-from synirmos.governance import Synirmos
 from synirmos.parsing.enrichment import Enricher, parse_enriched
 from synirmos.pipeline import CachedPassageExtraction, enrich_with_pipeline
 from synirmos.processing.agentic.common import AgentCache
@@ -49,7 +48,6 @@ from synirmos.sources.text_document import capture_text
 from synirmos.staging.store import StagingStore
 from synirmos.storage.mappings.evidence import EvidenceMapper
 from synirmos.storage.mappings.resolved import ResolvedMapper
-from synirmos.storage.write_policy import WritePolicy
 
 FIXTURE_DIR = Path(__file__).parent / "fixtures" / "plant_ontology"
 
@@ -274,14 +272,7 @@ def test_weight_sharing_gliner_and_governed_publication_parity(
         point=point,
         ontology_release="po-v1",
     )
-    scope = ScopeGrant(
-        principal_id="reviewer",
-        authorization_fingerprint=json_fingerprint("auth"),
-        snapshot=pin,
-        collection_ids=("col:test",),
-        source_instances=("pmc:test",),
-        approvals=(ApprovalStatus.APPROVED,),
-    ).restrict(ScopeRequest(point=point, approvals=(ApprovalStatus.APPROVED,)))
+    scope = ReadView(snapshot=pin)
     profile = profile_for_extractor(view_a, full_schema, ontology_release="po-v1")
     assert profile.schema_fingerprint == full_schema.fingerprint
     assert profile.vocabulary_fingerprint == slice_a.slice_fingerprint
@@ -311,31 +302,17 @@ def test_weight_sharing_gliner_and_governed_publication_parity(
             rationale="Verified floral meristem extraction",
         ),
     )
-    with Synirmos.open(tmp_path / "gov_graph", run_id="gov") as kg:
-        gstore = kg._store
+    with KnowledgeBase.open(tmp_path / "kb_staged", run_id="gov") as kb:
+        gstore = kb.graph
         ev_mapper, res_mapper = EvidenceMapper(), ResolvedMapper()
-        ev_policy = WritePolicy(
-            principal_id="curator",
-            authorization_fingerprint=json_fingerprint("gov-auth"),
-            source_instances=("pmc:test",),
-            collection_ids=("col:test",),
-            approvals=(ApprovalStatus.APPROVED,),
-        )
-        res_policy = WritePolicy(
-            principal_id="curator",
-            authorization_fingerprint=json_fingerprint("gov-auth"),
-            source_instances=(res_mapper.source_instance,),
-            collection_ids=(res_mapper.collection_id,),
-            approvals=(ApprovalStatus.APPROVED,),
-        )
         receipt = publish_approved(
             staging=staging,
             staged_id=staged_id,
             resolution=ResolutionMap(),
             mapper=res_mapper,
             evidence_mapper=ev_mapper,
-            resolved_writer=gstore.writer(profile=res_mapper.profile, policy=res_policy),
-            evidence_writer=gstore.writer(profile=ev_mapper.profile, policy=ev_policy),
+            resolved_writer=gstore.writer(profile=res_mapper.profile),
+            evidence_writer=gstore.writer(profile=ev_mapper.profile),
             schema=full_schema,
             reads={captured.revision.revision_id: captured.data},
             run_id="gov",

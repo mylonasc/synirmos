@@ -7,11 +7,9 @@ import pytest
 from synirmos import KnowledgeBase
 from synirmos.core.context import ContextRequest
 from synirmos.core.graph import ApprovalStatus, ReadView
-from synirmos.core.temporal import ReadPoint
-from synirmos.governance import Synirmos
+from synirmos.storage.composition import open_graph_store
 from synirmos.storage.document import document_profile
-from synirmos.storage.errors import GraphClosedError, WritePolicyError
-from synirmos.storage.readers import GestaltReadSessionFactory
+from synirmos.storage.errors import GraphClosedError
 
 
 def test_capture_reopen_and_redelivery(tmp_path):
@@ -48,14 +46,14 @@ def test_no_backdated_knowledge_or_clock_rewrite(tmp_path):
         assert kb.document("later") is None
 
 
-def test_unrecognized_governed_and_redirected_roots_fail_closed(tmp_path):
-    governed = tmp_path / "governed"
-    with Synirmos.open(governed):
+def test_unrecognized_and_redirected_roots_fail_closed(tmp_path):
+    raw_graph = tmp_path / "raw-graph"
+    with open_graph_store(raw_graph, profile=document_profile(), run_id="raw"):
         pass
-    before = set(governed.iterdir())
-    with pytest.raises(ValueError, match="local workspace"), KnowledgeBase.open(governed):
-        pytest.fail("adopted an existing store")
-    assert set(governed.iterdir()) == before
+    before = set(raw_graph.iterdir())
+    with pytest.raises(ValueError, match="local workspace"), KnowledgeBase.open(raw_graph):
+        pytest.fail("adopted an existing unmarked store")
+    assert set(raw_graph.iterdir()) == before
     local = tmp_path / "local"
     with KnowledgeBase.open(local):
         pass
@@ -66,7 +64,7 @@ def test_unrecognized_governed_and_redirected_roots_fail_closed(tmp_path):
     (local / "graph").rename(tmp_path / "moved")
     with pytest.raises(ValueError, match="intact"), KnowledgeBase.open(local):
         pytest.fail("silently recreated missing graph")
-    (local / "graph").symlink_to(governed, target_is_directory=True)
+    (local / "graph").symlink_to(raw_graph, target_is_directory=True)
     with pytest.raises(ValueError, match="intact"), KnowledgeBase.open(local):
         pytest.fail("followed a redirected graph")
     (local / "graph").unlink()
@@ -86,25 +84,9 @@ def test_local_workspace_uses_neutral_view_and_commits_without_actor_fields(tmp_
             assert ContextRequest.model_validate_json(request.model_dump_json()).scope == view
             assert set(view.model_dump()) == {"schema_version", "snapshot", "limits"}
             assert doc.document_id in {row.entity_id for row in reader.read(request).entities}
-        commit = kb._graph._db.temporal.get_temporal_commit(view.snapshot.commit_horizon)
+        commit = kb.graph._db.temporal.get_temporal_commit(view.snapshot.commit_horizon)
         assert "principal_id" not in commit.metadata
         assert "authorization_fingerprint" not in commit.metadata
-
-
-def test_neutral_view_and_writer_do_not_open_a_hosted_graph(tmp_path):
-    with Synirmos.open(tmp_path) as hosted:
-        graph = hosted._store
-        now = datetime.now(UTC)
-        factory = GestaltReadSessionFactory(graph)
-        profile = document_profile()
-        pin = factory.pin(
-            point=ReadPoint(valid_time=now, info_horizon=now),
-            graph_profile_fingerprint=profile.fingerprint,
-        )
-        with pytest.raises(ValueError, match="requires an opened local workspace"):
-            factory.open(ReadView(snapshot=pin))
-        with pytest.raises(WritePolicyError, match="Only local workspaces"):
-            graph.writer(profile=profile)
 
 
 def test_legacy_workspace_is_refused_without_modification(tmp_path):
@@ -116,9 +98,6 @@ def test_legacy_workspace_is_refused_without_modification(tmp_path):
     with pytest.raises(ValueError, match="Unsupported local workspace v1"):
         with KnowledgeBase.open(tmp_path):
             pytest.fail("opened an old local format")
-    with pytest.raises(ValueError, match="local workspace as a governed store"):
-        with Synirmos.open(tmp_path / "graph"):
-            pytest.fail("adopted old data as hosted")
     assert before == {
         p.relative_to(tmp_path): p.read_bytes() for p in tmp_path.rglob("*") if p.is_file()
     }

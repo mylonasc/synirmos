@@ -203,6 +203,26 @@ class KnowledgeBase:
         self._source = f"local:{identity}"
         self._collection_ids = (DocumentMapper(self._source).collection_id,)
 
+    @property
+    def graph(self) -> GestaltGraphStore:
+        """Underlying embedded graph store."""
+        return self._graph
+
+    @property
+    def source_instance(self) -> str:
+        """Workspace default source instance identifier."""
+        return self._source
+
+    @property
+    def collection_ids(self) -> tuple[str, ...]:
+        """Workspace default document collection identifiers."""
+        return self._collection_ids
+
+    @property
+    def ontology(self) -> Ontology | None:
+        """Currently bound ontology definition, if any."""
+        return self._ontology
+
     @classmethod
     @contextmanager
     def open(
@@ -211,6 +231,7 @@ class KnowledgeBase:
         *,
         ontology: Ontology | None = None,
         embeddings: EmbeddingModel | None = None,
+        run_id: str = "local",
     ) -> Iterator[Self]:
         """Open a local workspace with an optional ontology and embedding model.
 
@@ -255,13 +276,12 @@ class KnowledgeBase:
                 raise ValueError("Expected an empty directory or an intact local workspace")
             identity = UUID(hex=marker.read_text(encoding="ascii"))
         with open_graph_store(
-            graph, profile=document_profile(), run_id="local", reopen=True
+            graph, profile=document_profile(), run_id=run_id, reopen=True
         ) as store:
             if fresh:
                 for target in (marker, manifest):
                     with target.open("x", encoding="ascii") as file:
                         file.write(identity.hex)
-            store._local_dataset = True
             yield cls(store, identity, ontology, root=root, embeddings=embeddings)
 
     def ingest(
@@ -1532,3 +1552,591 @@ class KnowledgeBase:
             return False
         store_dir = root if checkpoint_dir is not None else root / ".ingest-checkpoints"
         return IngestCheckpointStore(store_dir).clear(run_id)
+
+    # ------------------------------------------------------------------
+    # Opt-in lifecycle, staging, ontology evolution, and reasoning seams
+    # ------------------------------------------------------------------
+
+    def ingest_document(
+        self,
+        key: str,
+        title: str,
+        body: str | bytes,
+        *,
+        source_instance: str | None = None,
+        timing: RevisionTiming | None = None,
+        parser=None,
+        chunker=None,
+        approval: ApprovalStatus = ApprovalStatus.APPROVED,
+        media_type: str = "text/markdown",
+        limits: WriteLimits | None = None,
+        prepare_reads: bool = True,
+        evidence_metadata: Mapping[str, object] | None = None,
+    ):
+        """Capture, parse, chunk, and store a document with byte-grounded evidence."""
+        active_timing = timing
+        if active_timing is None:
+            now = datetime.now(UTC)
+            active_timing = RevisionTiming(
+                valid=ValidInterval(start=now), observed_at=now, info_horizon=now
+            )
+        with self._write_lock:
+            return ingest_document(
+                self._graph,
+                key,
+                title,
+                body,
+                source_instance=source_instance or self._source,
+                timing=active_timing,
+                parser=parser,
+                chunker=chunker,
+                run_id=self._graph.run_id,
+                approval=approval,
+                media_type=media_type,
+                limits=limits,
+                prepare_reads=prepare_reads,
+                evidence_metadata=evidence_metadata,
+            )
+
+    @contextmanager
+    def read_view(
+        self,
+        *,
+        as_of: datetime | None = None,
+        valid_time: datetime | None = None,
+        info_horizon: datetime | None = None,
+        ontology_release: str | None = None,
+        rule_pack_id: str | None = None,
+        event_end: datetime | None = None,
+        through_commit: int | None = None,
+        limits: ReadLimits | None = None,
+        graph_profile_fingerprint: str | None = None,
+    ):
+        """Open a pinned neutral ``ReadView`` session over this workspace."""
+        from .core.graph import ReadView
+        from .retrieval.local import resolve_read_point
+        from .storage.document import LOCAL_READ_PROFILE_FINGERPRINT
+
+        point = resolve_read_point(
+            as_of=as_of, valid_time=valid_time, info_horizon=info_horizon
+        ).point
+        active_limits = limits or ReadLimits()
+        with GestaltReadSessionFactory(self._graph).open_pinned(
+            point=point,
+            graph_profile_fingerprint=graph_profile_fingerprint or LOCAL_READ_PROFILE_FINGERPRINT,
+            scope_builder=lambda pin: ReadView(snapshot=pin, limits=active_limits),
+            through_commit=through_commit,
+            ontology_release=ontology_release,
+            rule_pack_id=rule_pack_id,
+            event_end=event_end,
+        ) as session:
+            yield session
+
+    def publish_ontology(
+        self,
+        ontology_or_document,
+        *,
+        version: str | None = None,
+        at: datetime | None = None,
+        created_by: str = "local",
+        supersedes: str | None = None,
+        base_iri: str | None = None,
+        limits: WriteLimits | None = None,
+    ):
+        """Persist one immutable ontology release into the workspace graph."""
+        from .processing.ontology.document import OntologyDocument
+        from .processing.ontology.rdf import DEFAULT_BASE_IRI
+        from .processing.ontology.registry import OntologyRegistry
+        from .staging.workflow import make_published_release
+        from .storage.mappings.ontology_bundle import (
+            OntologyBundleMapper,
+            publish_bundle_release,
+        )
+
+        active_at = ensure_utc(at) if at is not None else datetime.now(UTC)
+        if isinstance(ontology_or_document, OntologyDocument):
+            doc = ontology_or_document
+            release = doc.release(at=active_at, created_by=created_by)
+        elif isinstance(ontology_or_document, Ontology):
+            base_release = ontology_or_document._release
+            reg = OntologyRegistry(
+                classes=base_release.classes,
+                properties=base_release.properties,
+                updated_at=active_at,
+            )
+            doc = OntologyDocument.from_registry(
+                reg,
+                version=version or base_release.version,
+                supersedes=supersedes,
+                base_iri=base_iri or DEFAULT_BASE_IRI,
+            )
+            release = doc.release(at=active_at, created_by=created_by)
+        elif isinstance(ontology_or_document, OntologyRegistry):
+            if not version:
+                raise ValueError("version is required when publishing an OntologyRegistry")
+            doc = OntologyDocument.from_registry(
+                ontology_or_document,
+                version=version,
+                supersedes=supersedes,
+                base_iri=base_iri or DEFAULT_BASE_IRI,
+            )
+            release = doc.release(at=active_at, created_by=created_by)
+        else:
+            raise TypeError(
+                "ontology_or_document must be an Ontology, OntologyDocument, or OntologyRegistry"
+            )
+        mapper = OntologyBundleMapper()
+        with self._write_lock:
+            publish_bundle_release(
+                self._graph,
+                release,
+                mapper=mapper,
+                run_id=self._graph.run_id,
+                limits=limits,
+                document=doc,
+            )
+        self._ontology = Ontology(release)
+        return make_published_release(release, mapper.release_id(release.version))
+
+    def select_ontology(
+        self,
+        *,
+        as_of: datetime | None = None,
+        valid_time: datetime | None = None,
+        info_horizon: datetime | None = None,
+        activation_id: str | None = None,
+        limits: ReadLimits | None = None,
+    ):
+        """Load the active or pinned ontology release from the workspace graph."""
+        from .staging.workflow import make_published_release
+        from .storage.mappings.ontology import GraphOntologyContextProvider
+
+        provider = GraphOntologyContextProvider()
+        with self.read_view(
+            as_of=as_of,
+            valid_time=valid_time,
+            info_horizon=info_horizon,
+            ontology_release=activation_id,
+            limits=limits,
+        ) as session:
+            policy = (
+                provider.select(reader=session.reader)
+                if activation_id is None
+                else provider.select_pinned(reader=session.reader)
+            )
+        return make_published_release(policy.release, policy.activation_id)
+
+    def stage_ontology_induction(
+        self,
+        sample,
+        *,
+        at: datetime | None = None,
+        ontology_release: str | None = None,
+        model,
+        prompt,
+        propose,
+        limits=None,
+        brief: str = "",
+        query=None,
+        read_limits: ReadLimits | None = None,
+    ):
+        """Run bounded ontology induction and stage proposals without mutating the graph."""
+        from .processing.ontology.induction import run_induction
+        from .processing.ontology.induction_review import stage_induction
+        from .storage.mappings.ontology import GraphOntologyContextProvider
+
+        provider = GraphOntologyContextProvider()
+        active_at = ensure_utc(at) if at is not None else datetime.now(UTC)
+        with self.read_view(
+            as_of=active_at,
+            ontology_release=ontology_release,
+            limits=read_limits,
+        ) as session:
+            policy = (
+                provider.select(reader=session.reader)
+                if ontology_release is None
+                else provider.select_pinned(reader=session.reader)
+            )
+            if session.scope.snapshot.ontology_release != policy.activation_id:
+                with self.read_view(
+                    as_of=active_at,
+                    ontology_release=policy.activation_id,
+                    limits=read_limits,
+                ) as pinned:
+                    run = run_induction(
+                        sample,
+                        scope=pinned.scope,
+                        release=policy.release,
+                        release_id=policy.activation_id,
+                        model=model,
+                        prompt=prompt,
+                        propose=propose,
+                        limits=limits,
+                        brief=brief,
+                        reader=pinned.reader if query is not None else None,
+                        query=query,
+                    )
+            else:
+                run = run_induction(
+                    sample,
+                    scope=session.scope,
+                    release=policy.release,
+                    release_id=policy.activation_id,
+                    model=model,
+                    prompt=prompt,
+                    propose=propose,
+                    limits=limits,
+                    brief=brief,
+                    reader=session.reader if query is not None else None,
+                    query=query,
+                )
+        staged = (
+            stage_induction(run, base=policy.release, activation_id=policy.activation_id)
+            if run.abstention is None and run.proposals
+            else None
+        )
+        return run, staged
+
+    def apply_ontology_induction(
+        self,
+        stage,
+        review,
+        *,
+        version: str,
+        at: datetime,
+        audit_path: str | Path,
+        base_iri: str | None = None,
+    ):
+        """Apply a reviewed staged ontology induction atomically as a new immutable release."""
+        from .storage.mappings.induced_release import publish_induced_release
+        from .storage.mappings.ontology_bundle import OntologyBundleMapper
+
+        active_at = ensure_utc(at)
+        mapper = OntologyBundleMapper()
+        with self._write_lock:
+            with self.read_view(
+                as_of=active_at,
+                graph_profile_fingerprint=mapper.profile.fingerprint,
+            ) as session:
+                reviewed = publish_induced_release(
+                    self._graph,
+                    stage,
+                    review,
+                    current_scope=session.scope,
+                    mapper=mapper,
+                    version=version,
+                    at=active_at,
+                    audit_path=Path(audit_path),
+                    run_id=self._graph.run_id,
+                    base_iri=base_iri,
+                )
+        self._ontology = Ontology(reviewed.release)
+        return reviewed
+
+    def staging(
+        self,
+        staging_path: str | Path,
+        *,
+        ontology: Ontology | None = None,
+        release=None,
+        source_instance: str = "resolution:canonical",
+        resolution=None,
+        limits: WriteLimits | None = None,
+    ):
+        """Open an opt-in ``KnowledgeStaging`` workflow for proposing, reviewing, and applying KG changes."""
+        from .staging.workflow import KnowledgeStaging, PublishedRelease
+
+        if release is not None:
+            if not isinstance(release, PublishedRelease):
+                raise TypeError("release must be a PublishedRelease")
+            schema = release.schema
+            release_id: str | None = release.activation_id
+        else:
+            active = ontology if ontology is not None else self._ontology
+            if active is None:
+                raise ValueError("staging requires an ontology or published release")
+            schema = active.schema
+            release_id = None
+        return KnowledgeStaging(
+            self._graph,
+            staging_path=staging_path,
+            schema=schema,
+            ontology_release_id=release_id,
+            run_id=self._graph.run_id,
+            source_instance=source_instance,
+            resolution=resolution,
+            limits=limits,
+        )
+
+    def reasoning(self, session, *, frozen_reads: Mapping[str, bytes] | None = None, limits=None):
+        """Open a bounded ``GestaltPointReasoningSession`` over a pinned read session."""
+        from .storage.mappings.ontology import GraphOntologyContextProvider
+        from .storage.point_reasoning import GestaltPointReasoningSession
+
+        return GestaltPointReasoningSession(
+            session.reader,
+            GraphOntologyContextProvider(),
+            frozen_reads=dict(frozen_reads or {}),
+            limits=limits,
+        )
+
+    def publish_rule_pack(
+        self,
+        pack,
+        *,
+        source_instance: str = "reasoning:rule-packs",
+        limits: WriteLimits | None = None,
+    ) -> str:
+        """Persist a versioned reasoning ``RulePack`` into the workspace graph."""
+        from .storage.composition import publish_items
+        from .storage.mappings.rule_pack import RulePackMapper
+
+        mapper = RulePackMapper(source_instance=source_instance)
+        with self._write_lock:
+            publish_items(
+                self._graph,
+                (mapper.project(pack),),
+                mapper=mapper,
+                run_id=self._graph.run_id,
+                capture_id=pack.fingerprint,
+                limits=limits,
+            )
+        return mapper.identifier(pack)
+
+    def publish_world_accessibility(
+        self,
+        accessibility,
+        *,
+        timing: RevisionTiming | None = None,
+        source_instance: str = "reasoning:world-access",
+        limits: WriteLimits | None = None,
+    ) -> str:
+        """Persist a modal ``WorldAccessibility`` link into the workspace graph."""
+        from .storage.composition import publish_items
+        from .storage.mappings.accessibility import WorldAccessMapper
+
+        active_timing = timing
+        if active_timing is None:
+            now = datetime.now(UTC)
+            active_timing = RevisionTiming(
+                valid=ValidInterval(start=now), observed_at=now, info_horizon=now
+            )
+        mapper = WorldAccessMapper(source_instance=source_instance)
+        item = mapper.project(accessibility, active_timing)
+        with self._write_lock:
+            publish_items(
+                self._graph,
+                (item,),
+                mapper=mapper,
+                run_id=self._graph.run_id,
+                capture_id=item.entity_id,
+                limits=limits,
+            )
+        return item.entity_id
+
+    def merge_entities(
+        self,
+        decision,
+        *,
+        ontology_release: str,
+        valid_time: datetime | None = None,
+        info_horizon: datetime | None = None,
+        source_instance: str = "resolution:equality",
+        limits: WriteLimits | None = None,
+        read_limits: ReadLimits | None = None,
+    ):
+        """Record a reversible entity equivalence merge at the current commit head."""
+        from .runtime.equality import merge_reviewed_equality
+        from .storage.mappings.equality import EqualityMapper
+        from .storage.mappings.ontology import GraphOntologyContextProvider
+
+        mapper = EqualityMapper(source_instance=source_instance)
+        provider = GraphOntologyContextProvider()
+        decided_at = decision.review.decided_at
+        with self._write_lock:
+            with self.read_view(
+                valid_time=valid_time or decided_at,
+                info_horizon=info_horizon or decided_at,
+                ontology_release=ontology_release,
+                limits=read_limits,
+            ) as session:
+                ont = provider.select_pinned(reader=session.reader)
+                writer = self._graph.writer(profile=mapper.profile, limits=limits)
+                receipt = merge_reviewed_equality(
+                    decision,
+                    reader=session.reader,
+                    ontology=ont,
+                    mapper=mapper,
+                    writer=writer,
+                    run_id=self._graph.run_id,
+                )
+            self._graph.prepare_reads()
+        return receipt
+
+    def unmerge_entities(
+        self,
+        decision,
+        *,
+        ontology_release: str,
+        valid_time: datetime | None = None,
+        info_horizon: datetime | None = None,
+        source_instance: str = "resolution:equality",
+        limits: WriteLimits | None = None,
+        read_limits: ReadLimits | None = None,
+    ):
+        """Reverse a previously recorded entity equivalence merge."""
+        from .runtime.equality import unmerge_reviewed_equality
+        from .storage.mappings.equality import EqualityMapper
+        from .storage.mappings.ontology import GraphOntologyContextProvider
+
+        mapper = EqualityMapper(source_instance=source_instance)
+        provider = GraphOntologyContextProvider()
+        decided_at = decision.review.decided_at
+        with self._write_lock:
+            with self.read_view(
+                valid_time=valid_time or decided_at,
+                info_horizon=info_horizon or decided_at,
+                ontology_release=ontology_release,
+                limits=read_limits,
+            ) as session:
+                ont = provider.select_pinned(reader=session.reader)
+                writer = self._graph.writer(profile=mapper.profile, limits=limits)
+                receipt = unmerge_reviewed_equality(
+                    decision,
+                    reader=session.reader,
+                    ontology=ont,
+                    mapper=mapper,
+                    writer=writer,
+                    run_id=self._graph.run_id,
+                )
+            self._graph.prepare_reads()
+        return receipt
+
+    def record_synthesis(
+        self,
+        decision,
+        *,
+        ontology_release: str,
+        revisions: Mapping[str, bytes],
+        valid_time: datetime | None = None,
+        info_horizon: datetime | None = None,
+        source_instance: str = "synthesis:reviewed",
+        limits: WriteLimits | None = None,
+        read_limits: ReadLimits | None = None,
+    ):
+        """Record a cross-passage synthesis claim grounded in multiple evidence passages."""
+        from .runtime.synthesis import record_reviewed_synthesis
+        from .storage.mappings.ontology import GraphOntologyContextProvider
+        from .storage.mappings.synthesis import SynthesisMapper
+
+        provider = GraphOntologyContextProvider()
+        mapper = SynthesisMapper(source_instance=source_instance)
+        decided_at = decision.review.decided_at
+        with self._write_lock:
+            with self.read_view(
+                valid_time=valid_time or decided_at,
+                info_horizon=info_horizon or decided_at,
+                ontology_release=ontology_release,
+                limits=read_limits,
+            ) as session:
+                ont = provider.select_pinned(reader=session.reader)
+                writer = self._graph.writer(profile=mapper.profile, limits=limits)
+                receipt = record_reviewed_synthesis(
+                    decision,
+                    reader=session.reader,
+                    ontology=ont,
+                    revisions=dict(revisions),
+                    mapper=mapper,
+                    writer=writer,
+                    run_id=self._graph.run_id,
+                )
+            self._graph.prepare_reads()
+        return receipt
+
+    def retract_synthesis(
+        self,
+        retraction,
+        *,
+        ontology_release: str,
+        valid_time: datetime | None = None,
+        info_horizon: datetime | None = None,
+        source_instance: str = "synthesis:reviewed",
+        limits: WriteLimits | None = None,
+        read_limits: ReadLimits | None = None,
+    ):
+        """Retract a previously recorded cross-passage synthesis claim."""
+        from .runtime.synthesis import retract_reviewed_synthesis
+        from .storage.mappings.ontology import GraphOntologyContextProvider
+        from .storage.mappings.synthesis import SynthesisMapper
+
+        provider = GraphOntologyContextProvider()
+        mapper = SynthesisMapper(source_instance=source_instance)
+        decided_at = retraction.review.decided_at
+        with self._write_lock:
+            with self.read_view(
+                valid_time=valid_time or decided_at,
+                info_horizon=info_horizon or decided_at,
+                ontology_release=ontology_release,
+                limits=read_limits,
+            ) as session:
+                ont = provider.select_pinned(reader=session.reader)
+                writer = self._graph.writer(profile=mapper.profile, limits=limits)
+                receipt = retract_reviewed_synthesis(
+                    retraction,
+                    reader=session.reader,
+                    ontology=ont,
+                    mapper=mapper,
+                    writer=writer,
+                    run_id=self._graph.run_id,
+                )
+            self._graph.prepare_reads()
+        return receipt
+
+    def revise_support(
+        self,
+        change,
+        *,
+        ontology_release: str,
+        valid_time: datetime | None = None,
+        info_horizon: datetime | None = None,
+        domain_predicates: tuple[str, ...] | None = None,
+        source_instance: str = "resolution:canonical",
+        frozen_reads: Mapping[str, bytes] | None = None,
+        limits: WriteLimits | None = None,
+        read_limits: ReadLimits | None = None,
+    ):
+        """Revise or retract one published support edge."""
+        from .runtime.supports import revise_published_support
+        from .storage.mappings.ontology import GraphOntologyContextProvider
+        from .storage.mappings.resolved import ResolvedMapper
+
+        provider = GraphOntologyContextProvider()
+        decided_at = change.review.decided_at
+        with self._write_lock:
+            with self.read_view(
+                valid_time=valid_time or decided_at,
+                info_horizon=info_horizon or decided_at,
+                ontology_release=ontology_release,
+                limits=read_limits,
+            ) as session:
+                ont = provider.select_pinned(reader=session.reader)
+                predicates = (
+                    domain_predicates
+                    if domain_predicates is not None
+                    else tuple(sorted(p.property_id for p in ont.release.properties))
+                )
+                mapper = ResolvedMapper(
+                    source_instance=source_instance, domain_predicates=predicates
+                )
+                writer = self._graph.writer(profile=mapper.profile, limits=limits)
+                receipt = revise_published_support(
+                    change,
+                    reader=session.reader,
+                    ontology=ont,
+                    mapper=mapper,
+                    writer=writer,
+                    run_id=self._graph.run_id,
+                    frozen_reads=frozen_reads,
+                )
+            self._graph.prepare_reads()
+        return receipt

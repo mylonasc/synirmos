@@ -2,13 +2,11 @@
 
 import pytest
 
-from synirmos.core.contracts import json_fingerprint
 from synirmos.core.graph import (
     ApprovalStatus,
     EntityWrite,
     Properties,
-    ScopeGrant,
-    ScopeRequest,
+    ReadView,
     VersionIntent,
     WriteLimits,
 )
@@ -20,7 +18,6 @@ from synirmos.storage.batches import iter_write_batches
 from synirmos.storage.errors import ReadIntegrityError
 from synirmos.storage.mappings.ontology import OntologyMapper, load_active_release
 from synirmos.storage.readers import GestaltReadSessionFactory
-from synirmos.storage.write_policy import WritePolicy
 from tests.test_ontology_persistence import T1, T2, registry_v1, scope_at
 
 
@@ -34,16 +31,7 @@ def store(tmp_path):
 
 def write(store, release, mapper=None, items=None, max_records=100):
     mapper = mapper or OntologyMapper()
-    writer = store.writer(
-        profile=mapper.profile,
-        policy=WritePolicy(
-            principal_id="test",
-            authorization_fingerprint=json_fingerprint("p"),
-            source_instances=(mapper.source_instance,),
-            collection_ids=(mapper.collection_id,),
-            approvals=(mapper.approval,),
-        ),
-    )
+    writer = store.writer(profile=mapper.profile)
     for batch in iter_write_batches(
         mapper.project(release) if items is None else items,
         context=mapper.context(run_id="t", capture_id=release.version),
@@ -230,11 +218,11 @@ def test_invalid_fingerprint_fails_before_publication(store):
     assert tuple(store._db.temporal.iter_temporal_commits()) == ()
 
 
-def test_unapproved_release_is_not_policy_even_when_scope_allows_proposals(store):
+def test_unapproved_release_is_not_policy(store):
     v1, _ = versions()
     mapper = OntologyMapper(approval=ApprovalStatus.PROPOSED)
     write(store, v1, mapper)
-    scope = scope_at(store, T1, T1).model_copy(update={"approvals": (ApprovalStatus.PROPOSED,)})
+    scope = scope_at(store, T1, T1)
     with pytest.raises(ValueError, match="no approved"):
         load_active_release(store, scope)
 
@@ -247,13 +235,7 @@ def test_same_version_across_sources_requires_explicit_release_selection(store):
     point = scope_at(store, T1, T1).snapshot.point
     factory = GestaltReadSessionFactory(store)
     pin = factory.pin(point=point, graph_profile_fingerprint=one.profile.fingerprint)
-    scope = ScopeGrant(
-        principal_id="test",
-        authorization_fingerprint=json_fingerprint("a"),
-        snapshot=pin,
-        source_instances=(one.source_instance, two.source_instance),
-        collection_ids=(one.collection_id, two.collection_id),
-    ).restrict(ScopeRequest(point=point))
+    scope = ReadView(snapshot=pin)
     with pytest.raises(ValueError, match="ambiguous active"):
         load_active_release(store, scope)
     pin = factory.pin(

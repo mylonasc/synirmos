@@ -18,7 +18,7 @@ from .contracts import (
     json_fingerprint,
 )
 from .documents import SourceSpan
-from .graph import EntityRecord, GraphScope, Properties, ReadView, RelationshipRecord, Visibility
+from .graph import EntityRecord, Properties, ReadView, RelationshipRecord, Visibility
 from .limits import ReadUsage
 from .primitives import CoverageGap
 
@@ -47,7 +47,7 @@ class KnowledgeQuery(ContractModel):
 
 class ContextRequest(ContractModel):
     subject_id: NonBlank
-    scope: GraphScope | ReadView
+    scope: ReadView
     query: KnowledgeQuery = Field(default_factory=KnowledgeQuery)
     continuation: NonBlank | None = None
     ontology_policy: bool = False
@@ -357,7 +357,7 @@ class ExposureSet(ContractModel):
     receipt model itself is neither an authentication token nor proof of truth.
     """
 
-    scope: GraphScope | ReadView
+    scope: ReadView
     contexts: tuple[ContextExposure, ...] = ()
 
     @model_validator(mode="after")

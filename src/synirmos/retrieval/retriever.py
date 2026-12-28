@@ -8,7 +8,7 @@ ranked as if complete, and traversal never repeats whole-scope reads.
 from __future__ import annotations
 
 from ..core.context import ContextRequest, ResultStatus
-from ..core.graph import GraphScope, RelationshipRecord
+from ..core.graph import ReadView, RelationshipRecord
 from ..core.limits import ReadLimitError
 from ..processing.ontology.context import OntologyContextProvider
 from .common import citations as collect_citations
@@ -19,7 +19,7 @@ from .rules import contextual_predicates, derived_facts, rule_declarations, trav
 __all__ = ["contextual_predicates", "retrieve"]
 
 
-def _load_policy(scope: GraphScope, reader, ontology, expected_release_id: str | None):
+def _load_policy(scope: ReadView, reader, ontology, expected_release_id: str | None):
     activation = scope.snapshot.ontology_release
     policy = (
         ontology.select(reader=reader)
@@ -120,7 +120,7 @@ def _traverse(context, seeds, allowed, max_hops: int, max_fanout: int, rules=Non
 
 def retrieve(
     query_text: str,
-    scope: GraphScope,
+    scope: ReadView,
     *,
     reader,
     ontology: OntologyContextProvider,

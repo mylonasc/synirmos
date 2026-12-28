@@ -20,36 +20,25 @@ def publish_induced_release(
     *,
     current_scope,
     mapper,
-    policy,
     version,
     at,
     audit_path,
     run_id,
     base_iri=None,
 ):
-    """Publish under the host's serialized ontology writer and fresh head scope.
+    """Publish under the serialized ontology writer and fresh head view.
 
-    An exact historical ontology selection is not a current-head check. The host
-    must authenticate a fresh graph pin and hold its writer lock across this call.
+    An exact historical ontology selection is not a current-head check. The caller
+    must pin the current graph commit and hold its writer lock across this call.
     All pure validation (including ``base_iri``) runs first; the audit artifact
     is written only afterwards and records intent, not proof of activation
     (Refs #119).
     """
-    from ...core.graph import ApprovalStatus, GraphScope
-
     if current_scope.snapshot.ontology_release is not None:
-        raise ValueError("publication requires a fresh scope without a release override")
-    if (
-        not isinstance(current_scope, GraphScope)
-        or mapper.approval != ApprovalStatus.APPROVED
-        or current_scope.approvals != (ApprovalStatus.APPROVED,)
-        or current_scope.source_instances != (mapper.source_instance,)
-        or current_scope.collection_ids != (mapper.collection_id,)
-    ):
-        raise ValueError("publication requires the mapper's approved ontology namespace")
+        raise ValueError("publication requires a fresh view without a release override")
     point = current_scope.snapshot.point
     if point.valid_time != at or point.info_horizon != at:
-        raise ValueError("publication scope must use the release time on both clocks")
+        raise ValueError("publication view must use the release time on both clocks")
     head = GestaltReadSessionFactory(store).pin(
         point=point, graph_profile_fingerprint=mapper.profile.fingerprint
     )
@@ -81,7 +70,6 @@ def publish_induced_release(
         store,
         reviewed.release,
         mapper=mapper,
-        policy=policy,
         run_id=run_id,
         document=document,
     )

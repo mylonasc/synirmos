@@ -25,7 +25,7 @@ from synirmos.core.extraction import (
     ExtractionCandidates,
     ExtractionOperation,
 )
-from synirmos.core.graph import ApprovalStatus, ScopeGrant, ScopeRequest, SnapshotPin, Visibility
+from synirmos.core.graph import ApprovalStatus, ReadView, SnapshotPin, Visibility
 from synirmos.core.temporal import ReadPoint, RevisionTiming, ValidInterval
 from synirmos.extraction.fakes import CapitalizedMentionFake
 from synirmos.extraction.profiles import (
@@ -92,13 +92,7 @@ def operation_for(text, schema, *, source="seam:test", release="v1"):
         point=point,
         ontology_release=release,
     )
-    scope = ScopeGrant(
-        principal_id="u",
-        authorization_fingerprint=json_fingerprint("a"),
-        snapshot=pin,
-        collection_ids=(f"{source}:col",),
-        source_instances=(source,),
-    ).restrict(ScopeRequest(point=point))
+    scope = ReadView(snapshot=pin)
     from synirmos.core.context import ExposureSet
 
     profile = profile_for_schema(

@@ -6,8 +6,6 @@ from ..core.context import ContextRequest, KnowledgeQuery, ResultStatus
 from ..core.contracts import contract_id
 from ..core.extraction import ClaimFrame, ClaimPolarity, EvidenceSpan
 from ..core.graph import (
-    ApprovalStatus,
-    GraphScope,
     GraphWriteBatch,
     Properties,
     RelationshipWrite,
@@ -107,14 +105,10 @@ def revise_published_support(
     change = ReviewedSupportChange.model_validate(change.model_dump(mode="json"))
     scope = reader.scope
     if (
-        not isinstance(scope, GraphScope)
-        or scope.approvals != (ApprovalStatus.APPROVED,)
-        or ontology.activation_id != scope.snapshot.ontology_release
+        ontology.activation_id != scope.snapshot.ontology_release
         or ontology.context.request.scope != scope
     ):
-        raise PublicationError(
-            "support revision requires same-pin approved ontology and read grant"
-        )
+        raise PublicationError("support revision requires same-pin ontology and read view")
     edge, result = _support(reader, change.target)
     ontology.context.usage.add(result.usage).check(scope.limits)
     fields = edge.properties.to_dict()

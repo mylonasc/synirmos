@@ -4,7 +4,6 @@ from datetime import UTC, datetime
 
 import pytest
 
-from synirmos.core.contracts import json_fingerprint
 from synirmos.core.extraction import ReviewDecision
 from synirmos.core.graph import ApprovalStatus
 from synirmos.core.models import GraphSettings
@@ -13,7 +12,6 @@ from synirmos.resolution import ResolutionMap
 from synirmos.storage.backends.gestaltdb import GestaltGraphStore
 from synirmos.storage.batches import iter_write_batches
 from synirmos.storage.mappings.resolved import MENTIONS, ResolvedMapper
-from synirmos.storage.write_policy import WritePolicy
 
 NOW = datetime(2026, 11, 28, tzinfo=UTC)
 
@@ -185,18 +183,11 @@ def test_dedup_merge_unmerge_and_replay_idempotence(tmp_path):
         mapping.unmerge(ada, acme, review=review("unmerge:2"))
     # Idempotent domain writes: same entity twice → one node, two mentions.
     mapper = ResolvedMapper()
-    policy = WritePolicy(
-        principal_id="t",
-        authorization_fingerprint=json_fingerprint("p"),
-        source_instances=(mapper.source_instance,),
-        collection_ids=(mapper.collection_id,),
-        approvals=(ApprovalStatus.APPROVED,),
-    )
     vis = visibility(mapper.collection_id)
     with GestaltGraphStore.create(
         GraphSettings(path=str(tmp_path / "g")), run_id="t", node_indexes=("prov_run_id",)
     ) as store:
-        writer = store.writer(profile=mapper.profile, policy=policy)
+        writer = store.writer(profile=mapper.profile)
         context = mapper.context(run_id="t", capture_id="op:1")
         chunk_one = mapper.chunk_node("chunk:one", visibility=vis)
         chunk_two = mapper.chunk_node("chunk:two", visibility=vis)

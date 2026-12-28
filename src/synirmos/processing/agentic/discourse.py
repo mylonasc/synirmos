@@ -23,7 +23,7 @@ from pydantic import Field, field_validator, model_validator
 from ...core.context import EvidenceRecord
 from ...core.contracts import ContractModel, NonBlank, canonical_json, contract_id, json_fingerprint
 from ...core.extraction import ExtractionOperation
-from ...core.graph import ApprovalStatus, EntityRecord, RelationshipRecord
+from ...core.graph import EntityRecord, RelationshipRecord
 from ...core.models import ensure_utc
 
 
@@ -41,8 +41,6 @@ def _payload_bytes(item) -> int:
 
 
 def _check_record(record, kind: str, horizon: datetime) -> None:
-    if record.visibility.approval is not ApprovalStatus.APPROVED:
-        raise ValueError(f"discourse {kind} is not an approved record")
     if record.visibility.available_at > horizon:
         raise ValueError(f"discourse {kind} is knowable only after the window horizon")
 

@@ -316,31 +316,22 @@ def test_project_name_matches_the_default_uv_module_layout():
 
 def test_top_level_package_lazily_exports_ordinary_api_and_retires_governance(tmp_path):
     code = """
+import importlib.util
 import sys
 import synirmos
 for name in sys.modules:
     assert not name.startswith((
         'gestaltdb', 'lancedb', 'pyarrow', 'pygit2', 'langchain',
-        'synirmos.storage', 'synirmos.facade', 'synirmos.governance',
-        'synirmos.staging', 'synirmos.runtime',
+        'synirmos.storage', 'synirmos.staging', 'synirmos.runtime',
     )), name
 assert {'KnowledgeBase', 'Ontology', 'Pipeline', 'RetrievalContext'} <= set(synirmos.__all__)
 assert 'Synirmos' not in synirmos.__all__
 assert 'TrustedAccess' not in dir(synirmos)
-from synirmos.governance import (
-    KnowledgeStore,
-    OntologyGateway,
-    PublishedRelease,
-    Session,
-    Synirmos,
-    TrustedAccess,
-)
-from synirmos.facade import Synirmos as FacadeSynirmos
-assert Synirmos is FacadeSynirmos
-assert all(
-    cls is not None
-    for cls in (KnowledgeStore, OntologyGateway, PublishedRelease, Session, TrustedAccess)
-)
+for retired in (
+    'synirmos.governance', 'synirmos.facade', 'synirmos.storage.write_policy',
+    'synirmos.runtime.jobs', 'synirmos.runtime.job_worker', 'synirmos.runtime.extraction_jobs',
+):
+    assert importlib.util.find_spec(retired) is None, retired
 """
     subprocess.run(
         [sys.executable, "-c", code],
@@ -403,10 +394,6 @@ def test_runtime_and_retrieval_avoid_cross_module_private_imports_and_reader_sto
                     assert not (isinstance(node.value, ast.Name) and node.value.id == "reader"), (
                         path
                     )
-    facade_tree = ast.parse((ROOT / "src/synirmos/facade.py").read_text(encoding="utf-8"))
-    for node in ast.walk(facade_tree):
-        if isinstance(node, ast.Attribute) and node.attr == "_store":
-            assert not (isinstance(node.value, ast.Name) and node.value.id == "reader")
 
 
 def test_neutral_core_contracts_do_not_import_legacy_repository_models():

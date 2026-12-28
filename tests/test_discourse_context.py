@@ -97,7 +97,7 @@ def test_window_rolls_oldest_first_within_caps():
     assert len(rolling.window().entities) == 2
 
 
-def test_post_horizon_and_unapproved_records_are_refused():
+def test_post_horizon_records_are_refused():
     rolling = RollingDiscourse(capture_id="capture:chapter-1", info_horizon=NOW)
     later = RevisionTiming(
         valid=TIMING.valid,
@@ -106,9 +106,10 @@ def test_post_horizon_and_unapproved_records_are_refused():
     )
     with pytest.raises(ValueError, match="knowable only after the window horizon"):
         rolling.add_entity(entity("entity:late", "late", when=later))
-    with pytest.raises(ValueError, match="not an approved record"):
-        rolling.add_entity(entity("entity:proposed", "proposed", approved=False))
     assert rolling.window().entities == ()
+    # Local unreviewed records at or before the horizon are admitted in neutral read views.
+    rolling.add_entity(entity("entity:proposed", "proposed", approved=False))
+    assert [item.entity_id for item in rolling.window().entities] == ["entity:proposed"]
 
 
 @pytest.mark.parametrize("kind", ["entity", "relationship"])

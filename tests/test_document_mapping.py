@@ -8,7 +8,7 @@ from pathlib import Path
 
 import pytest
 
-from synirmos.core.contracts import SourceKey, json_fingerprint
+from synirmos.core.contracts import SourceKey
 from synirmos.core.documents import TextDocument
 from synirmos.core.graph import ApprovalStatus, GraphWriteBatch
 from synirmos.core.models import GraphSettings
@@ -20,7 +20,6 @@ from synirmos.storage.backends.gestaltdb import GestaltGraphStore
 from synirmos.storage.batches import iter_write_batches
 from synirmos.storage.document import NEXT_CHUNK, PART_OF, document_profile
 from synirmos.storage.mappings.document import DocumentMapper
-from synirmos.storage.write_policy import WritePolicy
 
 NOW = datetime(2026, 11, 28, tzinfo=UTC)
 TIMING = RevisionTiming(valid=ValidInterval(start=NOW), observed_at=NOW, info_horizon=NOW)
@@ -29,16 +28,6 @@ BODY = "# Guide\n\nFirst chunk words here.\n\n## Detail\n\nSecond chunk words he
 
 def mapper():
     return DocumentMapper("documents:test", approval=ApprovalStatus.APPROVED)
-
-
-def policy_for(mapped: DocumentMapper):
-    return WritePolicy(
-        principal_id="documents:application",
-        authorization_fingerprint=json_fingerprint("documents:policy"),
-        source_instances=(mapped.source_instance,),
-        collection_ids=(mapped.collection_id,),
-        approvals=(ApprovalStatus.APPROVED,),
-    )
 
 
 def project(body=BODY, key="guide"):
@@ -78,7 +67,7 @@ def test_lexical_projection_writes_entities_before_edges_and_replays_idempotentl
     with GestaltGraphStore.create(
         GraphSettings(path=str(tmp_path / "docs")), run_id="docs", node_indexes=("prov_run_id",)
     ) as store:
-        writer = store.writer(profile=mapped.profile, policy=policy_for(mapped))
+        writer = store.writer(profile=mapped.profile)
         context = mapped.context(run_id="docs", capture_id="poc")
         first = list(
             iter_write_batches(items, context=context, payload_size=writer.encoded_payload_bytes)

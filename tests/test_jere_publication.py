@@ -8,7 +8,7 @@ from langchain_core.messages import AIMessage
 
 from synirmos.core.context import ContextRequest, ExposureSet
 from synirmos.core.extraction import ExtractionOperation
-from synirmos.core.graph import ApprovalStatus, ScopeGrant, ScopeRequest
+from synirmos.core.graph import ApprovalStatus, ReadView
 from synirmos.core.models import GraphSettings
 from synirmos.extraction.profiles import (
     allowlist_for_schema,
@@ -23,7 +23,6 @@ from synirmos.storage.backends.gestaltdb import GestaltGraphStore
 from synirmos.storage.mappings.evidence import EvidenceMapper
 from synirmos.storage.mappings.resolved import ResolvedMapper
 from synirmos.storage.readers import GestaltReadSessionFactory
-from synirmos.storage.write_policy import WritePolicy
 from tests.test_jere_basic import fake_tool_model, provider, tool_call
 from tests.test_publication import ORG, PERSON, WORKS, _review, _spec, build
 
@@ -63,17 +62,7 @@ def test_jere_to_reviewed_publication(tmp_path, outcome):
         prompt=_spec("prompt"),
         tools=_spec("tools"),
     )
-    grant = fixture.exposure.scope
-    point = grant.snapshot.point
-    source_instances = (subject.visibility.source_instance, resolved.source_instance)
-    collection_ids = (*subject.visibility.collection_ids, resolved.collection_id)
-    authority = dict(
-        principal_id=grant.principal_id,
-        authorization_fingerprint=grant.authorization_fingerprint,
-        source_instances=source_instances,
-        collection_ids=collection_ids,
-        approvals=(ApprovalStatus.APPROVED,),
-    )
+    point = fixture.exposure.scope.snapshot.point
     with GestaltGraphStore.create(
         GraphSettings(path=str(tmp_path / "graph")), run_id="test", node_indexes=("prov_run_id",)
     ) as store:
@@ -85,7 +74,7 @@ def test_jere_to_reviewed_publication(tmp_path, outcome):
                 point=point,
                 ontology_release=release.version,
             )
-            return ScopeGrant(snapshot=pin, **authority).restrict(ScopeRequest(point=point))
+            return ReadView(snapshot=pin)
 
         operation = ExtractionOperation(
             subject=subject, profile=profile, exposure=ExposureSet(scope=scope())
@@ -120,7 +109,6 @@ def test_jere_to_reviewed_publication(tmp_path, outcome):
         assert retry_gaps == gaps and agent.report.cached and agent.invocations == 1
         assert staging.stage(retry, retry_gaps) == staged_id
         assert staging.get(staged_id)["run_ids"] == ("initial", "redelivery")
-        policy = WritePolicy(**authority)
         publish = partial(
             publish_approved,
             staging=staging,
@@ -128,8 +116,8 @@ def test_jere_to_reviewed_publication(tmp_path, outcome):
             resolution=ResolutionMap(),
             mapper=resolved,
             evidence_mapper=evidence,
-            resolved_writer=store.writer(profile=resolved.profile, policy=policy),
-            evidence_writer=store.writer(profile=evidence.profile, policy=policy),
+            resolved_writer=store.writer(profile=resolved.profile),
+            evidence_writer=store.writer(profile=evidence.profile),
             schema=schema,
             reads={captured.revision.revision_id: captured.data},
         )

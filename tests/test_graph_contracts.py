@@ -11,14 +11,12 @@ from synirmos.core.graph import (
     EntityRecord,
     EntityWrite,
     GraphProfile,
-    GraphScope,
     GraphWriteBatch,
     IndexRequirement,
     Properties,
+    ReadView,
     RelationshipRecord,
     RelationshipWrite,
-    ScopeGrant,
-    ScopeRequest,
     SnapshotPin,
     VersionIntent,
     Visibility,
@@ -60,21 +58,9 @@ def pin(**changes):
     return SnapshotPin(**(values | changes))
 
 
-def grant(**changes):
-    values = dict(
-        principal_id="user:1",
-        authorization_fingerprint=HASH,
-        snapshot=pin(),
-        collection_ids=("c:2", "c:1", "c:1"),
-        source_instances=("s:2", "s:1"),
-        approvals=(ApprovalStatus.APPROVED,),
-    )
-    return ScopeGrant(**(values | changes))
-
-
 def scope(**changes):
-    trusted = grant(**changes)
-    return trusted.restrict(ScopeRequest(point=trusted.snapshot.point))
+    values = dict(snapshot=pin(), limits=ReadLimits())
+    return ReadView(**(values | changes))
 
 
 def visibility(**changes):
@@ -131,67 +117,10 @@ def test_properties_reject_non_objects_and_non_json_data(value):
         Properties(value)
 
 
-def test_request_intersection_cannot_expand_any_granted_dimension():
-    trusted = grant(limits=ReadLimits(max_results=10, max_candidates=20))
-    request = ScopeRequest(
-        point=trusted.snapshot.point,
-        collection_ids=("c:1", "c:secret", "c:1"),
-        source_instances=("s:1", "s:secret"),
-        approvals=(ApprovalStatus.APPROVED, ApprovalStatus.PROPOSED),
-        limits=ReadLimits(max_results=1000, max_candidates=1000),
-    )
-    effective = trusted.restrict(request)
-    assert effective.collection_ids == ("c:1",)
-    assert effective.source_instances == ("s:1",)
-    assert effective.approvals == (ApprovalStatus.APPROVED,)
-    assert effective.limits.max_results == 10
-    assert effective.limits.max_candidates == 20
-    assert effective.snapshot == trusted.snapshot
-    assert effective.principal_id == trusted.principal_id
-    assert request.collection_ids == ("c:1", "c:secret")
-
-
-def test_default_request_selects_granted_ids_but_not_staged_statuses():
-    trusted = grant(approvals=(ApprovalStatus.APPROVED, ApprovalStatus.PROPOSED))
-    effective = trusted.restrict(ScopeRequest(point=trusted.snapshot.point))
-    assert effective.collection_ids == ("c:1", "c:2")
-    assert effective.source_instances == ("s:1", "s:2")
-    assert effective.approvals == (ApprovalStatus.APPROVED,)
-    assert not effective.is_empty
-    assert trusted.restrict(
-        ScopeRequest(point=trusted.snapshot.point, approvals=(ApprovalStatus.PROPOSED,))
-    ).approvals == (ApprovalStatus.PROPOSED,)
-
-
-@pytest.mark.parametrize(
-    "selection",
-    [
-        {"collection_ids": ()},
-        {"source_instances": ()},
-        {"approvals": ()},
-        {"collection_ids": ("c:unknown",)},
-    ],
-)
-def test_empty_or_disjoint_selection_is_deny_all_not_a_wildcard(selection):
-    trusted = grant()
-    effective = trusted.restrict(ScopeRequest(point=trusted.snapshot.point, **selection))
-    assert effective.is_empty
-    assert not effective.includes(visibility())
-
-
-def test_agent_cannot_repin_the_time_selection():
-    trusted = grant()
-    with pytest.raises(ValueError, match="trusted snapshot"):
-        trusted.restrict(ScopeRequest(point=ReadPoint(valid_time=NOW, info_horizon=NOW)))
-
-
-def test_record_visibility_uses_membership_source_status_and_both_times_not_id_prefixes():
+def test_record_visibility_uses_both_times_and_canonical_membership():
     effective = scope()
     assert effective.includes(visibility(collection_ids=("c:secret", "c:1")))
     for changes in (
-        {"collection_ids": ("c:secret",)},
-        {"source_instance": "s:secret"},
-        {"approval": ApprovalStatus.PROPOSED},
         {
             "timing": RevisionTiming(
                 valid=ValidInterval(start=NOW), observed_at=NOW, info_horizon=NOW
@@ -211,18 +140,14 @@ def test_record_visibility_uses_membership_source_status_and_both_times_not_id_p
     ).collection_ids == ("c:1", "c:2")
 
 
-def test_scope_fingerprint_binds_access_policy_pin_release_time_and_limits():
+def test_read_view_fingerprint_binds_pin_release_time_and_limits():
     baseline = scope()
-    assert GraphScope.model_validate_json(baseline.model_dump_json()) == baseline
+    assert ReadView.model_validate_json(baseline.model_dump_json()) == baseline
     for changes in (
-        {"principal_id": "user:2"},
-        {"authorization_fingerprint": json_fingerprint("policy:2")},
         {"snapshot": pin(snapshot_id="snapshot:2")},
         {"snapshot": pin(ontology_release="release:2")},
         {"snapshot": pin(commit_horizon=8)},
         {"snapshot": pin(database_id="db:2")},
-        {"collection_ids": ("c:2",)},
-        {"source_instances": ("s:2",)},
         {"limits": ReadLimits(max_results=1)},
     ):
         assert scope(**changes).fingerprint != baseline.fingerprint

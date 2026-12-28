@@ -12,7 +12,7 @@ from pydantic import Field, StrictInt, field_validator, model_serializer, model_
 from .context import ExposureSet
 from .contracts import SHA256, ArtifactSpec, ContractModel, NonBlank, contract_id, json_fingerprint
 from .documents import ContentMismatchError, DocumentRevision, SourceSpan
-from .graph import ApprovalStatus, GraphScope, Properties, Visibility
+from .graph import ApprovalStatus, Properties, Visibility
 from .primitives import ensure_utc
 from .temporal import RevisionTiming, ValidInterval
 
@@ -124,18 +124,6 @@ class ExtractionOperation(ContractModel):
         vis = self.subject.visibility
         if not scope.includes(vis):
             reasons: list[str] = []
-            if isinstance(scope, GraphScope):
-                if vis.source_instance not in scope.source_instances:
-                    reasons.append(
-                        f"source_instance {vis.source_instance!r} not in {scope.source_instances!r}"
-                    )
-                if not set(vis.collection_ids).intersection(scope.collection_ids):
-                    reasons.append(
-                        f"collection_ids {vis.collection_ids!r} disjoint from "
-                        f"{scope.collection_ids!r}"
-                    )
-                if vis.approval not in scope.approvals:
-                    reasons.append(f"approval {vis.approval.value!r} not in scope approvals")
             if vis.available_at > scope.snapshot.point.info_horizon:
                 reasons.append(
                     f"available_at {vis.available_at.isoformat()} exceeds "

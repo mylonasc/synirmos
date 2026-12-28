@@ -14,12 +14,12 @@ from synirmos.core.extraction import ExtractionSubject
 from synirmos.core.graph import (
     ApprovalStatus,
     EntityRecord,
-    GraphScope,
+    ReadView,
     RelationshipRecord,
     SnapshotPin,
     Visibility,
 )
-from synirmos.core.limits import ReadCapabilities
+from synirmos.core.limits import ReadCapabilities, ReadLimits
 from synirmos.core.temporal import ReadPoint, RevisionTiming, ValidInterval
 from synirmos.processing.ontology.compiler import compile_schema
 from synirmos.processing.ontology.gliner import gliner_for_release
@@ -69,11 +69,7 @@ def inputs():
             timing=timing,
         ),
     )
-    scope = GraphScope(
-        principal_id="reviewer",
-        authorization_fingerprint=HASH,
-        collection_ids=("papers",),
-        source_instances=("sample",),
+    scope = ReadView(
         snapshot=SnapshotPin(
             database_id="fixture",
             snapshot_id="pin",
@@ -160,9 +156,29 @@ def test_admission_abstains_without_dispatch(inputs, changes, reason):
 def test_pin_scope_and_original_are_checked_before_dispatch(inputs):
     with pytest.raises(ValueError, match="pinned release"):
         run_induction(**(inputs | {"release_id": "wrong"}), propose=_unexpected_call)
-    scope = inputs["scope"].model_copy(update={"collection_ids": ("different",)})
-    with pytest.raises(ValueError, match="effective scope"):
+    earlier = ReadPoint(valid_time=NOW - timedelta(days=1), info_horizon=NOW - timedelta(days=1))
+    scope = inputs["scope"].model_copy(
+        update={"snapshot": inputs["scope"].snapshot.model_copy(update={"point": earlier})}
+    )
+    with pytest.raises(ValueError, match="scope horizon"):
         run_induction(**(inputs | {"scope": scope}), propose=_unexpected_call)
+    later = RevisionTiming(
+        valid=ValidInterval(start=NOW),
+        observed_at=NOW + timedelta(days=1),
+        info_horizon=NOW + timedelta(days=1),
+    )
+    future_passage = replace(
+        inputs["sample"][0],
+        subject=inputs["sample"][0].subject.model_copy(
+            update={
+                "visibility": inputs["sample"][0].subject.visibility.model_copy(
+                    update={"timing": later}
+                )
+            }
+        ),
+    )
+    with pytest.raises(ValueError, match="effective scope"):
+        run_induction(**(inputs | {"sample": (future_passage,)}), propose=_unexpected_call)
     corrupted = replace(inputs["sample"][0], original=b"x" * len(TEXT.encode()))
     with pytest.raises(ContentMismatchError):
         run_induction(**(inputs | {"sample": (corrupted,)}), propose=_unexpected_call)
@@ -255,7 +271,7 @@ def test_scoped_modeling_pattern_context(inputs):
         truncated.abstention == "incomplete_context"
         and truncated.context_status == ResultStatus.TRUNCATED
     )
-    reader.scope = inputs["scope"].model_copy(update={"principal_id": "different"})
+    reader.scope = inputs["scope"].model_copy(update={"limits": ReadLimits(max_results=1)})
     with pytest.raises(ValueError, match="scope and pin"):
         run_induction(**inputs, reader=reader, query=query, propose=_unexpected_call)
 
@@ -385,7 +401,7 @@ def test_native_publication_preserves_old_pin(inputs, tmp_path):
     from synirmos.storage.mappings.ontology import load_active_release
     from synirmos.storage.mappings.ontology_bundle import OntologyBundleMapper
     from synirmos.storage.readers import GestaltReadSessionFactory
-    from tests.test_ontology_bundle import bundle_policy, bundle_scope_at, publish
+    from tests.test_ontology_bundle import bundle_scope_at, publish
 
     mapper = OntologyBundleMapper()
     at = NOW + timedelta(days=1)
@@ -407,7 +423,6 @@ def test_native_publication_preserves_old_pin(inputs, tmp_path):
         head = bundle_scope_at(store, mapper, at, at)
         options = dict(
             mapper=mapper,
-            policy=bundle_policy(mapper),
             version="v2",
             at=at,
             audit_path=path,
