@@ -16,8 +16,7 @@ from synirmos.core.contracts import ArtifactSpec, json_fingerprint
 from synirmos.core.extraction import ExtractionLimits, ExtractionOperation
 from synirmos.core.graph import (
     ApprovalStatus,
-    ScopeGrant,
-    ScopeRequest,
+    ReadView,
     SnapshotPin,
     Visibility,
 )
@@ -105,14 +104,7 @@ def build_operation(
         point=point,
         ontology_release=release,
     )
-    scope = ScopeGrant(
-        principal_id="kg-studio:local-user",
-        authorization_fingerprint=json_fingerprint({"grant": "studio-review-only"}),
-        snapshot=pin,
-        collection_ids=(STUDIO_COLLECTION,),
-        source_instances=(STUDIO_SOURCE,),
-        approvals=(ApprovalStatus.PROPOSED,),
-    ).restrict(ScopeRequest(point=point, approvals=(ApprovalStatus.PROPOSED,)))
+    scope = ReadView(snapshot=pin)
     visibility = Visibility(
         source_instance=STUDIO_SOURCE,
         collection_ids=(STUDIO_COLLECTION,),

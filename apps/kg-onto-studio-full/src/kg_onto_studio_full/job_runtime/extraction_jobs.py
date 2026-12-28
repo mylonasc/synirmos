@@ -24,7 +24,7 @@ from synirmos.core.contracts import (
     contract_id,
 )
 from synirmos.core.extraction import ExtractionCandidates, ExtractionOperation
-from synirmos.core.graph import ApprovalStatus, GraphScope
+from synirmos.core.graph import ApprovalStatus, ReadView
 from synirmos.core.linking import LinkingContext, LinkingReport
 from synirmos.core.models import CoverageGap
 from synirmos.core.ports.extraction import ExtractionActivity, Extractor, observe_extraction
@@ -109,7 +109,7 @@ def extraction_input_ref(operation: ExtractionOperation, execution_fingerprint: 
     return contract_id("queued-extraction", operation.operation_id, execution_fingerprint)
 
 
-def linking_input_ref(scope: GraphScope, execution_fingerprint: SHA256) -> str:
+def linking_input_ref(scope: ReadView, execution_fingerprint: SHA256) -> str:
     """Host fingerprint must bind its linker settings, policy and consent if needed."""
     return contract_id("queued-linking", scope.fingerprint, execution_fingerprint)
 
@@ -125,7 +125,7 @@ class PreparedExtraction:
 
 @dataclass(frozen=True)
 class PreparedLinking:
-    scope: GraphScope
+    scope: ReadView
     context: LinkingContext
     linker: EntityLinker
     execution_fingerprint: SHA256

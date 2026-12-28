@@ -35,8 +35,7 @@ from synirmos.core.graph import (
     ApprovalStatus,
     EntityRecord,
     Properties,
-    ScopeGrant,
-    ScopeRequest,
+    ReadView,
     SnapshotPin,
     Visibility,
 )
@@ -156,13 +155,7 @@ def build(path, *, drift=None, engine=None, extractor=None):
         point=point,
         ontology_release="release:v1",
     )
-    scope = ScopeGrant(
-        principal_id="test",
-        authorization_fingerprint=FINGERPRINT,
-        snapshot=pin,
-        source_instances=("demo",),
-        collection_ids=("passages",),
-    ).restrict(ScopeRequest(point=point))
+    scope = ReadView(snapshot=pin)
     subject = ExtractionSubject(
         revision=revision,
         text=raw.decode(),

@@ -22,13 +22,11 @@ when they differ):
 ```python
 # from the repository root, with the synirmos package importable
 from datetime import UTC, datetime
-from synirmos.governance import Synirmos
 import sys; sys.path.insert(0, "examples/drammar_sherlock")
 from drammar_ontology import build_drammar_document
 
-with Synirmos.open("tmp-store", run_id="export") as kg:
-    _, onto_doc = build_drammar_document(at=datetime(1889, 5, 1, tzinfo=UTC))
-    kg.ontologies.export(onto_doc, "apps/kg-onto-studio-full/src/kg_onto_studio_full/assets", "drammar")
+_, onto_doc = build_drammar_document(at=datetime(1889, 5, 1, tzinfo=UTC))
+onto_doc.write("apps/kg-onto-studio-full/src/kg_onto_studio_full/assets", "drammar")
 ```
 
 The pinned authoring instant (`1889-05-01T00:00:00+00:00`, matching the example's

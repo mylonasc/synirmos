@@ -22,7 +22,9 @@ from synirmos.core.supports import PublishedEqualityRef
 from synirmos.processing.ontology.compiler import compile_schema
 from synirmos.processing.ontology.induction_review import TermDecision
 from synirmos.processing.ontology.models import OntologyClass, OntologyProperty
+from synirmos.retrieval.retriever import retrieve
 from synirmos.storage.errors import GraphError
+from synirmos.storage.mappings.ontology import GraphOntologyContextProvider
 
 from . import demo, indexed, logs, maintenance, models, rules, simple_workflow, turtle, workflow
 from . import jobs as jobs_module
@@ -972,8 +974,14 @@ def register_read_and_maintenance_routes(app, workbench):
         bounds = data.model_dump(include={"top_k", "max_hops", "max_fanout"})
         with w.replay(data.pin) if data.pin else w.session(data.activation) as (session, release):
             if data.mode == "reference":
-                result = session.retrieve(
-                    data.query, include_inferred=data.include_inferred, **bounds
+                result = retrieve(
+                    data.query,
+                    session.scope,
+                    reader=session.reader,
+                    ontology=GraphOntologyContextProvider(expected_release=release.release),
+                    expected_release_id=release.activation_id,
+                    include_inferred=data.include_inferred,
+                    **bounds,
                 )
             else:
                 result = indexed.search(

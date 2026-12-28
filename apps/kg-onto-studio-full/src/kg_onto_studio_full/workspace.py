@@ -18,27 +18,25 @@ from pathlib import Path
 from time import monotonic, sleep
 from uuid import uuid4
 
-from synirmos.core.contracts import json_fingerprint
 from synirmos.core.extraction import ExtractionSubject
-from synirmos.core.graph import ApprovalStatus, GraphScope
+from synirmos.core.graph import ApprovalStatus, ReadView
 from synirmos.core.limits import ReadLimits
 from synirmos.core.temporal import ReadPoint, RevisionTiming, ValidInterval
-from synirmos.governance import (
-    KnowledgeStore,
-    PublishedRelease,
-    Session,
-    TrustedAccess,
-    WritePolicy,
-)
 from synirmos.parsing.chunking import ChunkingSettings, LangChainChunker
 from synirmos.parsing.text import TextParser
 from synirmos.processing.ontology.document import OntologyDocument
 from synirmos.processing.ontology.models import OntologyClass, OntologyProperty
-from synirmos.storage.composition import open_graph_store
+from synirmos.processing.ontology.registry import OntologyRegistry
+from synirmos.staging import PublishedRelease
+from synirmos.staging.workflow import make_published_release
+from synirmos.storage.composition import open_graph_store, open_read_session
+from synirmos.storage.document_ingest import ingest_document
 from synirmos.storage.errors import GraphError
-from synirmos.storage.mappings.equality import EqualityMapper
 from synirmos.storage.mappings.ontology import GraphOntologyContextProvider
-from synirmos.storage.mappings.rule_pack import RulePackMapper
+from synirmos.storage.mappings.ontology_bundle import (
+    OntologyBundleMapper,
+    publish_bundle_release,
+)
 from synirmos.storage.ontology import ontology_bundle_profile
 from synirmos.storage.readers import GestaltReadSessionFactory
 
@@ -54,26 +52,8 @@ TEXT_LIMIT = 48_000
 CATALOG_LIMIT = 256
 # Full-novel staging (the 15-chapter Baskerville sample) needs 430 chunk slots.
 CATALOG_LIMITS = {"proposal": 1024}
-_identity = EqualityMapper()
-_rulepacks = RulePackMapper()
-AUTHORITY = {
-    "principal_id": ACTOR,
-    "authorization_fingerprint": json_fingerprint(RUN),
-    "source_instances": (
-        ONTOLOGY,
-        SOURCE,
-        RESOLVED,
-        _identity.source_instance,
-        _rulepacks.source_instance,
-    ),
-    "collection_ids": (
-        *KnowledgeStore.collections_for(SOURCE, include_resolved=True),
-        _identity.collection_id,
-        _rulepacks.collection_id,
-    ),
-}
-ACCESS = TrustedAccess(**AUTHORITY, limits=ReadLimits(max_results=4096, max_output_bytes=8_388_608))
-POLICY = WritePolicy(**AUTHORITY, approvals=(APPROVED,))
+PROFILE_FINGERPRINT = ontology_bundle_profile().fingerprint
+READ_LIMITS = ReadLimits(max_results=4096, max_output_bytes=8_388_608)
 
 
 def now() -> datetime:
@@ -164,16 +144,13 @@ class Workspace:
                 with open_graph_store(
                     self.root / "graph", profile=ontology_bundle_profile(), run_id=RUN, reopen=True
                 ) as store:
-                    yield Workbench(
-                        self.root, db, KnowledgeStore(store, run_id=RUN), store, env=self._env
-                    )
+                    yield Workbench(self.root, db, store, env=self._env)
 
 
 class Workbench:
-    def __init__(self, root, db, kg, store, *, env: Mapping[str, str] | None = None) -> None:
+    def __init__(self, root, db, store, *, env: Mapping[str, str] | None = None) -> None:
         self.root: Path = root
         self.db: sqlite3.Connection = db
-        self.kg: KnowledgeStore = kg
         self.store = store
         self._env = env
 
@@ -222,9 +199,18 @@ class Workbench:
             raise ValueError("Choose a new immutable ontology version")
         handle = uuid4().hex
         target = self.root / "artifacts" / handle
-        self.kg.ontologies.export(artifact, target, "ontology")
-        checked = self.kg.ontologies.load(target, "ontology")
-        release = self.kg.ontologies.publish(checked, at=at, policy=POLICY)
+        artifact.write(target, "ontology")
+        checked = OntologyDocument.read(target, "ontology", base_iri=artifact.base_iri)
+        mapper = OntologyBundleMapper()
+        release_obj = checked.release(at=at, created_by=ACTOR)
+        publish_bundle_release(
+            self.store,
+            release_obj,
+            mapper=mapper,
+            run_id=RUN,
+            document=checked,
+        )
+        release = make_published_release(release_obj, mapper.release_id(release_obj.version))
         self.store.prepare_reads()
         return self.put(
             "release",
@@ -243,7 +229,7 @@ class Workbench:
     def author(self, version, classes, properties, supersedes=None) -> dict:
         at = now()
         previous = self.get("release", supersedes)["version"] if supersedes else None
-        registry = self.kg.ontologies.blank(at=at)
+        registry = OntologyRegistry(updated_at=at)
         for item in classes:
             registry, _ = registry.register_class(OntologyClass.model_validate(item), at=at)
         for item in properties:
@@ -273,13 +259,14 @@ class Workbench:
             if media_type == "text/markdown"
             else None
         )
-        added = self.kg.ingest_document(
+        added = ingest_document(
+            self.store,
             uuid4().hex,
             title,
             data,
             source_instance=SOURCE,
-            policy=POLICY,
             timing=RevisionTiming(valid=ValidInterval(start=at), observed_at=at, info_horizon=at),
+            run_id=RUN,
             approval=APPROVED,
             media_type=media_type,
             parser=parser,
@@ -310,14 +297,32 @@ class Workbench:
         return subject, raw
 
     def release(self, activation: str | None, *, at: ReadPoint) -> PublishedRelease:
-        return self.kg.select_release(activation_id=activation, access=ACCESS, known_at=at)
+        provider = GraphOntologyContextProvider()
+        with open_read_session(
+            self.store,
+            point=at,
+            graph_profile_fingerprint=PROFILE_FINGERPRINT,
+            limits=READ_LIMITS,
+            ontology_release=activation,
+        ) as session:
+            policy = (
+                provider.select(reader=session.reader)
+                if activation is None
+                else provider.select_pinned(reader=session.reader)
+            )
+        return make_published_release(policy.release, policy.activation_id)
 
     @contextmanager
     def session(self, activation: str | None, *, at: ReadPoint | None = None, rule_pack_id=None):
         at = at or point()
         release = self.release(activation, at=at)
-        with self.kg.session(
-            ontology=release, access=ACCESS, known_at=at, rule_pack_id=rule_pack_id
+        with open_read_session(
+            self.store,
+            point=at,
+            graph_profile_fingerprint=PROFILE_FINGERPRINT,
+            limits=READ_LIMITS,
+            ontology_release=release.activation_id,
+            rule_pack_id=rule_pack_id,
         ) as session:
             yield session, release
 
@@ -334,12 +339,12 @@ class Workbench:
     @contextmanager
     def replay(self, handle: str, *, rule_pack_id: str | None = None):
         saved = self.get("pin", handle)
-        scope = GraphScope.model_validate(saved["scope"])
+        scope = ReadView.model_validate(saved["scope"])
         with self.replay_scope(scope, rule_pack_id=rule_pack_id) as replayed:
             yield replayed
 
     @contextmanager
-    def replay_scope(self, scope: GraphScope, *, rule_pack_id: str | None = None):
+    def replay_scope(self, scope: ReadView, *, rule_pack_id: str | None = None):
         """Open an exact host-persisted scope without falling back to current graph state."""
         factory = GestaltReadSessionFactory(self.store)
         if rule_pack_id is not None:
@@ -358,5 +363,5 @@ class Workbench:
             scope = scope.model_copy(update={"snapshot": derived})
         with factory.open(scope) as inner:
             pinned = GraphOntologyContextProvider().select_pinned(reader=inner.reader)
-            release = PublishedRelease(pinned.release, pinned.activation_id)
-            yield Session(inner, ontology=release), release
+            release = make_published_release(pinned.release, pinned.activation_id)
+            yield inner, release

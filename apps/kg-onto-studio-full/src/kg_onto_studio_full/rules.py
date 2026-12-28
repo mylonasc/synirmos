@@ -13,8 +13,12 @@ from pathlib import Path
 
 from synirmos.core.reasoning import EqualityPolicy, HornRule, PointReasoningLimits, RulePack
 from synirmos.core.temporal import ReadPoint
+from synirmos.storage.composition import publish_items
+from synirmos.storage.mappings.ontology import GraphOntologyContextProvider
+from synirmos.storage.mappings.rule_pack import RulePackMapper
+from synirmos.storage.point_reasoning import GestaltPointReasoningSession
 
-from .workspace import POLICY, Workbench, now, point
+from .workspace import RUN, Workbench, now, point
 
 KIND = "rulepack"
 INFERRED = "inferred:"
@@ -98,8 +102,15 @@ def publish(
         rules=parsed,
     )
     w.require_capacity(KIND)
-    pack_id = w.kg.publish_rule_pack(pack, policy=POLICY)
-    w.store.prepare_reads()
+    mapper = RulePackMapper()
+    publish_items(
+        w.store,
+        (mapper.project(pack),),
+        mapper=mapper,
+        run_id=RUN,
+        capture_id=pack.fingerprint,
+    )
+    pack_id = mapper.identifier(pack)
     return w.put(
         KIND,
         pack_id,
@@ -147,7 +158,12 @@ def evaluate(
     with read as (session, release):
         frozen = {source["id"]: source["text"].encode("utf-8") for source in w.rows("source")}
         try:
-            result = session.reasoning(frozen_reads=frozen, limits=LIMITS).evaluate(
+            result = GestaltPointReasoningSession(
+                session.reader,
+                GraphOntologyContextProvider(),
+                frozen_reads=frozen,
+                limits=LIMITS,
+            ).evaluate(
                 predicate=predicate,
                 equality=EqualityPolicy() if equality else None,
             )

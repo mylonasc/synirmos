@@ -8,7 +8,12 @@ from langsmith import tracing_context
 
 from synirmos.context.providers import GraphContextProvider
 from synirmos.core.context import ContextRequest, ExposureSet, KnowledgeQuery
-from synirmos.core.extraction import ExtractionCandidates, ExtractionLimits, ReviewDecision
+from synirmos.core.extraction import (
+    ExtractionCandidates,
+    ExtractionLimits,
+    ExtractionOperation,
+    ReviewDecision,
+)
 from synirmos.core.graph import ApprovalStatus
 from synirmos.core.linking import LinkingContext, LinkingPolicy
 from synirmos.core.logging import get_logger, log_stage
@@ -20,8 +25,11 @@ from synirmos.extraction.fakes import (
     FakeToolCall,
     scripted_chat_model,
 )
-from synirmos.extraction.profiles import allowlist_for_schema
-from synirmos.governance import StagingStore, ValidatedProposal
+from synirmos.extraction.profiles import (
+    allowlist_for_schema,
+    profile_for_extractor,
+    propose_and_validate,
+)
 from synirmos.processing.agentic import JereExtractor, ProposerVocabulary
 from synirmos.processing.agentic.common import AgentCache
 from synirmos.processing.agentic.limits import JereLimits
@@ -33,11 +41,12 @@ from synirmos.resolution import (
     apply_link_proposals,
     canonical_representatives,
 )
+from synirmos.staging import KnowledgeStaging, StagingStore
 
 from . import models
 from .demo import CHAPTERS, METHOD, ORG, PERSON, REPORT_SAMPLE, SAMPLES, WORKS
 from .structure import approved_structure
-from .workspace import ACTOR, APPROVED, POLICY, RESOLVED, Missing, Workbench, now, point
+from .workspace import ACTOR, APPROVED, RESOLVED, RUN, Missing, Workbench, now, point
 
 _LOGGER = get_logger("kg_onto_studio_full.workflow")
 
@@ -235,7 +244,7 @@ def _script(sample, schema, known, text):
 
 def _jere(
     w,
-    publisher,
+    schema,
     session,
     source,
     subject,
@@ -249,7 +258,7 @@ def _jere(
     chat = models.prepare_chat_provider(w, config, provider_id=provider_id) if live else None
     return make_prepared_jere(
         w.root,
-        publisher.schema,
+        schema,
         source["sample"],
         subject,
         config,
@@ -385,13 +394,13 @@ def _stage_candidates(
             engine,
             share_context,
         )
-        publisher = w.kg.publisher(ontology=ontology, policy=POLICY, staging_path=staging(w).path)
+        schema = ontology.schema
         exposure = ExposureSet(scope=session.scope)
         report: dict = {}
         if engine in {"jere", "ollama", "llm"}:
             extractor, exposure, report = _jere(
                 w,
-                publisher,
+                schema,
                 session,
                 source,
                 subject,
@@ -411,29 +420,38 @@ def _stage_candidates(
                 else config.gliner.model_dump(),
             }
         else:
-            extractor = CapitalizedMentionFake(publisher.schema)
+            extractor = CapitalizedMentionFake(schema)
         resolved_known = tuple(
             e for e in context(session).entities if e.visibility.source_instance == RESOLVED
         )
         correcting = (
             CorrectingExtractor(
                 extractor,
-                publisher.schema,
+                schema,
                 policy=correction_policy_for_release(ontology.release),
                 known_entities=resolved_known,
             )
             if engine != "lexical"
             else None
         )
+        active_extractor = correcting if correcting is not None else extractor
+        operation = ExtractionOperation(
+            subject=subject,
+            exposure=exposure,
+            profile=profile_for_extractor(
+                active_extractor,
+                schema,
+                ontology_release=ontology.activation_id,
+                limits=ExtractionLimits(**config.candidates.model_dump()),
+            ),
+        )
         # Global LangChain tracing must not send source text or graph context elsewhere.
         with tracing_context(enabled=False):
-            result = publisher.propose(
-                subject,
-                correcting if correcting is not None else extractor,
-                original=raw,
-                session=session,
-                exposure=exposure,
-                limits=ExtractionLimits(**config.candidates.model_dump()),
+            candidates, gaps = propose_and_validate(
+                operation,
+                active_extractor,
+                schema,
+                raw,
                 run_id=run_id or f"proposal:{uuid4().hex}",
             )
         if engine != "lexical":
@@ -443,32 +461,26 @@ def _stage_candidates(
             if extractor.report.abstained:
                 _LOGGER.warning("Proposal abstained: %s", extractor.report.reason)
                 return None, report
-        if not (result.candidates.entities or result.candidates.relations or result.gaps):
+        if not (candidates.entities or candidates.relations or gaps):
             _LOGGER.info("Proposal produced no candidates")
             return None, {**report, "reason": "No candidates"}
         linked_candidates, link_report, link_targets = _link_candidates(
             session,
             ontology,
-            result.candidates,
+            candidates,
             source_id=source["id"],
-            run_id=result.candidates.run_id,
+            run_id=candidates.run_id,
         )
         if link_report is not None:
             report["linking"] = link_report.model_dump(mode="json")
             report["link_targets"] = link_targets
-        staged_id = publisher.stage(
-            ValidatedProposal(
-                candidates=linked_candidates,
-                gaps=result.gaps,
-                original=raw,
-            )
-        )
+        staged_id = staging(w).stage(linked_candidates, gaps)
         _LOGGER.info(
             "Staged proposal %s: entities=%d relations=%d gaps=%d linked=%d ambiguous=%d",
             staged_id[:16],
             len(linked_candidates.entities),
             len(linked_candidates.relations),
-            len(result.gaps),
+            len(gaps),
             link_report.linked_count if link_report is not None else 0,
             link_report.ambiguous_count if link_report is not None else 0,
         )
@@ -483,9 +495,9 @@ def _auto_approve_and_publish(w: Workbench, staged_id: str, *, source: dict, ont
     if not (candidates.entities or candidates.relations):
         return False
     reviews = record["reviews"]
+    decision: ReviewDecision | None = None
     if reviews:
-        decision = reviews[-1]
-        if decision.status != APPROVED:
+        if reviews[-1].status != APPROVED:
             raise ValueError("Auto-publication cannot override an existing review decision")
     else:
         decision = ReviewDecision(
@@ -495,10 +507,19 @@ def _auto_approve_and_publish(w: Workbench, staged_id: str, *, source: dict, ont
             status=APPROVED,
             rationale="Auto-approved in Studio fast-iteration mode.",
         )
-        ledger.review(staged_id, decision)
-    publisher = w.kg.publisher(ontology=ontology, policy=POLICY, staging_path=ledger.path)
-    trace = publisher.publish(staged_id, decision=decision, original=source["text"].encode("utf-8"))
-    w.store.prepare_reads()
+    stage_wf = KnowledgeStaging(
+        w.store,
+        staging_path=ledger.path,
+        schema=ontology.schema,
+        ontology_release_id=ontology.activation_id,
+        run_id=RUN,
+        source_instance=RESOLVED,
+    )
+    trace = stage_wf.apply(
+        staged_id,
+        decision=decision,
+        reads={source["id"]: source["text"].encode("utf-8")},
+    )
     w.put("receipt", staged_id, {"id": staged_id, **asdict(trace)})
     _LOGGER.info(
         "Auto-approved and published proposal %s: entities=%d relations=%d",
@@ -721,11 +742,18 @@ def publish(w, staged_id) -> dict:
         activation = candidates.operation.profile.ontology_release
         ontology = w.release(activation, at=point())
         source = w.get("source", candidates.operation.subject.revision.revision_id)
-        publisher = w.kg.publisher(ontology=ontology, policy=POLICY, staging_path=staging(w).path)
-        trace = publisher.publish(
-            staged_id, decision=reviews[-1], original=source["text"].encode("utf-8")
+        stage_wf = KnowledgeStaging(
+            w.store,
+            staging_path=staging(w).path,
+            schema=ontology.schema,
+            ontology_release_id=ontology.activation_id,
+            run_id=RUN,
+            source_instance=RESOLVED,
         )
-        w.store.prepare_reads()
+        trace = stage_wf.apply(
+            staged_id,
+            reads={source["id"]: source["text"].encode("utf-8")},
+        )
         _LOGGER.info("Published staged proposal %s", staged_id[:16])
         return w.put("receipt", staged_id, {"id": staged_id, **asdict(trace)})
 
