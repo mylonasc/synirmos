@@ -224,9 +224,13 @@ for name in sys.modules:
 
 
 def test_implementations_use_domain_packages_not_flat_aliases():
-    aliases = {f"synirmos.{module}" for module in MODULES}
     source_root = ROOT / "src"
     package_root = source_root / "synirmos"
+    # Exclude real top-level modules (e.g. synirmos/ontology.py) that share a name
+    # with a subpackage module (synirmos/storage/ontology.py) rather than aliasing it.
+    aliases = {
+        f"synirmos.{module}" for module in MODULES if not (package_root / f"{module}.py").is_file()
+    }
     for path in package_root.rglob("*.py"):
         if path.parent == package_root:
             continue
