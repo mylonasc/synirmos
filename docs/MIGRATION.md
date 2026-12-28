@@ -37,9 +37,11 @@ silently promoted to `APPROVED`.
 
 `KnowledgeBase` opens the embedded graph directly. The local and hosted APIs
 share document projection, byte-backed evidence and storage-level write checks,
-not the hosted lifecycle facade. Existing local v1 graphs and index pins retain
-their format. Do not point `Synirmos.open` at the workspace or its `graph/`
-subdirectory; both are marked as local stores.
+not the hosted lifecycle facade. In local workspace v2 a read view pins the
+dataset and read limits without a caller identity; local writes require no
+policy. In the [agent-context example](../examples/onto_kg/agent_context.py), the
+workspace is the dataset boundary, not a role or collection grant. The hosted
+path keeps its existing checks pending retirement in [#241](https://github.com/mylonasc/synirmos/issues/241).
 
 For deterministic Git metadata, pass captured `CommitRecord`s by SHA via
 `partial(enrich_git_changes, commits=...)`. `Commit.author` is the literal author
@@ -50,18 +52,19 @@ observation rather than replaying changed metadata under the same revision key.
 
 ## Data compatibility and rollback boundaries
 
-- **Format isolation (no silent conversion):** Local workspaces carry a private
-  `.synirmos-local-v1` marker paired with `graph/.synirmos-local-v1`.
-  `KnowledgeBase.open` refuses to open governed `Synirmos.open` directories,
-  and governed hosts never silently widen local proposed records into approved
-  facts.
+- **Format isolation (no silent conversion):** New local workspaces pair
+  `.synirmos-local-v2` with `graph/.synirmos-local-v2`. `KnowledgeBase.open`
+  refuses v1 and hosted stores without touching the existing data. This
+  breaking change has no migration tool; rebuild your local graph from sources
+  in a new directory. Do not open a local workspace or its `graph/` subdirectory
+  with `Synirmos.open`.
 - **LanceDB index schema v4 (`graph-hybrid-v6`):** Index generations are
   rebuildable sidecars under `<workspace>/index/`. Opening an older or
-  mismatched generation fails closed with `StaleIndexError`; run
+  mismatched generation (including one copied from another dataset) fails with `StaleIndexError`; run
   `kb.sync_index(force_rebuild=True)` to rebuild cleanly from authoritative
   GestaltDB commits.
 - **Backup and rollback:** Back up `<workspace>/graph/` (authoritative LMDB)
-  and `<workspace>/.synirmos-local-v1` together while closed. Do not mix an
+  and `<workspace>/.synirmos-local-v2` together while closed. Do not mix an
   older `index/` directory with a newer `graph/` backup; delete `index/` and
   run `kb.sync_index()` to reconstruct a consistent generation. To roll back a
   logical generation without deleting files, call `kb.retire_index(gen_id)`.

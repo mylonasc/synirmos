@@ -27,7 +27,7 @@ from ..core.extraction import (
     ExtractionLimits,
     ExtractionOperation,
 )
-from ..core.graph import ApprovalStatus, ScopeGrant, ScopeRequest, SnapshotPin, Visibility
+from ..core.graph import ApprovalStatus, GraphScope, ReadView, SnapshotPin, Visibility
 from ..core.ports.extraction import Extractor
 from ..core.temporal import ReadPoint, RevisionTiming, ValidInterval
 from ..parsing.ontology import (
@@ -148,14 +148,13 @@ def _build_operation(
     else:
         # Native-rendered text (e.g. PDF section/table cell): synthesize a local render buffer
         # strictly for running the proposer; never persist its offsets as original bytes.
-        # When prior-context exposure is pinned, align the synthetic buffer's source_instance
-        # and timing with the exposure scope so ExtractionOperation validation admits it.
-        if exposure is not None and exposure.scope.source_instances:
-            native_source = exposure.scope.source_instances[0]
+        native_source = "local:native-render"
+        if exposure is not None:
             pt = exposure.scope.snapshot.point
             native_at = min(pt.valid_time, pt.info_horizon)
+            if isinstance(exposure.scope, GraphScope) and exposure.scope.source_instances:
+                native_source = exposure.scope.source_instances[0]
         else:
-            native_source = "local:native-render"
             native_at = _DEFAULT_TIME
         captured = capture_text(
             passage.text,
@@ -183,15 +182,13 @@ def _build_operation(
         timing = revision.timing
         is_native = True
 
-    if exposure is not None:
+    if exposure is not None and isinstance(exposure.scope, GraphScope):
         visibility = Visibility(
             source_instance=source,
             collection_ids=exposure.scope.collection_ids,
             approval=exposure.scope.approvals[0],
             timing=timing,
         )
-        subject = subject_for_span(revision, span, passage.text, visibility)
-        active_exposure = exposure
     else:
         collection = f"{source}:local"
         visibility = Visibility(
@@ -200,7 +197,10 @@ def _build_operation(
             approval=ApprovalStatus.PROPOSED,
             timing=timing,
         )
-        subject = subject_for_span(revision, span, passage.text, visibility)
+    subject = subject_for_span(revision, span, passage.text, visibility)
+    active_exposure = exposure
+
+    if active_exposure is None:
         point = ReadPoint(valid_time=timing.observed_at, info_horizon=timing.info_horizon)
         pin = SnapshotPin(
             database_id="local:extract",
@@ -212,15 +212,7 @@ def _build_operation(
             point=point,
             ontology_release=ontology_release,
         )
-        scope = ScopeGrant(
-            principal_id="local",
-            authorization_fingerprint=json_fingerprint([source, "local-extract"]),
-            snapshot=pin,
-            collection_ids=(collection,),
-            source_instances=(source,),
-            approvals=(ApprovalStatus.PROPOSED,),
-        ).restrict(ScopeRequest(point=point, approvals=(ApprovalStatus.PROPOSED,)))
-        active_exposure = ExposureSet(scope=scope, contexts=())
+        active_exposure = ExposureSet(scope=ReadView(snapshot=pin), contexts=())
     profile = profile_for_schema(
         schema,
         ontology_release=ontology_release,

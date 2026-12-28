@@ -1,8 +1,11 @@
 """Shared capture-to-graph composition. Callers choose the scope and write status."""
 
+from __future__ import annotations
+
 from collections.abc import Mapping
 from dataclasses import dataclass
 from types import MappingProxyType
+from typing import TYPE_CHECKING
 
 from ..core.contracts import SourceKey
 from ..core.documents import ChunkOccurrence, DocumentRevision, SourceSpan, TextDocument
@@ -18,7 +21,9 @@ from .backends.gestaltdb import GestaltGraphStore
 from .batches import iter_write_batches
 from .mappings.document import DocumentMapper, chunk_evidence_ids, project_chunk_evidence
 from .mappings.evidence import EvidenceMapper
-from .write_admission import WriteScope
+
+if TYPE_CHECKING:
+    from .write_policy import WritePolicy
 
 
 @dataclass(frozen=True)
@@ -82,7 +87,7 @@ def ingest_document(
     body: str | bytes,
     *,
     source_instance: str,
-    scope: WriteScope,
+    policy: WritePolicy | None = None,
     timing: RevisionTiming,
     parser: DocumentParser | None = None,
     chunker: DocumentChunker | None = None,
@@ -107,7 +112,8 @@ def ingest_document(
         approval=approval,
         timing=timing,
     )
-    scope.check(visibility)
+    if policy is not None:
+        policy.check(visibility)
     document = TextDocument(
         key=SourceKey(source_instance=source_instance, native_key=key),
         title=title,
@@ -121,8 +127,8 @@ def ingest_document(
     evidence_ids = chunk_evidence_ids(chunks)
     doc_stream = mapper.project(revision, parsed, chunks, data, chunk_evidence_ids=evidence_ids)
 
-    evidence_writer = store.writer(profile=evidence_mapper.profile, policy=scope, limits=limits)
-    doc_writer = store.writer(profile=mapper.profile, policy=scope, limits=limits)
+    evidence_writer = store.writer(profile=evidence_mapper.profile, policy=policy, limits=limits)
+    doc_writer = store.writer(profile=mapper.profile, policy=policy, limits=limits)
     batches_written = 0
     for batch in iter_write_batches(
         project_chunk_evidence(

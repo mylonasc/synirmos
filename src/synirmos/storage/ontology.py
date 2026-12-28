@@ -54,12 +54,6 @@ def ontology_bundle_profile() -> GraphProfile:
     )
 
 
-# Local v1 pins originally used the bundled ontology profile. Keep the exact
-# fingerprint for existing workspaces and derived generations; local reads do
-# not select a published activation or instantiate the bundle mapper.
-LOCAL_READ_PROFILE_FINGERPRINT = ontology_bundle_profile().fingerprint
-
-
 def split_utf8_chunks(raw: bytes, max_chunk_bytes: int) -> list[bytes]:
     """Split UTF-8 bytes into bounded chunks on codepoint boundaries."""
     if max_chunk_bytes < 4:

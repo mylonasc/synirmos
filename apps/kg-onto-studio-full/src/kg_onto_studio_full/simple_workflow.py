@@ -1973,7 +1973,7 @@ def replace_text(
             captured = replace(captured, revision=revision)
             visibility = Visibility(
                 source_instance=kb._source,
-                collection_ids=kb._storage_scope.collection_ids,
+                collection_ids=kb._collection_ids,
                 timing=timing,
                 approval=ApprovalStatus.PROPOSED,
             )

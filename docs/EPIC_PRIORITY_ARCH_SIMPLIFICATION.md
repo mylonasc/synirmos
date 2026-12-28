@@ -45,6 +45,16 @@ pre-refactor graph with its existing index. Source: 54,006 physical lines
 review. The full gate passed (91.04% coverage, 1,296 library/example tests, 3 opt-in
 skips, installed-wheel smoke), as did 54 Studio tests. Reviewed-identity search: [#239](https://github.com/mylonasc/synirmos/issues/239).
 
+**Authorization phase-out, slice 1 ([#241](https://github.com/mylonasc/synirmos/issues/241)):**
+Local reads, sidecar sync, and extraction context use a dataset pin and bounds
+instead of a caller grant. Local writes keep integrity checks without a policy
+or synthetic actor. The local v2 layout rejects v1; indexes are dataset-bound.
+This slice removes `storage.write_admission` (−1 module, −64 physical source
+lines, unchanged class count). Ruff, 227 focused regressions and 54 Studio tests
+passed. The legacy hosted facade still enforces its own checks. Next: retire it
+and its authorization contracts, keeping useful lifecycle operations over
+`KnowledgeBase`.
+
 ## Decision and motivation
 
 Synirmos should let a developer answer three questions with the same knowledge base:

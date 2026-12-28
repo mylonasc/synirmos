@@ -5,6 +5,13 @@ available on PyPI.
 
 ## [Unreleased]
 
+- **Local authorization phase-out (#241):** `KnowledgeBase` and standalone
+  extraction no longer synthesize authorization principals. Local reads pin a
+  dataset snapshot and limits; local graph writes validate records and history
+  without a hosted policy. Local workspace v2 intentionally refuses v1 rather
+  than converting it. The separate hosted API keeps its existing restrictions
+  until that API is retired.
+
 ## [0.7.0] - 2026-12-27
 
 ### Breaking Changes (Priority Architecture Simplification, Epic #154)

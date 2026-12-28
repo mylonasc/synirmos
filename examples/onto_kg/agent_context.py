@@ -1,4 +1,4 @@
-"""Offline S4 walkthrough: unified hybrid + graph retrieval for an agent prompt."""
+"""Build a local dataset and retrieve cited agent context, without an access policy."""
 
 from __future__ import annotations
 
@@ -60,6 +60,8 @@ def main(root: Path) -> dict[str, str]:
             pipeline=Pipeline(extractor=_extract_services, context="structural"),
         )
         kb.sync_index()
+        # The workspace has already selected the dataset; these options select
+        # and bound query results, not who is allowed to query the workspace.
         hybrid = kb.retrieve(
             "How does Gateway validate tokens with Keycloak?",
             mode="hybrid",

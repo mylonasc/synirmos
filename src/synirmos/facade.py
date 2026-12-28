@@ -56,6 +56,7 @@ from .resolution import ResolutionMap
 from .retrieval.retriever import retrieve
 from .storage.batches import MappingItem
 from .storage.composition import (
+    LEGACY_WORKSPACE_MARKER,
     LOCAL_WORKSPACE_MARKER,
     open_graph_store,
     publish_items,
@@ -696,7 +697,7 @@ class KnowledgeStore:
             title,
             body,
             source_instance=source_instance,
-            scope=policy,
+            policy=policy,
             timing=timing,
             parser=parser,
             chunker=chunker,
@@ -887,9 +888,10 @@ class Synirmos:
 
         from .storage.ontology import ontology_bundle_profile
 
-        marker = Path(path) / LOCAL_WORKSPACE_MARKER
-        if marker.exists() or marker.is_symlink():
-            raise ValueError("Cannot open a local workspace as a governed store")
+        for name in (LOCAL_WORKSPACE_MARKER, LEGACY_WORKSPACE_MARKER):
+            marker = Path(path) / name
+            if marker.exists() or marker.is_symlink():
+                raise ValueError("Cannot open a local workspace as a governed store")
         with open_graph_store(
             path, profile=ontology_bundle_profile(), run_id=run_id, reopen=True
         ) as store:

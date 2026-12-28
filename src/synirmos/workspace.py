@@ -52,7 +52,7 @@ from .resumable import (
 )
 from .retrieval.context import RetrievalContext, RetrievalMode
 from .retrieval.local import (
-    _local_scope,
+    _local_view,
     local_index_status,
     prune_local_indexes,
     retire_local_index,
@@ -66,7 +66,7 @@ from .retrieval.unified_search import (
 )
 from .sources.text_document import CapturedDocument, capture_text
 from .storage.batches import iter_write_batches
-from .storage.composition import LOCAL_WORKSPACE_MARKER, open_graph_store
+from .storage.composition import LEGACY_WORKSPACE_MARKER, LOCAL_WORKSPACE_MARKER, open_graph_store
 from .storage.document import document_profile
 from .storage.document_ingest import ingest_document
 from .storage.errors import ReadIntegrityError
@@ -94,7 +94,6 @@ from .storage.mappings.local_ontology import (
     read_definition,
 )
 from .storage.readers import GestaltReadSessionFactory
-from .storage.write_admission import WriteScope
 
 if TYPE_CHECKING:
     from .integrations.docling.client import DoclingServeClient
@@ -202,13 +201,7 @@ class KnowledgeBase:
         self._write_lock = RLock()
         self._sync_lock = RLock()
         self._source = f"local:{identity}"
-        self._storage_scope = WriteScope(
-            principal_id="local",
-            authorization_fingerprint=json_fingerprint([self._source, "local-v1"]),
-            source_instances=(self._source,),
-            collection_ids=(DocumentMapper(self._source).collection_id,),
-            approvals=(ApprovalStatus.PROPOSED,),
-        )
+        self._collection_ids = (DocumentMapper(self._source).collection_id,)
 
     @classmethod
     @contextmanager
@@ -237,6 +230,8 @@ class KnowledgeBase:
         graph = root / "graph"
         manifest = root / LOCAL_WORKSPACE_MARKER
         marker = graph / LOCAL_WORKSPACE_MARKER
+        if (root / LEGACY_WORKSPACE_MARKER).exists():
+            raise ValueError("Unsupported local workspace v1; choose a new workspace directory")
         fresh = not any(root.iterdir())
         if fresh:
             identity = uuid4()
@@ -262,6 +257,7 @@ class KnowledgeBase:
                 for target in (marker, manifest):
                     with target.open("x", encoding="ascii") as file:
                         file.write(identity.hex)
+            store._local_dataset = True
             yield cls(store, identity, ontology, root=root, embeddings=embeddings)
 
     def ingest(
@@ -361,7 +357,7 @@ class KnowledgeBase:
             raise ValueError("Local ingestion does not authenticate earlier source availability")
         visibility = Visibility(
             source_instance=self._source,
-            collection_ids=self._storage_scope.collection_ids,
+            collection_ids=self._collection_ids,
             timing=timing,
             approval=ApprovalStatus.PROPOSED,
         )
@@ -387,7 +383,6 @@ class KnowledgeBase:
                     def _prior(passage_text: str):
                         return select_prior_context(
                             self._graph,
-                            self._storage_scope,
                             self._index_dir,
                             strategy=strategy,
                             passage_text=passage_text,
@@ -407,7 +402,6 @@ class KnowledgeBase:
                             max_tokens=pipeline.context_max_tokens,
                             reasoning=pipeline.context_reasoning,
                             on_missing_index=pipeline.on_missing_index,
-                            subject_source_instance=batch.source_instance,
                             batch_cache=prior_cache,
                         )
 
@@ -493,9 +487,7 @@ class KnowledgeBase:
                 t_write = perf_counter()
                 written_records = len(writes.entities) + len(writes.relationships)
                 if writes.entities or writes.relationships:
-                    writer = self._graph.writer(
-                        profile=profile, policy=self._storage_scope, limits=effective_limits
-                    )
+                    writer = self._graph.writer(profile=profile, limits=effective_limits)
                     if writer.encoded_payload_bytes(writes) <= effective_limits.max_payload_bytes:
                         writer.write(writes)
                     else:
@@ -665,7 +657,7 @@ class KnowledgeBase:
             mapping=_MAPPING,
             profile_fingerprint=profile.fingerprint,
         )
-        writer = self._graph.writer(profile=profile, policy=self._storage_scope, limits=limits)
+        writer = self._graph.writer(profile=profile, limits=limits)
         for sub_batch in iter_write_batches(
             def_writes,
             context=context,
@@ -784,9 +776,7 @@ class KnowledgeBase:
                     _LOGGER.debug("No active observation found for withdrawal")
                     return None
                 profile, batch, stats = planned
-                self._graph.writer(
-                    profile=profile, policy=self._storage_scope, limits=limits
-                ).write(batch)
+                self._graph.writer(profile=profile, limits=limits).write(batch)
                 self._graph.prepare_reads()
             elapsed_ms = (perf_counter() - t_start) * 1000.0
             _LOGGER.info(
@@ -801,7 +791,7 @@ class KnowledgeBase:
     def _availability(self, instant: datetime) -> Visibility:
         return Visibility(
             source_instance=self._source,
-            collection_ids=self._storage_scope.collection_ids,
+            collection_ids=self._collection_ids,
             approval=ApprovalStatus.PROPOSED,
             timing=RevisionTiming(
                 valid=ValidInterval(start=instant), observed_at=instant, info_horizon=instant
@@ -995,7 +985,6 @@ class KnowledgeBase:
         with self._sync_lock:
             report = sync_local_index(
                 self._graph,
-                self._storage_scope,
                 self._index_dir,
                 embedder=self._embeddings,
                 ontology_fingerprint=None if self._ontology is None else self._ontology.fingerprint,
@@ -1042,7 +1031,6 @@ class KnowledgeBase:
         """Retrieve bounded, cited context across lexical, vector, hybrid, or graph modes."""
         return retrieve_local(
             self._graph,
-            self._storage_scope,
             self._index_dir,
             query,
             mode=mode,
@@ -1101,7 +1089,6 @@ class KnowledgeBase:
         """Read a scoped, deterministically paginated subgraph slice with bounded work."""
         return read_local_subgraph(
             self._graph,
-            self._storage_scope,
             self._index_dir,
             embedder=self._embeddings,
             ontology_fingerprint=None if self._ontology is None else self._ontology.fingerprint,
@@ -1139,9 +1126,8 @@ class KnowledgeBase:
 
     @contextmanager
     def _read_at(self, instant, *, limits: ReadLimits | None = None):
-        scope = _local_scope(
+        scope = _local_view(
             self._graph,
-            self._storage_scope,
             ReadPoint(valid_time=instant, info_horizon=instant),
             limits=limits or ReadLimits(),
         )
@@ -1254,9 +1240,7 @@ class KnowledgeBase:
                 profile, batch, chunks, sections = replacement_batch(
                     captured, visibility, prior, run_id=self._graph.run_id, limits=effective_limits
                 )
-                self._graph.writer(
-                    profile=profile, policy=self._storage_scope, limits=effective_limits
-                ).write(batch)
+                self._graph.writer(profile=profile, limits=effective_limits).write(batch)
                 self._graph.prepare_reads()
                 self.withdraw_observation(self._source, replacing, at=now)
             elapsed_ms = (perf_counter() - t_start) * 1000.0
@@ -1332,7 +1316,7 @@ class KnowledgeBase:
             )
             visibility = Visibility(
                 source_instance=self._source,
-                collection_ids=self._storage_scope.collection_ids,
+                collection_ids=self._collection_ids,
                 timing=timing,
                 approval=ApprovalStatus.PROPOSED,
             )
@@ -1386,7 +1370,6 @@ class KnowledgeBase:
                 text,
                 media_type=media_type,
                 source_instance=self._source,
-                scope=self._storage_scope,
                 timing=timing,
                 run_id=self._graph.run_id,
                 limits=text_limits,

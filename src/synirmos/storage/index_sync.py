@@ -12,7 +12,7 @@ from typing import Any, Literal
 from ..core.budgets import BudgetLedger
 from ..core.context import ContextRequest, KnowledgeQuery, ResultStatus
 from ..core.contracts import canonical_json, json_fingerprint
-from ..core.graph import GraphScope
+from ..core.graph import ReadView
 from ..core.logging import get_logger, log_stage
 from ..core.ports.knowledge import KnowledgeReader
 from ..embeddings.hybrid import (
@@ -31,8 +31,8 @@ from ..retrieval.graph_hybrid import (
     _project,
 )
 from .backends.gestaltdb import GestaltGraphStore
+from .document import LOCAL_READ_PROFILE_FINGERPRINT
 from .hybrid import HybridVectorGraphStore, StaleIndexError
-from .ontology import LOCAL_READ_PROFILE_FINGERPRINT
 from .readers import GestaltReadSessionFactory, current_commit
 
 SyncMode = Literal["noop", "incremental", "full-rebuild"]
@@ -117,6 +117,15 @@ def inspect_index_status(
         )
     gen_id = entry.get("generation_id")
     indexed_commit = entry.get("commit_horizon")
+    if entry.get("database_id") != graph.database_id:
+        return IndexStatus(
+            ready=False,
+            reason="dataset-changed",
+            graph_commit=head,
+            indexed_commit=indexed_commit,
+            generation_id=gen_id,
+            needs_rebuild=True,
+        )
     gen_key = str(gen_id).removeprefix("sha256:") if isinstance(gen_id, str) else ""
     gen_path = index_dir / gen_key if gen_key else None
     retired_path = index_dir / f"{gen_key}.retired" if gen_key else None
@@ -216,7 +225,7 @@ def _load_previous_generation(
 
 def _try_delta_items(
     active_reader: KnowledgeReader,
-    scope: GraphScope,
+    scope: ReadView,
     prev_commit: int,
     prev_items: dict[str, IndexItem],
 ) -> tuple[dict[str, IndexItem], int] | None:
@@ -354,7 +363,7 @@ def _classify_item_diff(
 def run_incremental_sync(
     graph: GestaltGraphStore,
     index_dir: Path,
-    scope: GraphScope,
+    scope: ReadView,
     config: IndexerConfig,
     embedder: EmbeddingModel,
     ledger: BudgetLedger,
@@ -381,6 +390,8 @@ def run_incremental_sync(
         raise ValueError("ann_threshold must be an integer >= 2")
     commit_horizon = scope.snapshot.commit_horizon
     assert commit_horizon is not None
+    if prev_entry is not None and prev_entry.get("database_id") != scope.snapshot.database_id:
+        prev_entry = None
     prev_gen_id = None if prev_entry is None else prev_entry.get("generation_id")
     prev_commit = None if prev_entry is None else prev_entry.get("commit_horizon")
 
@@ -407,6 +418,7 @@ def run_incremental_sync(
                         )
                     if (
                         manifest.identity.generation_id == prev_gen_id
+                        and manifest.identity.scope_fingerprint == scope.fingerprint
                         and manifest.identity.configuration == expected_cfg
                     ):
                         LanceDBHybridIndex.open(prev_path, manifest.identity, embedder)
@@ -499,7 +511,6 @@ def run_incremental_sync(
                 config=config,
                 backend=LanceDBHybridIndex,
                 embedder=embedder,
-                allow_proposed=True,
             )
             owner = HybridVectorGraphStore(graph, index_dir, indexer)
             new_gen_id = delta_identity.generation_id
@@ -509,7 +520,6 @@ def run_incremental_sync(
                 config=config,
                 backend=LanceDBHybridIndex,
                 embedder=embedder,
-                allow_proposed=True,
             )
             owner = HybridVectorGraphStore(graph, index_dir, indexer)
             if reader is not None:
@@ -527,7 +537,6 @@ def run_incremental_sync(
                         config=config,
                         backend=LanceDBHybridIndex,
                         embedder=embedder,
-                        allow_proposed=True,
                     )
                     owner = HybridVectorGraphStore(graph, index_dir, indexer)
                     updated_identity = prepared.identity.model_copy(
@@ -600,6 +609,7 @@ def run_incremental_sync(
 
         entry: dict[str, Any] = {
             "generation_id": new_gen_id,
+            "database_id": scope.snapshot.database_id,
             "valid_time": scope.snapshot.point.valid_time.isoformat(),
             "info_horizon": scope.snapshot.point.info_horizon.isoformat(),
             "commit_horizon": commit_horizon,

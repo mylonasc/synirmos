@@ -23,15 +23,16 @@ from ...core.graph import (
     GraphWriteBatch,
     RelationshipWrite,
     WriteContext,
+    WriteHistoryLimits,
     WriteLimits,
     WriteOperation,
 )
 from ...core.ports.graph import WriteReceipt
-from ..errors import GraphError, IndexNotReadyError
+from ..errors import GraphError, IndexNotReadyError, WritePolicyError
 from ..profiles import require_capabilities, validate_record
-from ..write_admission import WriteHistoryLimits, WritePolicyError, WriteScope
 
 if TYPE_CHECKING:
+    from ..write_policy import WritePolicy
     from .gestaltdb import GestaltGraphStore
 
 FORMAT = "synirmos-neutral-graph-v1"
@@ -224,7 +225,7 @@ class _Admission:
     """One transaction's bounded native-history admission and decode reuse."""
 
     db: GraphDB
-    policy: WriteScope
+    policy: WritePolicy | None
     limits: WriteHistoryLimits
     audits: dict[str, StoredWrite] = field(default_factory=dict)
     commits: dict[int, Mapping] = field(default_factory=dict)
@@ -263,7 +264,8 @@ class _Admission:
         except ValueError as exc:
             raise WriteConflictError("Invalid neutral audit payload") from exc
         _verify_version(audit, version)
-        self.policy.check(audit.write.visibility)
+        if self.policy is not None:
+            self.policy.check(audit.write.visibility)
         self.audits[version.version_id] = audit
         return audit
 
@@ -324,11 +326,13 @@ class GestaltGraphWriter:
         owner: GestaltGraphStore,
         *,
         profile: GraphProfile,
-        policy: WriteScope,
+        policy: WritePolicy | None = None,
         limits: WriteLimits | None = None,
         history_limits: WriteHistoryLimits | None = None,
     ) -> None:
         owner._ensure_open("borrow the neutral writer")
+        if owner._local_dataset != (policy is None):
+            raise WritePolicyError("Only local workspaces write without a hosted policy")
         db = owner._db
         if (
             db.manifest.get("backend", {}).get("name") != "lmdb"
@@ -339,7 +343,11 @@ class GestaltGraphWriter:
             )
         self._owner = owner
         self.profile = GraphProfile.model_validate(profile.model_dump(mode="json"))
-        self.policy = WriteScope.model_validate(policy.model_dump(mode="json"))
+        if policy is not None:
+            from ..write_policy import WritePolicy
+
+            policy = WritePolicy.model_validate(policy.model_dump(mode="json"))
+        self.policy = policy
         self.limits = WriteLimits.model_validate((limits or WriteLimits()).model_dump(mode="json"))
         self.history_limits = WriteHistoryLimits.model_validate(
             (history_limits or WriteHistoryLimits()).model_dump(mode="json")
@@ -355,7 +363,10 @@ class GestaltGraphWriter:
             )
         if batch.context.mapping != self.profile.mapping:
             raise WriteConflictError("Write context mapping differs from writer profile")
-        if batch.context.ontology_release != self.policy.ontology_release:
+        if (
+            self.policy is not None
+            and batch.context.ontology_release != self.policy.ontology_release
+        ):
             raise WritePolicyError("Write context ontology release differs from trusted policy")
         writes = tuple(
             StoredWrite.stamped(context=batch.context, write=w, knowledge_stamped=True)
@@ -370,7 +381,8 @@ class GestaltGraphWriter:
             raise WriteConflictError("One batch cannot write the same logical destination twice")
         for audit in writes:
             validate_record(audit.write, self.profile)
-            self.policy.check(audit.write.visibility)
+            if self.policy is not None:
+                self.policy.check(audit.write.visibility)
         return writes
 
     def _fresh(self, writes: tuple[StoredWrite, ...], admission: _Admission) -> list[StoredWrite]:
@@ -496,7 +508,7 @@ class GestaltGraphWriter:
             for endpoint in (audit.write.source_id, audit.write.target_id):
                 node = proposed.get(endpoint) or admission.destination("node", endpoint)
                 if node is None or node.write.intent.operation == WriteOperation.RETRACT:
-                    raise WritePolicyError("Relationship endpoint is missing or retracted")
+                    raise WriteConflictError("Relationship endpoint is missing or retracted")
 
     @staticmethod
     def _encoded_bytes(db: GraphDB, fresh: list[StoredWrite], metadata: dict) -> int:
@@ -510,15 +522,19 @@ class GestaltGraphWriter:
         return payload_bytes
 
     def _metadata(self, writes: list[StoredWrite], context: WriteContext) -> dict:
-        return {
+        metadata = {
             "synirmos_graph": {
                 "format": FORMAT,
                 "intents": {a.version_id: a.model_dump_json() for a in writes},
             },
-            "principal_id": self.policy.principal_id,
-            "authorization_fingerprint": self.policy.authorization_fingerprint,
             "run_id": context.run_id,
         }
+        if self.policy is not None:
+            metadata.update(
+                principal_id=self.policy.principal_id,
+                authorization_fingerprint=self.policy.authorization_fingerprint,
+            )
+        return metadata
 
     def encoded_payload_bytes(self, batch: GraphWriteBatch) -> int:
         """Exact conservative application-byte admission used by the packer.

@@ -518,7 +518,6 @@ def benchmark_abox_scaling(
                 t_pg = perf_counter()
                 _ = select_prior_context(
                     kb._graph,
-                    kb._storage_scope,
                     kb._index_dir,
                     strategy="graph",
                     passage_text=query_text,
@@ -534,7 +533,6 @@ def benchmark_abox_scaling(
                 t_ph = perf_counter()
                 _ = select_prior_context(
                     kb._graph,
-                    kb._storage_scope,
                     kb._index_dir,
                     strategy="hybrid",
                     passage_text=query_text,

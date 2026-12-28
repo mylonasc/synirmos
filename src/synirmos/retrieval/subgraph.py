@@ -33,16 +33,15 @@ from ..core.temporal import ReadPoint
 from ..embeddings.hybrid import EmbeddingModel
 from ..processing.ontology.models import OntologyRelease
 from ..storage.backends.gestaltdb import GestaltGraphStore
-from ..storage.ontology import LOCAL_READ_PROFILE_FINGERPRINT
+from ..storage.document import LOCAL_READ_PROFILE_FINGERPRINT
 from ..storage.readers import GestaltReadSessionFactory, current_commit
-from ..storage.write_admission import WriteScope
 from .common import positive_edge
 from .context import RetrievalMode
 from .filters import CompiledFilter, compile_filter
 from .local import (
+    local_read_view,
     resolve_read_point,
     retrieve_local,
-    scope_for_pin,
 )
 from .reasoning import resolve_entity_types
 
@@ -766,7 +765,6 @@ def _load_structure_for_page_current(
 
 def _read_historical_subgraph(
     graph: GestaltGraphStore,
-    policy: WriteScope,
     point: ReadPoint,
     *,
     document_id: str | None,
@@ -788,7 +786,7 @@ def _read_historical_subgraph(
     with GestaltReadSessionFactory(graph).open_pinned(
         point=point,
         graph_profile_fingerprint=LOCAL_READ_PROFILE_FINGERPRINT,
-        scope_builder=lambda pin: scope_for_pin(policy, pin),
+        scope_builder=local_read_view,
     ) as session:
         full = session.reader.read(
             ContextRequest(subject_id="subgraph:historical", scope=session.scope)
@@ -919,7 +917,6 @@ def _read_historical_subgraph(
 
 def read_local_subgraph(
     graph: GestaltGraphStore,
-    policy: WriteScope,
     index_dir: Path,
     *,
     embedder: EmbeddingModel | None = None,
@@ -1024,7 +1021,6 @@ def read_local_subgraph(
         if clean_query is not None:
             ret = retrieve_local(
                 graph,
-                policy,
                 index_dir,
                 clean_query,
                 mode=query_mode,
@@ -1052,7 +1048,6 @@ def read_local_subgraph(
         if local_pin.is_historical:
             raw_nodes, raw_edges, hist_ev_map, fanout_truncated = _read_historical_subgraph(
                 graph,
-                policy,
                 local_pin.point,
                 document_id=document_id,
                 revision_id=revision_id,

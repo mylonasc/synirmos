@@ -5,9 +5,13 @@ from datetime import UTC, datetime, timedelta
 import pytest
 
 from synirmos import KnowledgeBase
-from synirmos.core.graph import ApprovalStatus
+from synirmos.core.context import ContextRequest
+from synirmos.core.graph import ApprovalStatus, ReadView
+from synirmos.core.temporal import ReadPoint
 from synirmos.governance import Synirmos
-from synirmos.storage.errors import GraphClosedError
+from synirmos.storage.document import document_profile
+from synirmos.storage.errors import GraphClosedError, WritePolicyError
+from synirmos.storage.readers import GestaltReadSessionFactory
 
 
 def test_capture_reopen_and_redelivery(tmp_path):
@@ -67,6 +71,54 @@ def test_unrecognized_governed_and_redirected_roots_fail_closed(tmp_path):
         pytest.fail("followed a redirected graph")
     (local / "graph").unlink()
     (tmp_path / "moved").rename(local / "graph")
-    (local / ".synirmos-local-v1").write_text("0" * 32)
+    (local / ".synirmos-local-v2").write_text("0" * 32)
     with pytest.raises(ValueError, match="intact"), KnowledgeBase.open(local):
         pytest.fail("opened mismatched store")
+
+
+def test_local_workspace_uses_neutral_view_and_commits_without_actor_fields(tmp_path):
+    with KnowledgeBase.open(tmp_path) as kb:
+        doc = kb.ingest_text("Committed local text", key="note").document
+        with kb._read_at(doc.observed_at) as reader:
+            view = reader.scope
+            assert type(view) is ReadView
+            request = ContextRequest(subject_id="lookup", scope=view)
+            assert ContextRequest.model_validate_json(request.model_dump_json()).scope == view
+            assert set(view.model_dump()) == {"schema_version", "snapshot", "limits"}
+            assert doc.document_id in {row.entity_id for row in reader.read(request).entities}
+        commit = kb._graph._db.temporal.get_temporal_commit(view.snapshot.commit_horizon)
+        assert "principal_id" not in commit.metadata
+        assert "authorization_fingerprint" not in commit.metadata
+
+
+def test_neutral_view_and_writer_do_not_open_a_hosted_graph(tmp_path):
+    with Synirmos.open(tmp_path) as hosted:
+        graph = hosted._store
+        now = datetime.now(UTC)
+        factory = GestaltReadSessionFactory(graph)
+        profile = document_profile()
+        pin = factory.pin(
+            point=ReadPoint(valid_time=now, info_horizon=now),
+            graph_profile_fingerprint=profile.fingerprint,
+        )
+        with pytest.raises(ValueError, match="requires an opened local workspace"):
+            factory.open(ReadView(snapshot=pin))
+        with pytest.raises(WritePolicyError, match="Only local workspaces"):
+            graph.writer(profile=profile)
+
+
+def test_legacy_workspace_is_refused_without_modification(tmp_path):
+    with KnowledgeBase.open(tmp_path) as kb:
+        kb.ingest_text("Existing text", key="note")
+    for root in (tmp_path, tmp_path / "graph"):
+        (root / ".synirmos-local-v2").rename(root / ".synirmos-local-v1")
+    before = {p.relative_to(tmp_path): p.read_bytes() for p in tmp_path.rglob("*") if p.is_file()}
+    with pytest.raises(ValueError, match="Unsupported local workspace v1"):
+        with KnowledgeBase.open(tmp_path):
+            pytest.fail("opened an old local format")
+    with pytest.raises(ValueError, match="local workspace as a governed store"):
+        with Synirmos.open(tmp_path / "graph"):
+            pytest.fail("adopted old data as hosted")
+    assert before == {
+        p.relative_to(tmp_path): p.read_bytes() for p in tmp_path.rglob("*") if p.is_file()
+    }

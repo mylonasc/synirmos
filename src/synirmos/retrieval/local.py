@@ -12,7 +12,7 @@ from typing import Any
 
 from ..core.budgets import BudgetLedger
 from ..core.context import ContextRequest, EvidenceRecord, KnowledgeQuery, ResultStatus
-from ..core.graph import EntityRecord, GraphScope, RelationshipRecord
+from ..core.graph import EntityRecord, ReadView, RelationshipRecord, SnapshotPin
 from ..core.limits import ReadLimitError, ReadLimits
 from ..core.logging import get_logger, log_stage
 from ..core.models import Budgets
@@ -30,6 +30,7 @@ from ..embeddings.hybrid import (
 )
 from ..processing.ontology.models import OntologyRelease
 from ..storage.backends.gestaltdb import GestaltGraphStore
+from ..storage.document import LOCAL_READ_PROFILE_FINGERPRINT
 from ..storage.hybrid import ScopedGraphCandidates, StaleIndexError
 from ..storage.index_sync import (
     ANN_AUTO_THRESHOLD,
@@ -42,9 +43,7 @@ from ..storage.index_sync import (
     retire_local_generation,
     run_incremental_sync,
 )
-from ..storage.ontology import LOCAL_READ_PROFILE_FINGERPRINT
 from ..storage.readers import GestaltReadSessionFactory, current_commit
-from ..storage.write_admission import WriteScope
 from .common import positive_edge
 from .context import (
     RetrievalContext,
@@ -329,40 +328,23 @@ def _embedder_config(
     )
 
 
-def scope_for_pin(
-    policy: WriteScope,
-    pin,
-    *,
-    limits: ReadLimits = LOCAL_RETRIEVAL_READ_LIMITS,
-) -> GraphScope:
-    return GraphScope(
-        principal_id=policy.principal_id,
-        authorization_fingerprint=policy.authorization_fingerprint,
-        snapshot=pin,
-        collection_ids=policy.collection_ids,
-        source_instances=policy.source_instances,
-        approvals=policy.approvals,
-        limits=limits,
-    )
+def local_read_view(pin: SnapshotPin) -> ReadView:
+    return ReadView(snapshot=pin, limits=LOCAL_RETRIEVAL_READ_LIMITS)
 
 
-_scope_for_pin = scope_for_pin
-
-
-def _local_scope(
+def _local_view(
     graph: GestaltGraphStore,
-    policy: WriteScope,
     point: ReadPoint,
     *,
     through_commit: int | None = None,
     limits: ReadLimits = LOCAL_RETRIEVAL_READ_LIMITS,
-) -> GraphScope:
+) -> ReadView:
     pin = GestaltReadSessionFactory(graph).pin(
         point=point,
         graph_profile_fingerprint=LOCAL_READ_PROFILE_FINGERPRINT,
         through_commit=through_commit,
     )
-    return _scope_for_pin(policy, pin, limits=limits)
+    return ReadView(snapshot=pin, limits=limits)
 
 
 def _load_pins(index_dir: Path) -> dict[str, Any]:
@@ -461,7 +443,6 @@ def _clear_pending(index_dir: Path) -> None:
 
 def sync_local_index(
     graph: GestaltGraphStore,
-    policy: WriteScope,
     index_dir: Path,
     *,
     embedder: EmbeddingModel | None,
@@ -499,6 +480,7 @@ def sync_local_index(
     if (
         not force_rebuild
         and prev_entry is not None
+        and prev_entry.get("database_id") == graph.database_id
         and prev_entry.get("commit_horizon") == head
         and prev_entry.get("ontology_fingerprint") == ontology_fingerprint
         and prev_entry.get("embedder_fingerprint") == config.embedding_fingerprint
@@ -519,6 +501,7 @@ def sync_local_index(
                 )
                 if (
                     manifest.identity.generation_id == prev_gen_id
+                    and manifest.identity.scope_fingerprint == prev_entry.get("scope_fingerprint")
                     and manifest.identity.configuration == expected_cfg
                 ):
                     LanceDBHybridIndex.open(prev_path, manifest.identity, embedder)
@@ -563,6 +546,7 @@ def sync_local_index(
         pending = _load_pending(index_dir)
         if (
             isinstance(pending, dict)
+            and pending.get("database_id") == graph.database_id
             and pending.get("commit_horizon") == head
             and pending.get("ontology_fingerprint") == ontology_fingerprint
             and pending.get("embedder_fingerprint") == config.embedding_fingerprint
@@ -576,6 +560,7 @@ def sync_local_index(
             _save_pending(
                 index_dir,
                 {
+                    "database_id": graph.database_id,
                     "commit_horizon": head,
                     "valid_time": active_point.valid_time.isoformat(),
                     "info_horizon": active_point.info_horizon.isoformat(),
@@ -599,7 +584,7 @@ def sync_local_index(
     with GestaltReadSessionFactory(graph).open_pinned(
         point=active_point,
         graph_profile_fingerprint=LOCAL_READ_PROFILE_FINGERPRINT,
-        scope_builder=lambda pin: _scope_for_pin(policy, pin),
+        scope_builder=local_read_view,
     ) as session:
         _, report = run_incremental_sync(
             graph,
@@ -959,6 +944,8 @@ def _resolve_pin_entry(
         entry = pins.get("current")
         if entry is None:
             raise StaleIndexError("No search index built for this workspace; call kb.sync_index()")
+    if entry.get("database_id") != graph.database_id:
+        raise StaleIndexError("Index belongs to a different dataset; call kb.sync_index()")
     if entry.get("ontology_fingerprint") != ontology_fingerprint:
         raise StaleIndexError("Ontology changed since index was built; call kb.sync_index()")
     saved_config = IndexerConfig.model_validate(entry["indexer_config"])
@@ -1195,7 +1182,6 @@ def _expand_indexed_hops(
 
 def _retrieve_indexed_local(
     graph: GestaltGraphStore,
-    policy: WriteScope,
     index_dir: Path,
     query: str,
     plan: _QueryPlan,
@@ -1234,7 +1220,6 @@ def _retrieve_indexed_local(
         config=config,
         backend=LanceDBHybridIndex,
         embedder=active_embedder,
-        allow_proposed=True,
     )
     owner = HybridVectorGraphStore(graph, index_dir, indexer)
     ledger = _sync_budget()
@@ -1245,7 +1230,7 @@ def _retrieve_indexed_local(
     with owner.open_candidates_pinned(
         point=pinned_point,
         graph_profile_fingerprint=LOCAL_READ_PROFILE_FINGERPRINT,
-        scope_builder=lambda pin: _scope_for_pin(policy, pin),
+        scope_builder=local_read_view,
         generation_id=entry["generation_id"],
         ledger=ledger,
         through_commit=entry["commit_horizon"],
@@ -1493,7 +1478,6 @@ def _expand_graph_hops(
 
 def _retrieve_graph_local(
     graph: GestaltGraphStore,
-    policy: WriteScope,
     query: str,
     plan: _QueryPlan,
     *,
@@ -1526,7 +1510,7 @@ def _retrieve_graph_local(
     with GestaltReadSessionFactory(graph).open_pinned(
         point=local_pin.point,
         graph_profile_fingerprint=LOCAL_READ_PROFILE_FINGERPRINT,
-        scope_builder=lambda pin: _scope_for_pin(policy, pin),
+        scope_builder=local_read_view,
     ) as session:
         scope = session.scope
         reader = session.reader
@@ -1634,7 +1618,6 @@ def _retrieve_graph_local(
 
 def retrieve_local(
     graph: GestaltGraphStore,
-    policy: WriteScope,
     index_dir: Path,
     query: str = "",
     *,
@@ -1701,7 +1684,6 @@ def retrieve_local(
         if mode == "graph":
             result = _retrieve_graph_local(
                 graph,
-                policy,
                 query,
                 plan,
                 local_pin=local_pin,
@@ -1717,7 +1699,6 @@ def retrieve_local(
         else:
             result = _retrieve_indexed_local(
                 graph,
-                policy,
                 index_dir,
                 query,
                 plan,
