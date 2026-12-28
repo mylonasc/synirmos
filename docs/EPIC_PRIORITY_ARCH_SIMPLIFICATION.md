@@ -42,8 +42,8 @@ a person or merge decision. Verified local/hosted isolation and reopening a
 pre-refactor graph with its existing index. Source: 54,006 physical lines
 (43,425 source lines in `scripts/metrics.py`); tests: 38,249 lines; Markdown:
 6,191 lines. [PR #240](https://github.com/mylonasc/synirmos/pull/240) is open for
-review: 1,296 library/example cases and 54 Studio cases passed; 3 opt-in model
-tests skipped. Reviewed-identity search remains tracked in [#239](https://github.com/mylonasc/synirmos/issues/239).
+review. The full gate passed (91.04% coverage, 1,296 library/example tests, 3 opt-in
+skips, installed-wheel smoke), as did 54 Studio tests. Reviewed-identity search: [#239](https://github.com/mylonasc/synirmos/issues/239).
 
 ## Decision and motivation
 
