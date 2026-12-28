@@ -9,10 +9,9 @@ from time import monotonic, sleep
 
 from fastapi.testclient import TestClient
 from kg_onto_studio_full import queued_passages, workspace
+from kg_onto_studio_full.job_runtime import TaskProgress
 from kg_onto_studio_full.main import create_app
 from kg_onto_studio_full.workspace import Workbench
-
-from synirmos.governance import TaskProgress
 
 JOBS = "/api/jobs"
 SUBMIT = JOBS + "/extract"

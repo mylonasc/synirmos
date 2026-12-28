@@ -11,6 +11,19 @@ from threading import Event
 from time import monotonic, sleep
 
 import pytest
+from kg_onto_studio_full.job_runtime.extraction_jobs import (
+    EXTRACT,
+    LINK,
+    STAGE,
+    PassageArtifacts,
+    PassageJobHandlers,
+    PreparedExtraction,
+    PreparedLinking,
+    extraction_input_ref,
+    linking_input_ref,
+)
+from kg_onto_studio_full.job_runtime.job_worker import JobDispatcher
+from kg_onto_studio_full.job_runtime.jobs import Dependency, JobSpec, SqliteJobQueue, TaskSpec
 from langchain_core.language_models.fake_chat_models import GenericFakeChatModel
 from langchain_core.messages import AIMessage
 
@@ -42,19 +55,6 @@ from synirmos.extraction.profiles import profile_for_extractor
 from synirmos.extraction.schema import ExtractionSchema
 from synirmos.processing.agentic import AgentCache, JereLimits, ProposerVocabulary
 from synirmos.resolution.linking import ExactNameEntityLinker
-from synirmos.runtime.extraction_jobs import (
-    EXTRACT,
-    LINK,
-    STAGE,
-    PassageArtifacts,
-    PassageJobHandlers,
-    PreparedExtraction,
-    PreparedLinking,
-    extraction_input_ref,
-    linking_input_ref,
-)
-from synirmos.runtime.job_worker import JobDispatcher
-from synirmos.runtime.jobs import Dependency, JobSpec, SqliteJobQueue, TaskSpec
 from synirmos.staging.store import StagingStore
 
 FINGERPRINT = json_fingerprint("local:authorized-config-v1")

@@ -32,7 +32,7 @@ from synirmos import KnowledgeBase, Ontology, Pipeline, RetrievalContext, load_c
 from synirmos.enrichment import parse_enriched
 from synirmos.extraction.fakes import CapitalizedMentionFake
 from synirmos.extraction.simple import extract
-from synirmos.governance import JobDispatcher, SqliteJobQueue, Synirmos
+from synirmos.governance import Synirmos
 from synirmos.core.models import RuntimeConfig
 from synirmos.core.contracts import ArtifactSpec, SourceKey, json_fingerprint
 from synirmos.core.documents import ContentReference, DocumentRevision, TextDocument
@@ -173,7 +173,7 @@ with KnowledgeBase.open(kb_dir, ontology=kb_ontology) as kb:
     assert ctx.citations
 assert not list(kb_dir.rglob("*.sqlite3"))
 assert not list(kb_dir.rglob("*.jsonl"))
-assert all(obj is not None for obj in (JobDispatcher, SqliteJobQueue, Synirmos))
+assert Synirmos is not None
 print("Installed-wheel smoke test passed without source checkout or examples.")
 '''
     code = code.replace("EXPECTED_VERSION", repr(version))

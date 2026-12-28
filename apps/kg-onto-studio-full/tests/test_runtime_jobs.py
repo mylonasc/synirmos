@@ -4,9 +4,7 @@ from sqlite3 import connect
 from threading import Barrier
 
 import pytest
-from pydantic import ValidationError
-
-from synirmos.runtime.jobs import (
+from kg_onto_studio_full.job_runtime.jobs import (
     Dependency,
     JobQueueError,
     JobSpec,
@@ -14,6 +12,7 @@ from synirmos.runtime.jobs import (
     TaskResult,
     TaskSpec,
 )
+from pydantic import ValidationError
 
 START = datetime(2026, 1, 1, tzinfo=UTC)
 

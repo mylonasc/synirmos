@@ -12,7 +12,9 @@ from fastapi.encoders import jsonable_encoder
 
 from synirmos.core.contracts import json_fingerprint
 from synirmos.core.graph import GraphScope
-from synirmos.governance import (
+
+from . import models, queued_passages, workflow
+from .job_runtime import (
     Dependency,
     JobDispatcher,
     JobQueueError,
@@ -24,8 +26,6 @@ from synirmos.governance import (
     TaskResult,
     TaskSpec,
 )
-
-from . import models, queued_passages, workflow
 from .workspace import Missing, Workspace, now, point
 
 KIND = "job"

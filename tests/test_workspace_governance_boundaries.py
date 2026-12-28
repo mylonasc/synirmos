@@ -169,7 +169,7 @@ def test_synchronous_extraction_and_linking_without_job_queue() -> None:
 
 def test_governance_namespace_isolated_from_local_workspace(tmp_path: Path) -> None:
     """synirmos.governance exposes explicit governed & queue APIs and isolates store formats."""
-    assert {"Synirmos", "SqliteJobQueue", "JobDispatcher", "StagingStore"} <= set(dir(gov))
+    assert {"Synirmos", "StagingStore"} <= set(dir(gov))
     with pytest.raises(AttributeError):
         _ = gov.NoSuchGovernanceExport
 
@@ -247,13 +247,6 @@ def test_governance_namespace_isolated_from_local_workspace(tmp_path: Path) -> N
     with pytest.raises(ValueError, match="local workspace"):
         with KnowledgeBase.open(governed_dir):
             pass
-
-    queue = gov.SqliteJobQueue(tmp_path / "jobs.sqlite3")
-    queue.submit(gov.JobSpec(job_id="j1", tasks=(gov.TaskSpec(task_id="t1", kind="extract"),)))
-    claim = queue.claim()
-    assert claim is not None and claim.spec.task_id == "t1"
-    queue.finish(claim, gov.TaskResult(output_ref="ok"))
-    assert queue.snapshot("j1").tasks[0].status == "succeeded"
 
 
 def test_incompatible_and_corrupted_stores_refused_without_destructive_upgrade(

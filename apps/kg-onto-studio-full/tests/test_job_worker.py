@@ -7,10 +7,8 @@ from threading import Event
 from time import monotonic, sleep
 
 import pytest
-from pydantic import ValidationError
-
-from synirmos.runtime.job_worker import JobDispatcher
-from synirmos.runtime.jobs import (
+from kg_onto_studio_full.job_runtime.job_worker import JobDispatcher
+from kg_onto_studio_full.job_runtime.jobs import (
     _APPLICATION_ID,
     _SCHEMA,
     Dependency,
@@ -23,6 +21,7 @@ from synirmos.runtime.jobs import (
     TaskResult,
     TaskSpec,
 )
+from pydantic import ValidationError
 
 
 def task(name, **kwargs):
