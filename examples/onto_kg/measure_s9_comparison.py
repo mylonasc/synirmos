@@ -24,17 +24,11 @@ from . import reference_workloads as s0_workloads
 from . import s0_migrated as s9_workloads
 
 ROOT = Path(__file__).resolve().parents[2]
-GOVERNANCE_NAMES = frozenset(
+STAGING_NAMES = frozenset(
     {
-        "Synirmos",
-        "KnowledgeStore",
-        "KnowledgePublisher",
-        "WritePolicy",
-        "TrustedAccess",
+        "KnowledgeStaging",
         "StagingStore",
         "ReviewDecision",
-        "SqliteJobQueue",
-        "JobDispatcher",
     }
 )
 
@@ -70,7 +64,7 @@ def _count_user_code_lines(path: Path) -> dict[str, object]:
     return {
         "file": path.relative_to(ROOT).as_posix(),
         "total_nonblank_lines": len(non_empty_code),
-        "governance_objects": sorted(imports & GOVERNANCE_NAMES),
+        "opt_in_staging_objects": sorted(imports & STAGING_NAMES),
     }
 
 

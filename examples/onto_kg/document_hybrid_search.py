@@ -32,11 +32,9 @@ from synirmos.core.extraction import (
 )
 from synirmos.core.graph import (
     ApprovalStatus,
-    GraphScope,
     GraphWriteBatch,
+    ReadView,
     RelationshipRecord,
-    ScopeGrant,
-    ScopeRequest,
     Visibility,
 )
 from synirmos.core.limits import ReadLimits
@@ -58,9 +56,8 @@ from synirmos.parsing.chunking import ChunkingSettings, LangChainChunker
 from synirmos.parsing.text import TextParser
 from synirmos.resolution import ResolutionMap
 from synirmos.retrieval.graph_hybrid import DEFAULT_PROJECTION, GraphHybridIndexer
-from synirmos.runtime.publication import publish_approved
 from synirmos.sources.text_document import capture_text
-from synirmos.staging.store import StagingStore
+from synirmos.staging import StagingStore
 from synirmos.storage.backends.gestaltdb import GestaltGraphStore
 from synirmos.storage.batches import iter_write_batches
 from synirmos.storage.hybrid import HybridVectorGraphStore
@@ -68,7 +65,6 @@ from synirmos.storage.mappings.document import DocumentMapper
 from synirmos.storage.mappings.evidence import EvidenceMapper
 from synirmos.storage.mappings.resolved import ResolvedMapper
 from synirmos.storage.readers import GestaltReadSessionFactory
-from synirmos.storage.write_policy import WritePolicy
 
 ASSET = Path(__file__).with_name("assets") / "retrieval_augmented_generation.txt"
 REVISION = "1388271822"
@@ -322,18 +318,9 @@ def ingest(graph, root, captured, now, *, extractor_name, chunk_characters, **gl
     resolved = ResolvedMapper(domain_predicates=domain_predicates)
     evidence = EvidenceMapper()
     # Bounded walkthrough budget: sized for the 3-paragraph fixture (tens of
-    # entities/relations plus evidence), not a general scale claim. Both the
-    # grant and the request carry it, since the effective scope intersects them.
+    # entities/relations plus evidence), not a general scale claim.
     scope_limits = ReadLimits(max_results=500, max_output_bytes=512 * 1024)
-    authority = dict(
-        principal_id="demo:host",
-        authorization_fingerprint=json_fingerprint(RUN),
-        collection_ids=(lexical.collection_id, resolved.collection_id),
-        source_instances=(SOURCE, resolved.source_instance),
-        approvals=(ApprovalStatus.APPROVED,),
-    )
-    policy = WritePolicy(**authority)
-    writer = graph.writer(profile=lexical.profile, policy=policy)
+    writer = graph.writer(profile=lexical.profile)
     for batch in iter_write_batches(
         lexical.project(captured.revision, parsed, chunks, captured.data),
         context=lexical.context(run_id=RUN, capture_id=REVISION),
@@ -345,15 +332,13 @@ def ingest(graph, root, captured, now, *, extractor_name, chunk_characters, **gl
     point = ReadPoint(valid_time=now, info_horizon=now)
     factory = GestaltReadSessionFactory(graph)
 
-    def scoped_view():
+    def scoped_view() -> ReadView:
         pin = factory.pin(
             point=point,
             graph_profile_fingerprint=resolved.profile.fingerprint,
             ontology_release=schema_release,
         )
-        return ScopeGrant(snapshot=pin, limits=scope_limits, **authority).restrict(
-            ScopeRequest(point=point, limits=scope_limits)
-        )
+        return ReadView(snapshot=pin, limits=scope_limits)
 
     graph.prepare_reads()
     exposure = ExposureSet(scope=scoped_view())
@@ -414,14 +399,16 @@ def ingest(graph, root, captured, now, *, extractor_name, chunk_characters, **gl
                 ),
             ),
         )
+        from synirmos.runtime.publication import publish_approved
+
         publish_approved(
             staging=staging,
             staged_id=staged_id,
             resolution=resolution,
             mapper=resolved,
             evidence_mapper=evidence,
-            resolved_writer=graph.writer(profile=resolved.profile, policy=policy),
-            evidence_writer=graph.writer(profile=evidence.profile, policy=policy),
+            resolved_writer=graph.writer(profile=resolved.profile),
+            evidence_writer=graph.writer(profile=evidence.profile),
             schema=schema,
             reads={captured.revision.revision_id: captured.data},
             run_id=RUN,
@@ -438,7 +425,7 @@ def ingest(graph, root, captured, now, *, extractor_name, chunk_characters, **gl
 
 
 def render_graphs(
-    graph: GestaltGraphStore, scope: GraphScope, hit: RelationshipRecord, quote: str, output: Path
+    graph: GestaltGraphStore, scope: ReadView, hit: RelationshipRecord, quote: str, output: Path
 ) -> None:
     """Compare the full scoped snapshot and the hit's one-hop selection."""
     with GestaltReadSessionFactory(graph).open(scope) as session:

@@ -56,7 +56,7 @@ The example relies on Synirmos's separation of **story valid time** from
 
 ## 2. Reasoning Demonstrations (Zero Direct `gestaltdb` Imports)
 
-All reasoning executes through `Session.reasoning(frozen_reads=...)` over one
+All reasoning executes through `kb.reasoning(session, frozen_reads=...)` over one
 single LMDB store:
 
 1. **Point Entailment + Pinned Narrative `RulePack` + Read-Time `SameAs`**:
@@ -107,7 +107,7 @@ identified 9 gaps (`G1`–`G9`). Every gap is now closed natively in Synirmos
 
 | Gap (0.4.0) | Native Solution Used in `0.6.1` |
 | --- | --- |
-| **G1** No reasoning port / session API | `Session.reasoning()` (`GestaltPointReasoningSession`) with automatic `ProofStep` / `ProofLeaf` / `QuoteCitation` |
+| **G1** No reasoning port / session API | `kb.reasoning(session)` (`GestaltPointReasoningSession`) with automatic `ProofStep` / `ProofLeaf` / `QuoteCitation` |
 | **G2** Only 4 ontology axioms & no versioned rule packs | `PropertyEntailment` (`transitive`, `symmetric`, `inverse_of`), `PropertyChainDeclaration`, and pinned `RulePack` (`kg.publish_rule_pack`) |
 | **G3** No typed domain attributes | `DatatypeProperty` (`onto:chapter_number`, `onto:is_covert`, `onto:region`) validated via `ExtractionSchema` and stored in `ResolvedMapper` |
 | **G4** Single document-level `ValidInterval` | Per-candidate `valid_interval` on `RelationCandidate` + graph-backed `evaluate_range(window=...)` |
@@ -115,4 +115,4 @@ identified 9 gaps (`G1`–`G9`). Every gap is now closed natively in Synirmos
 | **G6** Retrieval blind to inferred edges & direction | `retrieve(..., include_inferred=True)` and `KnowledgeQuery.direction` conformance |
 | **G7** Single-chunk evidence only | `kg.record_synthesis()` (`SynthesisClaim` / `SynthesisSpan`) with per-revision byte proofs |
 | **G8** Two LMDB stores needed for post-merge replay | Single LMDB store with `kg.merge_entities()` (`ReviewedEqualityMerge`) and read-time `EqualityPolicy()` |
-| **G9** Whole-store read bottleneck & heavy boilerplate | `GestaltScopedReader._audit_cache`, exact-ID `ontology_policy` reads, and `Synirmos.open()` / `ingest_document()` / `KnowledgePublisher` |
+| **G9** Whole-store read bottleneck & heavy boilerplate | `GestaltScopedReader._audit_cache`, exact-ID `ontology_policy` reads, and `KnowledgeBase.open()` / `ingest_document()` / `KnowledgeStaging` |

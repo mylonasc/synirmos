@@ -16,7 +16,7 @@ def test_reference_search_quality_and_work(tmp_path, monkeypatch):
 
     data = measure(tmp_path)
     assert data["correct_quotes"] == data["hits_at_one"] == 6
-    assert data["build"]["embedded_rows"] == 2
+    assert data["build"]["embedded_rows"] == 3
     assert data["repeat_build"].get("embedded_rows", 0) == 0
     queries = [data[f"query{i}"] for i in range(6)]
     assert sum(q.get("embedded_queries", 0) for q in queries) == 1
