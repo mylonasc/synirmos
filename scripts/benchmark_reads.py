@@ -35,8 +35,7 @@ from synirmos.core.documents import TextDocument
 from synirmos.core.extraction import ExtractionOperation, ExtractionProfile, ReviewDecision
 from synirmos.core.graph import (
     ApprovalStatus,
-    ScopeGrant,
-    ScopeRequest,
+    ReadView,
     SnapshotPin,
     Visibility,
 )
@@ -56,6 +55,7 @@ from synirmos.processing.ontology.models import (
 )
 from synirmos.processing.ontology.registry import OntologyRegistry
 from synirmos.resolution import ResolutionMap
+from synirmos.retrieval.retriever import retrieve
 from synirmos.runtime.publication import publish_approved
 from synirmos.sources.text_document import capture_text
 from synirmos.staging.store import StagingStore
@@ -65,8 +65,8 @@ from synirmos.storage.mappings.document import DocumentMapper
 from synirmos.storage.mappings.evidence import EvidenceMapper
 from synirmos.storage.mappings.ontology import GraphOntologyContextProvider, OntologyMapper
 from synirmos.storage.mappings.resolved import ResolvedMapper
+from synirmos.storage.point_reasoning import GestaltPointReasoningSession
 from synirmos.storage.readers import GestaltReadSessionFactory
-from synirmos.storage.write_policy import WritePolicy
 
 AT = datetime(2026, 12, 1, tzinfo=UTC)
 TIMING = RevisionTiming(valid=ValidInterval(start=AT), observed_at=AT, info_horizon=AT)
@@ -146,9 +146,7 @@ def publish_workload(directory: Path, sentences: int = 150) -> dict:
         timing=TIMING,
     )
     point = ReadPoint(valid_time=AT, info_horizon=AT)
-    exposure_scope = ScopeGrant(
-        principal_id="u",
-        authorization_fingerprint=json_fingerprint("a"),
+    exposure_scope = ReadView(
         snapshot=SnapshotPin(
             database_id="bench:db",
             snapshot_id="s:1",
@@ -157,9 +155,7 @@ def publish_workload(directory: Path, sentences: int = 150) -> dict:
             point=point,
             ontology_release="v1",
         ),
-        collection_ids=(COLLECTION,),
-        source_instances=(SOURCE,),
-    ).restrict(ScopeRequest(point=point))
+    )
     profile = ExtractionProfile(
         task=spec("task"),
         model=spec("model"),
@@ -171,30 +167,16 @@ def publish_workload(directory: Path, sentences: int = 150) -> dict:
 
     document_mapper, ontology_mapper, resolved_mapper, evidence_mapper = build_mappers()
     mappers = (document_mapper, ontology_mapper, resolved_mapper)
-    policy = WritePolicy(
-        principal_id="bench",
-        authorization_fingerprint=json_fingerprint("p"),
-        source_instances=tuple(m.source_instance for m in mappers),
-        collection_ids=tuple(m.collection_id for m in mappers),
-        approvals=(ApprovalStatus.APPROVED,),
-    )
-    evidence_policy = WritePolicy(
-        principal_id="bench",
-        authorization_fingerprint=json_fingerprint("p"),
-        source_instances=(SOURCE,),
-        collection_ids=(COLLECTION,),
-        approvals=(ApprovalStatus.APPROVED,),
-    )
 
     started = time.perf_counter()
     with GestaltGraphStore.create(
         GraphSettings(path=str(directory / "g")), run_id="bench", node_indexes=("prov_run_id",)
     ) as store:
         writers = {
-            "document": store.writer(profile=document_mapper.profile, policy=policy),
-            "ontology": store.writer(profile=ontology_mapper.profile, policy=policy),
-            "resolved": store.writer(profile=resolved_mapper.profile, policy=policy),
-            "evidence": store.writer(profile=evidence_mapper.profile, policy=evidence_policy),
+            "document": store.writer(profile=document_mapper.profile),
+            "ontology": store.writer(profile=ontology_mapper.profile),
+            "resolved": store.writer(profile=resolved_mapper.profile),
+            "evidence": store.writer(profile=evidence_mapper.profile),
         }
         for batch in iter_write_batches(
             list(document_mapper.project(captured.revision, parsed, chunks, captured.data)),
@@ -280,16 +262,7 @@ def full_scope(store, mappers: tuple, activation_id: str):
         point=point,
         ontology_release=activation_id,
     )
-    grant = ScopeGrant(
-        principal_id="u",
-        authorization_fingerprint=json_fingerprint("a"),
-        snapshot=pin,
-        collection_ids=(*tuple(m.collection_id for m in mappers), COLLECTION),
-        source_instances=tuple(m.source_instance for m in mappers),
-        approvals=(ApprovalStatus.APPROVED,),
-        limits=bounds,
-    )
-    return grant.restrict(ScopeRequest(point=point, limits=bounds))
+    return ReadView(snapshot=pin, limits=bounds)
 
 
 def timed(fn, repeats: int):
@@ -307,8 +280,6 @@ def timed(fn, repeats: int):
 
 
 def main() -> int:
-    from synirmos.facade import PublishedRelease, Session
-
     with tempfile.TemporaryDirectory(prefix="synirmos-bench-reads-") as tmp:
         built = publish_workload(Path(tmp))
         captured = built.pop("captured")
@@ -353,22 +324,27 @@ def main() -> int:
                 assert policy.activation_id == built["activation_id"]
 
                 before = reader.audit_cache_stats
-                facade = Session(
-                    session,
-                    ontology=PublishedRelease(
-                        release=policy.release, activation_id=policy.activation_id
+                provider = GraphOntologyContextProvider()
+                first, _ = timed(
+                    lambda: retrieve(
+                        "Ada7 works at Acme7", scope, reader=reader, ontology=provider, top_k=3
                     ),
+                    1,
                 )
-                first, _ = timed(lambda: facade.retrieve("Ada7 works at Acme7", top_k=3), 1)
                 repeat, result = timed(
-                    lambda: facade.retrieve("Ada42 works at Acme42", top_k=3), 10
+                    lambda: retrieve(
+                        "Ada42 works at Acme42", scope, reader=reader, ontology=provider, top_k=3
+                    ),
+                    10,
                 )
                 after = reader.audit_cache_stats
                 timings["retrieve_first"] = first
                 timings["retrieve_x10"] = repeat
                 assert result["citations"], "expected cited retrieval"
 
-                reasoning = facade.reasoning(
+                reasoning = GestaltPointReasoningSession(
+                    reader,
+                    provider,
                     frozen_reads={captured.revision.revision_id: captured.data},
                     limits=PointReasoningLimits(max_results=5_000),
                 )
