@@ -110,7 +110,7 @@ Every push and pull request runs `scripts/check.py` across Python 3.11, 3.12, an
 
 ```text
 src/synirmos/
-  workspace.py           # single KnowledgeBase entry point (ingest, staging, ontology evolution, cypher, sync_index, retrieve, reasoning)
+  workspace/             # KnowledgeBase coordinator (kb.py) split by concern: ingest, documents, retrieval, lifecycle, reasoning, models
   ontology.py            # direct Ontology authoring, structural packs, compose, native label maps
   pipeline.py            # declarative Pipeline connecting parsers, ontologies, prior context & extractors
   enrichment.py          # pure Enricher, parse_enriched, ParserRegistry entry points

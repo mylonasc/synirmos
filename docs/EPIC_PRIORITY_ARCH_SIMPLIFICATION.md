@@ -64,6 +64,12 @@ Verified with full library tests (≥90% coverage), 56 example/notebook tests
 (all 24 notebooks + Drammar Sherlock), 120 Studio tests (94 full + 26 studio),
 and installed-wheel smoke.
 
+**Workspace package modularization ([#245](https://github.com/mylonasc/synirmos/issues/245)):**
+Split monolithic `src/synirmos/workspace.py` (2,142 LOC) into the
+`src/synirmos/workspace/` package (`kb.py`, `models.py`, `ingest.py`,
+`documents.py`, `retrieval.py`, `lifecycle.py`, `reasoning.py`) with zero
+breaking API changes and zero duplicated method signatures.
+
 ## Decision and motivation
 
 Synirmos should let a developer answer three questions with the same knowledge base:
