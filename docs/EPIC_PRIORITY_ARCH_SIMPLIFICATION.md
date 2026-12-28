@@ -70,6 +70,14 @@ Split monolithic `src/synirmos/workspace.py` (2,142 LOC) into the
 `documents.py`, `retrieval.py`, `lifecycle.py`, `reasoning.py`) with zero
 breaking API changes and zero duplicated method signatures.
 
+**Repository demo ([#213](https://github.com/mylonasc/synirmos/issues/213), [draft PR #215](https://github.com/mylonasc/synirmos/pull/215)):** [commit-pinned search, navigation, and exact lines](../examples/onto_kg/REPO_DEMO.md) verified on `tf_gnns@86e3c0db` (90 files, 632 passages) and three offline regressions. Full local gate with `rag`: 1,257 tests passed, 90.88% library coverage, wheel smoke passed. One workspace per commit isolates retrieval; shared-workspace Git membership remains in [#214](https://github.com/mylonasc/synirmos/issues/214). Next: integration-branch review.
+
+**Repo Intelligence UI ([#216](https://github.com/mylonasc/synirmos/issues/216)):** [standalone React client](../apps/repo_intelligence/README.md) and loopback API reuse the pinned snapshot and Studio’s renderer without changing Studio. Verified in Chromium on `tf_gnns@86e3c0db`: model-doc graph links, exact directive and code lines, and mobile width. Clean npm build, two frontend tests, and four focused Python tests passed; standalone CI job added. Next: review in draft PR #215.
+
+**Repo Agentic QA ([#217](https://github.com/mylonasc/synirmos/issues/217)):** hybrid retrieval, metadata filters, guarded parameterized Cypher, and byte-grounded docs-to-symbol links verified on `tf_gnns@86e3c0db` (271 links). Live Chromium QA with `gpt-4o-mini` and `text-embedding-3-small` returned a cited answer, successful tool trace and the linked subgraph. Full local gate passed (1,261 tests, 90.66% coverage, package build and installed-wheel smoke); the separate frontend build and three tests also passed. Next: review in #215.
+
+**Repo e2e walkthrough:** added `apps/repo_intelligence/e2e_workflow.py`: a Playwright script that starts the app, walks Explore (filtered search → DOCUMENTS graph → pinned source) and Agentic QA, asserts hybrid mode and bound Cypher parameters, and stores screenshots plus a Markdown manifest under the shots directory (outside the repo, like other generated reports). Passed live on `tf_gnns@86e3c0db` with `gpt-4.1-mini` + `text-embedding-3-small` (text_to_cypher, hybrid search_sources, one bounded read_source, cited answer). `gpt-4.1-mini` pages through files without explicit guidance, so the agent budget is now middleware-bound (8 model/8 tool calls, recursion 60) with a single-range read_source instruction. Provider-backed e2e stays out of CI because it needs `OPENAI_API_KEY`. Full local gate re-passed after the change (1,261 tests, 90.66% coverage, wheel smoke).
+
 ## Decision and motivation
 
 Synirmos should let a developer answer three questions with the same knowledge base:
