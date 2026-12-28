@@ -27,7 +27,7 @@ from ..core.extraction import (
     ExtractionLimits,
     ExtractionOperation,
 )
-from ..core.graph import ApprovalStatus, ScopeGrant, ScopeRequest, SnapshotPin, Visibility
+from ..core.graph import ApprovalStatus, ReadView, SnapshotPin, Visibility
 from ..core.ports.extraction import Extractor
 from ..core.temporal import ReadPoint, RevisionTiming, ValidInterval
 from ..parsing.ontology import (
@@ -36,6 +36,7 @@ from ..parsing.ontology import (
     native_predicate_label,
     predicate_id_for_native,
 )
+from ..processing.ontology.vocabulary import OntologySlice
 from ..sources.text_document import capture_text
 from .profiles import profile_for_schema, propose_and_validate
 from .schema import ExtractionSchema
@@ -147,14 +148,11 @@ def _build_operation(
     else:
         # Native-rendered text (e.g. PDF section/table cell): synthesize a local render buffer
         # strictly for running the proposer; never persist its offsets as original bytes.
-        # When prior-context exposure is pinned, align the synthetic buffer's source_instance
-        # and timing with the exposure scope so ExtractionOperation validation admits it.
-        if exposure is not None and exposure.scope.source_instances:
-            native_source = exposure.scope.source_instances[0]
+        native_source = "local:native-render"
+        if exposure is not None:
             pt = exposure.scope.snapshot.point
             native_at = min(pt.valid_time, pt.info_horizon)
         else:
-            native_source = "local:native-render"
             native_at = _DEFAULT_TIME
         captured = capture_text(
             passage.text,
@@ -182,24 +180,17 @@ def _build_operation(
         timing = revision.timing
         is_native = True
 
-    if exposure is not None:
-        visibility = Visibility(
-            source_instance=source,
-            collection_ids=exposure.scope.collection_ids,
-            approval=exposure.scope.approvals[0],
-            timing=timing,
-        )
-        subject = subject_for_span(revision, span, passage.text, visibility)
-        active_exposure = exposure
-    else:
-        collection = f"{source}:local"
-        visibility = Visibility(
-            source_instance=source,
-            collection_ids=(collection,),
-            approval=ApprovalStatus.PROPOSED,
-            timing=timing,
-        )
-        subject = subject_for_span(revision, span, passage.text, visibility)
+    collection = f"{source}:local"
+    visibility = Visibility(
+        source_instance=source,
+        collection_ids=(collection,),
+        approval=ApprovalStatus.PROPOSED,
+        timing=timing,
+    )
+    subject = subject_for_span(revision, span, passage.text, visibility)
+    active_exposure = exposure
+
+    if active_exposure is None:
         point = ReadPoint(valid_time=timing.observed_at, info_horizon=timing.info_horizon)
         pin = SnapshotPin(
             database_id="local:extract",
@@ -211,15 +202,7 @@ def _build_operation(
             point=point,
             ontology_release=ontology_release,
         )
-        scope = ScopeGrant(
-            principal_id="local",
-            authorization_fingerprint=json_fingerprint([source, "local-extract"]),
-            snapshot=pin,
-            collection_ids=(collection,),
-            source_instances=(source,),
-            approvals=(ApprovalStatus.PROPOSED,),
-        ).restrict(ScopeRequest(point=point, approvals=(ApprovalStatus.PROPOSED,)))
-        active_exposure = ExposureSet(scope=scope, contexts=())
+        active_exposure = ExposureSet(scope=ReadView(snapshot=pin), contexts=())
     profile = profile_for_schema(
         schema,
         ontology_release=ontology_release,
@@ -228,6 +211,7 @@ def _build_operation(
         prompt=_default_spec("prompt", extractor),
         tools=_default_spec("tools", extractor),
         limits=limits,
+        vocabulary_fingerprint=getattr(extractor, "vocabulary_fingerprint", None),
     )
     return (
         ExtractionOperation(
@@ -314,16 +298,20 @@ def _extract_via_port(
     ontology_release: str,
     run_id: str,
     exposure: ExposureSet | None = None,
+    vocabulary_slice: OntologySlice | None = None,
 ) -> ExtractionResult:
+    active_extractor = extractor
+    if vocabulary_slice is not None and callable(getattr(extractor, "with_vocabulary", None)):
+        active_extractor = extractor.with_vocabulary(vocabulary_slice)  # type: ignore[attr-defined]
     operation, original, is_native = _build_operation(
         passage,
         schema,
-        extractor,
+        active_extractor,
         limits=limits,
         ontology_release=ontology_release,
         exposure=exposure,
     )
-    valid, gaps = propose_and_validate(operation, extractor, schema, original, run_id=run_id)
+    valid, gaps = propose_and_validate(operation, active_extractor, schema, original, run_id=run_id)
     rejected = tuple(gap.message for gap in gaps)
     diagnostics = tuple(dict.fromkeys(gap.code for gap in gaps))
     if rejected and on_schema_error == "strict":
@@ -520,8 +508,10 @@ def _extract_via_callable(
     context: Mapping[str, Any] | None,
     on_schema_error: SchemaErrorPolicy,
     limits: ExtractionLimits,
+    vocabulary_slice: OntologySlice | None = None,
 ) -> ExtractionResult:
-    raw = extractor(passage, schema, context)
+    proposer_schema = vocabulary_slice.sub_schema if vocabulary_slice is not None else schema
+    raw = extractor(passage, proposer_schema, context)
     if not isinstance(raw, Mapping):
         raise TypeError("Callable extractor must return a mapping with 'entities'/'relations'")
     raw_entities = tuple(raw.get("entities", ()))
@@ -563,6 +553,7 @@ def extract(
     limits: ExtractionLimits | None = None,
     ontology_release: str = "local-v1",
     run_id: str = "local",
+    vocabulary_slice: OntologySlice | None = None,
 ) -> ExtractionResult:
     """Run an ``Extractor`` port or simple callable against one passage and schema."""
     if on_schema_error not in {"report", "strict"}:
@@ -579,6 +570,7 @@ def extract(
             ontology_release=ontology_release,
             run_id=run_id,
             exposure=exposure,
+            vocabulary_slice=vocabulary_slice,
         )
     if callable(extractor):
         return _extract_via_callable(
@@ -588,6 +580,7 @@ def extract(
             context=context,
             on_schema_error=on_schema_error,
             limits=active_limits,
+            vocabulary_slice=vocabulary_slice,
         )
     raise TypeError("extractor must implement Extractor.propose or be callable")
 

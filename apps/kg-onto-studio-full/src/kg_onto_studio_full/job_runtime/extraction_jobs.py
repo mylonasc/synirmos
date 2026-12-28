@@ -15,18 +15,25 @@ from dataclasses import dataclass
 from pathlib import Path
 from typing import Literal
 
-from ..core.context import EvidenceRecord
-from ..core.contracts import SHA256, ContractModel, canonical_json, content_digest, contract_id
-from ..core.extraction import ExtractionCandidates, ExtractionOperation
-from ..core.graph import ApprovalStatus, GraphScope
-from ..core.linking import LinkingContext, LinkingReport
-from ..core.models import CoverageGap
-from ..core.ports.extraction import ExtractionActivity, Extractor, observe_extraction
-from ..core.ports.linking import EntityLinker
-from ..extraction.profiles import profile_for_extractor, propose_and_validate
-from ..extraction.schema import ExtractionSchema
-from ..resolution.linking import apply_link_proposals
-from ..staging.store import StagingStore
+from synirmos.core.context import EvidenceRecord
+from synirmos.core.contracts import (
+    SHA256,
+    ContractModel,
+    canonical_json,
+    content_digest,
+    contract_id,
+)
+from synirmos.core.extraction import ExtractionCandidates, ExtractionOperation
+from synirmos.core.graph import ApprovalStatus, ReadView
+from synirmos.core.linking import LinkingContext, LinkingReport
+from synirmos.core.models import CoverageGap
+from synirmos.core.ports.extraction import ExtractionActivity, Extractor, observe_extraction
+from synirmos.core.ports.linking import EntityLinker
+from synirmos.extraction.profiles import profile_for_extractor, propose_and_validate
+from synirmos.extraction.schema import ExtractionSchema
+from synirmos.resolution.linking import apply_link_proposals
+from synirmos.staging.store import StagingStore
+
 from .job_worker import RecoveryHandler, TaskContext, TaskHandler
 from .jobs import InterruptedTask, RecoveryDecision, TaskClaim, TaskProgress, TaskResult
 
@@ -102,7 +109,7 @@ def extraction_input_ref(operation: ExtractionOperation, execution_fingerprint: 
     return contract_id("queued-extraction", operation.operation_id, execution_fingerprint)
 
 
-def linking_input_ref(scope: GraphScope, execution_fingerprint: SHA256) -> str:
+def linking_input_ref(scope: ReadView, execution_fingerprint: SHA256) -> str:
     """Host fingerprint must bind its linker settings, policy and consent if needed."""
     return contract_id("queued-linking", scope.fingerprint, execution_fingerprint)
 
@@ -118,7 +125,7 @@ class PreparedExtraction:
 
 @dataclass(frozen=True)
 class PreparedLinking:
-    scope: GraphScope
+    scope: ReadView
     context: LinkingContext
     linker: EntityLinker
     execution_fingerprint: SHA256

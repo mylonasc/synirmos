@@ -14,8 +14,7 @@ from synirmos.core.documents import TextDocument
 from synirmos.core.extraction import ExtractionOperation, ExtractionProfile
 from synirmos.core.graph import (
     ApprovalStatus,
-    ScopeGrant,
-    ScopeRequest,
+    ReadView,
     SnapshotPin,
     Visibility,
 )
@@ -99,13 +98,7 @@ def operation_for(text="Ada works at Acme", schema_value=None, source="extract:t
         point=point,
         ontology_release="release:one",
     )
-    scope = ScopeGrant(
-        principal_id="u",
-        authorization_fingerprint=json_fingerprint("a"),
-        snapshot=pin,
-        collection_ids=(f"{source}:col",),
-        source_instances=(source,),
-    ).restrict(ScopeRequest(point=point))
+    scope = ReadView(snapshot=pin)
     exposure = ExposureSet(scope=scope, contexts=())
     profile = profile_for(schema_value, point)
     # Bind the operation scope release to the profile release for the PoC corpus.

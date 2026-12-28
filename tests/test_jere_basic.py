@@ -27,9 +27,8 @@ from synirmos.core.graph import (
     ApprovalStatus,
     EntityRecord,
     Properties,
+    ReadView,
     RelationshipRecord,
-    ScopeGrant,
-    ScopeRequest,
     SnapshotPin,
     Visibility,
 )
@@ -134,13 +133,7 @@ def operation_for(text="Ada works at Acme", *, source="extract:test", key="one")
         point=point,
         ontology_release="release:one",
     )
-    scope = ScopeGrant(
-        principal_id="u",
-        authorization_fingerprint=json_fingerprint("a"),
-        snapshot=pin,
-        collection_ids=(f"{source}:col",),
-        source_instances=(source,),
-    ).restrict(ScopeRequest(point=point))
+    scope = ReadView(snapshot=pin)
     from synirmos.core.extraction import ExtractionLimits
 
     profile = ExtractionProfile(

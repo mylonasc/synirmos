@@ -11,15 +11,13 @@ from pathlib import Path
 import pytest
 
 from synirmos.core.context import ResultStatus
-from synirmos.core.contracts import json_fingerprint
 from synirmos.core.graph import (
     ApprovalStatus,
     EntityValue,
     EntityWrite,
     GraphWriteBatch,
     Properties,
-    ScopeGrant,
-    ScopeRequest,
+    ReadView,
     VersionIntent,
     Visibility,
 )
@@ -44,7 +42,6 @@ from synirmos.storage.mappings.ontology_bundle import (
     publish_bundle_release,
 )
 from synirmos.storage.readers import GestaltReadSessionFactory
-from synirmos.storage.write_policy import WritePolicy
 from tests.test_ontology_persistence import T1, T2, scope_at
 from tests.test_ontology_releases import versions
 from tests.test_ontology_releases import write as write_v3
@@ -58,21 +55,9 @@ def store(tmp_path):
         yield store
 
 
-def bundle_policy(mapper):
-    return WritePolicy(
-        principal_id="test",
-        authorization_fingerprint=json_fingerprint("p"),
-        source_instances=(mapper.source_instance,),
-        collection_ids=(mapper.collection_id,),
-        approvals=(mapper.approval,),
-    )
-
-
 def publish(store, release, mapper=None, **kwargs):
     mapper = mapper or OntologyBundleMapper()
-    return publish_bundle_release(
-        store, release, mapper=mapper, policy=bundle_policy(mapper), run_id="t", **kwargs
-    )
+    return publish_bundle_release(store, release, mapper=mapper, run_id="t", **kwargs)
 
 
 def bundle_scope_at(store, mapper, valid, horizon, max_results=100):
@@ -81,16 +66,7 @@ def bundle_scope_at(store, mapper, valid, horizon, max_results=100):
     pin = GestaltReadSessionFactory(store).pin(
         graph_profile_fingerprint=mapper.profile.fingerprint, point=point
     )
-    grant = ScopeGrant(
-        principal_id="t",
-        authorization_fingerprint=json_fingerprint("b"),
-        snapshot=pin,
-        collection_ids=(mapper.collection_id,),
-        source_instances=(mapper.source_instance,),
-        approvals=(ApprovalStatus.APPROVED,),
-        limits=limits,
-    )
-    return grant.restrict(ScopeRequest(point=point, limits=limits))
+    return ReadView(snapshot=pin, limits=limits)
 
 
 def scaled_registry(classes, properties):
@@ -148,7 +124,7 @@ def test_interrupted_bundle_publication_stays_inactive_until_retry(store):
     v1, v2 = versions()
     publish(store, v1, mapper)
     items = list(mapper.project(v2))
-    writer = store.writer(profile=mapper.profile, policy=bundle_policy(mapper))
+    writer = store.writer(profile=mapper.profile)
     context = mapper.context(run_id="t", capture_id=v2.version)
     for item in items[:-1]:
         writer.write(GraphWriteBatch(context=context, entities=(item,)))
@@ -163,7 +139,7 @@ def test_bundle_without_its_chunks_never_loads(store):
     release, _ = versions()
     items = list(mapper.project(release))
     assert len(items) > 3  # chunks + bundle + activation
-    writer = store.writer(profile=mapper.profile, policy=bundle_policy(mapper))
+    writer = store.writer(profile=mapper.profile)
     context = mapper.context(run_id="t", capture_id=release.version)
     for item in items[1:]:  # drop the first chunk, keep bundle + activation
         writer.write(GraphWriteBatch(context=context, entities=(item,)))
@@ -190,7 +166,7 @@ def test_unknown_storage_format_is_rejected_explicitly(store):
         ),
         properties=Properties({"format": "bogus-format", "version": "v9"}),
     )
-    writer = store.writer(profile=mapper.profile, policy=bundle_policy(mapper))
+    writer = store.writer(profile=mapper.profile)
     writer.write(
         GraphWriteBatch(
             context=mapper.context(run_id="t", capture_id="v9"),
@@ -224,13 +200,7 @@ def test_ambiguous_bundle_activations_need_an_exact_pin(store):
     point = bundle_scope_at(store, one, T1, T1).snapshot.point
     factory = GestaltReadSessionFactory(store)
     pin = factory.pin(point=point, graph_profile_fingerprint=one.profile.fingerprint)
-    scope = ScopeGrant(
-        principal_id="test",
-        authorization_fingerprint=json_fingerprint("a"),
-        snapshot=pin,
-        source_instances=(one.source_instance, two.source_instance),
-        collection_ids=(one.collection_id, two.collection_id),
-    ).restrict(ScopeRequest(point=point))
+    scope = ReadView(snapshot=pin)
     with pytest.raises(ValueError, match="ambiguous active"):
         load_active_release(store, scope)
     pinned = factory.pin(
@@ -245,9 +215,7 @@ def test_unapproved_bundle_is_never_selected(store):
     mapper = OntologyBundleMapper(approval=ApprovalStatus.PROPOSED)
     release, _ = versions()
     publish(store, release, mapper)
-    scope = bundle_scope_at(store, mapper, T1, T1).model_copy(
-        update={"approvals": (ApprovalStatus.PROPOSED,)}
-    )
+    scope = bundle_scope_at(store, mapper, T1, T1)
     with pytest.raises(ValueError, match="no approved"):
         load_active_release(store, scope)
 
@@ -277,7 +245,6 @@ def test_default_write_limits_hold_500_500_bundle(tmp_path):
             big_store,
             big,
             mapper=big_mapper,
-            policy=bundle_policy(big_mapper),
             run_id="t",
             limits=WriteLimits(),
         )
@@ -383,7 +350,7 @@ def test_pre_stage5_bundle_survives_store_reopen(tmp_path):
     mapper = OntologyBundleMapper()
     settings = GraphSettings(path=str(tmp_path / "legacy"))
     with GestaltGraphStore.create(settings, run_id="t", node_indexes=("prov_run_id",)) as legacy:
-        legacy.writer(profile=mapper.profile, policy=bundle_policy(mapper)).write(
+        legacy.writer(profile=mapper.profile).write(
             GraphWriteBatch(
                 context=mapper.context(run_id="t", capture_id=release.version),
                 entities=(bundle, marker),
@@ -406,7 +373,6 @@ def test_v3_store_migrates_to_bundle_and_stays_readable(store):
         store,
         load_active_release(store, scope_at(store, T2, T2)),
         mapper=bundle_mapper,
-        policy=bundle_policy(bundle_mapper),
         run_id="t",
     )
     assert load_active_release(store, bundle_scope_at(store, bundle_mapper, T2, T2)) == v2

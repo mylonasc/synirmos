@@ -32,14 +32,14 @@ from synirmos import KnowledgeBase, Ontology, Pipeline, RetrievalContext, load_c
 from synirmos.enrichment import parse_enriched
 from synirmos.extraction.fakes import CapitalizedMentionFake
 from synirmos.extraction.simple import extract
-from synirmos.governance import JobDispatcher, SqliteJobQueue, Synirmos
+from synirmos.staging import KnowledgeStaging, StagingStore
 from synirmos.core.models import RuntimeConfig
 from synirmos.core.contracts import ArtifactSpec, SourceKey, json_fingerprint
 from synirmos.core.documents import ContentReference, DocumentRevision, TextDocument
 from synirmos.core.ports.documents import ContentReader, DocumentSource
 from synirmos.core.temporal import ReadPoint, RevisionTiming, ValidInterval
 from synirmos.core.graph import (
-    EntityWrite, GraphProfile, GraphWriteBatch, Properties, ScopeGrant,
+    EntityWrite, GraphProfile, GraphWriteBatch, Properties, ReadView,
     VersionIntent, Visibility, WriteContext,
 )
 from synirmos.core.context import ContextResult, ExposureSet
@@ -47,7 +47,6 @@ from synirmos.core.extraction import ExtractionOperation
 from synirmos.core.ports.knowledge import ReadSession
 from synirmos.core.ports.extraction import Extractor
 from synirmos.storage.backends.gestaltdb import GestaltGraphStore
-from synirmos.storage.write_policy import WritePolicy
 from synirmos.sources.git import GitHistory
 from synirmos.sources.text_document import capture_text
 from synirmos.parsing.chunking import LangChainChunker
@@ -82,10 +81,6 @@ with GestaltGraphStore.create(
         profile_id="wheel:profile", version="1", mapping=mapping,
         identity_version="wheel-v1", labels=("Document",),
     )
-    policy = WritePolicy(
-        principal_id="wheel:application", authorization_fingerprint=json_fingerprint({}),
-        source_instances=("wheel:smoke",), collection_ids=("wheel:collection",),
-    )
     now = datetime(2026, 11, 28, tzinfo=UTC)
     captured = capture_text("Installed standalone text", document=document,
         timing=RevisionTiming(valid=ValidInterval(start=now), observed_at=now, info_horizon=now))
@@ -106,12 +101,12 @@ with GestaltGraphStore.create(
         profile_fingerprint=profile.fingerprint,
     )
     batch = GraphWriteBatch(context=context, entities=(write,))
-    writer = store.writer(profile=profile, policy=policy)
+    writer = store.writer(profile=profile)
     assert writer.write(batch) == writer.write(batch)
     assert store.label_counts(("Document",)) == {"Document": 1}
 assert store.is_closed
 assert all(value.__module__.startswith("synirmos.core.") for value in (
-    DocumentRevision, ContentReader, DocumentSource, ReadPoint, ScopeGrant,
+    DocumentRevision, ContentReader, DocumentSource, ReadPoint, ReadView,
     ContextResult, ExposureSet, ExtractionOperation, ReadSession, Extractor,
 ))
 config = Path("repository.toml")
@@ -173,7 +168,7 @@ with KnowledgeBase.open(kb_dir, ontology=kb_ontology) as kb:
     assert ctx.citations
 assert not list(kb_dir.rglob("*.sqlite3"))
 assert not list(kb_dir.rglob("*.jsonl"))
-assert all(obj is not None for obj in (JobDispatcher, SqliteJobQueue, Synirmos))
+assert KnowledgeStaging is not None and StagingStore is not None
 print("Installed-wheel smoke test passed without source checkout or examples.")
 '''
     code = code.replace("EXPECTED_VERSION", repr(version))

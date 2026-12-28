@@ -166,6 +166,13 @@ def _check_references(release: OntologyRelease) -> None:
                     raise ValueError(f"unknown key property {member!r}")
                 if member not in objects:
                     raise ValueError("key properties must be object properties")
+        for rel in cls.relations:
+            if rel.predicate_id not in objects:
+                raise ValueError(
+                    f"TBox relation predicate must be a declared object property: {rel.predicate_id!r}"
+                )
+            if rel.target_class_id not in known:
+                raise ValueError(f"unknown TBox relation target class {rel.target_class_id!r}")
     for prop in release.properties:
         for parent in prop.parent_ids:
             if parent not in prop_ids:

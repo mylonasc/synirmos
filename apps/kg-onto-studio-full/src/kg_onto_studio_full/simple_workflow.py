@@ -23,13 +23,14 @@ from threading import Event, Lock, Thread
 from typing import Any
 from uuid import uuid4
 
-from synirmos import KnowledgeBase, Ontology, Pipeline
+from synirmos import HybridOntologySelector, KnowledgeBase, Ontology, Pipeline
 from synirmos.core.contracts import SourceKey
 from synirmos.core.documents import TextDocument
 from synirmos.core.graph import ApprovalStatus, Visibility, WriteLimits
 from synirmos.core.models import LLMSettings
 from synirmos.core.temporal import RevisionTiming, ValidInterval
 from synirmos.embeddings.hash import HashEmbeddings
+from synirmos.embeddings.hybrid import SearchMode, VectorSearchPolicy
 from synirmos.enrichment import Enricher
 from synirmos.extraction.profiles import allowlist_for_schema
 from synirmos.integrations.docling import (
@@ -53,6 +54,7 @@ from synirmos.sources.text_document import capture_binary, capture_text
 from synirmos.storage.local_replacement import lexical_projection
 
 from . import demo, models
+from . import simple_large_ontology as large_onto
 from .workspace import Missing, Workbench
 
 SIMPLE_DIR = "simple_kb"
@@ -469,7 +471,12 @@ ONTOLOGY_PRESETS: dict[str, dict[str, Any]] = {
     },
 }
 
+_po_preset = large_onto.plant_ontology_preset_descriptor()
+if _po_preset is not None:
+    ONTOLOGY_PRESETS["plant_ontology"] = _po_preset
+
 SAMPLE_NOTES: tuple[dict[str, Any], ...] = (
+    *large_onto.PLANT_ONTOLOGY_SAMPLES,
     {
         "id": "gateway-auth",
         "title": "Gateway auth note",
@@ -655,8 +662,39 @@ def _build_ontology(raw: Mapping[str, Any] | None) -> Ontology | None:
     return Ontology.from_dict({"entities": entities, "relations": relations})
 
 
-def _open_kb(root: Path, ontology: Ontology | None):
-    embeddings = HashEmbeddings(dimension=32) if _rag_available() else None
+def _load_active_ontology(root: Path, meta: Mapping[str, Any]) -> Ontology | None:
+    return large_onto.load_active_ontology(root, meta)
+
+
+def _open_kb(
+    root: Path,
+    ontology: Ontology | None,
+    *,
+    w: Workbench | None = None,
+    meta: Mapping[str, Any] | None = None,
+    consent: bool = False,
+):
+    embeddings = None
+    if _rag_available():
+        emb_cfg = (meta or {}).get("embedding_config")
+        if isinstance(emb_cfg, Mapping) and emb_cfg.get("mode") == "provider" and w is not None:
+            embeddings, _ = large_onto.resolve_embeddings(
+                w,
+                meta or {},
+                rag_available=True,
+                provider_id=emb_cfg.get("provider_id"),
+                dimension=emb_cfg.get("dimension"),
+                consent=consent or bool(emb_cfg.get("consented")),
+            )
+        else:
+            dim = (
+                int(emb_cfg["dimension"])
+                if isinstance(emb_cfg, Mapping)
+                and isinstance(emb_cfg.get("dimension"), int)
+                and emb_cfg["dimension"] >= 8
+                else 32
+            )
+            embeddings = HashEmbeddings(dimension=dim)
     return KnowledgeBase.open(_kb_dir(root), ontology=ontology, embeddings=embeddings)
 
 
@@ -669,6 +707,10 @@ def _pattern_extractor(ontology: Ontology | None):
 
     def _extract(passage, _schema, _context):
         text = passage.text
+        if ontology is not None and large_onto.is_large_ontology(ontology):
+            po_ents, po_rels = large_onto.extract_plant_ontology_offline(text, ontology)
+            if po_ents or po_rels:
+                return {"entities": po_ents, "relations": po_rels}
         entities: dict[str, dict[str, str]] = {}
         relations: list[dict[str, str]] = []
 
@@ -948,26 +990,36 @@ def _graph_viz_payload(
 ) -> dict[str, Any]:
     """Project a scoped, paginated ``kb.subgraph()`` page for ``mountGraphSourcesViz``."""
     ontology_dict = meta.get("ontology") or {}
-    classes = [
-        {
-            "id": name,
-            "name": name,
-            "definition": (
-                f"Subtype of {', '.join(spec['parents'])}"
-                if isinstance(spec, Mapping) and spec.get("parents")
-                else ""
-            ),
-        }
-        for name, spec in (ontology_dict.get("entities") or {}).items()
-    ]
-    predicates = [
-        {
-            "id": name,
-            "name": name,
-            "definition": _describe_relation(spec) if isinstance(spec, Mapping) else "",
-        }
-        for name, spec in (ontology_dict.get("relations") or {}).items()
-    ]
+    active_ont = kb.ontology
+    is_large = large_onto.is_large_ontology(active_ont, meta)
+    classes = (
+        []
+        if is_large
+        else [
+            {
+                "id": name,
+                "name": name,
+                "definition": (
+                    f"Subtype of {', '.join(spec['parents'])}"
+                    if isinstance(spec, Mapping) and spec.get("parents")
+                    else ""
+                ),
+            }
+            for name, spec in (ontology_dict.get("entities") or {}).items()
+        ]
+    )
+    predicates = (
+        []
+        if is_large
+        else [
+            {
+                "id": name,
+                "name": name,
+                "definition": _describe_relation(spec) if isinstance(spec, Mapping) else "",
+            }
+            for name, spec in (ontology_dict.get("relations") or {}).items()
+        ]
+    )
 
     page = kb.subgraph(
         document_id=document_id,
@@ -1000,6 +1052,39 @@ def _graph_viz_payload(
         }
         for node in page.nodes
     ]
+    if is_large and active_ont is not None:
+        tbox = active_ont.tbox
+        seen_cls: set[str] = set()
+        for node in page.nodes:
+            cid = node.class_id or (
+                tbox.native_label_to_id.get(node.labels[0]) if node.labels else None
+            )
+            if cid and cid in tbox.active_classes and cid not in seen_cls:
+                seen_cls.add(cid)
+                cls_obj = tbox.active_classes[cid]
+                lbl = tbox.id_to_native_label.get(cid, cls_obj.name)
+                classes.append(
+                    {
+                        "id": lbl,
+                        "name": f"{cls_obj.name} ({cls_obj.external_id})"
+                        if cls_obj.external_id
+                        else cls_obj.name,
+                        "definition": cls_obj.definition[:160],
+                    }
+                )
+        seen_pred: set[str] = set()
+        for edge in page.edges:
+            if edge.predicate and edge.predicate not in seen_pred:
+                seen_pred.add(edge.predicate)
+                pid = tbox.native_predicate_to_id.get(edge.predicate)
+                pobj = tbox.active_properties.get(pid) if pid else None
+                predicates.append(
+                    {
+                        "id": edge.predicate,
+                        "name": pobj.name if pobj is not None else edge.predicate,
+                        "definition": pobj.definition[:160] if pobj is not None else "",
+                    }
+                )
     supports = [
         {
             "relationship_id": edge.id,
@@ -1087,6 +1172,18 @@ def _engine_choices(w: Workbench) -> list[dict[str, Any]]:
         if item.get("supports_chat") and item.get("chat_model") and caps.get(item.get("kind", "")):
             choices.append(
                 {
+                    "id": f"agentic:{item['id']}",
+                    "label": (
+                        f"Agentic Loop (L6) · {item['name']} "
+                        f"({item['kind']} · {item['chat_model']})"
+                    ),
+                    "needs_consent": True,
+                    "provider_id": item["id"],
+                    "supports_large_ontology": True,
+                }
+            )
+            choices.append(
+                {
                     "id": f"llm:{item['id']}",
                     "label": f"JERE · {item['name']} ({item['kind']} · {item['chat_model']})",
                     "needs_consent": True,
@@ -1098,9 +1195,13 @@ def _engine_choices(w: Workbench) -> list[dict[str, Any]]:
 
 def get_state(w: Workbench) -> dict[str, Any]:
     meta = _load_meta(w.root)
-    ontology = _build_ontology(meta.get("ontology"))
+    ontology = _load_active_ontology(w.root, meta)
+    ont_summary = large_onto.ontology_summary(ontology, meta)
+    ont_idx = large_onto.ontology_index_status(
+        _kb_dir(w.root), ontology, meta, rag_available=_rag_available()
+    )
     if _kb_dir(w.root).exists():
-        with _open_kb(w.root, ontology) as kb:
+        with _open_kb(w.root, ontology, w=w, meta=meta) as kb:
             summary = _graph_summary(kb)
             idx = _index_summary(kb)
     else:
@@ -1124,6 +1225,18 @@ def get_state(w: Workbench) -> dict[str, Any]:
     return {
         "preset": meta["preset"],
         "ontology": meta["ontology"],
+        "ontology_summary": ont_summary,
+        "ontology_index": ont_idx,
+        "embedding_config": meta.get(
+            "embedding_config",
+            {
+                "mode": "hash",
+                "provider_id": "hash",
+                "dimension": 32,
+                "label": "Offline Hash (32D)",
+            },
+        ),
+        "embedding_providers": large_onto.list_embedding_providers(w),
         "presets": ONTOLOGY_PRESETS,
         "samples": list(SAMPLE_NOTES),
         "cypher_presets": list(CYPHER_PRESETS),
@@ -1152,8 +1265,9 @@ def get_graph_viz(
     cursor: str | None = None,
 ) -> dict[str, Any]:
     root = w.root if isinstance(w, Workbench) else Path(w)
+    wb = w if isinstance(w, Workbench) else None
     meta = _load_meta(root)
-    ontology = _build_ontology(meta.get("ontology"))
+    ontology = _load_active_ontology(root, meta)
     if not _kb_dir(root).exists():
         return {
             "status": "proposed",
@@ -1184,7 +1298,7 @@ def get_graph_viz(
                 "scope": {},
             },
         }
-    with _open_kb(root, ontology) as kb:
+    with _open_kb(root, ontology, w=wb, meta=meta) as kb:
         return _graph_viz_payload(
             kb,
             meta,
@@ -1402,9 +1516,9 @@ def get_entity_citations(w: Workbench | Path, entity_id: str) -> dict[str, Any]:
     if not _kb_dir(ws_root).exists():
         raise Missing(f"Unknown entity: {entity_id}")
     meta = _load_meta(ws_root)
-    ontology = _build_ontology(meta.get("ontology"))
-    with _open_kb(ws_root, ontology) as kb:
-        graph = kb._graph
+    ontology = _load_active_ontology(ws_root, meta)
+    with _open_kb(ws_root, ontology, meta=meta) as kb:
+        graph = kb.graph
         found = graph.get_nodes_batch([entity_id])
         if entity_id not in found:
             raise Missing(f"Unknown entity: {entity_id}")
@@ -1505,6 +1619,8 @@ def set_ontology(
     ontology_dict: Mapping[str, Any],
     preset: str | None = None,
 ) -> dict[str, Any]:
+    if preset in ("plant_ontology", "plant_ontology_full", "plant_ontology_slice"):
+        return import_ontology(w, preset_key=preset)
     normalized = {
         "entities": dict(ontology_dict.get("entities") or {}),
         "relations": dict(ontology_dict.get("relations") or {}),
@@ -1514,19 +1630,147 @@ def set_ontology(
     meta = _load_meta(w.root)
     meta["ontology"] = normalized
     meta["preset"] = preset or "custom"
+    meta["ontology_source"] = {"kind": "dict"}
     _save_meta(w.root, meta)
     return {
         "preset": meta["preset"],
         "ontology": normalized,
+        "ontology_summary": large_onto.ontology_summary(built, meta),
+        "ontology_index": large_onto.ontology_index_status(
+            _kb_dir(w.root), built, meta, rag_available=_rag_available()
+        ),
         "entity_types": sorted(built.native_labels().values()) if built is not None else [],
         "relation_types": sorted(built.native_predicates().values()) if built is not None else [],
     }
 
 
+def import_ontology(
+    w: Workbench,
+    *,
+    preset_key: str | None = None,
+    filename: str | None = None,
+    content: bytes | None = None,
+) -> dict[str, Any]:
+    meta = _load_meta(w.root)
+    ontology, updated_meta = large_onto.import_ontology_source(
+        w.root,
+        meta,
+        preset_key=preset_key,
+        filename=filename,
+        content=content,
+    )
+    _save_meta(w.root, updated_meta)
+    summary = large_onto.ontology_summary(ontology, updated_meta)
+    ont_idx = large_onto.ontology_index_status(
+        _kb_dir(w.root), ontology, updated_meta, rag_available=_rag_available()
+    )
+    return {
+        "preset": updated_meta["preset"],
+        "ontology": updated_meta["ontology"],
+        "ontology_summary": summary,
+        "ontology_index": ont_idx,
+        "entity_types": [],
+        "relation_types": [],
+    }
+
+
+def sync_ontology_index(
+    w: Workbench,
+    *,
+    vector_search: VectorSearchPolicy = "auto",
+    embedding_provider_id: str | None = None,
+    embedding_dimension: int | None = None,
+    consent: bool = False,
+    force_rebuild: bool = False,
+) -> dict[str, Any]:
+    meta = _load_meta(w.root)
+    result, updated_meta = large_onto.sync_ontology_index(
+        w,
+        _kb_dir(w.root),
+        meta,
+        rag_available=_rag_available(),
+        vector_search=vector_search,
+        embedding_provider_id=embedding_provider_id,
+        embedding_dimension=embedding_dimension,
+        consent=consent,
+        force_rebuild=force_rebuild,
+    )
+    _save_meta(w.root, updated_meta)
+    return result
+
+
+def search_ontology(
+    w: Workbench,
+    *,
+    query: str,
+    mode: SearchMode = "hybrid",
+    top_k: int = 12,
+    kind: str | None = None,
+    branch: str | None = None,
+    preview_slice: bool = False,
+    max_classes: int = 18,
+    max_predicates: int = 6,
+    consent: bool = False,
+) -> dict[str, Any]:
+    meta = _load_meta(w.root)
+    return large_onto.search_ontology_terms(
+        w,
+        _kb_dir(w.root),
+        meta,
+        rag_available=_rag_available(),
+        query=query,
+        mode=mode,
+        top_k=top_k,
+        kind=kind,
+        branch=branch,
+        preview_slice=preview_slice,
+        max_classes=max_classes,
+        max_predicates=max_predicates,
+        consent=consent,
+    )
+
+
+def get_ontology_term(w: Workbench | Path, term_id: str) -> dict[str, Any]:
+    root = w.root if isinstance(w, Workbench) else Path(w)
+    meta = _load_meta(root)
+    return large_onto.get_ontology_term_card(root, meta, term_id)
+
+
 def _parse_engine_spec(engine: str, provider_id: str | None) -> tuple[str, str | None]:
+    if engine.startswith("agentic:"):
+        return "agentic", engine.split(":", 1)[1]
     if engine.startswith("llm:"):
         return "llm", engine.split(":", 1)[1]
     return engine, provider_id
+
+
+def _build_selector_for_kb(
+    kb: KnowledgeBase,
+    ontology: Ontology | None,
+    meta: Mapping[str, Any],
+    *,
+    max_classes: int = 18,
+    max_predicates: int = 6,
+    search_mode: SearchMode = "hybrid",
+) -> HybridOntologySelector | None:
+    if ontology is None or not large_onto.is_large_ontology(ontology, meta):
+        return None
+    if not _rag_available():
+        return None
+    tbox_idx = kb.ontology_index()
+    if tbox_idx is None and kb._embeddings is not None:
+        kb.sync_ontology_index()
+        tbox_idx = kb.ontology_index()
+    if tbox_idx is None:
+        return None
+    return HybridOntologySelector(
+        kb.search_service(),
+        top_k=min(12, max_classes),
+        max_classes=max_classes,
+        max_predicates=max_predicates,
+        hops=1,
+        mode=search_mode,
+    )
 
 
 def ingest_text(
@@ -1540,34 +1784,77 @@ def ingest_text(
     provider_id: str | None = None,
     context_mode: str = "none",
     consent: bool = False,
+    ontology_slice_max_classes: int = 18,
+    ontology_slice_max_predicates: int = 6,
+    ontology_search_mode: SearchMode = "hybrid",
+    max_tool_steps: int = 8,
+    max_repairs: int = 2,
 ) -> dict[str, Any]:
     meta = _load_meta(w.root)
-    ontology = _build_ontology(meta.get("ontology"))
+    ontology = _load_active_ontology(w.root, meta)
     engine_kind, resolved_provider = _parse_engine_spec(engine, provider_id)
-    extractor = _build_extractor(
-        w,
-        engine=engine_kind,
-        ontology=ontology,
-        provider_id=resolved_provider,
-        consent=consent,
-    )
-    pipeline = (
-        Pipeline(
-            extractor=extractor,
-            context=context_mode,  # type: ignore[arg-type]
-            on_missing_index="degrade",
-        )
-        if extractor is not None
-        else None
-    )
     clean_meta = dict(metadata) if metadata else None
-    with _open_kb(w.root, ontology) as kb:
+    agent_report_view: dict[str, Any] | None = None
+
+    with _open_kb(w.root, ontology, w=w, meta=meta, consent=consent) as kb:
+        if engine_kind == "agentic":
+            if ontology is None:
+                raise ValueError(
+                    "Load or define an ontology before running the LangChain Agentic Loop"
+                )
+            if not resolved_provider:
+                raise ValueError("Choose a configured LLM provider from Model settings")
+            extractor, selector = large_onto.build_agentic_loop_extractor(
+                w,
+                kb,
+                ontology,
+                provider_id=resolved_provider,
+                consent=consent,
+                ontology_mode=ontology_search_mode,
+                graph_mode="hybrid" if kb.index_status().ready else "lexical",
+                slice_max_classes=ontology_slice_max_classes,
+                slice_max_predicates=ontology_slice_max_predicates,
+                max_tool_steps=max_tool_steps,
+                max_repairs=max_repairs,
+            )
+        else:
+            extractor = _build_extractor(
+                w,
+                engine=engine_kind,
+                ontology=ontology,
+                provider_id=resolved_provider,
+                consent=consent,
+            )
+            selector = (
+                _build_selector_for_kb(
+                    kb,
+                    ontology,
+                    meta,
+                    max_classes=ontology_slice_max_classes,
+                    max_predicates=ontology_slice_max_predicates,
+                    search_mode=ontology_search_mode,
+                )
+                if engine_kind in ("gliner", "gliner-relex")
+                else None
+            )
+
+        pipeline = (
+            Pipeline(
+                extractor=extractor,
+                context=context_mode,  # type: ignore[arg-type]
+                ontology_selector=selector,
+                on_missing_index="degrade",
+            )
+            if extractor is not None
+            else None
+        )
         report = kb.ingest_text(
             text,
             key=key,
             metadata=clean_meta,
             pipeline=pipeline,
         )
+        agent_report_view = large_onto.serialize_agent_report(extractor)
         summary = _graph_summary(kb)
         idx = _index_summary(kb)
 
@@ -1592,6 +1879,7 @@ def ingest_text(
         "document": record,
         "diagnostics": list(report.diagnostics),
         "link_candidates": [asdict(c) for c in report.link_candidates],
+        "agent_report": agent_report_view,
         "graph": summary,
         "index": idx,
     }
@@ -1609,33 +1897,72 @@ def replace_text(
     provider_id: str | None = None,
     context_mode: str = "none",
     consent: bool = False,
+    ontology_slice_max_classes: int = 18,
+    ontology_slice_max_predicates: int = 6,
+    ontology_search_mode: SearchMode = "hybrid",
+    max_tool_steps: int = 8,
+    max_repairs: int = 2,
 ) -> dict[str, Any]:
     meta = _load_meta(w.root)
-    ontology = _build_ontology(meta.get("ontology"))
+    ontology = _load_active_ontology(w.root, meta)
     engine_kind, resolved_provider = _parse_engine_spec(engine, provider_id)
-    extractor = _build_extractor(
-        w,
-        engine=engine_kind,
-        ontology=ontology,
-        provider_id=resolved_provider,
-        consent=consent,
-    )
-    pipeline = (
-        Pipeline(
-            extractor=extractor,
-            context=context_mode,  # type: ignore[arg-type]
-            on_missing_index="degrade",
-        )
-        if extractor is not None
-        else None
-    )
     clean_meta = dict(metadata) if metadata else None
-    with _open_kb(w.root, ontology) as kb:
+    with _open_kb(w.root, ontology, w=w, meta=meta, consent=consent) as kb:
+        if engine_kind == "agentic":
+            if ontology is None:
+                raise ValueError(
+                    "Load or define an ontology before running the LangChain Agentic Loop"
+                )
+            if not resolved_provider:
+                raise ValueError("Choose a configured LLM provider from Model settings")
+            extractor, selector = large_onto.build_agentic_loop_extractor(
+                w,
+                kb,
+                ontology,
+                provider_id=resolved_provider,
+                consent=consent,
+                ontology_mode=ontology_search_mode,
+                graph_mode="hybrid" if kb.index_status().ready else "lexical",
+                slice_max_classes=ontology_slice_max_classes,
+                slice_max_predicates=ontology_slice_max_predicates,
+                max_tool_steps=max_tool_steps,
+                max_repairs=max_repairs,
+            )
+        else:
+            extractor = _build_extractor(
+                w,
+                engine=engine_kind,
+                ontology=ontology,
+                provider_id=resolved_provider,
+                consent=consent,
+            )
+            selector = (
+                _build_selector_for_kb(
+                    kb,
+                    ontology,
+                    meta,
+                    max_classes=ontology_slice_max_classes,
+                    max_predicates=ontology_slice_max_predicates,
+                    search_mode=ontology_search_mode,
+                )
+                if engine_kind in ("gliner", "gliner-relex")
+                else None
+            )
+        pipeline = (
+            Pipeline(
+                extractor=extractor,
+                context=context_mode,  # type: ignore[arg-type]
+                ontology_selector=selector,
+                on_missing_index="degrade",
+            )
+            if extractor is not None
+            else None
+        )
         report = kb.replace_text(text, key=key, replacing=replacing)
         if pipeline is not None:
             at = report.document.observed_at
             timing = RevisionTiming(valid=ValidInterval(start=at), observed_at=at, info_horizon=at)
-            source_key = SourceKey(source_instance=kb._source, native_key=key)
+            source_key = SourceKey(source_instance=kb.source_instance, native_key=key)
             captured = capture_text(
                 text,
                 document=TextDocument(key=source_key, title=key),
@@ -1645,8 +1972,8 @@ def replace_text(
             revision = captured.revision.model_copy(update={"supersedes_revision_id": replacing})
             captured = replace(captured, revision=revision)
             visibility = Visibility(
-                source_instance=kb._source,
-                collection_ids=kb._policy.collection_ids,
+                source_instance=kb.source_instance,
+                collection_ids=kb.collection_ids,
                 timing=timing,
                 approval=ApprovalStatus.PROPOSED,
             )
@@ -1695,11 +2022,25 @@ def prepare_extractor(
     engine: str = "demo",
     provider_id: str | None = None,
     consent: bool = False,
-) -> tuple[Ontology, Any]:
+) -> tuple[Ontology | None, Any]:
     """Resolve the active simple-KB ontology and extractor before releasing workspace locks."""
     meta = _load_meta(w.root)
-    ontology = _build_ontology(meta.get("ontology"))
+    ontology = _load_active_ontology(w.root, meta)
     engine_kind, resolved_provider = _parse_engine_spec(engine, provider_id)
+    if engine_kind == "agentic":
+        if ontology is None:
+            raise ValueError("Load or define an ontology before running the LangChain Agentic Loop")
+        if not resolved_provider:
+            raise ValueError("Choose a configured LLM provider from Model settings")
+        with _open_kb(w.root, ontology, w=w, meta=meta, consent=consent) as kb:
+            extractor, _ = large_onto.build_agentic_loop_extractor(
+                w,
+                kb,
+                ontology,
+                provider_id=resolved_provider,
+                consent=consent,
+            )
+        return ontology, extractor
     extractor = _build_extractor(
         w,
         engine=engine_kind,
@@ -1738,7 +2079,7 @@ def ingest_pdf(
 
     ws_root = root.root if isinstance(root, Workbench) else Path(root)
     meta = _load_meta(ws_root)
-    active_ontology = ontology if ontology is not None else _build_ontology(meta.get("ontology"))
+    active_ontology = ontology if ontology is not None else _load_active_ontology(ws_root, meta)
     if not extractor_prepared:
         if not isinstance(root, Workbench):
             engine_kind, _ = _parse_engine_spec(engine, provider_id)
@@ -2022,9 +2363,7 @@ class SimplePdfRunManager:
             raise ValueError(f"Uploaded PDF exceeds {MAX_PDF_BYTES} bytes")
 
         meta = _load_meta(ws_root)
-        active_ontology = (
-            ontology if ontology is not None else _build_ontology(meta.get("ontology"))
-        )
+        active_ontology = ontology if ontology is not None else _load_active_ontology(ws_root, meta)
         if not extractor_prepared:
             engine_kind, _ = _parse_engine_spec(engine, None)
             if engine_kind == "none":
@@ -2315,15 +2654,32 @@ def check_docling(
 
 
 def sync_index(
-    w: Workbench, *, force_rebuild: bool = False, retire_previous: bool = True
+    w: Workbench,
+    *,
+    force_rebuild: bool = False,
+    retire_previous: bool = True,
+    embedding_provider_id: str | None = None,
+    embedding_dimension: int | None = None,
+    consent: bool = False,
 ) -> dict[str, Any]:
     if not _rag_available():
         raise ValueError(
             "LanceDB hybrid indexing requires the optional extra: uv sync --extra indexed"
         )
     meta = _load_meta(w.root)
-    ontology = _build_ontology(meta.get("ontology"))
-    with _open_kb(w.root, ontology) as kb:
+    ontology = _load_active_ontology(w.root, meta)
+    if embedding_provider_id is not None or embedding_dimension is not None:
+        _, emb_cfg = large_onto.resolve_embeddings(
+            w,
+            meta,
+            rag_available=True,
+            provider_id=embedding_provider_id,
+            dimension=embedding_dimension,
+            consent=consent,
+        )
+        meta["embedding_config"] = emb_cfg
+        _save_meta(w.root, meta)
+    with _open_kb(w.root, ontology, w=w, meta=meta, consent=consent) as kb:
         generation_id = kb.sync_index(force_rebuild=force_rebuild, retire_previous=retire_previous)
         sync_report = kb.last_sync
         idx = _index_summary(kb)
@@ -2345,8 +2701,8 @@ def prune_indexes(w: Workbench) -> dict[str, Any]:
             "LanceDB hybrid indexing requires the optional extra: uv sync --extra indexed"
         )
     meta = _load_meta(w.root)
-    ontology = _build_ontology(meta.get("ontology"))
-    with _open_kb(w.root, ontology) as kb:
+    ontology = _load_active_ontology(w.root, meta)
+    with _open_kb(w.root, ontology, w=w, meta=meta) as kb:
         report = kb.prune_retired_indexes()
         idx = _index_summary(kb)
     return {
@@ -2368,31 +2724,74 @@ def retrieve(
     reasoning: bool = False,
     max_tokens: int = 1200,
     top_k: int = 8,
+    include_ontology: bool = False,
+    ontology_top_k: int = 6,
 ) -> dict[str, Any]:
     root = w.root if isinstance(w, Workbench) else Path(w)
+    wb = w if isinstance(w, Workbench) else None
     meta = _load_meta(root)
-    ontology = _build_ontology(meta.get("ontology"))
-    with _open_kb(root, ontology) as kb:
-        answer = kb.retrieve(
-            query,
-            mode=mode,  # type: ignore[arg-type]
-            filters=dict(filters) if filters else None,
-            entity_types=entity_types or None,
-            reasoning=reasoning,
-            max_tokens=max_tokens,
-            top_k=top_k,
-        )
+    ontology = _load_active_ontology(root, meta)
+    ontology_hits_out: list[dict[str, Any]] = []
+    tbox_receipt_fp: str | None = None
+    query_embedding_calls: int | None = None
+
+    with _open_kb(root, ontology, w=wb, meta=meta) as kb:
+        tbox_ready = include_ontology and kb.ontology_index() is not None
+        if tbox_ready and mode in ("hybrid", "lexical", "vector"):
+            unified = kb.search_service().search_context(
+                query,
+                mode=mode,  # type: ignore[arg-type]
+                top_k_ontology=ontology_top_k,
+                top_k_graph=top_k,
+                entity_types=entity_types or None,
+                filters=dict(filters) if filters else None,
+                reasoning=reasoning,
+                max_tokens=max_tokens,
+            )
+            answer = unified.graph_context
+            assert answer is not None
+            ontology_hits_out = [h.to_dict() for h in unified.ontology_hits]
+            tbox_receipt_fp = (
+                unified.tbox_receipt.fingerprint if unified.tbox_receipt is not None else None
+            )
+            query_embedding_calls = unified.query_embedding_calls
+        else:
+            answer = kb.retrieve(
+                query,
+                mode=mode,  # type: ignore[arg-type]
+                filters=dict(filters) if filters else None,
+                entity_types=entity_types or None,
+                reasoning=reasoning,
+                max_tokens=max_tokens,
+                top_k=top_k,
+            )
+            if include_ontology and ontology is not None:
+                if kb.ontology_index() is not None:
+                    ont_hits, _, receipt = kb.search_service().search_ontology(
+                        query,
+                        top_k=ontology_top_k,
+                        mode="lexical" if mode == "graph" else mode,  # type: ignore[arg-type]
+                    )
+                    ontology_hits_out = [h.to_dict() for h in ont_hits]
+                    tbox_receipt_fp = receipt.fingerprint
+                else:
+                    ontology_hits_out = large_onto._fallback_tbox_search(
+                        ontology, query, top_k=ontology_top_k, kind=None, branch=None
+                    )
     return {
         "markdown": answer.to_markdown(),
         "context": answer.to_dict(),
+        "ontology_hits": ontology_hits_out,
+        "tbox_receipt_fingerprint": tbox_receipt_fp,
+        "query_embedding_calls": query_embedding_calls,
     }
 
 
 def run_cypher(w: Workbench | Path, *, query: str) -> dict[str, Any]:
     root = w.root if isinstance(w, Workbench) else Path(w)
     meta = _load_meta(root)
-    ontology = _build_ontology(meta.get("ontology"))
-    with _open_kb(root, ontology) as kb:
+    ontology = _load_active_ontology(root, meta)
+    with _open_kb(root, ontology, meta=meta) as kb:
         result = kb.cypher(query)
         rows = list(result)
     return {
@@ -2406,6 +2805,9 @@ def reset_simple_kb(root: Path) -> dict[str, Any]:
     target = _kb_dir(root)
     if target.exists():
         shutil.rmtree(target)
+    onto_target = large_onto.ontologies_dir(root)
+    if onto_target.exists():
+        shutil.rmtree(onto_target)
     _meta_path(root).unlink(missing_ok=True)
     (root / "simple-agent-cache.json").unlink(missing_ok=True)
     return {"reset": True}

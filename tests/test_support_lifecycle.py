@@ -204,7 +204,9 @@ def test_over_limit_withdrawal_leaves_nothing_committed(tmp_path, monkeypatch):
     now = _anchor()
     with KnowledgeBase.open(tmp_path) as kb:
         _ingest(kb, "rev1", at=now)
-        monkeypatch.setattr("synirmos.workspace.WriteLimits", lambda: WriteLimits(max_records=5))
+        monkeypatch.setattr(
+            "synirmos.workspace.ingest.WriteLimits", lambda: WriteLimits(max_records=5)
+        )
         with pytest.raises(ValueError, match="more rows than the local limit"):
             kb.withdraw_observation("repo", "rev1")
         assert kb.observation("repo", "rev1") is not None

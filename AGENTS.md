@@ -4,20 +4,25 @@
 
 [Epic #154](https://github.com/mylonasc/synirmos/issues/154)
 ([EPIC_PRIORITY_ARCH_SIMPLIFICATION.md](docs/EPIC_PRIORITY_ARCH_SIMPLIFICATION.md))
-established Synirmos's primary architecture:
+and [#241](https://github.com/mylonasc/synirmos/issues/241) established
+Synirmos's primary architecture:
 
-- **Ordinary workflow (`synirmos`):** `KnowledgeBase`, `Ontology`, `Pipeline`,
-  `RetrievalContext`, and `synirmos.enrichment` (`Enricher`, `parse_enriched`,
-  `ParserRegistry`) for enriched acquisition, ontology-guided extraction,
-  GestaltDB graph reuse, and incremental LanceDB hybrid + reasoning retrieval.
-  Ordinary local runs must never require or create job queues, staging journals,
-  write policies, or ontology release exports; local candidates stay `proposed`.
-- **Governed / hosted workflow (`synirmos.governance`):** `Synirmos`,
-  `KnowledgeStore`, `KnowledgePublisher`, `OntologyGateway`, `Session`,
-  `TrustedAccess`, `WritePolicy`, `StagingStore`, `ReviewDecision`,
-  `SqliteJobQueue`, `JobDispatcher`, and specialist reasoning contracts. Keep
-  governance out of ordinary construction/retrieval paths without duplicating
-  storage or extraction logic. See [docs/MIGRATION.md](docs/MIGRATION.md).
+- **Single embedded KG workflow (`synirmos`):** `KnowledgeBase`, `Ontology`,
+  `Pipeline`, `RetrievalContext`, and `synirmos.enrichment` (`Enricher`,
+  `parse_enriched`, `ParserRegistry`) for enriched acquisition, ontology-guided
+  extraction & agentic loops, entity disambiguation/linking, GestaltDB graph
+  reuse, and incremental LanceDB hybrid + TBox/ABox + reasoning retrieval.
+  Ordinary local runs must never require or create staging journals, policy
+  files, or ontology release exports.
+- **Opt-in lifecycle staging (`KnowledgeBase.staging`, `synirmos.staging`):**
+  Staging KG extraction proposals (`KnowledgeStaging` / `StagingStore`) and
+  ontology changes (`publish_ontology`, `stage_ontology_induction`,
+  `apply_ontology_induction`), plus bounded point/epistemic reasoning and
+  reversible entity merges, operate directly over `KnowledgeBase` and neutral
+  `ReadView` snapshots — with **no** multi-user authorization, principals,
+  `WritePolicy`, `TrustedAccess`, `ScopeGrant`, `GraphScope`, hosted facade, or
+  library-owned SQLite job queue (application job queues live in host apps such
+  as `apps/kg-onto-studio-full`). See [docs/MIGRATION.md](docs/MIGRATION.md).
 
 Core correctness invariants (binding across all changes):
 

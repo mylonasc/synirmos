@@ -22,7 +22,9 @@ from synirmos.core.supports import PublishedEqualityRef
 from synirmos.processing.ontology.compiler import compile_schema
 from synirmos.processing.ontology.induction_review import TermDecision
 from synirmos.processing.ontology.models import OntologyClass, OntologyProperty
+from synirmos.retrieval.retriever import retrieve
 from synirmos.storage.errors import GraphError
+from synirmos.storage.mappings.ontology import GraphOntologyContextProvider
 
 from . import demo, indexed, logs, maintenance, models, rules, simple_workflow, turtle, workflow
 from . import jobs as jobs_module
@@ -205,6 +207,30 @@ class SimpleOntologyUpdate(Command):
     preset: Short | None = None
 
 
+class SimpleOntologyImport(Command):
+    preset_key: Short
+
+
+class SimpleOntologySyncIndex(Command):
+    vector_search: Literal["exact", "ann", "auto"] = "auto"
+    embedding_provider_id: models.ProviderId | Literal["hash"] | None = None
+    embedding_dimension: int | None = Field(default=None, ge=8, le=4096)
+    consent: bool = False
+    force_rebuild: bool = False
+
+
+class SimpleOntologySearch(Command):
+    query: Rationale
+    mode: Literal["hybrid", "lexical", "vector"] = "hybrid"
+    top_k: int = Field(12, ge=1, le=50)
+    kind: Literal["ontology_class", "ontology_property"] | None = None
+    branch: Short | None = None
+    preview_slice: bool = False
+    max_classes: int = Field(18, ge=3, le=60)
+    max_predicates: int = Field(6, ge=1, le=32)
+    consent: bool = False
+
+
 class SimpleIngest(Command):
     key: Short
     text: str = Field(min_length=1, max_length=simple_workflow.MAX_TEXT_CHARS)
@@ -214,6 +240,11 @@ class SimpleIngest(Command):
     provider_id: models.ProviderId | None = None
     context_mode: Literal["none", "structural", "graph", "hybrid"] = "none"
     consent: bool = False
+    ontology_slice_max_classes: int = Field(18, ge=4, le=60)
+    ontology_slice_max_predicates: int = Field(6, ge=1, le=32)
+    ontology_search_mode: Literal["hybrid", "lexical", "vector"] = "hybrid"
+    max_tool_steps: int = Field(8, ge=1, le=20)
+    max_repairs: int = Field(2, ge=0, le=5)
 
 
 class SimpleReplace(SimpleIngest):
@@ -232,6 +263,8 @@ class SimpleRetrieve(Command):
     reasoning: bool = False
     max_tokens: int = Field(1200, ge=64, le=16_000)
     top_k: int = Field(8, ge=1, le=50)
+    include_ontology: bool = False
+    ontology_top_k: int = Field(6, ge=1, le=25)
 
 
 class SimpleCypher(Command):
@@ -241,6 +274,9 @@ class SimpleCypher(Command):
 class SimpleSyncIndex(Command):
     force_rebuild: bool = False
     retire_previous: bool = True
+    embedding_provider_id: models.ProviderId | Literal["hash"] | None = None
+    embedding_dimension: int | None = Field(default=None, ge=8, le=4096)
+    consent: bool = False
 
 
 def _mount_react_ui(app: FastAPI, dist_dir: Path) -> None:
@@ -308,7 +344,11 @@ def create_app(
         if request.method == "POST":
             content_type = request.headers.get("content-type", "").split(";", 1)[0].strip().lower()
             path = request.url.path.rstrip("/")
-            if path in {"/api/simple/ingest-pdf", "/api/simple/ingest-pdf-async"}:
+            if path in {
+                "/api/simple/ingest-pdf",
+                "/api/simple/ingest-pdf-async",
+                "/api/simple/ontology/upload",
+            }:
                 if content_type != "multipart/form-data":
                     return JSONResponse({"detail": "Use multipart/form-data"}, status_code=415)
             elif content_type != "application/json":
@@ -680,6 +720,54 @@ def register_simple_routes(
     def simple_set_ontology(data: SimpleOntologyUpdate, w: W):
         return simple_workflow.set_ontology(w, ontology_dict=data.ontology, preset=data.preset)
 
+    @app.post("/api/simple/ontology/import")
+    def simple_import_ontology(data: SimpleOntologyImport, w: W):
+        with log_stage("studio.simple.ontology.import", preset=data.preset_key):
+            return simple_workflow.import_ontology(w, preset_key=data.preset_key)
+
+    @app.post("/api/simple/ontology/upload")
+    async def simple_upload_ontology(request: Request):
+        form = await parse_multipart_stream(
+            request, max_file_bytes=simple_workflow.large_onto.MAX_ONTOLOGY_BYTES
+        )
+        uploaded = form.files.get("file")
+        if uploaded is None:
+            raise ValueError("Multipart upload requires a 'file' part")
+        filename = (uploaded.filename or "ontology.obo").strip() or "ontology.obo"
+
+        def _do_upload():
+            with workspace.transaction(lock_timeout=4) as w:
+                return simple_workflow.import_ontology(w, filename=filename, content=uploaded.data)
+
+        with log_stage("studio.simple.ontology.upload", filename=filename):
+            return await run_in_threadpool(_do_upload)
+
+    @app.post("/api/simple/ontology/sync-index")
+    def simple_sync_ontology_index(w: W, data: SimpleOntologySyncIndex | None = None):
+        opts = data or SimpleOntologySyncIndex()
+        with log_stage(
+            "studio.simple.ontology.sync_index",
+            vector_search=opts.vector_search,
+            provider=opts.embedding_provider_id or "default",
+        ):
+            return simple_workflow.sync_ontology_index(
+                w,
+                vector_search=opts.vector_search,
+                embedding_provider_id=opts.embedding_provider_id,
+                embedding_dimension=opts.embedding_dimension,
+                consent=opts.consent,
+                force_rebuild=opts.force_rebuild,
+            )
+
+    @app.post("/api/simple/ontology/search")
+    def simple_search_ontology(data: SimpleOntologySearch, w: W):
+        with log_stage("studio.simple.ontology.search", mode=data.mode):
+            return simple_workflow.search_ontology(w, **data.model_dump())
+
+    @app.get("/api/simple/ontology/terms/{term_id:path}")
+    def simple_get_ontology_term(term_id: str):
+        return simple_workflow.get_ontology_term(workspace.root, term_id)
+
     @app.post("/api/simple/ingest", status_code=201)
     def simple_ingest(data: SimpleIngest, w: W):
         with log_stage("studio.simple.ingest", key=data.key, engine=data.engine):
@@ -764,7 +852,12 @@ def register_simple_routes(
         opts = data or SimpleSyncIndex()
         with log_stage("studio.simple.sync_index", force_rebuild=opts.force_rebuild):
             return simple_workflow.sync_index(
-                w, force_rebuild=opts.force_rebuild, retire_previous=opts.retire_previous
+                w,
+                force_rebuild=opts.force_rebuild,
+                retire_previous=opts.retire_previous,
+                embedding_provider_id=opts.embedding_provider_id,
+                embedding_dimension=opts.embedding_dimension,
+                consent=opts.consent,
             )
 
     @app.post("/api/simple/prune-indexes")
@@ -773,9 +866,11 @@ def register_simple_routes(
             return simple_workflow.prune_indexes(w)
 
     @app.post("/api/simple/retrieve")
-    def simple_retrieve(data: SimpleRetrieve):
-        with log_stage("studio.simple.retrieve", mode=data.mode):
-            return simple_workflow.retrieve(workspace.root, **data.model_dump())
+    def simple_retrieve(data: SimpleRetrieve, w: W):
+        with log_stage(
+            "studio.simple.retrieve", mode=data.mode, include_ontology=data.include_ontology
+        ):
+            return simple_workflow.retrieve(w, **data.model_dump())
 
     @app.post("/api/simple/cypher")
     def simple_cypher(data: SimpleCypher):
@@ -879,8 +974,14 @@ def register_read_and_maintenance_routes(app, workbench):
         bounds = data.model_dump(include={"top_k", "max_hops", "max_fanout"})
         with w.replay(data.pin) if data.pin else w.session(data.activation) as (session, release):
             if data.mode == "reference":
-                result = session.retrieve(
-                    data.query, include_inferred=data.include_inferred, **bounds
+                result = retrieve(
+                    data.query,
+                    session.scope,
+                    reader=session.reader,
+                    ontology=GraphOntologyContextProvider(expected_release=release.release),
+                    expected_release_id=release.activation_id,
+                    include_inferred=data.include_inferred,
+                    **bounds,
                 )
             else:
                 result = indexed.search(

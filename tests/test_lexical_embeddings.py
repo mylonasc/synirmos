@@ -95,7 +95,7 @@ def test_brute_force_index_recalls_bounded_corpus_and_enforces_budgets():
 def test_chunks_roundtrip_through_neutral_writes_without_vectors(tmp_path):
     from datetime import UTC, datetime
 
-    from synirmos.core.contracts import SourceKey, json_fingerprint
+    from synirmos.core.contracts import SourceKey
     from synirmos.core.documents import TextDocument
     from synirmos.core.graph import ApprovalStatus, GraphWriteBatch
     from synirmos.core.models import GraphSettings
@@ -106,7 +106,6 @@ def test_chunks_roundtrip_through_neutral_writes_without_vectors(tmp_path):
     from synirmos.storage.backends.gestaltdb import GestaltGraphStore
     from synirmos.storage.batches import iter_write_batches
     from synirmos.storage.mappings.document import DocumentMapper
-    from synirmos.storage.write_policy import WritePolicy
 
     now = datetime(2026, 11, 28, tzinfo=UTC)
     timing = RevisionTiming(valid=ValidInterval(start=now), observed_at=now, info_horizon=now)
@@ -123,17 +122,10 @@ def test_chunks_roundtrip_through_neutral_writes_without_vectors(tmp_path):
         )
     )
     mapper = DocumentMapper("embed:test", approval=ApprovalStatus.APPROVED)
-    policy = WritePolicy(
-        principal_id="t",
-        authorization_fingerprint=json_fingerprint("p"),
-        source_instances=(mapper.source_instance,),
-        collection_ids=(mapper.collection_id,),
-        approvals=(ApprovalStatus.APPROVED,),
-    )
     with GestaltGraphStore.create(
         GraphSettings(path=str(tmp_path / "g")), run_id="t", node_indexes=("prov_run_id",)
     ) as store:
-        writer = store.writer(profile=mapper.profile, policy=policy)
+        writer = store.writer(profile=mapper.profile)
         context = mapper.context(run_id="t", capture_id="embed")
         items = mapper.project(captured.revision, parsed, chunks, captured.data)
         for batch in iter_write_batches(

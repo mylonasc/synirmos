@@ -28,8 +28,7 @@ from synirmos.core.graph import (
     ApprovalStatus,
     EntityRecord,
     Properties,
-    ScopeGrant,
-    ScopeRequest,
+    ReadView,
     SnapshotPin,
     Visibility,
 )
@@ -146,14 +145,8 @@ def _candidates_for(
         point=point,
         ontology_release="release:v1",
     )
-    all_sources = (source, *extra_sources)
-    scope = ScopeGrant(
-        principal_id="reviewer",
-        authorization_fingerprint=json_fingerprint("auth"),
-        snapshot=pin,
-        collection_ids=tuple(f"{s}:col" for s in all_sources),
-        source_instances=all_sources,
-    ).restrict(ScopeRequest(point=point))
+    del extra_sources
+    scope = ReadView(snapshot=pin)
 
     def spec(label: str) -> ArtifactSpec:
         return ArtifactSpec(

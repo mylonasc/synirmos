@@ -16,8 +16,8 @@ from pathlib import Path
 from typing import Any
 
 from synirmos.core.context import ContextRequest
+from synirmos.core.limits import ReadLimits
 from synirmos.core.reasoning import EqualityPolicy, PointReasoningLimits
-from synirmos.core.temporal import ReadPoint
 
 # Ordered reading/information-horizon milestones exposed on the UI timeline scrubber.
 # (chapter_number, label, milestone_note, extra_hours)
@@ -237,7 +237,7 @@ def collect_explorer_payload(
     *,
     kg: Any,
     published: Any,
-    access: Any,
+    read_limits: ReadLimits,
     narrative_pack_id: str,
     reading_base: Any,
     oct_15: Any,
@@ -273,12 +273,12 @@ def collect_explorer_payload(
     snapshots: list[dict[str, Any]] = []
     for chapter_num, label, note, extra_hours in TIMELINE_MILESTONES:
         horizon = reading_base + timedelta(days=chapter_num, hours=extra_hours)
-        point = ReadPoint(valid_time=oct_15, info_horizon=horizon)
-        with kg.session(
-            ontology=published,
-            access=access,
-            known_at=point,
+        with kg.read_view(
+            valid_time=oct_15,
+            info_horizon=horizon,
+            ontology_release=published.activation_id,
             rule_pack_id=narrative_pack_id,
+            limits=read_limits,
         ) as session:
             ctx = session.reader.read(ContextRequest(subject_id="ui:snapshot", scope=session.scope))
             evidence_by_id = {ev.evidence_id: ev for ev in ctx.evidence}
@@ -336,7 +336,7 @@ def collect_explorer_payload(
                 )
             observed_edges.sort(key=lambda e: (e["predicate"], e["source"], e["target"]))
 
-            reasoner = session.reasoning(frozen_reads=frozen_reads, limits=reasoning_limits)
+            reasoner = kg.reasoning(session, frozen_reads=frozen_reads, limits=reasoning_limits)
             res_raw = reasoner.evaluate(equality=None)
             raw_view = _serialize_reasoning(
                 res_raw,

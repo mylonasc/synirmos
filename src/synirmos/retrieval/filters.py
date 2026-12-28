@@ -26,6 +26,8 @@ SCALAR_COLUMNS: dict[str, str] = {
     "ontology_class": "col_ontology_class",
     "predicate": "col_predicate",
     "source_instance": "col_source_instance",
+    "source_id": "col_source_id",
+    "target_id": "col_target_id",
 }
 LIST_COLUMNS: dict[str, str] = {
     "project": "col_project",
@@ -33,6 +35,21 @@ LIST_COLUMNS: dict[str, str] = {
     "labels": "col_labels",
 }
 TYPED_FILTER_FIELDS: frozenset[str] = frozenset(SCALAR_COLUMNS) | frozenset(LIST_COLUMNS)
+
+# Fixed, trusted LanceDB typed columns for standalone TBox (ontology) indexes.
+TBOX_SCALAR_COLUMNS: dict[str, str] = {
+    "term_kind": "col_term_kind",
+    "namespace": "col_namespace",
+    "status": "col_status",
+    "external_id": "col_external_id",
+}
+TBOX_LIST_COLUMNS: dict[str, str] = {
+    "branch": "col_branch",
+    "subset": "col_subset",
+}
+TBOX_TYPED_FILTER_FIELDS: frozenset[str] = frozenset(TBOX_SCALAR_COLUMNS) | frozenset(
+    TBOX_LIST_COLUMNS
+)
 
 
 def _sql_quote(value: str) -> str:
@@ -168,17 +185,20 @@ def _push_list_clause(col: str, clause: FilterClause) -> str | None:
     return None
 
 
-def compile_filter(spec: Mapping[str, Any] | None) -> CompiledFilter:
-    """Validate a filter mapping and compile safe SQL pushdown + residual clauses."""
+def _compile_filter_with_columns(
+    spec: Mapping[str, Any] | None,
+    scalar_columns: Mapping[str, str],
+    list_columns: Mapping[str, str],
+) -> CompiledFilter:
     clauses = _normalize_spec(spec)
     sql_parts: list[str] = []
     residual: list[FilterClause] = []
     for clause in clauses:
         pushed: str | None = None
-        if clause.field in SCALAR_COLUMNS:
-            pushed = _push_scalar_clause(SCALAR_COLUMNS[clause.field], clause)
-        elif clause.field in LIST_COLUMNS:
-            pushed = _push_list_clause(LIST_COLUMNS[clause.field], clause)
+        if clause.field in scalar_columns:
+            pushed = _push_scalar_clause(scalar_columns[clause.field], clause)
+        elif clause.field in list_columns:
+            pushed = _push_list_clause(list_columns[clause.field], clause)
         if pushed is not None:
             sql_parts.append(pushed)
         else:
@@ -188,6 +208,16 @@ def compile_filter(spec: Mapping[str, Any] | None) -> CompiledFilter:
         sql_predicate=" AND ".join(sql_parts) if sql_parts else None,
         residual_clauses=tuple(residual),
     )
+
+
+def compile_filter(spec: Mapping[str, Any] | None) -> CompiledFilter:
+    """Validate a filter mapping and compile safe SQL pushdown + residual clauses."""
+    return _compile_filter_with_columns(spec, SCALAR_COLUMNS, LIST_COLUMNS)
+
+
+def compile_tbox_filter(spec: Mapping[str, Any] | None) -> CompiledFilter:
+    """Validate an ontology (TBox) filter mapping and compile safe SQL pushdown."""
+    return _compile_filter_with_columns(spec, TBOX_SCALAR_COLUMNS, TBOX_LIST_COLUMNS)
 
 
 def combine_sql(*parts: str | None) -> str | None:
@@ -251,10 +281,13 @@ def _match_clause(clause: FilterClause, metadata: Mapping[str, Any]) -> bool:
     return any(_compare_order(v, target, op) for v in values)
 
 
-def extract_typed_columns(metadata: Mapping[str, Any]) -> dict[str, Any]:
-    """Extract normalized LanceDB typed column values from an IndexItem's metadata."""
+def _extract_columns(
+    metadata: Mapping[str, Any],
+    scalar_columns: Mapping[str, str],
+    list_columns: Mapping[str, str],
+) -> dict[str, Any]:
     row: dict[str, Any] = {}
-    for field, col in SCALAR_COLUMNS.items():
+    for field, col in scalar_columns.items():
         raw = metadata.get(field)
         if isinstance(raw, str) and raw:
             row[col] = raw
@@ -262,7 +295,7 @@ def extract_typed_columns(metadata: Mapping[str, Any]) -> dict[str, Any]:
             row[col] = raw[0]
         else:
             row[col] = None
-    for field, col in LIST_COLUMNS.items():
+    for field, col in list_columns.items():
         raw = metadata.get(field)
         if isinstance(raw, str) and raw:
             row[col] = [raw]
@@ -271,3 +304,13 @@ def extract_typed_columns(metadata: Mapping[str, Any]) -> dict[str, Any]:
         else:
             row[col] = []
     return row
+
+
+def extract_typed_columns(metadata: Mapping[str, Any]) -> dict[str, Any]:
+    """Extract normalized LanceDB typed column values from an ABox IndexItem's metadata."""
+    return _extract_columns(metadata, SCALAR_COLUMNS, LIST_COLUMNS)
+
+
+def extract_tbox_typed_columns(metadata: Mapping[str, Any]) -> dict[str, Any]:
+    """Extract normalized LanceDB typed column values from a TBox IndexItem's metadata."""
+    return _extract_columns(metadata, TBOX_SCALAR_COLUMNS, TBOX_LIST_COLUMNS)

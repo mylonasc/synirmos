@@ -6,10 +6,10 @@ entailment (conformance-checked against point reasoning), and never ground on
 negative or unapproved claims. Default-off traversal is unchanged behavior.
 """
 
-from datetime import UTC, datetime
+from datetime import UTC, datetime, timedelta
 
 from synirmos.core.context import EvidenceRecord
-from synirmos.core.contracts import contract_id, json_fingerprint
+from synirmos.core.contracts import contract_id
 from synirmos.core.documents import ContentReference, SourceSpan
 from synirmos.core.extraction import ClaimPolarity
 from synirmos.core.graph import ApprovalStatus, GraphWriteBatch, Properties, Visibility
@@ -28,7 +28,6 @@ from synirmos.storage.mappings.evidence import EvidenceMapper
 from synirmos.storage.mappings.ontology import GraphOntologyContextProvider, OntologyMapper
 from synirmos.storage.mappings.resolved import ResolvedMapper
 from synirmos.storage.readers import GestaltReadSessionFactory
-from synirmos.storage.write_policy import WritePolicy
 
 NOW = datetime(2026, 11, 28, tzinfo=UTC)
 
@@ -87,7 +86,7 @@ def _release():
     return registry.release("v1", at=NOW, created_by="test")
 
 
-def corpus(tmp_path, *, name: str = "g", with_observed_inverse=False, with_proposed=False):
+def corpus(tmp_path, *, name: str = "g", with_observed_inverse=False, with_post_horizon=False):
     """One release covering inverse/subproperty/symmetric; cited resolved writes."""
     ontology = OntologyMapper()
     resolved = ResolvedMapper(domain_predicates=(WORKS, EMPLOYS, PREFERS, COLLEAGUE))
@@ -95,40 +94,28 @@ def corpus(tmp_path, *, name: str = "g", with_observed_inverse=False, with_propo
     store = GestaltGraphStore.create(
         GraphSettings(path=str(tmp_path / name)), run_id="t", node_indexes=("prov_run_id",)
     )
-    o_writer = store.writer(
-        profile=ontology.profile,
-        policy=WritePolicy(
-            principal_id="t",
-            authorization_fingerprint=json_fingerprint("p"),
-            source_instances=(ontology.source_instance,),
-            collection_ids=(ontology.collection_id,),
-            approvals=(ApprovalStatus.APPROVED,),
-        ),
-    )
+    o_writer = store.writer(profile=ontology.profile)
     for batch in iter_write_batches(
         ontology.project(_release()),
         context=ontology.context(run_id="t", capture_id="v1"),
         payload_size=o_writer.encoded_payload_bytes,
     ):
         o_writer.write(batch)
-    r_writer = store.writer(
-        profile=resolved.profile,
-        policy=WritePolicy(
-            principal_id="t",
-            authorization_fingerprint=json_fingerprint("p"),
-            source_instances=(resolved.source_instance,),
-            collection_ids=(resolved.collection_id,),
-            approvals=(ApprovalStatus.APPROVED, ApprovalStatus.PROPOSED),
-        ),
-    )
+    r_writer = store.writer(profile=resolved.profile)
     timing = RevisionTiming(valid=ValidInterval(start=NOW), observed_at=NOW, info_horizon=NOW)
 
-    def vis(approval: ApprovalStatus = ApprovalStatus.APPROVED) -> Visibility:
+    def vis(
+        approval: ApprovalStatus = ApprovalStatus.APPROVED,
+        *,
+        info_horizon: datetime = NOW,
+    ) -> Visibility:
         return Visibility(
             source_instance=resolved.source_instance,
             collection_ids=(resolved.collection_id,),
             approval=approval,
-            timing=timing,
+            timing=RevisionTiming(
+                valid=ValidInterval(start=NOW), observed_at=info_horizon, info_horizon=info_horizon
+            ),
         )
 
     def entity(entity_id: str, class_id: str, name: str):
@@ -164,6 +151,7 @@ def corpus(tmp_path, *, name: str = "g", with_observed_inverse=False, with_propo
         *,
         polarity: ClaimPolarity = ClaimPolarity.POSITIVE,
         approval: ApprovalStatus = ApprovalStatus.APPROVED,
+        info_horizon: datetime = NOW,
     ):
         return resolved.domain_relationship(
             subject,
@@ -172,7 +160,7 @@ def corpus(tmp_path, *, name: str = "g", with_observed_inverse=False, with_propo
             polarity=polarity,
             ontology_version="v1",
             operation_id="op:1",
-            visibility=vis(approval),
+            visibility=vis(approval, info_horizon=info_horizon),
             assertion_id=assertion_id,
             statement_id=f"statement:{assertion_id}",
             evidence_ids=("ev:inferred",),
@@ -196,16 +184,7 @@ def corpus(tmp_path, *, name: str = "g", with_observed_inverse=False, with_propo
         ),
         properties=Properties({"quote": body.decode()}),
     )
-    ev_writer = store.writer(
-        profile=evidence_mapper.profile,
-        policy=WritePolicy(
-            principal_id="t",
-            authorization_fingerprint=json_fingerprint("p"),
-            source_instances=(EV_SOURCE,),
-            collection_ids=(EV_COLLECTION,),
-            approvals=(ApprovalStatus.APPROVED,),
-        ),
-    )
+    ev_writer = store.writer(profile=evidence_mapper.profile)
     ev_writer.write(
         GraphWriteBatch(
             context=evidence_mapper.context(run_id=store.run_id, operation_id="rev:inferred"),
@@ -238,14 +217,14 @@ def corpus(tmp_path, *, name: str = "g", with_observed_inverse=False, with_propo
     ]
     if with_observed_inverse:
         writes.append(relation("assert:observed-employs", "entity:acme", EMPLOYS, "entity:ada"))
-    if with_proposed:
+    if with_post_horizon:
         writes.append(
             relation(
-                "assert:proposed-works",
+                "assert:post-horizon-works",
                 "entity:ada",
                 WORKS,
                 "entity:ghost",
-                approval=ApprovalStatus.PROPOSED,
+                info_horizon=NOW + timedelta(days=1),
             )
         )
     for batch in iter_write_batches(
@@ -259,29 +238,14 @@ def corpus(tmp_path, *, name: str = "g", with_observed_inverse=False, with_propo
 
 
 def _scope(store, resolved, ontology, evidence_mapper):
-    from synirmos.core.graph import ScopeGrant, ScopeRequest
+    del ontology, evidence_mapper
+    from synirmos.core.graph import ReadView
 
     point = ReadPoint(valid_time=NOW, info_horizon=NOW)
     pin = GestaltReadSessionFactory(store).pin(
         graph_profile_fingerprint=resolved.profile.fingerprint, point=point
     )
-    grant = ScopeGrant(
-        principal_id="u",
-        authorization_fingerprint=json_fingerprint("a"),
-        snapshot=pin,
-        collection_ids=(
-            resolved.collection_id,
-            ontology.collection_id,
-            EV_COLLECTION,
-        ),
-        source_instances=(
-            resolved.source_instance,
-            ontology.source_instance,
-            EV_SOURCE,
-        ),
-        approvals=(ApprovalStatus.APPROVED,),
-    )
-    return grant.restrict(ScopeRequest(point=point))
+    return ReadView(snapshot=pin)
 
 
 _RUN_NAMES = iter(range(1_000_000))
@@ -379,11 +343,11 @@ def test_negative_claims_never_traverse_or_derive(tmp_path):
     assert "entity:secret" not in derived_sides(on)
 
 
-def test_unapproved_history_is_never_a_derivation_source(tmp_path):
-    on = run(tmp_path, "Ada", include_inferred=True, with_proposed=True)
+def test_post_horizon_history_is_never_a_derivation_source(tmp_path):
+    on = run(tmp_path, "Ada", include_inferred=True, with_post_horizon=True)
     assert ("entity:ada", WORKS, "entity:ghost") not in triples(on)
     assert "entity:ghost" not in derived_sides(on)
-    # Inference itself ran; only the staged edge is missing.
+    # Inference itself ran; only the post-horizon edge is excluded.
     assert on["inference"]["enabled"] and on["derived"]
 
 

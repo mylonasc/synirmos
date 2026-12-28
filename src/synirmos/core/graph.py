@@ -105,69 +105,54 @@ class SnapshotPin(ContractModel):
         return ValidInterval(start=self.point.valid_time, end=self.event_end)
 
 
-class ScopeRequest(ContractModel):
-    """None selects all *granted* IDs; an empty tuple selects none."""
+class ReadView(ContractModel):
+    """A bounded view of the committed records in one dataset at a pinned time."""
 
-    point: ReadPoint
-    collection_ids: tuple[NonBlank, ...] | None = None
-    source_instances: tuple[NonBlank, ...] | None = None
-    approvals: tuple[ApprovalStatus, ...] = (ApprovalStatus.APPROVED,)
-    limits: ReadLimits = Field(default_factory=ReadLimits)
-
-    @field_validator("collection_ids", "source_instances", "approvals")
-    @classmethod
-    def canonical_selection(cls, values: tuple | None) -> tuple | None:
-        return None if values is None else tuple(sorted(set(values)))
-
-
-class ScopeGrant(ContractModel):
-    """Trusted application's finite grant. Never accept this value from an agent.
-
-    Runtime authenticates the principal/policy and selects the pin before making
-    this value. Constructing/deserializing it is not authentication. Every scope
-    dimension is explicit; no implicit global collection/source wildcard exists.
-    """
-
-    principal_id: NonBlank
-    authorization_fingerprint: SHA256
     snapshot: SnapshotPin
-    collection_ids: tuple[NonBlank, ...]
-    source_instances: tuple[NonBlank, ...]
-    approvals: tuple[ApprovalStatus, ...] = (ApprovalStatus.APPROVED,)
     limits: ReadLimits = Field(default_factory=ReadLimits)
 
-    @field_validator("collection_ids", "source_instances", "approvals")
-    @classmethod
-    def canonical_selection(cls, values: tuple) -> tuple:
-        return tuple(sorted(set(values)))
+    @property
+    def fingerprint(self) -> str:
+        return json_fingerprint(self.model_dump(mode="json"))
 
-    def restrict(self, request: ScopeRequest) -> GraphScope:
-        if request.point != self.snapshot.point:
-            raise ValueError("request point must match the trusted snapshot pin")
-        return GraphScope(
-            principal_id=self.principal_id,
-            authorization_fingerprint=self.authorization_fingerprint,
-            snapshot=self.snapshot,
-            collection_ids=tuple(
-                value
-                for value in self.collection_ids
-                if request.collection_ids is None or value in request.collection_ids
-            ),
-            source_instances=tuple(
-                value
-                for value in self.source_instances
-                if request.source_instances is None or value in request.source_instances
-            ),
-            approvals=tuple(value for value in self.approvals if value in request.approvals),
-            limits=self.limits.intersect(request.limits),
+    @property
+    def is_empty(self) -> bool:
+        return False
+
+    def includes(self, visibility: Visibility) -> bool:
+        return self._admits(visibility) and visibility.timing.valid.contains(
+            self.snapshot.point.valid_time
         )
+
+    def admits_during(self, visibility: Visibility, window: ValidInterval) -> bool:
+        self.require_event_window(window)
+        return self._admits(visibility) and visibility.timing.valid.overlaps(window)
+
+    def require_event_window(self, window: ValidInterval) -> None:
+        pinned_end = self.snapshot.event_end
+        if (
+            pinned_end is None
+            or window.end is None
+            or window.start < self.snapshot.point.valid_time
+            or window.end > pinned_end
+        ):
+            raise ValueError("event window exceeds the trusted snapshot pin")
+
+    def includes_evidence(self, visibility: Visibility) -> bool:
+        """Select evidence at the information cutoff, not story time."""
+        return self._admits(visibility) and visibility.timing.valid.contains(
+            self.snapshot.point.info_horizon
+        )
+
+    def _admits(self, visibility: Visibility) -> bool:
+        return visibility.available_at <= self.snapshot.point.info_horizon
 
 
 class Visibility(ContractModel):
     """Membership/evidence metadata for one payload version, not merged fields."""
 
     source_instance: NonBlank
-    collection_ids: tuple[NonBlank, ...]
+    collection_ids: tuple[NonBlank, ...] = ()
     approval: ApprovalStatus = ApprovalStatus.PROPOSED
     timing: RevisionTiming
     reviewed_at: datetime | None = None
@@ -193,52 +178,6 @@ class Visibility(ContractModel):
         if self.reviewed_at is None:
             fields.pop("reviewed_at", None)
         return fields
-
-
-class GraphScope(ScopeGrant):
-    """Effective read-only specification; adapters enforce it before candidate ranking."""
-
-    @property
-    def fingerprint(self) -> str:
-        return json_fingerprint(self.model_dump(mode="json"))
-
-    @property
-    def is_empty(self) -> bool:
-        return not (self.collection_ids and self.source_instances and self.approvals)
-
-    def includes(self, visibility: Visibility) -> bool:
-        return self._admits(visibility) and visibility.timing.valid.contains(
-            self.snapshot.point.valid_time
-        )
-
-    def admits_during(self, visibility: Visibility, window: ValidInterval) -> bool:
-        """Check membership and eligibility before an overlapping event row can schedule cuts."""
-        self.require_event_window(window)
-        return self._admits(visibility) and visibility.timing.valid.overlaps(window)
-
-    def require_event_window(self, window: ValidInterval) -> None:
-        authorized_end = self.snapshot.event_end
-        if (
-            authorized_end is None
-            or window.end is None
-            or window.start < self.snapshot.point.valid_time
-            or window.end > authorized_end
-        ):
-            raise ValueError("event window exceeds the trusted snapshot pin")
-
-    def includes_evidence(self, visibility: Visibility) -> bool:
-        """Citation visibility is determined at the information cutoff, not story time."""
-        return self._admits(visibility) and visibility.timing.valid.contains(
-            self.snapshot.point.info_horizon
-        )
-
-    def _admits(self, visibility: Visibility) -> bool:
-        return (
-            visibility.source_instance in self.source_instances
-            and bool(set(visibility.collection_ids).intersection(self.collection_ids))
-            and visibility.approval in self.approvals
-            and visibility.available_at <= self.snapshot.point.info_horizon
-        )
 
 
 class EntityValue(ContractModel):
@@ -400,6 +339,13 @@ class WriteLimits(ContractModel):
     ) -> WriteLimits:
         """Bounded write limits sized for multi-chunk chapters or large single documents."""
         return cls(max_records=max_records, max_payload_bytes=max_payload_bytes)
+
+
+class WriteHistoryLimits(ContractModel):
+    """Caps application history hydration, not native memory or I/O."""
+
+    max_versions: StrictInt = Field(default=4096, ge=1)
+    max_payload_bytes: StrictInt = Field(default=16 * 1024 * 1024, ge=1)
 
 
 class GraphWriteBatch(ContractModel):

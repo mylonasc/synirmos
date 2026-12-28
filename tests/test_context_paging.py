@@ -5,13 +5,12 @@ import pytest
 from synirmos.context.providers import GraphContextProvider, InMemoryContextProvider
 from synirmos.core.context import ContextRequest, EvidenceRecord, KnowledgeQuery
 from synirmos.core.documents import ContentReference, SourceSpan
-from synirmos.core.graph import ApprovalStatus, GraphWriteBatch, Properties
+from synirmos.core.graph import GraphWriteBatch, Properties
 from synirmos.core.limits import ReadLimitError, ReadLimits, UnsupportedReadError
 from synirmos.core.temporal import ReadPoint
 from synirmos.storage.errors import ReadIntegrityError
 from synirmos.storage.mappings.evidence import EvidenceMapper, evidence_from_entity
 from synirmos.storage.readers import GestaltReadSessionFactory
-from synirmos.storage.write_policy import WritePolicy
 from tests.test_context import (
     EARLIER,
     LATER,
@@ -46,16 +45,7 @@ def evidence(evidence_id="ev", **updates):
 
 def publish_evidence(store, value):
     mapper = EvidenceMapper()
-    writer = store.writer(
-        profile=mapper.profile,
-        policy=WritePolicy(
-            principal_id="test",
-            authorization_fingerprint=grant().authorization_fingerprint,
-            source_instances=(value.visibility.source_instance,),
-            collection_ids=value.visibility.collection_ids,
-            approvals=(ApprovalStatus.APPROVED,),
-        ),
-    )
+    writer = store.writer(profile=mapper.profile)
     result = writer.write(
         GraphWriteBatch(
             context=mapper.context(run_id=store.run_id, operation_id=value.version_id),
@@ -116,9 +106,7 @@ def test_relationship_page_redelivers_endpoints_and_shared_evidence_without_dupl
     assert len(second.exposure().evidence_versions) == 1
 
 
-@pytest.mark.parametrize(
-    "unavailable", [None, visibility(source="hidden"), visibility(observed=LATER)]
-)
+@pytest.mark.parametrize("unavailable", [None, visibility(observed=LATER)])
 def test_unavailable_evidence_removes_endpoint_and_edges_with_explicit_gap(unavailable):
     a = record("a", visibility()).model_copy(update={"evidence_ids": ("ev",)})
     b = record("b", visibility())
@@ -279,7 +267,7 @@ def test_graph_provider_receipts_and_cursors_bind_selector_and_reader(graph):
 
 
 @pytest.mark.parametrize(
-    "hidden", [visibility(source="hidden"), visibility(collections=("hidden",))]
+    "hidden", [visibility(observed=LATER), visibility(valid=LATER, observed=LATER)]
 )
 def test_graph_evidence_isolation_has_no_dangling_endpoints(graph, hidden):
     store, publish = graph

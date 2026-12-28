@@ -22,19 +22,19 @@ retrieve(query, scope, reader=session.reader, ontology=provider,
 ```
 
 The provider selects policy; the API does not accept a `release=` override.
-An optional expected qualified activation ID is a guard, never authorization. Scope must be the
-borrowed reader's exact scope/pin and **approved-only**, granting the domain,
-ontology and evidence sources/collections together. Missing ontology authority,
-future/unapproved releases, changed pins or unexpected activation fail explicitly.
+An optional expected qualified activation ID is a guard, never authorization.
+`scope` must be the borrowed reader's exact `ReadView` pin. Missing ontology
+releases, post-horizon releases, changed pins, or unexpected activation IDs fail
+explicitly.
 
 The neutral port/value live in `processing.ontology.context`, without storage
 or native framework imports. `GraphOntologyContextProvider` is the concrete
 runtime-configured adapter: it reads once through that borrowed reader, requires
-COMPLETE output, verifies exact artifact/membership/activation and recomputes the
-persisted native binding. It never opens another reader, changes scope or repairs
-indexes. Model-supplied `ApprovedOntologyContext` objects are not authenticated
-merely by constructing/deserializing them; host provider/reader selection remains
-the trust boundary, as for `ScopeGrant`.
+COMPLETE output, verifies exact artifact/activation and recomputes the persisted
+native binding. It never opens another reader, changes scope or repairs indexes.
+Model-supplied `ApprovedOntologyContext` objects are not authenticated merely by
+constructing/deserializing them; application provider/reader selection remains
+the trust boundary.
 
 ## One admitted context, not a false indexed-work guarantee
 
@@ -129,9 +129,11 @@ What that means contractually:
   stay native entailment, reported with proofs by point reasoning
   (`storage.point_reasoning`). The output's `inference.note` says so explicitly,
   and `inference.declarations` counts what the pin declared.
-- Only positive, approved, world-state edges ground a derivation. Negative
-  claims, belief worlds and staged/unapproved history never traverse and never
-  derive; nothing is auto-merged or silently rewritten.
+- Only positive, world-state edges admitted at the pinned horizon ground a
+  derivation. Negative claims, belief worlds, and post-horizon history never
+  traverse and never derive; nothing is auto-merged or silently rewritten.
+  `ReviewedSameAs` equivalence bridging is strictly opt-in via
+  `include_equivalence=True`.
 
 Breaking/version note: this is additive for callers and stored snapshots —
 `retrieve()` and `retrieve_indexed()` only *gain* the `derived`/`inference`
@@ -212,7 +214,7 @@ with KnowledgeBase.open(root, ontology=ontology, embeddings=embedder) as kb:
 
 ## Verification
 
-Tests: `tests/test_s7_incremental_sync.py`, `tests/test_s5_filters_reasoning.py`,
+Tests: `tests/test_incremental_index_sync.py`, `tests/test_filtered_reasoning_retrieval.py`,
 `tests/test_unified_retrieval.py`, `tests/test_retrieval.py`,
 `tests/test_retrieval_policy.py`, `tests/test_inferred_retrieval.py` (opt-in inverse/subproperty/symmetric steps,
 negative/unapproved non-grounding, observed-duplicate suppression, native

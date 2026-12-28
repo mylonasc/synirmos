@@ -11,11 +11,12 @@ Start with the ordinary `KnowledgeBase` workflow (zero write policies, review jo
 - [Quickstart notebook](notebooks/00_quickstart.ipynb) — sentence to `KnowledgeBase`, Cypher, replacement, and optional hybrid search.
 - [Bring your own parser](notebooks/custom_parser.ipynb) — pure `parse_enriched` joint parser preserving UTF-8/CRLF spans into `KnowledgeBase.ingest`.
 - [Backend scaling showcase](notebooks/14_backend_scaling.ipynb) — stage logging, 50 MiB binary PDF capture & page-batched Docling ingestion, resumable async checkpoints with concurrent reads, adaptive ANN index sync & retired index pruning, scoped/paginated `kb.subgraph()`, and balanced high-hub retrieval budgets.
+- [Large-scale Plant Ontology showcase](notebooks/15_plant_ontology_end_to_end.ipynb) — streaming OBO 1.4 ingestion, standalone `OntologyHybridIndex`, `HybridOntologySelector` + sliced GLiNER-Relex, bounded LangGraph `AgenticLoopExtractor` over unified TBox+ABox `KnowledgeSearchService`, delta `sync_index()`, and scale benchmarks.
 - [Migrated S0 reference workloads](s0_migrated.py) — repository merge + AST + Markdown, Apollo/Hermes filtered reasoning, and growing S6+S7 lifecycle (`uv run --extra rag python -m examples.onto_kg.s0_migrated`).
 - [Multi-language repository](multilang_repository.py) · [Agent context](agent_context.py) · [Filtered reasoning](filtered_reasoning.py) · [Context-assisted ingestion](context_ingestion.py) · [Incremental sync](incremental_sync.py).
 - [Repository intelligence on `tf_gnns`](REPO_DEMO.md) — search a pinned code-and-docs snapshot, follow Sphinx directives to implementation files, and open cited Git lines.
 - Frozen S0 baseline comparison: `uv run python -m examples.onto_kg.reference_workloads` ([S0 baselines](../../docs/S0_REFERENCE_WORKLOADS.md)).
-- Governed & queued application examples (`synirmos.governance`): [simplified_lifecycle.py](simplified_lifecycle.py), [local_job_queue.py](local_job_queue.py), [job_worker_lifecycle.py](job_worker_lifecycle.py), [queued_passage.py](queued_passage.py). See [docs/MIGRATION.md](../../docs/MIGRATION.md).
+- Opt-in staged lifecycle example (`KnowledgeBase` + `kb.staging(...)` + `kb.publish_ontology(...)` + `kb.read_view(...)` + `kb.reasoning(...)`): [simplified_lifecycle.py](simplified_lifecycle.py). See [docs/MIGRATION.md](../../docs/MIGRATION.md).
 
 - How do I emit tables, layout and text during parsing? [Joint parser](joint_parser.py) with a synthetic PDF decoder and native item locators.
 - How do I emit deterministic file relationships? [Build a bounded enrichment](custom_enrichment.py) without opening a database.

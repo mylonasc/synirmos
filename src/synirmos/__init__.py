@@ -36,31 +36,66 @@ from .core.models import (
 )
 
 if TYPE_CHECKING:
+    from .extraction.ontology_selection import (
+        FullOntologySelector,
+        HybridOntologySelector,
+        OntologySelector,
+        TwoPassSlicedExtractor,
+    )
     from .ontology import Ontology
     from .pipeline import IngestCancelledError, Pipeline
+    from .processing.agentic.loop_extractor import (
+        AgenticLoopExtractor,
+        AgenticLoopLimits,
+        AgenticLoopReport,
+    )
+    from .processing.ontology.hybrid_index import (
+        OntologyHybridIndex,
+        OntologyIndexBuildReport,
+        OntologySearchHit,
+        OntologyTermCard,
+    )
     from .resumable import IngestHandle, IngestProgress, ResumableIngestReport
     from .retrieval.context import RetrievalContext
     from .retrieval.subgraph import StaleSubgraphCursorError, SubgraphPage
+    from .retrieval.unified_search import (
+        GraphEntityCard,
+        KnowledgeSearchService,
+        TBoxExposureReceipt,
+        UnifiedContextResult,
+    )
     from .workspace import KnowledgeBase
 
 __all__ = [
+    "AgenticLoopExtractor",
+    "AgenticLoopLimits",
+    "AgenticLoopReport",
     "Budgets",
     "ContentSettings",
     "CoverageGap",
     "CoverageStatus",
     "EventKind",
+    "FullOntologySelector",
     "GitHubSettings",
     "GitSettings",
+    "GraphEntityCard",
     "GraphSettings",
+    "HybridOntologySelector",
     "IngestCancelledError",
     "IngestEvent",
     "IngestHandle",
     "IngestProgress",
     "KnowledgeBase",
+    "KnowledgeSearchService",
     "LOG_LEVEL_ENV",
     "LabelingSettings",
     "LinkingSettings",
     "Ontology",
+    "OntologyHybridIndex",
+    "OntologyIndexBuildReport",
+    "OntologySearchHit",
+    "OntologySelector",
+    "OntologyTermCard",
     "OrchestrationSettings",
     "Pipeline",
     "RepositorySpec",
@@ -69,7 +104,10 @@ __all__ = [
     "RuntimeConfig",
     "StaleSubgraphCursorError",
     "SubgraphPage",
+    "TBoxExposureReceipt",
     "TimeWindow",
+    "TwoPassSlicedExtractor",
+    "UnifiedContextResult",
     "configure_logging",
     "get_log_level",
     "get_logger",
@@ -80,8 +118,24 @@ __all__ = [
 
 
 def __getattr__(name: str):
+    if name in {"AgenticLoopExtractor", "AgenticLoopLimits", "AgenticLoopReport"}:
+        return getattr(import_module(".processing.agentic.loop_extractor", __name__), name)
+    if name in {
+        "FullOntologySelector",
+        "HybridOntologySelector",
+        "OntologySelector",
+        "TwoPassSlicedExtractor",
+    }:
+        return getattr(import_module(".extraction.ontology_selection", __name__), name)
     if name == "Ontology":
         return import_module(".ontology", __name__).Ontology
+    if name in {
+        "OntologyHybridIndex",
+        "OntologyIndexBuildReport",
+        "OntologySearchHit",
+        "OntologyTermCard",
+    }:
+        return getattr(import_module(".processing.ontology.hybrid_index", __name__), name)
     if name == "KnowledgeBase":
         return import_module(".workspace", __name__).KnowledgeBase
     if name == "Pipeline":
@@ -94,6 +148,13 @@ def __getattr__(name: str):
         return import_module(".retrieval.context", __name__).RetrievalContext
     if name in {"StaleSubgraphCursorError", "SubgraphPage"}:
         return getattr(import_module(".retrieval.subgraph", __name__), name)
+    if name in {
+        "GraphEntityCard",
+        "KnowledgeSearchService",
+        "TBoxExposureReceipt",
+        "UnifiedContextResult",
+    }:
+        return getattr(import_module(".retrieval.unified_search", __name__), name)
     raise AttributeError(f"module {__name__!r} has no attribute {name!r}")
 
 

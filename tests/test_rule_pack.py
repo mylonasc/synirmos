@@ -2,16 +2,14 @@
 
 import pytest
 
-from synirmos.core.graph import ApprovalStatus
 from synirmos.core.reasoning import HornRule, RuleAtom, RulePack, RuleVariable
 from synirmos.core.temporal import ReadPoint
-from synirmos.facade import KnowledgeStore
+from synirmos.storage.composition import publish_items
 from synirmos.storage.errors import ReadIntegrityError
 from synirmos.storage.mappings.ontology import GraphOntologyContextProvider
 from synirmos.storage.mappings.rule_pack import RulePackMapper
 from synirmos.storage.point_reasoning import GestaltPointReasoningSession
 from synirmos.storage.readers import GestaltReadSessionFactory
-from synirmos.storage.write_policy import WritePolicy
 from tests.test_point_reasoning import REVIEW, STORY, _pin
 from tests.test_point_reasoning import world as world_fixture
 from tests.test_publication import NOW, WORKS
@@ -42,19 +40,18 @@ def test_persisted_rule_pack_is_exact_idempotent_and_replays_only_at_its_pin(wor
     pack = _pack(base.snapshot.ontology_release)
     assert RulePack.model_validate_json(pack.model_dump_json()).fingerprint == pack.fingerprint
     mapper = RulePackMapper()
-    policy = WritePolicy(
-        principal_id="host",
-        authorization_fingerprint=base.authorization_fingerprint,
-        source_instances=(mapper.source_instance,),
-        collection_ids=(mapper.collection_id,),
-        approvals=(ApprovalStatus.APPROVED,),
-    )
-    owner = KnowledgeStore(store, run_id="t")
-    key = owner.publish_rule_pack(pack, policy=policy)
-    assert key == owner.publish_rule_pack(pack, policy=policy)
+
+    def publish_pack(value):
+        publish_items(
+            store, (mapper.project(value),), mapper=mapper, run_id="t", capture_id=value.fingerprint
+        )
+        return mapper.identifier(value)
+
+    key = publish_pack(pack)
+    assert key == publish_pack(pack)
     factory = GestaltReadSessionFactory(store)
 
-    def scope_for(identity, *, known=REVIEW, through=None, grant=True):
+    def scope_for(identity, *, known=REVIEW, through=None):
         pin = factory.pin(
             point=ReadPoint(valid_time=STORY, info_horizon=known),
             graph_profile_fingerprint=base.snapshot.graph_profile_fingerprint,
@@ -62,13 +59,7 @@ def test_persisted_rule_pack_is_exact_idempotent_and_replays_only_at_its_pin(wor
             rule_pack_id=identity,
             through_commit=through,
         )
-        changes = {"snapshot": pin}
-        if grant:
-            changes.update(
-                source_instances=(*base.source_instances, mapper.source_instance),
-                collection_ids=(*base.collection_ids, mapper.collection_id),
-            )
-        return base.model_copy(update=changes)
+        return base.model_copy(update={"snapshot": pin})
 
     def evaluate(scope):
         with factory.open(scope) as inner:
@@ -86,13 +77,10 @@ def test_persisted_rule_pack_is_exact_idempotent_and_replays_only_at_its_pin(wor
     for unavailable in (
         scope_for(key, through=base.snapshot.commit_horizon),
         scope_for(key, known=NOW),
-        scope_for(key, grant=False),
     ):
         with pytest.raises(ReadIntegrityError, match="not visible"):
             evaluate(unavailable)
-    newer_key = owner.publish_rule_pack(
-        _pack(base.snapshot.ontology_release, "inferred:else"), policy=policy
-    )
+    newer_key = publish_pack(_pack(base.snapshot.ontology_release, "inferred:else"))
     assert newer_key != key and evaluate(pinned) == first
     assert not evaluate(scope_for(newer_key)).inferred
     forged = pinned.model_copy(
@@ -100,7 +88,7 @@ def test_persisted_rule_pack_is_exact_idempotent_and_replays_only_at_its_pin(wor
     )
     with pytest.raises(ValueError, match="snapshot pin does not match"):
         evaluate(forged)
-    wrong_ontology = owner.publish_rule_pack(_pack("another-activation"), policy=policy)
+    wrong_ontology = publish_pack(_pack("another-activation"))
     with pytest.raises(ReadIntegrityError, match="invalid pinned RulePack"):
         evaluate(scope_for(wrong_ontology))
 

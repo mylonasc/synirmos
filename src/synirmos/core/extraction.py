@@ -81,7 +81,13 @@ class ExtractionLimits(ContractModel):
 
 
 class ExtractionProfile(ContractModel):
-    """Exact versioned task/model/prompt/tools/schema identity, not a live model."""
+    """Exact versioned task/model/prompt/tools/schema identity, not a live model.
+
+    ``schema_fingerprint`` always binds the full authoritative ``ExtractionSchema``
+    used by downstream validation and governed publication. ``vocabulary_fingerprint``
+    optionally pins a narrower per-passage/per-loop ``OntologySlice`` (omitted when
+    ``None`` so existing profiles retain byte-identical fingerprints).
+    """
 
     task: ArtifactSpec
     model: ArtifactSpec
@@ -89,7 +95,15 @@ class ExtractionProfile(ContractModel):
     tools: ArtifactSpec
     schema_fingerprint: SHA256
     ontology_release: NonBlank | None = None
+    vocabulary_fingerprint: SHA256 | None = None
     limits: ExtractionLimits = Field(default_factory=ExtractionLimits)
+
+    @model_serializer(mode="wrap")
+    def preserve_default_profile_identity(self, handler):
+        fields = handler(self)
+        if self.vocabulary_fingerprint is None:
+            fields.pop("vocabulary_fingerprint", None)
+        return fields
 
     @property
     def fingerprint(self) -> str:
@@ -110,16 +124,6 @@ class ExtractionOperation(ContractModel):
         vis = self.subject.visibility
         if not scope.includes(vis):
             reasons: list[str] = []
-            if vis.source_instance not in scope.source_instances:
-                reasons.append(
-                    f"source_instance {vis.source_instance!r} not in {scope.source_instances!r}"
-                )
-            if not set(vis.collection_ids).intersection(scope.collection_ids):
-                reasons.append(
-                    f"collection_ids {vis.collection_ids!r} disjoint from {scope.collection_ids!r}"
-                )
-            if vis.approval not in scope.approvals:
-                reasons.append(f"approval {vis.approval.value!r} not in scope approvals")
             if vis.available_at > scope.snapshot.point.info_horizon:
                 reasons.append(
                     f"available_at {vis.available_at.isoformat()} exceeds "

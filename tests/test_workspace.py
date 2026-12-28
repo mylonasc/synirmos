@@ -5,8 +5,10 @@ from datetime import UTC, datetime, timedelta
 import pytest
 
 from synirmos import KnowledgeBase
-from synirmos.core.graph import ApprovalStatus
-from synirmos.governance import Synirmos
+from synirmos.core.context import ContextRequest
+from synirmos.core.graph import ApprovalStatus, ReadView
+from synirmos.storage.composition import open_graph_store
+from synirmos.storage.document import document_profile
 from synirmos.storage.errors import GraphClosedError
 
 
@@ -44,14 +46,14 @@ def test_no_backdated_knowledge_or_clock_rewrite(tmp_path):
         assert kb.document("later") is None
 
 
-def test_unrecognized_governed_and_redirected_roots_fail_closed(tmp_path):
-    governed = tmp_path / "governed"
-    with Synirmos.open(governed):
+def test_unrecognized_and_redirected_roots_fail_closed(tmp_path):
+    raw_graph = tmp_path / "raw-graph"
+    with open_graph_store(raw_graph, profile=document_profile(), run_id="raw"):
         pass
-    before = set(governed.iterdir())
-    with pytest.raises(ValueError, match="local workspace"), KnowledgeBase.open(governed):
-        pytest.fail("adopted an existing store")
-    assert set(governed.iterdir()) == before
+    before = set(raw_graph.iterdir())
+    with pytest.raises(ValueError, match="local workspace"), KnowledgeBase.open(raw_graph):
+        pytest.fail("adopted an existing unmarked store")
+    assert set(raw_graph.iterdir()) == before
     local = tmp_path / "local"
     with KnowledgeBase.open(local):
         pass
@@ -62,11 +64,45 @@ def test_unrecognized_governed_and_redirected_roots_fail_closed(tmp_path):
     (local / "graph").rename(tmp_path / "moved")
     with pytest.raises(ValueError, match="intact"), KnowledgeBase.open(local):
         pytest.fail("silently recreated missing graph")
-    (local / "graph").symlink_to(governed, target_is_directory=True)
+    (local / "graph").symlink_to(raw_graph, target_is_directory=True)
     with pytest.raises(ValueError, match="intact"), KnowledgeBase.open(local):
         pytest.fail("followed a redirected graph")
     (local / "graph").unlink()
     (tmp_path / "moved").rename(local / "graph")
-    (local / ".synirmos-local-v1").write_text("0" * 32)
+    (local / ".synirmos-local-v2").write_text("0" * 32)
     with pytest.raises(ValueError, match="intact"), KnowledgeBase.open(local):
         pytest.fail("opened mismatched store")
+
+
+def test_local_workspace_uses_neutral_view_and_commits_without_actor_fields(tmp_path):
+    with KnowledgeBase.open(tmp_path) as kb:
+        doc = kb.ingest_text("Committed local text", key="note").document
+        with kb._read_at(doc.observed_at) as reader:
+            view = reader.scope
+            assert type(view) is ReadView
+            request = ContextRequest(subject_id="lookup", scope=view)
+            assert ContextRequest.model_validate_json(request.model_dump_json()).scope == view
+            assert set(view.model_dump()) == {"schema_version", "snapshot", "limits"}
+            assert doc.document_id in {row.entity_id for row in reader.read(request).entities}
+        commit = kb.graph._db.temporal.get_temporal_commit(view.snapshot.commit_horizon)
+        assert "principal_id" not in commit.metadata
+        assert "authorization_fingerprint" not in commit.metadata
+
+
+def test_legacy_workspace_is_refused_without_modification(tmp_path):
+    with KnowledgeBase.open(tmp_path) as kb:
+        kb.ingest_text("Existing text", key="note")
+    for root in (tmp_path, tmp_path / "graph"):
+        (root / ".synirmos-local-v2").rename(root / ".synirmos-local-v1")
+    before = {p.relative_to(tmp_path): p.read_bytes() for p in tmp_path.rglob("*") if p.is_file()}
+    with pytest.raises(ValueError, match="Unsupported local workspace v1"):
+        with KnowledgeBase.open(tmp_path):
+            pytest.fail("opened an old local format")
+    assert before == {
+        p.relative_to(tmp_path): p.read_bytes() for p in tmp_path.rglob("*") if p.is_file()
+    }
+    # Even if only graph/.synirmos-local-v1 exists, refuse with the v1 message.
+    (tmp_path / ".synirmos-local-v1").unlink()
+    with pytest.raises(ValueError, match="Unsupported local workspace v1"):
+        with KnowledgeBase.open(tmp_path):
+            pytest.fail("opened partial v1 workspace")

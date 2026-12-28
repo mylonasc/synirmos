@@ -40,9 +40,8 @@ from synirmos.core.graph import (
     ApprovalStatus,
     EntityRecord,
     Properties,
+    ReadView,
     RelationshipRecord,
-    ScopeGrant,
-    ScopeRequest,
     SnapshotPin,
     Visibility,
 )
@@ -101,14 +100,7 @@ def world():
         point=ReadPoint(valid_time=NOW, info_horizon=NOW),
         ontology_release="release:one",
     )
-    grant = ScopeGrant(
-        principal_id="user:one",
-        authorization_fingerprint=HASH,
-        snapshot=snapshot,
-        collection_ids=("collection:one",),
-        source_instances=("source:docs",),
-    )
-    scope = grant.restrict(ScopeRequest(point=snapshot.point))
+    scope = ReadView(snapshot=snapshot)
     request = ContextRequest(subject_id=subject.subject_id, scope=scope)
     ada, acme = (
         EntityRecord(
@@ -154,7 +146,6 @@ def world():
         revision=revision,
         span=span,
         subject=subject,
-        grant=grant,
         scope=scope,
         request=request,
         ada=ada,
@@ -251,7 +242,10 @@ def test_duplicate_or_invisible_records_reject(world, kind):
     records = getattr(baseline, kind)
     with pytest.raises(ValidationError, match="duplicate"):
         result(world, **{kind: (*records, records[0])})
-    hidden = changed(records[0], visibility=changed(world.visible, source_instance="secret"))
+    later_timing = changed(
+        world.timing, observed_at=NOW + timedelta(days=1), info_horizon=NOW + timedelta(days=1)
+    )
+    hidden = changed(records[0], visibility=changed(world.visible, timing=later_timing))
     with pytest.raises(ValidationError, match="outside the effective scope"):
         result(world, **{kind: (hidden, *records[1:])})
 
@@ -335,7 +329,9 @@ def test_actual_values_queries_policy_and_order_change_fingerprints_but_telemetr
 def test_exposure_sets_reject_mixed_scope_and_conflicting_payload_or_version(world):
     baseline = result(world).exposure()
     with pytest.raises(ValidationError, match="different scopes"):
-        ExposureSet(scope=changed(world.scope, principal_id="other"), contexts=(baseline,))
+        ExposureSet(
+            scope=changed(world.scope, limits=ReadLimits(max_results=1)), contexts=(baseline,)
+        )
     for ada in (
         changed(world.ada, version_id="another-version"),
         changed(world.ada, properties=Properties({"description": "changed in same version"})),
@@ -426,7 +422,10 @@ def test_borrowed_reader_lifetime_is_explicit_and_reused_on_exception_exit(world
             provider.select(world.request, reader=session.reader)
             with pytest.raises(ValueError, match="scope mismatch"):
                 borrowed.read(
-                    changed(world.request, scope=changed(world.scope, principal_id="other"))
+                    changed(
+                        world.request,
+                        scope=changed(world.scope, limits=ReadLimits(max_results=1)),
+                    )
                 )
             raise RuntimeError("abort")
     assert owner.closed and owner.calls == 2
@@ -490,8 +489,18 @@ def test_operation_identity_binds_intent_and_exposure_not_run_or_work_counters(w
         world, subject=changed(world.subject, text="different visible text")
     )
     assert updated_subject.operation_id != op.operation_id
+    earlier_point = ReadPoint(
+        valid_time=NOW - timedelta(days=1), info_horizon=NOW - timedelta(days=1)
+    )
     with pytest.raises(ValidationError, match="outside the effective scope"):
-        operation(world, exposure=ExposureSet(scope=changed(world.scope, source_instances=())))
+        operation(
+            world,
+            exposure=ExposureSet(
+                scope=changed(
+                    world.scope, snapshot=changed(world.scope.snapshot, point=earlier_point)
+                )
+            ),
+        )
     with pytest.raises(ValidationError, match="pinned ontology release"):
         operation(world, profile=changed(world.profile, ontology_release="release:other"))
     assert (

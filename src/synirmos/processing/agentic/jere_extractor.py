@@ -254,6 +254,7 @@ class JereExtractor:
         discourse: DiscourseWindow | None = None,
         limits: JereLimits | None = None,
         schema_fingerprint: str | None = None,
+        vocabulary_fingerprint: str | None = None,
         model_revision: str | None = None,
         model_options_fingerprint: str | None = None,
     ) -> None:
@@ -276,10 +277,57 @@ class JereExtractor:
         )
         self._limits = limits or JereLimits()
         self._schema_fingerprint = schema_fingerprint
+        self._vocabulary_fingerprint = vocabulary_fingerprint
         self._model_revision = model_revision
         self._model_options_fingerprint = model_options_fingerprint
         self._report = ProposalReport()
         self._invocations = 0
+
+    def with_vocabulary(
+        self,
+        slice_or_vocabulary: Any,
+        *,
+        schema_fingerprint: str | None = None,
+        vocabulary_fingerprint: str | None = None,
+        known_entities: Sequence[EntityRecord] | None = None,
+        known_relationships: Sequence[RelationshipRecord] | None = None,
+        discourse: DiscourseWindow | None = None,
+    ) -> Self:
+        """Return a lightweight scoped JERE view sharing the chat model and cache."""
+        from ..ontology.vocabulary import OntologySlice
+
+        if isinstance(slice_or_vocabulary, OntologySlice):
+            vocab = ProposerVocabulary(
+                allowed_classes=slice_or_vocabulary.sub_schema.allowed_classes,
+                allowed_predicates=slice_or_vocabulary.sub_schema.allowed_predicates,
+            )
+            auth_fp = schema_fingerprint or slice_or_vocabulary.parent_schema_fingerprint
+            vocab_fp = vocabulary_fingerprint or slice_or_vocabulary.slice_fingerprint
+        elif isinstance(slice_or_vocabulary, ProposerVocabulary):
+            vocab = slice_or_vocabulary
+            auth_fp = (
+                schema_fingerprint if schema_fingerprint is not None else self._schema_fingerprint
+            )
+            vocab_fp = vocabulary_fingerprint or vocab.fingerprint
+        else:
+            raise TypeError("with_vocabulary expects an OntologySlice or ProposerVocabulary")
+
+        return type(self)(
+            self._model,
+            self._settings,
+            cache=self._cache,
+            vocabulary=vocab,
+            known_entities=(self._known_entities if known_entities is None else known_entities),
+            known_relationships=(
+                self._known_relationships if known_relationships is None else known_relationships
+            ),
+            discourse=self._discourse if discourse is None else discourse,
+            limits=self._limits,
+            schema_fingerprint=auth_fp,
+            vocabulary_fingerprint=vocab_fp,
+            model_revision=self._model_revision,
+            model_options_fingerprint=self._model_options_fingerprint,
+        )
 
     @classmethod
     def from_provider(
@@ -474,6 +522,10 @@ class JereExtractor:
         return self._schema_fingerprint
 
     @property
+    def vocabulary_fingerprint(self) -> str | None:
+        return self._vocabulary_fingerprint
+
+    @property
     def prompt_version(self) -> str:
         """Prompt identity bound into cache keys and attempt fingerprints."""
 
@@ -551,6 +603,11 @@ class JereExtractor:
             and operation.profile.schema_fingerprint != self._schema_fingerprint
         ):
             raise ValueError("Extraction schema fingerprint mismatch; rebuild the operation")
+        if (
+            self._vocabulary_fingerprint is not None
+            and operation.profile.vocabulary_fingerprint not in (None, self._vocabulary_fingerprint)
+        ):
+            raise ValueError("Extraction vocabulary fingerprint mismatch; rebuild the operation")
         if (
             operation.profile.task.implementation == self.task_spec.implementation
             and operation.profile.task.config_fingerprint != self.task_spec.config_fingerprint

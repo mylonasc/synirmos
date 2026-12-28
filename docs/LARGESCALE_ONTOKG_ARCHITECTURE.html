@@ -1,0 +1,235 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Synirmos architecture · Large ontologies and agentic extraction</title>
+  <style>
+    :root {
+      color-scheme: light;
+      --ink: #132533; --muted: #465e6d; --paper: #f3f7f8; --line: #c9d8df;
+      --link: #005f74; --existing: #eaf0f3; --new: #def4f6; --gate: #e8f2dd;
+      --existing-edge: #597284; --new-edge: #087087; --gate-edge: #4e7036;
+    }
+    * { box-sizing: border-box; }
+    body { margin: 0; background: var(--paper); color: var(--ink); font: 1rem/1.6 system-ui, sans-serif; }
+    h1, h2, h3 { line-height: 1.2; text-wrap: balance; }
+    h1 { margin: .3rem 0 .7rem; font-size: clamp(2rem, 5vw, 3.4rem); max-width: 24ch; }
+    h2 { margin: 0 0 .65rem; font-size: clamp(1.5rem, 3vw, 2rem); }
+    h3 { margin: 0 0 .45rem; font-size: 1.1rem; }
+    p { margin: .45rem 0 .8rem; }
+    a { color: var(--link); text-underline-offset: .17em; }
+    :focus-visible { outline: 3px solid #b45913; outline-offset: 4px; }
+    code { background: #edf3f5; padding: .08em .25em; border-radius: .2em; overflow-wrap: anywhere; }
+    .wrap { width: min(1180px, calc(100% - 2rem)); margin-inline: auto; }
+    .hero { background: #112f3b; padding: clamp(2rem, 5vw, 4rem) 0 2rem; color: #fff; }
+    .hero p { max-width: 77ch; color: #e0edf2; }
+    .hero a { color: #b9f1f5; }
+    .hero code { background: #244651; color: #fff; }
+    .kicker, .tag { font-size: .77rem; font-weight: 750; letter-spacing: .1em; text-transform: uppercase; }
+    .kicker { color: #b9f1f5; }
+    nav { display: flex; flex-wrap: wrap; gap: .4rem 1.2rem; margin-top: 1.1rem; }
+    section { margin-block: 2.5rem; }
+    figure { margin: 1rem 0; border: 1px solid var(--line); border-radius: 1rem; background: white; overflow: hidden; }
+    figcaption { padding: .85rem 1rem; border-top: 1px solid var(--line); color: var(--muted); }
+    .scroll { overflow-x: auto; padding: .65rem; }
+    .scroll:focus-visible { outline-offset: -4px; }
+    svg { display: block; width: 100%; min-width: 940px; height: auto; }
+    svg text { fill: var(--ink); }
+    .lane { fill: #f7fafb; stroke: #e2ebef; }
+    .lane-title { font-size: 13px; font-weight: 750; letter-spacing: 1.2px; fill: var(--muted); }
+    .node rect { stroke-width: 1.6; }
+    .node:hover rect, .node:focus-visible rect { stroke-width: 3.2; }
+    .node .head { font-size: 17px; font-weight: 750; }
+    .node .sub { font-size: 13px; fill: var(--muted); }
+    .existing { fill: var(--existing); stroke: var(--existing-edge); }
+    .new { fill: var(--new); stroke: var(--new-edge); }
+    .gate { fill: var(--gate); stroke: var(--gate-edge); }
+    .flow { fill: none; stroke: #35596c; stroke-width: 2; marker-end: url(#arrow); }
+    .read { stroke-dasharray: 6 4; }
+    .edge-label { font-size: 12px; font-weight: 700; fill: var(--muted); }
+    .legend { display: flex; flex-wrap: wrap; gap: .35rem 1rem; list-style: none; padding: 0; font-size: .88rem; }
+    .key { display: inline-block; width: .9em; height: .9em; border: 1px solid; border-radius: .2em; margin-right: .3em; }
+    .key.old { color: var(--existing-edge); background: var(--existing); }
+    .key.added { color: var(--new-edge); background: var(--new); }
+    .key.check { color: var(--gate-edge); background: var(--gate); }
+    .cards, .steps { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 265px), 1fr)); gap: .75rem; }
+    .card, .step, .callout { background: white; border: 1px solid var(--line); border-radius: .7rem; padding: .95rem 1rem; }
+    .card { border-top: .23rem solid var(--new-edge); }
+    .card.base { border-top-color: var(--existing-edge); }
+    .card.check { border-top-color: var(--gate-edge); }
+    .card:target, .step:target { outline: 3px solid var(--new-edge); outline-offset: 2px; }
+    .card p, .step p { margin-bottom: 0; }
+    .tag { margin: 0 0 .45rem; color: var(--muted); }
+    .number { display: inline-block; color: var(--link); font-variant-numeric: tabular-nums; margin-right: .25em; }
+    .callout { margin-top: .85rem; border-left: .3rem solid var(--gate-edge); }
+    .loop-route { color: var(--muted); font-weight: 650; }
+    .walkthrough { padding-left: 1.5rem; }
+    .walkthrough li { padding-left: .25rem; margin-block: .55rem; }
+    footer { border-top: 1px solid var(--line); padding: 1rem 0 2rem; color: var(--muted); }
+  </style>
+</head>
+<body>
+  <header class="hero" id="top">
+    <div class="wrap">
+      <div class="kicker">Synirmos architecture guide · Epic #218</div>
+      <h1>Large ontologies, scalable graph search, and agentic extraction</h1>
+      <p>The same <code>KnowledgeBase</code>, <code>Pipeline</code>, and <code>Extractor</code> architecture now supports a small working vocabulary backed by a full ontology and a scoped knowledge graph. Search gives the extractor more context; it does not give it authority to write facts.</p>
+      <nav aria-label="On this page">
+        <a href="#map">System diagram</a><a href="#components">Numbered components</a><a href="#loop">Agent loop</a><a href="#example">Plant Ontology walkthrough</a><a href="#status">Implementation status</a>
+      </nav>
+    </div>
+  </header>
+  <main class="wrap">
+    <section id="map" aria-labelledby="map-heading">
+      <h2 id="map-heading">Architecture at a glance</h2>
+      <p><strong>TBox</strong> is the vocabulary and its rules (e.g., <em>petal</em> is a class). <strong>ABox</strong> is the graph of instances and evidence (e.g., a particular meristem recorded in a catalog). Both can be searched together, but their sources of truth stay separate.</p>
+      <ul class="legend" aria-label="Diagram legend">
+        <li><span class="key old"></span>Existing architecture</li><li><span class="key added"></span>Added or extended</li><li><span class="key check"></span>Validation and publication gates</li><li><strong>Solid</strong> data flow · <strong>Dashed</strong> read or verification</li>
+      </ul>
+      <figure>
+        <div class="scroll" tabindex="0" role="region" aria-label="Scrollable numbered architecture diagram">
+          <svg viewBox="0 0 1160 704" role="group" aria-labelledby="diagram-title diagram-desc">
+            <title id="diagram-title">Synirmos scale architecture: three lanes and eleven numbered components</title>
+            <desc id="diagram-desc">The ontology import produces a full schema and drives a standalone TBox index. GestaltDB commits drive an independent ABox index. Both feed unified search. The existing Pipeline passes captured text through vocabulary selection to a local or agentic extractor. Read-only tools connect the agent to search. Validation uses the full schema; accepted proposals follow existing local or governed paths. Select a numbered node for details.</desc>
+            <defs>
+              <marker id="arrow" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="6" markerHeight="6" orient="auto-start-reverse"><path d="M0 0 L10 5 L0 10 Z" fill="#35596c"/></marker>
+            </defs>
+            <rect class="lane" x="24" y="22" width="328" height="516" rx="14"/>
+            <rect class="lane" x="416" y="22" width="328" height="516" rx="14"/>
+            <rect class="lane" x="808" y="22" width="328" height="658" rx="14"/>
+            <text class="lane-title" x="42" y="53">ONTOLOGY · TBOX</text>
+            <text class="lane-title" x="434" y="53">GRAPH &amp; RETRIEVAL</text>
+            <text class="lane-title" x="826" y="53">DOCUMENT PIPELINE</text>
+
+            <g aria-hidden="true">
+              <path class="flow" d="M188 154 V207 M188 286 V339"/>
+              <path class="flow" d="M580 154 V207 M580 286 V339"/>
+              <path class="flow" d="M334 381 H433"/>
+              <path class="flow" d="M972 154 V207 M972 286 V339 M972 422 V469 M972 548 V594"/>
+              <path class="flow read" d="M826 245 H771 V361 H727"/>
+              <path class="flow read" d="M826 402 H726"/>
+              <path class="flow read" d="M434 359 H395 V115 H433"/>
+              <path class="flow read" d="M42 248 H12 V508 H825"/>
+              <text class="edge-label" x="592" y="183">commit deltas</text>
+              <text class="edge-label" x="984" y="183">passage + evidence</text>
+              <text class="edge-label" x="984" y="315">working vocabulary</text>
+              <text class="edge-label" x="383" y="373" text-anchor="middle">term index</text>
+              <text class="edge-label" x="386" y="237" text-anchor="middle" transform="rotate(-90 386 237)">hydrate pinned graph IDs</text>
+              <text class="edge-label" x="774" y="237" text-anchor="middle">slice lookup</text>
+              <text class="edge-label" x="776" y="394" text-anchor="middle">tool reads</text>
+              <text class="edge-label" x="984" y="451">candidates</text>
+              <text class="edge-label" x="404" y="499" text-anchor="middle">full schema for deterministic validation, not the working slice</text>
+              <text class="edge-label" x="984" y="576">validated proposals</text>
+            </g>
+
+            <a class="node" href="#part-01" aria-label="01 Capture, parse, and prepare passages">
+              <rect class="existing" x="826" y="76" width="292" height="78" rx="9"/>
+              <text class="head" x="842" y="106">01 · Capture + Pipeline</text><text class="sub" x="842" y="130">Source bytes, parser, Enricher</text>
+            </a>
+            <a class="node" href="#part-02" aria-label="02 Large ontology import">
+              <rect class="new" x="42" y="76" width="292" height="78" rx="9"/>
+              <text class="head" x="58" y="106">02 · Large ontology import</text><text class="sub" x="58" y="130">OBO 1.4 / OWL RDF → Ontology</text>
+            </a>
+            <a class="node" href="#part-03" aria-label="03 Authoritative schema and cached TBoxIndex">
+              <rect class="new" x="42" y="208" width="292" height="78" rx="9"/>
+              <text class="head" x="58" y="238">03 · Full ontology + schema</text><text class="sub" x="58" y="262">ExtractionSchema and cached TBoxIndex</text>
+            </a>
+            <a class="node" href="#part-04" aria-label="04 Standalone TBox hybrid index">
+              <rect class="new" x="42" y="340" width="292" height="82" rx="9"/>
+              <text class="head" x="58" y="371">04 · OntologyHybridIndex</text><text class="sub" x="58" y="396">TBox sidecar · BM25 + dense vectors</text>
+            </a>
+            <a class="node" href="#part-05" aria-label="05 Authoritative instance graph">
+              <rect class="existing" x="434" y="76" width="292" height="78" rx="9"/>
+              <text class="head" x="450" y="106">05 · GestaltDB graph</text><text class="sub" x="450" y="130">Versioned entities, relations, evidence</text>
+            </a>
+            <a class="node" href="#part-06" aria-label="06 Incremental ABox index sync">
+              <rect class="new" x="434" y="208" width="292" height="78" rx="9"/>
+              <text class="head" x="450" y="238">06 · Incremental ABox index</text><text class="sub" x="450" y="262">Commit-pinned LanceDB generation</text>
+            </a>
+            <a class="node" href="#part-07" aria-label="07 Unified knowledge search">
+              <rect class="new" x="434" y="340" width="292" height="82" rx="9"/>
+              <text class="head" x="450" y="371">07 · KnowledgeSearchService</text><text class="sub" x="450" y="396">TBox + ABox search · exposure receipts</text>
+            </a>
+            <a class="node" href="#part-08" aria-label="08 Ontology selector and working slice">
+              <rect class="new" x="826" y="208" width="292" height="78" rx="9"/>
+              <text class="head" x="842" y="238">08 · OntologySelector</text><text class="sub" x="842" y="262">Full or bounded OntologySlice</text>
+            </a>
+            <a class="node" href="#part-09" aria-label="09 Shared extractor port with local and agentic options">
+              <rect class="new" x="826" y="340" width="292" height="82" rx="9"/>
+              <text class="head" x="842" y="371">09 · Extractor port</text><text class="sub" x="842" y="396">Sliced GLiNER/Relex or AgenticLoopExtractor</text>
+            </a>
+            <a class="node" href="#part-10" aria-label="10 Deterministic validation and repair">
+              <rect class="gate" x="826" y="470" width="292" height="78" rx="9"/>
+              <text class="head" x="842" y="500">10 · Deterministic gate</text><text class="sub" x="842" y="524">Bytes, schema, exposure, budgets</text>
+            </a>
+            <a class="node" href="#part-11" aria-label="11 Local proposal storage or explicit governed publication">
+              <rect class="gate" x="826" y="595" width="292" height="64" rx="9"/>
+              <text class="head" x="842" y="621">11 · Existing write paths</text><text class="sub" x="842" y="643">Local PROPOSED or governed review</text>
+            </a>
+          </svg>
+        </div>
+        <figcaption>Select a numbered box for its role and what it unlocks. Dashed arrows from 08 and 09 are read-only requests; results flow back to the caller. When an explicit ingestion or publication adds records, <a href="#part-11">11</a> writes to the same <a href="#part-05">05</a> graph, then <a href="#part-06">06</a> can sync the new commit. The notebook stops before any proposed extraction is written.</figcaption>
+      </figure>
+    </section>
+
+    <section id="components" aria-labelledby="components-heading">
+      <h2 id="components-heading">Component index: what stays, what changes, what it unlocks</h2>
+      <p>Start with the <a href="EPIC_PRIORITY_ARCH_SIMPLIFICATION.md#runtime-design">existing system architecture (#154)</a>: sources capture, parsers describe, context providers read, extractors propose, and storage persists. The scale work changes the implementations behind those seams rather than adding a second ingestion or publication pipeline.</p>
+      <p>Previously, an extractor could get the full label set or a fixed prior context, with entity linking as a separate step. Now a tool-capable extractor can start with a small slice and look up terms and possible matches during the same run. The full-schema path remains available for small local workflows.</p>
+      <div class="cards">
+        <article class="card base" id="part-01"><p class="tag">Existing · Acquisition</p><h3><span class="number">01</span> Capture + Pipeline</h3>
+          <p><a href="STRUCTURAL_GRAPH.md"><code>KnowledgeBase.ingest</code>, <code>Enricher</code>, and <code>Pipeline</code></a> still turn captured inputs into structure and passages. The selector and extractor consume that same passage; the original bytes remain the source of grounding. <strong>Unlocks:</strong> opt-in agentic extraction without changing source adapters or forcing a model into deterministic ingestion.</p></article>
+        <article class="card" id="part-02"><p class="tag">L2 · Ontology acquisition</p><h3><span class="number">02</span> Large ontology import</h3>
+          <p><a href="ONTOLOGY_API.md"><code>Ontology.load</code> / <code>import_file</code></a> accept bounded OBO 1.4 and OWL/RDF imports. Supported existential links become TBox structure; unsupported constructs are reported, not taken as full OWL entailment. <strong>Unlocks:</strong> use releases such as Plant Ontology, with their identifiers, synonyms and hierarchy, instead of hand-curated excerpts.</p></article>
+        <article class="card" id="part-03"><p class="tag">L1 · Ontology authority</p><h3><span class="number">03</span> Full schema and cached hierarchy</h3>
+          <p>The <a href="ONTOLOGY_COMPILATION.md"><code>ExtractionSchema</code></a> still defines admissible classes and relation endpoints. A cached <code>TBoxIndex</code> serves lookups and hierarchy traversal; large workspace definitions can be stored in verified chunks. The <code>OntologySlice</code> is a working artifact with its own fingerprint. <strong>Unlocks:</strong> smaller prompts and repeated reasoning without shrinking validation or changing publication authority.</p></article>
+        <article class="card" id="part-04"><p class="tag">L3 · Ontology retrieval</p><h3><span class="number">04</span> Standalone TBox index</h3>
+          <p><code>OntologyHybridIndex</code> reuses the <a href="LLM_HYBRID_RAG.md">LanceDB hybrid engine</a>, indexing names, synonyms and semantic cards. Identity depends on ontology, embedding configuration and projection, not a graph commit. <strong>Unlocks:</strong> lexical and semantic term mapping, bounded hierarchy expansion, and reopening an unchanged generation without re-embedding.</p></article>
+        <article class="card base" id="part-05"><p class="tag">Existing · Instance authority</p><h3><span class="number">05</span> GestaltDB graph</h3>
+          <p><a href="CONTEXT_READERS.md">Pinned, scoped reads</a> still resolve graph IDs, versions and source support from the authoritative graph. ABox index entries are search candidates, not the source of identity or approval. <strong>Unlocks:</strong> entity comparison with provenance, without treating a match by name or proximity as a merge decision.</p></article>
+        <article class="card" id="part-06"><p class="tag">L4 · Graph retrieval</p><h3><span class="number">06</span> Delta-based ABox indexing</h3>
+          <p><code>kb.sync_index()</code> builds on the <a href="EPIC_PRIORITY_ARCH_SIMPLIFICATION.md#s7--incrementally-synchronize-gestaltdb-and-lancedb">existing graph/index sync seam</a>. It projects changed IDs for incremental updates, reuses unchanged vectors, and supports bounded endpoint lookups in indexed retrieval. <strong>Unlocks:</strong> small ingests need not re-project or re-embed the entire graph, and local expansion need not load all relations.</p></article>
+        <article class="card" id="part-07"><p class="tag">L4 · Shared read API</p><h3><span class="number">07</span> Unified search</h3>
+          <p><code>KnowledgeSearchService</code> composes <a href="RETRIEVAL.md">existing pinned retrieval</a> and TBox search. <code>search_context</code> shares one query embedding across both indexes in hybrid mode, can use ABox classes to seed TBox expansion, and returns separate hits and exposure receipts. <strong>Unlocks:</strong> one read API for ontology mapping and instance disambiguation without conflating the two. Separate agent tool calls do not automatically share that embedding.</p></article>
+        <article class="card" id="part-08"><p class="tag">L5 · Working-vocabulary seam</p><h3><span class="number">08</span> Ontology selector</h3>
+          <p><code>FullOntologySelector</code> preserves the full-schema default without an index. <code>HybridOntologySelector</code> combines deterministic seeds (e.g. CURIEs or prior classes) with TBox search and bounded expansion. The caller can also supply a slice. <strong>Unlocks:</strong> passage-specific labels, rather than putting every ontology label in each model invocation.</p></article>
+        <article class="card" id="part-09"><p class="tag">L5–L6 · Proposal stage</p><h3><span class="number">09</span> Two choices at the same Extractor port</h3>
+          <p><a href="EXTRACTION_GLINER.md">GLiNER/Relex</a> can switch vocabulary via <code>with_vocabulary</code> without reloading weights; the optional two-pass path spots broadly, then refines with retrieved types. <code>AgenticLoopExtractor</code> instead uses LangGraph and bounded search tools, with optional local span hints. <strong>Unlocks:</strong> fast local extraction or tool-assisted mapping and linking without a new ingestion API. The <a href="LLM_HYBRID_RAG.md">OpenAI integration</a> is an adapter, not an authority.</p></article>
+        <article class="card check" id="part-10"><p class="tag">L6 + existing validation · Trust boundary</p><h3><span class="number">10</span> Deterministic gate</h3>
+          <p>The agent loop checks candidates against exact quotes, full-schema admissibility and exposed IDs before passing them to the <a href="EXTRACTION_BOUNDARY.md">existing extraction boundary</a>. Validation feedback may trigger a bounded retry; exhausting repairs yields no admitted facts from that attempt. <strong>Unlocks:</strong> dynamic discovery without accepting invented quotes, unknown IDs or off-schema relations.</p></article>
+        <article class="card check" id="part-11"><p class="tag">Existing · Local and governed paths</p><h3><span class="number">11</span> Proposal and publication</h3>
+          <p><code>extract()</code> is inspect-only; ordinary <code>KnowledgeBase.ingest</code> stores local results as <code>PROPOSED</code>. The <a href="MIGRATION.md">separate governed path</a> still requires explicit review and publication. A graph ID first discovered through a tool can become a link suggestion, not automatic reuse. <strong>Unlocks:</strong> better candidates while keeping identity and publication decisions outside the model.</p></article>
+      </div>
+    </section>
+
+    <section id="loop" aria-labelledby="loop-heading">
+      <h2 id="loop-heading">Inside 09–10: the four-node agent loop</h2>
+      <p class="loop-route"><a href="#loop-a">9a</a> → <a href="#loop-b">9b</a> → <a href="#loop-c">10a</a> → <a href="#loop-d">10b</a> · Rejected with repairs left? Return from <a href="#loop-d">10b</a> to <a href="#loop-b">9b</a>.</p>
+      <div class="steps">
+        <article class="step" id="loop-a"><h3><span class="number">9a</span> Seed context</h3><p>Build a compact prompt from the <a href="#part-08">slice</a> and subject; initialize exposure from the slice and any pinned prior context.</p></article>
+        <article class="step" id="loop-b"><h3><span class="number">9b</span> Extract and link</h3><p>Call <a href="#part-07">ontology or graph tools</a> and, if useful, subject quote tools or the optional span proposer. Record IDs and tool activity in an exposure accumulator.</p></article>
+        <article class="step" id="loop-c"><h3><span class="number">10a</span> Validate and check</h3><p>Check JSON shape, candidate caps, exact UTF-8 evidence, class/predicate admissibility and exposure. Keep ambiguous matches out of ID reuse.</p></article>
+        <article class="step" id="loop-d"><h3><span class="number">10b</span> Finish, repair, or abstain</h3><p>Return validated candidates to <a href="#part-11">11</a>; on rejection, send feedback back to <a href="#loop-b">9b</a> if repairs remain. Otherwise abstain.</p></article>
+      </div>
+      <p class="callout"><strong>Different limits cover different costs.</strong> <code>max_tool_steps</code> caps tool work across attempts; <code>max_repairs</code> caps extra model attempts after validation fails; <code>max_entities</code> and <code>max_relations</code> cap the size of each passage proposal. Candidate limits use the stricter of loop and profile settings; an oversized proposal is rejected, not silently truncated.</p>
+    </section>
+
+    <section id="example" aria-labelledby="example-heading">
+      <h2 id="example-heading">Walk one passage through the system</h2>
+      <ol class="walkthrough">
+        <li><a href="#part-02">02</a>–<a href="#part-07">07</a> · Import Plant Ontology, seed three catalog entities, and build both indexes. The <a href="../examples/onto_kg/notebooks/15_plant_ontology_end_to_end.ipynb">end-to-end Plant Ontology notebook</a> exercises both indexes and shares one embedding in its joint search demonstration.</li>
+        <li><a href="#part-01">01</a>, <a href="#part-08">08</a> · Capture the sentence about a petal developing from an Arabidopsis flower meristem. Seed the extractor with a slice that deliberately does not contain the petal class.</li>
+        <li><a href="#part-09">09</a> ↔ <a href="#part-07">07</a> · Ontology search discovers <code>PO:0009032</code> (petal). Graph search finds a candidate for the specific flower meristem and competing matches for a separate sample labeled only “meristem.”</li>
+        <li><a href="#part-10">10</a> → <a href="#part-11">11</a> · Check the <code>develops_from</code> proposal against the source bytes, schema, and exposed IDs. Inspect the grounded relation and conservative link suggestions without publishing or merging anything.</li>
+      </ol>
+    </section>
+
+    <section id="status" aria-labelledby="status-heading">
+      <h2 id="status-heading">Implementation and review status</h2>
+      <p>The <a href="epics/EPIC_LARGESCALE_ONTOKG.md#7-execution-ledger">epic ledger</a> tracks the L0 benchmark corpus and merged L1–L7 implementation PRs. The <a href="../examples/onto_kg/notebooks/15_plant_ontology_end_to_end.ipynb">Plant Ontology showcase notebook</a> demonstrates the complete L1–L7 pipeline offline and against cached Plant Ontology files.</p>
+    </section>
+  </main>
+  <footer><div class="wrap"><a href="#top">Back to top</a> · <a href="README.md">Documentation index</a> · <a href="epics/EPIC_LARGESCALE_ONTOKG.md">Epic design and milestones</a></div></footer>
+</body>
+</html>

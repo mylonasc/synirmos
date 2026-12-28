@@ -337,6 +337,7 @@ def retrieve_indexed(
     mode: SearchMode = "hybrid",
     metadata_filter: MetadataFilter | None = None,
     include_inferred: bool = False,
+    include_equivalence: bool = False,
     candidate_k: int | None = None,
     seed_kinds: tuple[ItemKind, ...] = ("chunk", "entity", "relation"),
 ) -> dict:
@@ -430,7 +431,7 @@ def retrieve_indexed(
 
         equivalent_peers = (
             _bridge_equivalents(candidates, reads, seeds | extra_frontier)
-            if include_inferred
+            if include_inferred and include_equivalence
             else set()
         )
         visited = set(seeds) | extra_frontier | equivalent_peers

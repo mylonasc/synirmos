@@ -8,6 +8,9 @@ import type {
   ModelSettingsData,
   ModelsStateResponse,
   OntologyDict,
+  OntologySearchRequest,
+  OntologySearchResponse,
+  OntologyTermCard,
   PdfIngestRunView,
   ProviderCatalogProbePayload,
   ProviderProfileSavePayload,
@@ -25,6 +28,8 @@ import type {
   SimpleSourceDocument,
   SimpleState,
   SyncIndexResponse,
+  SyncOntologyIndexRequest,
+  SyncOntologyIndexResponse,
 } from "./types";
 
 export class ApiError extends Error {
@@ -103,6 +108,34 @@ export const simpleApi = {
       preset: preset ?? null,
     }),
 
+  importOntologyPreset: (presetKey: string) =>
+    postJson<SaveOntologyResponse>("/api/simple/ontology/import", {
+      preset_key: presetKey,
+    }),
+
+  uploadOntologyFile: async (file: File): Promise<SaveOntologyResponse> => {
+    const form = new FormData();
+    form.append("file", file, file.name);
+    const res = await fetch("/api/simple/ontology/upload", {
+      method: "POST",
+      headers: { Accept: "application/json" },
+      body: form,
+    });
+    return parseResponse<SaveOntologyResponse>(res);
+  },
+
+  syncOntologyIndex: (options?: SyncOntologyIndexRequest) =>
+    postJson<SyncOntologyIndexResponse>("/api/simple/ontology/sync-index", options ?? {}),
+
+  searchOntology: (payload: OntologySearchRequest) =>
+    postJson<OntologySearchResponse>("/api/simple/ontology/search", payload),
+
+  getOntologyTerm: (termId: string, signal?: AbortSignal) =>
+    getJson<OntologyTermCard>(
+      `/api/simple/ontology/terms/${encodeURIComponent(termId)}`,
+      signal,
+    ),
+
   getGraph: (params: GraphQueryParams = {}, signal?: AbortSignal) => {
     const qs = new URLSearchParams();
     for (const [k, v] of Object.entries(params)) {
@@ -176,8 +209,13 @@ export const simpleApi = {
   cancelIngestRun: (runId: string) =>
     postJson<PdfIngestRunView>(`/api/simple/ingest-runs/${encodeURIComponent(runId)}/cancel`, {}),
 
-  syncIndex: (options?: { force_rebuild?: boolean; retire_previous?: boolean }) =>
-    postJson<SyncIndexResponse>("/api/simple/sync-index", options ?? {}),
+  syncIndex: (options?: {
+    force_rebuild?: boolean;
+    retire_previous?: boolean;
+    embedding_provider_id?: string | null;
+    embedding_dimension?: number | null;
+    consent?: boolean;
+  }) => postJson<SyncIndexResponse>("/api/simple/sync-index", options ?? {}),
 
   pruneIndexes: () => postJson<PruneIndexesResponse>("/api/simple/prune-indexes", {}),
 

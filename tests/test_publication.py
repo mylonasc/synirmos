@@ -16,8 +16,7 @@ from synirmos.core.extraction import (
 from synirmos.core.graph import (
     ApprovalStatus,
     Properties,
-    ScopeGrant,
-    ScopeRequest,
+    ReadView,
     SnapshotPin,
     Visibility,
 )
@@ -48,7 +47,6 @@ from synirmos.storage.mappings.evidence import EvidenceMapper
 from synirmos.storage.mappings.ontology import OntologyMapper
 from synirmos.storage.mappings.resolved import ResolvedMapper
 from synirmos.storage.readers import GestaltReadSessionFactory
-from synirmos.storage.write_policy import WritePolicy
 
 NOW = datetime(2026, 11, 28, tzinfo=UTC)
 TIMING = RevisionTiming(valid=ValidInterval(start=NOW), observed_at=NOW, info_horizon=NOW)
@@ -170,13 +168,7 @@ def build(captured=None, *, with_inverse=False, with_attributes=False, with_iden
         point=point,
         ontology_release="v1",
     )
-    scope = ScopeGrant(
-        principal_id="u",
-        authorization_fingerprint=json_fingerprint("a"),
-        snapshot=pin,
-        collection_ids=("pub:test:col",),
-        source_instances=("pub:test",),
-    ).restrict(ScopeRequest(point=point))
+    scope = ReadView(snapshot=pin)
     from synirmos.core.context import ExposureSet
 
     profile = ExtractionProfile(
@@ -203,8 +195,9 @@ def _review(decision_id, status=ApprovalStatus.APPROVED):
     )
 
 
-def _writers(store, mappers, policy):
-    return {id(mapper): store.writer(profile=mapper.profile, policy=policy) for mapper in mappers}
+def _writers(store, mappers, policy=None):
+    del policy
+    return {id(mapper): store.writer(profile=mapper.profile) for mapper in mappers}
 
 
 def publish_corpus(
@@ -268,28 +261,14 @@ def publish_corpus(
     resolved_mapper = ResolvedMapper(domain_predicates=(WORKS,))
     evidence_mapper = EvidenceMapper()
     mappers = (document_mapper, ontology_mapper, resolved_mapper)
-    policy = WritePolicy(
-        principal_id="t",
-        authorization_fingerprint=json_fingerprint("p"),
-        source_instances=tuple(m.source_instance for m in mappers),
-        collection_ids=tuple(m.collection_id for m in mappers),
-        approvals=(ApprovalStatus.APPROVED,),
-    )
-    evidence_policy = WritePolicy(
-        principal_id="t",
-        authorization_fingerprint=json_fingerprint("p"),
-        source_instances=("pub:test",),
-        collection_ids=("pub:test:col",),
-        approvals=(ApprovalStatus.APPROVED,),
-    )
     with GestaltGraphStore.create(
         GraphSettings(path=str(tmp_path / "g")), run_id="t", node_indexes=("prov_run_id",)
     ) as store:
         writers = {
-            "document": store.writer(profile=document_mapper.profile, policy=policy),
-            "ontology": store.writer(profile=ontology_mapper.profile, policy=policy),
-            "resolved": store.writer(profile=resolved_mapper.profile, policy=policy),
-            "evidence": store.writer(profile=evidence_mapper.profile, policy=evidence_policy),
+            "document": store.writer(profile=document_mapper.profile),
+            "ontology": store.writer(profile=ontology_mapper.profile),
+            "resolved": store.writer(profile=resolved_mapper.profile),
+            "evidence": store.writer(profile=evidence_mapper.profile),
         }
         doc_context = document_mapper.context(run_id="t", capture_id="one")
         from synirmos.storage.batches import iter_write_batches
@@ -409,13 +388,9 @@ def test_flashback_claim_uses_event_source_review_and_commit_clocks(tmp_path):
     ):
         assert staging.get(staged)["candidates"].relations[0].valid_interval == interval
 
-        def read(valid, known, *, through=None, skip_source=False, store=store, mappers=mappers):
+        def read(valid, known, *, through=None, store=store, mappers=mappers):
             point = ReadPoint(valid_time=valid, info_horizon=known)
             scope = _scope(store, mappers, point=point, through_commit=through)
-            if skip_source:
-                scope = scope.model_copy(
-                    update={"source_instances": (mappers[-1].source_instance,)}
-                )
             with GestaltReadSessionFactory(store).open(scope) as session:
                 return session.reader.read(ContextRequest(subject_id="flashback", scope=scope))
 
@@ -423,8 +398,6 @@ def test_flashback_claim_uses_event_source_review_and_commit_clocks(tmp_path):
         assert not read(story_time, NOW).relationships  # source captured; review not yet issued
         assert not read(interval.end, reviewed).relationships  # half-open event interval
         assert not read(story_time, reviewed, through=0).relationships
-        denied = read(story_time, reviewed, skip_source=True)
-        assert not denied.relationships and not denied.evidence and denied.gaps
         first = read(story_time, reviewed)
         (fact,) = first.relationships
         assert fact.predicate_id == WORKS and fact.visibility.timing.valid == interval
@@ -535,13 +508,6 @@ def test_rejected_staging_never_publishes(tmp_path):
     ) as store:
         resolved_mapper = ResolvedMapper(domain_predicates=(WORKS,))
         evidence_mapper = EvidenceMapper()
-        policy = WritePolicy(
-            principal_id="t",
-            authorization_fingerprint=json_fingerprint("p"),
-            source_instances=(resolved_mapper.source_instance, "pub:test"),
-            collection_ids=(resolved_mapper.collection_id, "pub:test:col"),
-            approvals=(ApprovalStatus.APPROVED, ApprovalStatus.PROPOSED),
-        )
         with pytest.raises(PublicationError, match="approved"):
             publish_approved(
                 staging=staging,
@@ -549,8 +515,8 @@ def test_rejected_staging_never_publishes(tmp_path):
                 resolution=ResolutionMap(),
                 mapper=resolved_mapper,
                 evidence_mapper=evidence_mapper,
-                resolved_writer=store.writer(profile=resolved_mapper.profile, policy=policy),
-                evidence_writer=store.writer(profile=evidence_mapper.profile, policy=policy),
+                resolved_writer=store.writer(profile=resolved_mapper.profile),
+                evidence_writer=store.writer(profile=evidence_mapper.profile),
                 schema=schema,
                 reads={captured.revision.revision_id: captured.data},
                 run_id="run:rejected",
@@ -559,10 +525,10 @@ def test_rejected_staging_never_publishes(tmp_path):
 
 
 def _scope(store, mappers, *, point=None, through_commit=None, ontology_release=None):
-    from synirmos.core.graph import ScopeGrant, ScopeRequest
+    from synirmos.core.graph import ReadView
     from synirmos.core.temporal import ReadPoint
 
-    document_mapper, ontology_mapper, resolved_mapper = mappers
+    _, _, resolved_mapper = mappers
     point = point or ReadPoint(valid_time=NOW, info_horizon=NOW)
     pin = GestaltReadSessionFactory(store).pin(
         graph_profile_fingerprint=resolved_mapper.profile.fingerprint,
@@ -570,15 +536,7 @@ def _scope(store, mappers, *, point=None, through_commit=None, ontology_release=
         through_commit=through_commit,
         ontology_release=ontology_release,
     )
-    grant = ScopeGrant(
-        principal_id="u",
-        authorization_fingerprint=json_fingerprint("a"),
-        snapshot=pin,
-        collection_ids=(*tuple(m.collection_id for m in mappers), "pub:test:col"),
-        source_instances=tuple(m.source_instance for m in mappers),
-        approvals=(ApprovalStatus.APPROVED,),
-    )
-    return grant.restrict(ScopeRequest(point=point))
+    return ReadView(snapshot=pin)
 
 
 def _merge_operation(text, native_key, schema):
@@ -618,13 +576,7 @@ def _merge_operation(text, native_key, schema):
         point=point,
         ontology_release="v1",
     )
-    scope = ScopeGrant(
-        principal_id="u",
-        authorization_fingerprint=json_fingerprint("a"),
-        snapshot=pin,
-        collection_ids=("mrg:test:col",),
-        source_instances=("mrg:test",),
-    ).restrict(ScopeRequest(point=point))
+    scope = ReadView(snapshot=pin)
     operation = ExtractionOperation(
         subject=subject,
         profile=ExtractionProfile(
@@ -664,24 +616,10 @@ def test_reviewed_merge_republishes_both_facts_onto_one_survivor(tmp_path):
 
     resolved_mapper = ResolvedMapper(domain_predicates=(WORKS,))
     evidence_mapper = EvidenceMapper()
-    policy = WritePolicy(
-        principal_id="t",
-        authorization_fingerprint=json_fingerprint("p"),
-        source_instances=(resolved_mapper.source_instance,),
-        collection_ids=(resolved_mapper.collection_id,),
-        approvals=(ApprovalStatus.APPROVED,),
-    )
-    evidence_policy = WritePolicy(
-        principal_id="t",
-        authorization_fingerprint=json_fingerprint("p"),
-        source_instances=("mrg:test",),
-        collection_ids=("mrg:test:col",),
-        approvals=(ApprovalStatus.APPROVED,),
-    )
 
     def publish_all(store, resolution_map):
-        resolved_writer = store.writer(profile=resolved_mapper.profile, policy=policy)
-        evidence_writer = store.writer(profile=evidence_mapper.profile, policy=evidence_policy)
+        resolved_writer = store.writer(profile=resolved_mapper.profile)
+        evidence_writer = store.writer(profile=evidence_mapper.profile)
         receipts = []
         for staged_id in staged:
             receipts.append(
@@ -704,17 +642,11 @@ def test_reviewed_merge_republishes_both_facts_onto_one_survivor(tmp_path):
     def scoped_read(store):
         point = ReadPoint(valid_time=NOW, info_horizon=NOW)
         factory = GestaltReadSessionFactory(store)
-        grant = ScopeGrant(
-            principal_id="u",
-            authorization_fingerprint=json_fingerprint("a"),
+        scope = ReadView(
             snapshot=factory.pin(
                 graph_profile_fingerprint=resolved_mapper.profile.fingerprint, point=point
-            ),
-            collection_ids=(resolved_mapper.collection_id, "mrg:test:col"),
-            source_instances=(resolved_mapper.source_instance, "mrg:test"),
-            approvals=(ApprovalStatus.APPROVED,),
+            )
         )
-        scope = grant.restrict(ScopeRequest(point=point))
         with factory.open(scope) as session:
             return session.reader.read(ContextRequest(subject_id="q", scope=scope))
 
@@ -831,13 +763,7 @@ def _layered_operation(text, native_key, schema):
         point=point,
         ontology_release="v1",
     )
-    scope = ScopeGrant(
-        principal_id="u",
-        authorization_fingerprint=json_fingerprint("a"),
-        snapshot=pin,
-        collection_ids=("mrg:test:col",),
-        source_instances=("mrg:test",),
-    ).restrict(ScopeRequest(point=point))
+    scope = ReadView(snapshot=pin)
     operation = ExtractionOperation(
         subject=subject,
         profile=ExtractionProfile(
@@ -889,21 +815,6 @@ def test_merged_map_replay_into_same_store_is_refused_history_intact(tmp_path):
     ontology_mapper = OntologyMapper()
     resolved_mapper = ResolvedMapper(domain_predicates=(WORKS,))
     evidence_mapper = EvidenceMapper()
-    layered = (document_mapper, ontology_mapper, resolved_mapper)
-    policy = WritePolicy(
-        principal_id="t",
-        authorization_fingerprint=json_fingerprint("p"),
-        source_instances=tuple(m.source_instance for m in layered),
-        collection_ids=tuple(m.collection_id for m in layered),
-        approvals=(ApprovalStatus.APPROVED,),
-    )
-    evidence_policy = WritePolicy(
-        principal_id="t",
-        authorization_fingerprint=json_fingerprint("p"),
-        source_instances=("mrg:test",),
-        collection_ids=("mrg:test:col",),
-        approvals=(ApprovalStatus.APPROVED,),
-    )
 
     def publish(staged_id, resolution_map, resolved_writer, evidence_writer):
         publish_approved(
@@ -923,10 +834,10 @@ def test_merged_map_replay_into_same_store_is_refused_history_intact(tmp_path):
         GraphSettings(path=str(tmp_path / "g")), run_id="t", node_indexes=("prov_run_id",)
     ) as store:
         writers = {
-            "document": store.writer(profile=document_mapper.profile, policy=policy),
-            "ontology": store.writer(profile=ontology_mapper.profile, policy=policy),
-            "resolved": store.writer(profile=resolved_mapper.profile, policy=policy),
-            "evidence": store.writer(profile=evidence_mapper.profile, policy=evidence_policy),
+            "document": store.writer(profile=document_mapper.profile),
+            "ontology": store.writer(profile=ontology_mapper.profile),
+            "resolved": store.writer(profile=resolved_mapper.profile),
+            "evidence": store.writer(profile=evidence_mapper.profile),
         }
         chunk_citations, citations = {}, []
         for captured, _parsed, chunks in layers_data:
@@ -1000,17 +911,11 @@ def test_merged_map_replay_into_same_store_is_refused_history_intact(tmp_path):
 
         point = ReadPoint(valid_time=NOW, info_horizon=NOW)
         factory = GestaltReadSessionFactory(store)
-        grant = ScopeGrant(
-            principal_id="u",
-            authorization_fingerprint=json_fingerprint("a"),
+        scope = ReadView(
             snapshot=factory.pin(
                 graph_profile_fingerprint=resolved_mapper.profile.fingerprint, point=point
-            ),
-            collection_ids=(*tuple(m.collection_id for m in layered), "mrg:test:col"),
-            source_instances=(*tuple(m.source_instance for m in layered), "mrg:test"),
-            approvals=(ApprovalStatus.APPROVED,),
+            )
         )
-        scope = grant.restrict(ScopeRequest(point=point))
         with factory.open(scope) as session:
             result = session.reader.read(ContextRequest(subject_id="q", scope=scope))
         names = {

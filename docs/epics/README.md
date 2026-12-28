@@ -5,6 +5,7 @@ Use the [guides](../README.md) for supported workflows. Record proposed changes,
 | Scope | Tracker |
 | --- | --- |
 | **Priority architecture and delivery order** | [Architecture simplification #154](../EPIC_PRIORITY_ARCH_SIMPLIFICATION.md) — primary active roadmap |
+| **Large-scale ontologies, unified search & agentic loops** | [Large-scale Onto-KG #218](EPIC_LARGESCALE_ONTOKG.md) — active integration branch `largescale-ontokg` (Plant Ontology benchmark) |
 | Document graph, ontology growth and retrieval (historical context) | [ONTO-KG](EPIC_ONTO_KG.md) |
 | Extraction agent, tools and evaluation | [JERE](EPIC_JERE.md) |
 | Git capture, language parsers and hosting providers | [Repository extensions](EPIC_REPOSITORY.md) |

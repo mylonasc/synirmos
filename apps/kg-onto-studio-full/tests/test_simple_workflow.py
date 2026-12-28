@@ -787,3 +787,141 @@ def test_async_pdf_partial_conversion_surfaces_docling_errors(tmp_path, monkeypa
         assert final["partial_conversion"] is True
         assert final["conversion_error_count"] == 2
         assert any("CUDA out of memory" in err for err in final["conversion_errors"])
+
+
+def test_simplified_large_plant_ontology_flow_end_to_end(tmp_path):
+    """Exercise Plant Ontology OBO import, TBox index, search/slice, ingest & unified search."""
+    with _client(tmp_path) as c:
+        initial = c.get("/api/simple/state").json()
+        assert "plant_ontology" in initial["presets"]
+        assert initial["presets"]["plant_ontology"]["source_kind"] == "file"
+        assert initial["ontology_summary"]["slice_po_available"] is True
+
+        # 1) Import bundled 176-class Plant Ontology OBO slice
+        imp = c.post(
+            "/api/simple/ontology/import",
+            json={"preset_key": "plant_ontology_slice"},
+        )
+        assert imp.status_code == 200, imp.text
+        imp_body = imp.json()
+        assert imp_body["ontology_summary"]["mode"] == "large"
+        assert imp_body["ontology_summary"]["class_count"] == 176
+        assert imp_body["ontology_summary"]["format"] == "obo"
+
+        state = c.get("/api/simple/state").json()
+        assert state["ontology_summary"]["mode"] == "large"
+        assert state["ontology_summary"]["class_count"] == 176
+        assert state["ontology"] == {"entities": {}, "relations": {}}
+
+        # 2) Unindexed lexical fallback search + on-demand term card
+        pre_search = c.post(
+            "/api/simple/ontology/search",
+            json={"query": "petal", "mode": "lexical", "preview_slice": True, "max_classes": 12},
+        )
+        assert pre_search.status_code == 200, pre_search.text
+        pre_body = pre_search.json()
+        assert pre_body["indexed"] is False
+        assert any(h["external_id"] == "PO:0009032" for h in pre_body["hits"])
+        assert pre_body["slice"] is not None
+        assert pre_body["slice"]["class_count"] <= 12
+
+        card = c.get("/api/simple/ontology/terms/PO:0009032")
+        assert card.status_code == 200, card.text
+        assert card.json()["name"] == "petal"
+        assert card.json()["external_id"] == "PO:0009032"
+
+        # 3) Build & reuse standalone TBox OntologyHybridIndex (offline hash)
+        if state["ontology_index"]["rag_available"]:
+            sync1 = c.post(
+                "/api/simple/ontology/sync-index",
+                json={"vector_search": "auto", "embedding_provider_id": "hash"},
+            )
+            assert sync1.status_code == 200, sync1.text
+            assert sync1.json()["reused"] is False
+            assert sync1.json()["total_terms"] == 182
+            assert sync1.json()["ontology_index"]["ready"] is True
+
+            sync2 = c.post(
+                "/api/simple/ontology/sync-index",
+                json={"vector_search": "auto", "embedding_provider_id": "hash"},
+            )
+            assert sync2.status_code == 200, sync2.text
+            assert sync2.json()["reused"] is True
+
+            # Hybrid TBox search with slice preview
+            hsearch = c.post(
+                "/api/simple/ontology/search",
+                json={
+                    "query": "floral meristem",
+                    "mode": "hybrid",
+                    "preview_slice": True,
+                    "max_classes": 14,
+                },
+            )
+            assert hsearch.status_code == 200, hsearch.text
+            hbody = hsearch.json()
+            assert hbody["indexed"] is True
+            assert hbody["receipt_fingerprint"] is not None
+            assert any(h["external_id"] == "PO:0000229" for h in hbody["hits"])
+            assert hbody["slice"]["class_count"] <= 14
+
+        # 4) Ingest a Plant Ontology botanical sample offline
+        po_sample = next(s for s in state["samples"] if s["id"] == "po-arabidopsis-floral")
+        ing = c.post(
+            "/api/simple/ingest",
+            json={
+                "key": po_sample["key"],
+                "text": po_sample["text"],
+                "media_type": po_sample["media_type"],
+                "metadata": po_sample["metadata"],
+                "engine": "demo",
+            },
+        )
+        assert ing.status_code == 201, ing.text
+        assert ing.json()["graph"]["entity_count"] >= 3
+        assert ing.json()["graph"]["relation_count"] >= 1
+
+        # 5) Sync ABox index & run unified TBox + ABox retrieval with OBO CURIE filter
+        if state["index"]["rag_available"]:
+            abox_sync = c.post("/api/simple/sync-index", json={})
+            assert abox_sync.status_code == 200, abox_sync.text
+
+            unified = c.post(
+                "/api/simple/retrieve",
+                json={
+                    "query": "meristem",
+                    "mode": "hybrid",
+                    "entity_types": ["PO:0009013"],
+                    "reasoning": True,
+                    "include_ontology": True,
+                    "ontology_top_k": 5,
+                },
+            )
+            assert unified.status_code == 200, unified.text
+            ubody = unified.json()
+            assert ubody["query_embedding_calls"] == 1
+            assert len(ubody["ontology_hits"]) >= 1
+            names = [e["name"].lower() for e in ubody["context"]["entities"]]
+            assert any("meristem" in n for n in names)
+
+        # 6) Multipart .obo file upload also works
+        _, slice_path = simple_workflow.large_onto.resolve_plant_ontology_paths()
+        assert slice_path is not None
+        up = c.post(
+            "/api/simple/ontology/upload",
+            files={"file": ("custom_po.obo", slice_path.read_bytes(), "text/plain")},
+        )
+        assert up.status_code == 200, up.text
+        assert up.json()["ontology_summary"]["source_name"] == "custom_po.obo"
+        assert up.json()["ontology_summary"]["class_count"] == 176
+
+        # 7) Switching back to a small dict preset restores dict mode cleanly
+        back = c.post(
+            "/api/simple/ontology",
+            json={
+                "ontology": simple_workflow.ONTOLOGY_PRESETS["architecture"]["ontology"],
+                "preset": "architecture",
+            },
+        )
+        assert back.status_code == 200
+        assert back.json()["ontology_summary"]["mode"] == "dict"

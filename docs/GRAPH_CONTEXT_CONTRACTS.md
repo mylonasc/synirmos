@@ -4,41 +4,28 @@ Companion to the document contracts in `DOCUMENT_CONTRACTS.md`.
 These are pure values and structural ports, **not** a storage implementation,
 an authentication mechanism, or a replacement for GestaltDB.
 
-## Trusted scope construction
+## Pinned `ReadView` construction
 
-Runtime authenticates a principal, resolves policy and collection/source
-membership, chooses a verifiable native snapshot, then creates a `ScopeGrant`.
-Never accept that grant or an effective `GraphScope` from an untrusted model.
-Constructing/deserializing a value cannot establish its authority or authenticate
-a claimed snapshot. No opaque ID is an access token.
+Runtime chooses a verifiable native snapshot and creates a bounded `ReadView`
+(`snapshot: SnapshotPin`, `limits: ReadLimits`). Never accept an effective
+`ReadView` or claimed snapshot from an untrusted model. Constructing or
+deserializing a value cannot authenticate a claimed snapshot; host/application
+code owns any multi-user authorization outside Synirmos.
 
 `SnapshotPin` binds database/snapshot/provenance identity, independent application
 read times, optional native commit horizon and ontology release, and graph-profile
 identity. In-memory readers can pin immutable corpus identities without inventing
 a repository or a real DB commit. Missing native capability must fail explicitly;
 it does not authorize a current-state fallback. Runtime keeps actual handles
-outside serializable values and worker-job payloads.
-
-A `ScopeRequest` can only narrow a trusted grant:
-
-- `None` selects all IDs already allowed by that grant. Empty tuples mean none.
-- Collection/source/status sets intersect independently; no implicit global
-  wildcard exists. The default request exposes approved records only, even if
-  the trusted grant permits staged records for a reviewer.
-- The request must use the trusted pin's exact application time selection.
-  Tools cannot change database, horizon or ontology release. Runtime opens a new
-  authorized session for a deliberately changed pin.
-- Every limit intersects to the stricter ceiling/earlier deadline. Unknown or
-  unrequested physical limits never erase an existing bound.
+outside serializable values.
 
 `Visibility` applies to one version's complete payload and evidence, not a union
-of properties from different sources. Time eligibility, selected source,
-membership overlap and approval must all pass. Scoped readers enforce these conditions
-on entities, relationships, endpoints, evidence **before** ranking/top-k and must
-select the correct historical version. `GraphScope.includes` only tests one
-version's metadata; it does not choose a temporal winner or query a database.
-Mixed-support entities need an explicitly safe projection, never unfiltered
-property aggregation from an unauthorized support.
+of properties from different sources. Time eligibility (`valid` interval and
+`available_at <= info_horizon`) must pass. Scoped readers enforce these
+conditions on entities, relationships, endpoints, and evidence **before**
+ranking/top-k and must select the correct historical version. `ReadView.includes`
+only tests one version's metadata; it does not choose a temporal winner or query
+a database.
 
 ## Logical output limits versus physical work
 
@@ -89,10 +76,9 @@ than silently overridden by duplicate batch defaults.
 `WriteContext` separates stable operation identity from incidental run lineage and
 pins the mapping/profile/release. `GraphWriteBatch` rejects duplicate version keys
 and bounds count and serialized batch bytes (including context/limit metadata).
-This is not a hard bound on decoded memory or backend I/O. The writer checks trusted
-write policy, reserved keys, profile compatibility and same-key/different-payload
-conflicts; a read scope grants no write authority. The borrowed `GraphWriter`
-port does not own resource lifetime or an external journal. LMDB adapters use
+This is not a hard bound on decoded memory or backend I/O. The writer checks reserved keys, profile compatibility, endpoint integrity, and
+same-key/different-payload conflicts; a read view grants no write capability. The
+borrowed `GraphWriter` port does not own resource lifetime or an external journal. LMDB adapters use
 native transactions for history/current publication; replay bridges the separate
 journal/database durability boundary.
 

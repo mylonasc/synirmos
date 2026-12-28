@@ -5,6 +5,41 @@ available on PyPI.
 
 ## [Unreleased]
 
+### Breaking Changes (Governance & Authorization Phase-Out, #241, #239)
+
+- **Retired hosted governance & authorization stack (#241):** Removed
+  `synirmos.governance`, `synirmos.facade` (`Synirmos`, `KnowledgeStore`,
+  `KnowledgePublisher`, `OntologyGateway`, `Session`, `TrustedAccess`),
+  `synirmos.storage.write_policy` (`WritePolicy`, `WritePolicyError`),
+  `ScopeGrant`, `ScopeRequest`, `GraphScope`, and `scoped_session`.
+  `KnowledgeBase` is now the single supported graph entry point, all reads use
+  neutral `ReadView(snapshot, limits)`, and `GestaltGraphStore.writer(profile=...)`
+  validates graph/profile/history/endpoint invariants without caller principals
+  or authorization metadata. Local workspace v2 refuses legacy v1 and unmarked
+  directories without modification.
+- **Moved SQLite job queue into Studio (#241):** Moved `SqliteJobQueue`,
+  `JobDispatcher`, `PassageArtifacts`, and `PassageJobHandlers` out of
+  `synirmos.runtime` into `apps/kg-onto-studio-full/src/kg_onto_studio_full/job_runtime/`.
+- **Opt-in lifecycle staging & reasoning directly over `KnowledgeBase`:**
+  Added policy-free `kb.staging(...)` (`synirmos.staging.KnowledgeStaging`),
+  `kb.ingest_document(...)`, `kb.publish_ontology(...)`, `kb.select_ontology(...)`,
+  `kb.stage_ontology_induction(...)`, `kb.apply_ontology_induction(...)`,
+  `kb.read_view(...)`, `kb.reasoning(...)`, `kb.publish_rule_pack(...)`,
+  `kb.publish_world_accessibility(...)`, `kb.merge_entities(...)` /
+  `kb.unmerge_entities(...)`, `kb.record_synthesis(...)` /
+  `kb.retract_synthesis(...)`, and `kb.revise_support(...)`. Freed ontology
+  induction, point reasoning, rolling discourse context, and indexed retrieval
+  from `GraphScope` / `ApprovalStatus.APPROVED` gates.
+- **Isolated `ReviewedSameAs` equivalence projection (#239):** Ordinary shared
+  search projection and traversal no longer consult `ReviewedSameAs` by default;
+  pass `include_equivalence=True` on `GraphHybridIndexer` and `retrieve_indexed`
+  when opting into reversible entity equivalence bridging.
+- **Dataset- and recipe-bound index pins:** Local LanceDB index sidecars verify
+  both `database_id` and `read_view_recipe` on status checks, fast no-op sync,
+  and retrieval, refusing copied or recipe-mismatched sidecars cleanly.
+
+## [0.7.0] - 2026-12-27
+
 ### Breaking Changes (Priority Architecture Simplification, Epic #154)
 
 - **Top-level governance exports moved to `synirmos.governance` (#163, #164):**
@@ -31,6 +66,55 @@ available on PyPI.
   source-neutral `Enricher` / `ParserRegistry` / `KnowledgeBase` stack.
 
 ### Added
+
+- **Large-scale ontology ingestion, indexing, & unified TBox+ABox search (Epic #218, L0–L7; #219–#226):**
+  - **Architectural decouplings (#220 / L1):** Introduced cached `TBoxIndex`
+    (`synirmos.processing.ontology.tbox`) for fast subclass/subproperty and
+    ancestor queries, per-passage `OntologySlice` / `slice_release(...)` while
+    pinning `ExtractionProfile.schema_fingerprint` to the authoritative
+    `ExtractionSchema`, chunked `LocalOntologyDefinition` storage in GestaltDB,
+    and weight-sharing `.with_vocabulary(...)` views on `GlinerExtractor` and
+    `GlinerRelexExtractor` (`0` encoder reloads across vocabulary switches).
+  - **Streaming OBO 1.4 & OWL/RDF ingestion (#221 / L2):** Added
+    `import_obo_document` (`synirmos.processing.ontology.obo`),
+    `import_owl_document` (`synirmos.processing.ontology.owl`), `OntologyReadLimits`,
+    `Ontology.load(...)`, and `canonical_curie_id(...)` supporting
+    thousand-term biomedical/domain ontologies such as Planteome Plant Ontology
+    (`po.obo` / `po.owl`), preserving `OBO:` CURIEs and scoped synonyms
+    without weakening strict ID uniqueness.
+  - **Standalone TBox hybrid index (#222 / L3):** Generalized the shared
+    `LanceDBHybridIndex` engine for immutable per-fingerprint TBox indexes and
+    added `OntologyHybridIndex` (re-exported from top-level `synirmos`, with
+    `OntologyIndexBuildReport`, `OntologySearchHit`, `OntologyTermCard`, typed
+    upper-branch/parent filters, zero-embed warm reopen, and calibrated RRF +
+    query-length weighting).
+  - **Unified read-only TBox+ABox search & large-graph ABox scaling (#223 / L4):**
+    Added `KnowledgeSearchService` (top-level `synirmos`, returning
+    `UnifiedContextResult`, `TBoxExposureReceipt`, `GraphEntityCard`) sharing a
+    single query embedding across TBox and ABox with cross-seeding and strict
+    bitemporal/horizon/project/withdrawal isolation; eliminated remaining ABox
+    full-graph scans via SQL endpoint adjacency pushdown, delta `sync_index()`
+    maintenance, and bounded `prior(graph)` reads.
+  - **`OntologySelector` seam & sliced local extraction (#224 / L5):** Added
+    `OntologySelector`, `FullOntologySelector`, `HybridOntologySelector`, and
+    `TwoPassSlicedExtractor` (`synirmos.extraction.ontology_selection`),
+    wired into `Pipeline(ontology_selector=...)` with full slice/index-lineage
+    cache invalidation.
+  - **Bounded LangChain / LangGraph agentic loops (#225 / L6):** Added
+    `AgenticLoopExtractor` (`AgenticLoopLimits`, `AgenticLoopReport`) on a
+    bounded 4-node LangGraph `StateGraph` backed by `KnowledgeSearchService`
+    LangChain `StructuredTool`s (`synirmos.processing.agentic.search_tools`,
+    with `ExposureAccumulator`), `AGENTIC_LOOP_PROMPT_VERSION`, byte-span
+    grounding checks, repair retries, and 100% ambiguity preservation (never
+    auto-merging on name similarity).
+  - **Plant Ontology showcase, Studio UI demo & benchmarks (#219, #226 / L0 & L7):**
+    Added `examples/plant_ontology/` (`fetch_corpus.py`, `baselines.py`,
+    `run_showcase.py`), deterministic CI fixtures, `scripts/benchmark_largescale_ontokg.py`,
+    review notebooks under `review-notebooks/` (including live OpenAI validation),
+    architecture diagram `docs/LARGESCALE_ONTOKG_ARCHITECTURE.html`, and Simplified
+    KG Onto Studio Full support (`simple_large_ontology.py`, `LargeOntologyPanel`)
+    with OBO/OWL upload, Plant Ontology preset, TBox/ABox unified search, and
+    graph spotlight navigation.
 
 - **Ordinary local workspace & version-addressed enrichment (#156, #157, #158):**
   `KnowledgeBase.open(path, ontology=..., embeddings=...)`, `ingest(...)`,
@@ -222,6 +306,13 @@ available on PyPI.
 
 ### Fixed
 
+- Hardened large-ontology and live OpenAI workflows (#224, #225, #226): resolved
+  OBO CURIE casing in `resolve_entity_types()`, propagated link suggestions and
+  per-passage slice reports through `.with_vocabulary()` and `Pipeline`,
+  backfilled/deduplicated `LinkSuggestion` surface names/classes, tuned
+  `OntologyHybridIndex` RRF fusion and batched OpenAI embedding (`_EMBED_BATCH_SIZE=256`),
+  and passed explicit `device="cpu"` on stubbed `GlinerExtractor` /
+  `GlinerRelexExtractor` configurations when the `gliner` extra is absent.
 - Fixed `kg-onto-studio-full` document structure projection where `Document`'s
   `kind="text"` property overwrote structural `kind="Document"`, and deduplicated
   identical `(title, media_type, text)` captures to prevent extra chunk nodes.

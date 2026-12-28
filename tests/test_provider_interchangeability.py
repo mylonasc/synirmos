@@ -32,8 +32,7 @@ from synirmos.core.documents import TextDocument
 from synirmos.core.extraction import ExtractionOperation, ExtractionProfile
 from synirmos.core.graph import (
     ApprovalStatus,
-    ScopeGrant,
-    ScopeRequest,
+    ReadView,
     SnapshotPin,
     Visibility,
 )
@@ -139,13 +138,7 @@ def _operation_for_text(
         point=point,
         ontology_release="onto:probing-v1",
     )
-    scope = ScopeGrant(
-        principal_id="probing-user",
-        authorization_fingerprint=json_fingerprint("probing-auth"),
-        snapshot=pin,
-        collection_ids=("col:probing",),
-        source_instances=("doc:probing",),
-    ).restrict(ScopeRequest(point=point))
+    scope = ReadView(snapshot=pin)
     profile = ExtractionProfile(
         task=extractor.task_spec,
         model=extractor.model_spec,

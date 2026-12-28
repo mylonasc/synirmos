@@ -22,14 +22,8 @@ from datetime import UTC, datetime
 from importlib.metadata import version
 from pathlib import Path
 
-from synirmos.core.contracts import canonical_json, json_fingerprint
-from synirmos.core.graph import (
-    ApprovalStatus,
-    GraphWriteBatch,
-    ScopeGrant,
-    ScopeRequest,
-    WriteLimits,
-)
+from synirmos.core.contracts import canonical_json
+from synirmos.core.graph import GraphWriteBatch, ReadView, WriteLimits
 from synirmos.core.limits import ReadLimits
 from synirmos.core.models import GraphSettings
 from synirmos.core.temporal import ReadPoint
@@ -40,7 +34,6 @@ from synirmos.storage.batches import iter_write_batches
 from synirmos.storage.mappings.ontology import OntologyMapper, load_active_release
 from synirmos.storage.ontology import ontology_profile
 from synirmos.storage.readers import GestaltReadSessionFactory
-from synirmos.storage.write_policy import WritePolicy
 
 AT = datetime(2026, 11, 30, tzinfo=UTC)
 SCALES = ((10, 0), (100, 0), (500, 0), (100, 100), (500, 500))
@@ -71,20 +64,12 @@ def registry_for(classes: int, properties: int) -> OntologyRegistry:
 
 
 def scope_at(store, mapper, point, *, max_results: int):
+    del mapper
     limits = ReadLimits(max_results=max_results, max_output_bytes=64 * 1024 * 1024)
     pin = GestaltReadSessionFactory(store).pin(
         graph_profile_fingerprint=ontology_profile().fingerprint, point=point
     )
-    grant = ScopeGrant(
-        principal_id="baseline",
-        authorization_fingerprint=json_fingerprint("baseline"),
-        snapshot=pin,
-        collection_ids=(mapper.collection_id,),
-        source_instances=(mapper.source_instance,),
-        approvals=(ApprovalStatus.APPROVED,),
-        limits=limits,
-    )
-    return grant.restrict(ScopeRequest(point=point, limits=limits))
+    return ReadView(snapshot=pin, limits=limits)
 
 
 def median_ms(operation, repeats: int = 5) -> float:
@@ -100,13 +85,6 @@ def measure(root: Path, classes: int, properties: int, *, format: str = "v3") ->
     from synirmos.storage.mappings.ontology_bundle import OntologyBundleMapper
 
     mapper = OntologyBundleMapper() if format == "v4" else OntologyMapper()
-    policy = WritePolicy(
-        principal_id="baseline",
-        authorization_fingerprint=json_fingerprint("policy"),
-        source_instances=(mapper.source_instance,),
-        collection_ids=(mapper.collection_id,),
-        approvals=(ApprovalStatus.APPROVED,),
-    )
     release = registry_for(classes, properties).release("v1", at=AT, created_by="baseline")
     items = list(mapper.project(release))
     artifact_bytes = len(
@@ -124,7 +102,7 @@ def measure(root: Path, classes: int, properties: int, *, format: str = "v3") ->
         node_indexes=("prov_run_id",),
     ) as store:
         write_limits = WriteLimits(max_payload_bytes=64 * 1024 * 1024)
-        writer = store.writer(profile=mapper.profile, policy=policy, limits=write_limits)
+        writer = store.writer(profile=mapper.profile, limits=write_limits)
         context = mapper.context(run_id="baseline", capture_id=release.version)
         artifact_encoded_bytes = writer.encoded_payload_bytes(
             GraphWriteBatch(context=context, entities=(items[0],))
@@ -175,13 +153,6 @@ def measure_interrupted(root: Path, classes: int = 100, properties: int = 0) -> 
     """Publish every member but the activation marker, then time recovery."""
 
     mapper = OntologyMapper()
-    policy = WritePolicy(
-        principal_id="baseline",
-        authorization_fingerprint=json_fingerprint("policy"),
-        source_instances=(mapper.source_instance,),
-        collection_ids=(mapper.collection_id,),
-        approvals=(ApprovalStatus.APPROVED,),
-    )
     release = registry_for(classes, properties).release("v1", at=AT, created_by="baseline")
     items = list(mapper.project(release))
     with GestaltGraphStore.create(
@@ -190,7 +161,7 @@ def measure_interrupted(root: Path, classes: int = 100, properties: int = 0) -> 
         node_indexes=("prov_run_id",),
     ) as store:
         write_limits = WriteLimits(max_payload_bytes=64 * 1024 * 1024)
-        writer = store.writer(profile=mapper.profile, policy=policy, limits=write_limits)
+        writer = store.writer(profile=mapper.profile, limits=write_limits)
         context = mapper.context(run_id="baseline", capture_id=release.version)
         start = time.perf_counter()
         for batch in iter_write_batches(

@@ -11,8 +11,10 @@ from uuid import uuid4
 from fastapi.encoders import jsonable_encoder
 
 from synirmos.core.contracts import json_fingerprint
-from synirmos.core.graph import GraphScope
-from synirmos.governance import (
+from synirmos.core.graph import ReadView
+
+from . import models, queued_passages, workflow
+from .job_runtime import (
     Dependency,
     JobDispatcher,
     JobQueueError,
@@ -24,8 +26,6 @@ from synirmos.governance import (
     TaskResult,
     TaskSpec,
 )
-
-from . import models, queued_passages, workflow
 from .workspace import Missing, Workspace, now, point
 
 KIND = "job"
@@ -228,10 +228,10 @@ class Jobs:
         with self._transaction() as w:
             self._check_binding(w, record)
             key = _out_key(record["id"], chunk)
-            scope = GraphScope.model_validate(record["scope"])
+            scope = ReadView.model_validate(record["scope"])
             try:
                 saved = w.get("job-input", key)
-                scope = GraphScope.model_validate(saved["scope"])
+                scope = ReadView.model_validate(saved["scope"])
             except Missing:
                 # Explicit fast-iteration mode may see earlier publications, but
                 # a retried passage always reopens its original scope.
@@ -262,7 +262,7 @@ class Jobs:
         if (
             artifact.phase != "linked"
             or operation.operation_id != saved["operation_id"]
-            or operation.exposure.scope != GraphScope.model_validate(saved["scope"])
+            or operation.exposure.scope != ReadView.model_validate(saved["scope"])
             or operation.profile.ontology_release != record["activation"]
             or operation.subject != subject
         ):

@@ -6,7 +6,7 @@ Reproduce offline (no network, no credentials, no live LLM calls):
 
 ```sh
 uv run --extra rag python -m examples.onto_kg.measure_s9_comparison
-uv run --extra rag pytest tests/test_s9_release_verification.py tests/test_entity_linking.py examples/onto_kg/tests/test_s0_migrated.py examples/onto_kg/tests/test_extraction_benchmark.py -q
+uv run --extra rag pytest tests/test_workspace_governance_boundaries.py tests/test_entity_linking.py examples/onto_kg/tests/test_s0_migrated.py examples/onto_kg/tests/test_extraction_benchmark.py -q
 ```
 
 All measurements below use **synthetic offline fixtures** (`HashEmbeddings(dimension=32)` and deterministic rule/fake extractors); **zero live provider calls** were executed.

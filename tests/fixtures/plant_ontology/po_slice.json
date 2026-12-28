@@ -1,0 +1,4890 @@
+{
+  "metadata": {
+    "name": "Plant Ontology CI Slice (L0 #219)",
+    "source": "https://github.com/Planteome/plant-ontology",
+    "license": "CC BY 4.0",
+    "term_count": 176,
+    "property_count": 6
+  },
+  "ontology_dict": {
+    "entities": {
+      "onto:po_0025131": {
+        "name": "plant anatomical entity",
+        "definition": "An anatomical entity that is or was part of a plant.",
+        "aliases": [
+          "botanical entity"
+        ]
+      },
+      "onto:po_0009011": {
+        "name": "plant structure",
+        "definition": "A plant anatomical entity that is a material entity of a plant.",
+        "aliases": [
+          "botanical structure"
+        ],
+        "parent_ids": [
+          "onto:po_0025131"
+        ]
+      },
+      "onto:po_0000003": {
+        "name": "whole plant",
+        "definition": "A plant structure that is a whole organism.",
+        "aliases": [
+          "plant body",
+          "individual plant"
+        ],
+        "parent_ids": [
+          "onto:po_0009011"
+        ]
+      },
+      "onto:po_0025022": {
+        "name": "collective plant organ structure",
+        "definition": "A plant structure that is a proper part of a whole plant and consists of two or more organs.",
+        "aliases": [
+          "organ system"
+        ],
+        "parent_ids": [
+          "onto:po_0009011"
+        ]
+      },
+      "onto:po_0009006": {
+        "name": "shoot system",
+        "definition": "A collective plant organ structure that produces shoot-borne organs and stems.",
+        "aliases": [
+          "aerial shoot",
+          "plant shoot"
+        ],
+        "parent_ids": [
+          "onto:po_0025022"
+        ]
+      },
+      "onto:po_0025025": {
+        "name": "root system",
+        "definition": "A collective plant organ structure composed of all roots of a plant.",
+        "aliases": [
+          "root network"
+        ],
+        "parent_ids": [
+          "onto:po_0025022"
+        ]
+      },
+      "onto:po_0009008": {
+        "name": "plant organ",
+        "definition": "A multi-tissue plant structure that is a functional unit such as a leaf, root, or flower.",
+        "aliases": [
+          "botanical organ"
+        ],
+        "parent_ids": [
+          "onto:po_0009011"
+        ]
+      },
+      "onto:po_0006001": {
+        "name": "phyllome",
+        "definition": "A lateral plant organ produced by a shoot apical meristem.",
+        "aliases": [
+          "foliar organ"
+        ],
+        "parent_ids": [
+          "onto:po_0009008"
+        ]
+      },
+      "onto:po_0025034": {
+        "name": "leaf",
+        "definition": "A phyllome that is typically flattened and specialized for photosynthesis.",
+        "aliases": [
+          "foliage leaf"
+        ],
+        "parent_ids": [
+          "onto:po_0006001"
+        ]
+      },
+      "onto:po_0009025": {
+        "name": "vascular leaf",
+        "definition": "A leaf that contains vascular tissue.",
+        "aliases": [
+          "true leaf"
+        ],
+        "parent_ids": [
+          "onto:po_0025034"
+        ]
+      },
+      "onto:po_0009047": {
+        "name": "stem",
+        "definition": "A shoot axis plant organ that bears leaves and buds.",
+        "aliases": [
+          "shoot stem"
+        ],
+        "parent_ids": [
+          "onto:po_0009008"
+        ]
+      },
+      "onto:po_0025029": {
+        "name": "shoot axis",
+        "definition": "A plant organ that is the axial part of a shoot system.",
+        "aliases": [
+          "cauline axis"
+        ],
+        "parent_ids": [
+          "onto:po_0009008"
+        ]
+      },
+      "onto:po_0020142": {
+        "name": "stem internode",
+        "definition": "A portion of stem between two consecutive nodes.",
+        "aliases": [
+          "internode"
+        ],
+        "parent_ids": [
+          "onto:po_0009011"
+        ]
+      },
+      "onto:po_0005004": {
+        "name": "stem node",
+        "definition": "A portion of stem where one or more leaves or buds attach.",
+        "aliases": [
+          "node"
+        ],
+        "parent_ids": [
+          "onto:po_0009011"
+        ]
+      },
+      "onto:po_0000055": {
+        "name": "bud",
+        "definition": "An undeveloped shoot consisting of a meristem and primordia.",
+        "aliases": [
+          "shoot bud"
+        ],
+        "parent_ids": [
+          "onto:po_0009011"
+        ]
+      },
+      "onto:po_0004709": {
+        "name": "axillary bud",
+        "definition": "A bud located in the axil of a leaf.",
+        "aliases": [
+          "lateral bud"
+        ],
+        "parent_ids": [
+          "onto:po_0000055"
+        ]
+      },
+      "onto:po_0000056": {
+        "name": "flower bud",
+        "definition": "An unopened bud that will develop into a flower.",
+        "aliases": [
+          "floral bud"
+        ],
+        "parent_ids": [
+          "onto:po_0000055"
+        ]
+      },
+      "onto:po_0009005": {
+        "name": "root",
+        "definition": "A plant organ that typically anchors the plant and absorbs water and nutrients.",
+        "aliases": [
+          "plant root"
+        ],
+        "parent_ids": [
+          "onto:po_0009008"
+        ]
+      },
+      "onto:po_0020127": {
+        "name": "primary root",
+        "definition": "A root that develops directly from the embryonic radicle.",
+        "aliases": [
+          "taproot",
+          "radicle root"
+        ],
+        "parent_ids": [
+          "onto:po_0009005"
+        ]
+      },
+      "onto:po_0020121": {
+        "name": "lateral root",
+        "definition": "A root that branches from a preexisting root pericycle.",
+        "aliases": [
+          "secondary root"
+        ],
+        "parent_ids": [
+          "onto:po_0009005"
+        ]
+      },
+      "onto:po_0000042": {
+        "name": "adventitious root",
+        "definition": "A root arising from a non-root organ such as a stem or leaf.",
+        "aliases": [
+          "shoot-borne root"
+        ],
+        "parent_ids": [
+          "onto:po_0009005"
+        ]
+      },
+      "onto:po_0020123": {
+        "name": "root cap",
+        "definition": "A protective thimble-shaped tissue covering the root apical meristem.",
+        "aliases": [
+          "calyptra"
+        ],
+        "parent_ids": [
+          "onto:po_0009011"
+        ]
+      },
+      "onto:po_0000256": {
+        "name": "root hair",
+        "definition": "A tubular epidermal cell outgrowth of a root that increases absorption surface.",
+        "aliases": [
+          "trichoblast outgrowth"
+        ],
+        "parent_ids": [
+          "onto:po_0009002"
+        ]
+      },
+      "onto:po_0009013": {
+        "name": "meristem",
+        "definition": "A portion of plant tissue composed of undifferentiated dividing cells giving rise to organs.",
+        "aliases": [
+          "meristematic tissue",
+          "plant stem cell tissue"
+        ],
+        "parent_ids": [
+          "onto:po_0009007"
+        ]
+      },
+      "onto:po_0020144": {
+        "name": "apical meristem",
+        "definition": "A meristem located at the growing apex of a shoot or root.",
+        "aliases": [
+          "terminal meristem"
+        ],
+        "parent_ids": [
+          "onto:po_0009013"
+        ]
+      },
+      "onto:po_0020148": {
+        "name": "shoot apical meristem",
+        "definition": "An apical meristem at the tip of a shoot producing leaves, stems, and flowers.",
+        "aliases": [
+          "SAM",
+          "shoot apex meristem"
+        ],
+        "parent_ids": [
+          "onto:po_0020144"
+        ]
+      },
+      "onto:po_0020147": {
+        "name": "root apical meristem",
+        "definition": "An apical meristem at the tip of a root driving primary root growth.",
+        "aliases": [
+          "RAM",
+          "root apex meristem"
+        ],
+        "parent_ids": [
+          "onto:po_0020144"
+        ]
+      },
+      "onto:po_0000229": {
+        "name": "floral meristem",
+        "definition": "A determinate apical meristem that gives rise to all organs of a flower.",
+        "aliases": [
+          "flower meristem",
+          "FM"
+        ],
+        "parent_ids": [
+          "onto:po_0020144"
+        ]
+      },
+      "onto:po_0000230": {
+        "name": "inflorescence meristem",
+        "definition": "An apical meristem producing an inflorescence and floral meristems on its flanks.",
+        "aliases": [
+          "IM",
+          "reproductive shoot meristem"
+        ],
+        "parent_ids": [
+          "onto:po_0020144"
+        ]
+      },
+      "onto:po_0000232": {
+        "name": "axillary meristem",
+        "definition": "A meristem formed in the axil of a leaf that produces axillary buds and branches.",
+        "aliases": [
+          "AM",
+          "lateral shoot meristem"
+        ],
+        "parent_ids": [
+          "onto:po_0009013"
+        ]
+      },
+      "onto:po_0005045": {
+        "name": "lateral meristem",
+        "definition": "A meristem arranged parallel to the sides of an organ that drives secondary thickening.",
+        "aliases": [
+          "secondary meristem"
+        ],
+        "parent_ids": [
+          "onto:po_0009013"
+        ]
+      },
+      "onto:po_0005598": {
+        "name": "vascular cambium",
+        "definition": "A lateral meristem producing secondary xylem inward and secondary phloem outward.",
+        "aliases": [
+          "secondary vascular meristem"
+        ],
+        "parent_ids": [
+          "onto:po_0005045"
+        ]
+      },
+      "onto:po_0025275": {
+        "name": "procambium",
+        "definition": "A primary meristem that differentiates into primary xylem, primary phloem, and cambium.",
+        "aliases": [
+          "provascular tissue"
+        ],
+        "parent_ids": [
+          "onto:po_0009013"
+        ]
+      },
+      "onto:po_0005599": {
+        "name": "cork cambium",
+        "definition": "A lateral meristem producing protective periderm cork cells.",
+        "aliases": [
+          "phellogen"
+        ],
+        "parent_ids": [
+          "onto:po_0005045"
+        ]
+      },
+      "onto:po_0000231": {
+        "name": "intercalary meristem",
+        "definition": "A meristem located between regions of mature tissue such as grass stem nodes.",
+        "aliases": [
+          "internodal meristem"
+        ],
+        "parent_ids": [
+          "onto:po_0009013"
+        ]
+      },
+      "onto:po_0025431": {
+        "name": "marginal meristem",
+        "definition": "A transient meristematic region along the edge of a developing leaf driving blade outgrowth.",
+        "aliases": [
+          "leaf margin meristem"
+        ],
+        "parent_ids": [
+          "onto:po_0009013"
+        ]
+      },
+      "onto:po_0025432": {
+        "name": "plate meristem",
+        "definition": "A meristematic zone of anticlinal cell divisions driving flat leaf blade expansion.",
+        "aliases": [
+          "lamina plate meristem"
+        ],
+        "parent_ids": [
+          "onto:po_0009013"
+        ]
+      },
+      "onto:po_0000226": {
+        "name": "rib meristem",
+        "definition": "The central basal meristematic region beneath the shoot central zone forming pith.",
+        "aliases": [
+          "rib zone"
+        ],
+        "parent_ids": [
+          "onto:po_0009013"
+        ]
+      },
+      "onto:po_0000225": {
+        "name": "peripheral zone",
+        "definition": "The outer ring of rapidly dividing cells in the shoot apical meristem where primordia initiate.",
+        "aliases": [
+          "PZ",
+          "flank meristem"
+        ],
+        "parent_ids": [
+          "onto:po_0009011"
+        ]
+      },
+      "onto:po_0000224": {
+        "name": "central zone",
+        "definition": "The slowly dividing stem cell pool at the summit of the shoot apical meristem.",
+        "aliases": [
+          "CZ",
+          "apical stem cell zone"
+        ],
+        "parent_ids": [
+          "onto:po_0009011"
+        ]
+      },
+      "onto:po_0025290": {
+        "name": "quiescent center",
+        "definition": "A small group of slowly dividing organizing cells at the center of the root apical meristem.",
+        "aliases": [
+          "QC",
+          "root organizing center"
+        ],
+        "parent_ids": [
+          "onto:po_0009011"
+        ]
+      },
+      "onto:po_0025291": {
+        "name": "root stem cell niche",
+        "definition": "The microenvironment surrounding the quiescent center that maintains root initials.",
+        "aliases": [
+          "RAM stem cell niche"
+        ],
+        "parent_ids": [
+          "onto:po_0009011"
+        ]
+      },
+      "onto:po_0025292": {
+        "name": "root meristematic zone",
+        "definition": "The distal root zone of active cell division adjacent to the quiescent center.",
+        "aliases": [
+          "root proliferation zone"
+        ],
+        "parent_ids": [
+          "onto:po_0009011"
+        ]
+      },
+      "onto:po_0020125": {
+        "name": "root elongation zone",
+        "definition": "The root zone proximal to the meristem where cells rapidly expand longitudinally.",
+        "aliases": [
+          "elongation zone"
+        ],
+        "parent_ids": [
+          "onto:po_0009011"
+        ]
+      },
+      "onto:po_0020135": {
+        "name": "root differentiation zone",
+        "definition": "The proximal root zone where cells mature and root hairs emerge.",
+        "aliases": [
+          "root maturation zone"
+        ],
+        "parent_ids": [
+          "onto:po_0009011"
+        ]
+      },
+      "onto:po_0009049": {
+        "name": "inflorescence",
+        "definition": "A reproductive shoot system bearing one or more flowers.",
+        "aliases": [
+          "flower cluster"
+        ],
+        "parent_ids": [
+          "onto:po_0025022"
+        ]
+      },
+      "onto:po_0009046": {
+        "name": "flower",
+        "definition": "A determinate reproductive shoot bearing sepals, petals, stamens, and carpels.",
+        "aliases": [
+          "blossom",
+          "angiosperm flower"
+        ],
+        "parent_ids": [
+          "onto:po_0009008"
+        ]
+      },
+      "onto:po_0009058": {
+        "name": "perianth",
+        "definition": "The non-reproductive outer whorls of a flower comprising calyx and corolla.",
+        "aliases": [
+          "floral envelope"
+        ],
+        "parent_ids": [
+          "onto:po_0025022"
+        ]
+      },
+      "onto:po_0009060": {
+        "name": "calyx",
+        "definition": "The outermost whorl of a flower formed collectively by all sepals.",
+        "aliases": [
+          "sepal whorl"
+        ],
+        "parent_ids": [
+          "onto:po_0025022"
+        ]
+      },
+      "onto:po_0009059": {
+        "name": "corolla",
+        "definition": "The inner perianth whorl of a flower formed collectively by all petals.",
+        "aliases": [
+          "petal whorl"
+        ],
+        "parent_ids": [
+          "onto:po_0025022"
+        ]
+      },
+      "onto:po_0009031": {
+        "name": "sepal",
+        "definition": "A sterile outer floral phyllome that encloses and protects the flower bud.",
+        "aliases": [
+          "calyx leaf"
+        ],
+        "parent_ids": [
+          "onto:po_0006001"
+        ]
+      },
+      "onto:po_0009032": {
+        "name": "petal",
+        "definition": "A sterile second-whorl floral phyllome often colored to attract pollinators.",
+        "aliases": [
+          "corolla leaf"
+        ],
+        "parent_ids": [
+          "onto:po_0006001"
+        ]
+      },
+      "onto:po_0009033": {
+        "name": "tepal",
+        "definition": "A perianth phyllome when sepals and petals are morphologically indistinguishable.",
+        "aliases": [
+          "undifferentiated perianth organ"
+        ],
+        "parent_ids": [
+          "onto:po_0006001"
+        ]
+      },
+      "onto:po_0009061": {
+        "name": "androecium",
+        "definition": "The collective male reproductive whorl of stamens in a flower.",
+        "aliases": [
+          "stamen whorl"
+        ],
+        "parent_ids": [
+          "onto:po_0025022"
+        ]
+      },
+      "onto:po_0009029": {
+        "name": "stamen",
+        "definition": "A pollen-producing floral organ consisting of a filament and anther.",
+        "aliases": [
+          "microsporophyll",
+          "male floral organ"
+        ],
+        "parent_ids": [
+          "onto:po_0006001"
+        ]
+      },
+      "onto:po_0009066": {
+        "name": "anther",
+        "definition": "The terminal pollen-producing portion of a stamen containing locules.",
+        "aliases": [
+          "pollen-bearing head"
+        ],
+        "parent_ids": [
+          "onto:po_0009011"
+        ]
+      },
+      "onto:po_0009067": {
+        "name": "stamen filament",
+        "definition": "The slender stalk of a stamen supporting the anther.",
+        "aliases": [
+          "filament stalk"
+        ],
+        "parent_ids": [
+          "onto:po_0009011"
+        ]
+      },
+      "onto:po_0025277": {
+        "name": "pollen sac",
+        "definition": "A chamber within an anther in which pollen grains develop.",
+        "aliases": [
+          "anther locule",
+          "microsporangium"
+        ],
+        "parent_ids": [
+          "onto:po_0009011"
+        ]
+      },
+      "onto:po_0009062": {
+        "name": "gynoecium",
+        "definition": "The innermost female reproductive whorl of a flower composed of one or more carpels.",
+        "aliases": [
+          "pistil",
+          "carpel whorl"
+        ],
+        "parent_ids": [
+          "onto:po_0025022"
+        ]
+      },
+      "onto:po_0009030": {
+        "name": "carpel",
+        "definition": "An ovule-enclosing floral organ forming part or all of the gynoecium.",
+        "aliases": [
+          "megasporophyll",
+          "female floral organ"
+        ],
+        "parent_ids": [
+          "onto:po_0006001"
+        ]
+      },
+      "onto:po_0009072": {
+        "name": "plant ovary",
+        "definition": "The enlarged basal portion of a carpel or gynoecium containing ovules.",
+        "aliases": [
+          "carpel ovary"
+        ],
+        "parent_ids": [
+          "onto:po_0009011"
+        ]
+      },
+      "onto:po_0020003": {
+        "name": "plant ovule",
+        "definition": "A structure within the ovary that contains the female gametophyte and develops into a seed.",
+        "aliases": [
+          "megasporangium structure"
+        ],
+        "parent_ids": [
+          "onto:po_0009011"
+        ]
+      },
+      "onto:po_0009073": {
+        "name": "stigma",
+        "definition": "The apical receptive surface of a carpel where pollen germinates.",
+        "aliases": [
+          "pollen-receptive tip"
+        ],
+        "parent_ids": [
+          "onto:po_0009011"
+        ]
+      },
+      "onto:po_0009074": {
+        "name": "style",
+        "definition": "The elongated portion of a carpel connecting the ovary to the stigma.",
+        "aliases": [
+          "gynoecial neck"
+        ],
+        "parent_ids": [
+          "onto:po_0009011"
+        ]
+      },
+      "onto:po_0025165": {
+        "name": "stigmatic papilla",
+        "definition": "A specialized epidermal cell projecting from the stigma that captures pollen.",
+        "aliases": [
+          "stigma papilla cell"
+        ],
+        "parent_ids": [
+          "onto:po_0009002"
+        ]
+      },
+      "onto:po_0009064": {
+        "name": "receptacle",
+        "definition": "The expanded apical stem axis bearing the floral organs.",
+        "aliases": [
+          "torus"
+        ],
+        "parent_ids": [
+          "onto:po_0009011"
+        ]
+      },
+      "onto:po_0009052": {
+        "name": "pedicel",
+        "definition": "The stalk supporting an individual flower in an inflorescence.",
+        "aliases": [
+          "flower stalk"
+        ],
+        "parent_ids": [
+          "onto:po_0025029"
+        ]
+      },
+      "onto:po_0009053": {
+        "name": "peduncle",
+        "definition": "The primary stalk supporting an entire inflorescence.",
+        "aliases": [
+          "inflorescence stalk"
+        ],
+        "parent_ids": [
+          "onto:po_0025029"
+        ]
+      },
+      "onto:po_0009055": {
+        "name": "bract",
+        "definition": "A specialized leaf associated with an inflorescence or flower.",
+        "aliases": [
+          "floral bract"
+        ],
+        "parent_ids": [
+          "onto:po_0006001"
+        ]
+      },
+      "onto:po_0025127": {
+        "name": "primordium",
+        "definition": "A nascent plant structure consisting of meristematic cells initiating an organ.",
+        "aliases": [
+          "organ primordium"
+        ],
+        "parent_ids": [
+          "onto:po_0009011"
+        ]
+      },
+      "onto:po_0000017": {
+        "name": "leaf primordium",
+        "definition": "A primordium on the flank of a shoot apical meristem that develops into a leaf.",
+        "aliases": [
+          "foliar primordium"
+        ],
+        "parent_ids": [
+          "onto:po_0025127"
+        ]
+      },
+      "onto:po_0000228": {
+        "name": "flower primordium",
+        "definition": "A primordium on the inflorescence meristem flank that develops into a flower.",
+        "aliases": [
+          "floral primordium",
+          "floral buttress"
+        ],
+        "parent_ids": [
+          "onto:po_0025127"
+        ]
+      },
+      "onto:po_0004704": {
+        "name": "sepal primordium",
+        "definition": "A primordium on the floral meristem that develops into a sepal.",
+        "aliases": [
+          "calyx primordium"
+        ],
+        "parent_ids": [
+          "onto:po_0025127"
+        ]
+      },
+      "onto:po_0000021": {
+        "name": "petal primordium",
+        "definition": "A primordium on the floral meristem that develops into a petal.",
+        "aliases": [
+          "corolla primordium"
+        ],
+        "parent_ids": [
+          "onto:po_0025127"
+        ]
+      },
+      "onto:po_0004705": {
+        "name": "stamen primordium",
+        "definition": "A primordium on the floral meristem that develops into a stamen.",
+        "aliases": [
+          "androecial primordium"
+        ],
+        "parent_ids": [
+          "onto:po_0025127"
+        ]
+      },
+      "onto:po_0004703": {
+        "name": "carpel primordium",
+        "definition": "A primordium at the center of the floral meristem that develops into a carpel.",
+        "aliases": [
+          "gynoecial primordium"
+        ],
+        "parent_ids": [
+          "onto:po_0025127"
+        ]
+      },
+      "onto:po_0009001": {
+        "name": "fruit",
+        "definition": "A mature fertilized ovary or carpel enclosing seeds.",
+        "aliases": [
+          "seed-bearing fruit"
+        ],
+        "parent_ids": [
+          "onto:po_0009008"
+        ]
+      },
+      "onto:po_0009084": {
+        "name": "pericarp",
+        "definition": "The wall of a ripened fruit developed from the ovary wall.",
+        "aliases": [
+          "fruit wall"
+        ],
+        "parent_ids": [
+          "onto:po_0009011"
+        ]
+      },
+      "onto:po_0009085": {
+        "name": "exocarp",
+        "definition": "The outermost tissue layer of a pericarp.",
+        "aliases": [
+          "epicarp",
+          "outer fruit skin"
+        ],
+        "parent_ids": [
+          "onto:po_0009011"
+        ]
+      },
+      "onto:po_0009087": {
+        "name": "mesocarp",
+        "definition": "The middle fleshy or fibrous tissue layer of a pericarp.",
+        "aliases": [
+          "middle fruit layer"
+        ],
+        "parent_ids": [
+          "onto:po_0009011"
+        ]
+      },
+      "onto:po_0009086": {
+        "name": "endocarp",
+        "definition": "The innermost tissue layer of a pericarp surrounding the seed.",
+        "aliases": [
+          "inner fruit layer"
+        ],
+        "parent_ids": [
+          "onto:po_0009011"
+        ]
+      },
+      "onto:po_0030104": {
+        "name": "silique",
+        "definition": "A dry dehiscent two-carpel fruit characteristic of Arabidopsis and Brassicaceae.",
+        "aliases": [
+          "Brassicaceae pod"
+        ],
+        "parent_ids": [
+          "onto:po_0009001"
+        ]
+      },
+      "onto:po_0030106": {
+        "name": "caryopsis",
+        "definition": "A dry indehiscent fruit in grasses where the pericarp is fused to the seed coat.",
+        "aliases": [
+          "cereal grain"
+        ],
+        "parent_ids": [
+          "onto:po_0009001"
+        ]
+      },
+      "onto:po_0030103": {
+        "name": "achene",
+        "definition": "A small dry indehiscent fruit containing a single seed.",
+        "aliases": [
+          "dry single-seeded fruit"
+        ],
+        "parent_ids": [
+          "onto:po_0009001"
+        ]
+      },
+      "onto:po_0009010": {
+        "name": "seed",
+        "definition": "A mature fertilized ovule containing an embryo, endosperm, and seed coat.",
+        "aliases": [
+          "plant seed"
+        ],
+        "parent_ids": [
+          "onto:po_0009008"
+        ]
+      },
+      "onto:po_0009088": {
+        "name": "seed coat",
+        "definition": "The protective outer covering of a seed derived from ovule integuments.",
+        "aliases": [
+          "testa"
+        ],
+        "parent_ids": [
+          "onto:po_0009011"
+        ]
+      },
+      "onto:po_0009089": {
+        "name": "endosperm",
+        "definition": "A triploid nutritive tissue inside an angiosperm seed nourishing the embryo.",
+        "aliases": [
+          "nutritive seed tissue"
+        ],
+        "parent_ids": [
+          "onto:po_0009007"
+        ]
+      },
+      "onto:po_0009009": {
+        "name": "plant embryo",
+        "definition": "A young sporophyte within a seed prior to germination.",
+        "aliases": [
+          "seed embryo"
+        ],
+        "parent_ids": [
+          "onto:po_0009011"
+        ]
+      },
+      "onto:po_0020030": {
+        "name": "cotyledon",
+        "definition": "An embryonic leaf inside a seed that stores or absorbs nutrients.",
+        "aliases": [
+          "seed leaf"
+        ],
+        "parent_ids": [
+          "onto:po_0006001"
+        ]
+      },
+      "onto:po_0020031": {
+        "name": "radicle",
+        "definition": "The embryonic root axis that emerges first during seed germination.",
+        "aliases": [
+          "embryonic root"
+        ],
+        "parent_ids": [
+          "onto:po_0009011"
+        ]
+      },
+      "onto:po_0020100": {
+        "name": "hypocotyl",
+        "definition": "The embryonic stem axis between the radicle and the cotyledons.",
+        "aliases": [
+          "embryonic stem below cotyledons"
+        ],
+        "parent_ids": [
+          "onto:po_0009011"
+        ]
+      },
+      "onto:po_0020035": {
+        "name": "epicotyl",
+        "definition": "The embryonic shoot axis above the cotyledons bearing the plumule.",
+        "aliases": [
+          "embryonic shoot above cotyledons"
+        ],
+        "parent_ids": [
+          "onto:po_0009011"
+        ]
+      },
+      "onto:po_0020032": {
+        "name": "plumule",
+        "definition": "The embryonic shoot tip consisting of the epicotyl and young leaves.",
+        "aliases": [
+          "embryonic shoot bud"
+        ],
+        "parent_ids": [
+          "onto:po_0000055"
+        ]
+      },
+      "onto:po_0009007": {
+        "name": "portion of plant tissue",
+        "definition": "A cohesive group of plant cells performing a shared structural or physiological function.",
+        "aliases": [
+          "plant tissue"
+        ],
+        "parent_ids": [
+          "onto:po_0009011"
+        ]
+      },
+      "onto:po_0009015": {
+        "name": "vascular tissue",
+        "definition": "Complex plant tissue specialized for internal transport of water, minerals, and photosynthates.",
+        "aliases": [
+          "conducting tissue"
+        ],
+        "parent_ids": [
+          "onto:po_0009007"
+        ]
+      },
+      "onto:po_0005352": {
+        "name": "xylem",
+        "definition": "Vascular tissue that transports water and dissolved minerals upward from roots.",
+        "aliases": [
+          "water-conducting tissue"
+        ],
+        "parent_ids": [
+          "onto:po_0009015"
+        ]
+      },
+      "onto:po_0005849": {
+        "name": "primary xylem",
+        "definition": "Xylem formed during primary growth from the procambium.",
+        "aliases": [
+          "procambial xylem"
+        ],
+        "parent_ids": [
+          "onto:po_0005352"
+        ]
+      },
+      "onto:po_0005848": {
+        "name": "secondary xylem",
+        "definition": "Xylem produced during secondary growth by the vascular cambium.",
+        "aliases": [
+          "wood tissue"
+        ],
+        "parent_ids": [
+          "onto:po_0005352"
+        ]
+      },
+      "onto:po_0000272": {
+        "name": "protoxylem",
+        "definition": "The first-formed primary xylem differentiating while the organ is still elongating.",
+        "aliases": [
+          "early primary xylem"
+        ],
+        "parent_ids": [
+          "onto:po_0005849"
+        ]
+      },
+      "onto:po_0000372": {
+        "name": "metaxylem",
+        "definition": "Primary xylem that matures after elongation ceases, with wider vessels.",
+        "aliases": [
+          "late primary xylem"
+        ],
+        "parent_ids": [
+          "onto:po_0005849"
+        ]
+      },
+      "onto:po_0000290": {
+        "name": "tracheary element",
+        "definition": "A lignified water-conducting cell of the xylem.",
+        "aliases": [
+          "xylem conducting cell"
+        ],
+        "parent_ids": [
+          "onto:po_0009002"
+        ]
+      },
+      "onto:po_0002003": {
+        "name": "vessel element",
+        "definition": "A perforated tracheary element joined end-to-end into xylem vessels.",
+        "aliases": [
+          "xylem vessel member"
+        ],
+        "parent_ids": [
+          "onto:po_0000290"
+        ]
+      },
+      "onto:po_0000301": {
+        "name": "tracheid",
+        "definition": "An elongated tapering lignified xylem cell with pits.",
+        "aliases": [
+          "imperforate tracheary cell"
+        ],
+        "parent_ids": [
+          "onto:po_0000290"
+        ]
+      },
+      "onto:po_0005417": {
+        "name": "phloem",
+        "definition": "Vascular tissue that translocates sugars and signaling molecules throughout the plant.",
+        "aliases": [
+          "sugar-conducting tissue",
+          "bast tissue"
+        ],
+        "parent_ids": [
+          "onto:po_0009015"
+        ]
+      },
+      "onto:po_0006075": {
+        "name": "primary phloem",
+        "definition": "Phloem formed during primary growth from the procambium.",
+        "aliases": [
+          "procambial phloem"
+        ],
+        "parent_ids": [
+          "onto:po_0005417"
+        ]
+      },
+      "onto:po_0005043": {
+        "name": "secondary phloem",
+        "definition": "Phloem produced outward during secondary growth by the vascular cambium.",
+        "aliases": [
+          "inner bark phloem"
+        ],
+        "parent_ids": [
+          "onto:po_0005417"
+        ]
+      },
+      "onto:po_0025406": {
+        "name": "sieve element",
+        "definition": "A specialized living conducting cell of the phloem.",
+        "aliases": [
+          "phloem conducting cell"
+        ],
+        "parent_ids": [
+          "onto:po_0009002"
+        ]
+      },
+      "onto:po_0000289": {
+        "name": "sieve tube element",
+        "definition": "An angiosperm sieve element with end-wall sieve plates.",
+        "aliases": [
+          "sieve tube member"
+        ],
+        "parent_ids": [
+          "onto:po_0025406"
+        ]
+      },
+      "onto:po_0000071": {
+        "name": "companion cell",
+        "definition": "A nucleated parenchyma cell metabolically supporting an adjacent sieve tube element.",
+        "aliases": [
+          "phloem companion cell"
+        ],
+        "parent_ids": [
+          "onto:po_0009002"
+        ]
+      },
+      "onto:po_0005020": {
+        "name": "vascular bundle",
+        "definition": "A discrete strand of xylem and phloem embedded in ground tissue.",
+        "aliases": [
+          "fascicle"
+        ],
+        "parent_ids": [
+          "onto:po_0009015"
+        ]
+      },
+      "onto:po_0025197": {
+        "name": "stele",
+        "definition": "The central vascular core of a root or stem surrounded by the endodermis.",
+        "aliases": [
+          "vascular cylinder"
+        ],
+        "parent_ids": [
+          "onto:po_0009015"
+        ]
+      },
+      "onto:po_0006203": {
+        "name": "pericycle",
+        "definition": "The outermost cell layer of the stele from which lateral roots initiate.",
+        "aliases": [
+          "root pericycle"
+        ],
+        "parent_ids": [
+          "onto:po_0009007"
+        ]
+      },
+      "onto:po_0005679": {
+        "name": "epidermis",
+        "definition": "The outermost protective cell layer covering leaves, stems, and roots.",
+        "aliases": [
+          "dermal tissue",
+          "outer skin layer"
+        ],
+        "parent_ids": [
+          "onto:po_0009007"
+        ]
+      },
+      "onto:po_0000022": {
+        "name": "plant cuticle",
+        "definition": "A hydrophobic lipid layer secreted over aerial plant epidermis.",
+        "aliases": [
+          "waxy cuticle"
+        ],
+        "parent_ids": [
+          "onto:po_0025131"
+        ]
+      },
+      "onto:po_0002000": {
+        "name": "stomatal complex",
+        "definition": "A regulated epidermal pore bordered by two guard cells controlling gas exchange.",
+        "aliases": [
+          "stoma",
+          "stomate"
+        ],
+        "parent_ids": [
+          "onto:po_0009011"
+        ]
+      },
+      "onto:po_0000293": {
+        "name": "guard cell",
+        "definition": "One of a pair of specialized epidermal cells controlling stomatal aperture.",
+        "aliases": [
+          "stomatal guard cell"
+        ],
+        "parent_ids": [
+          "onto:po_0009002"
+        ]
+      },
+      "onto:po_0000282": {
+        "name": "trichome",
+        "definition": "An epidermal appendage projecting from aerial plant surfaces.",
+        "aliases": [
+          "plant hair"
+        ],
+        "parent_ids": [
+          "onto:po_0009011"
+        ]
+      },
+      "onto:po_0025059": {
+        "name": "ground tissue",
+        "definition": "Non-dermal, non-vascular tissue providing photosynthesis, storage, and support.",
+        "aliases": [
+          "fundamental tissue"
+        ],
+        "parent_ids": [
+          "onto:po_0009007"
+        ]
+      },
+      "onto:po_0005421": {
+        "name": "parenchyma",
+        "definition": "Thin-walled living ground tissue active in metabolism, storage, and wound repair.",
+        "aliases": [
+          "parenchymatous tissue"
+        ],
+        "parent_ids": [
+          "onto:po_0025059"
+        ]
+      },
+      "onto:po_0005423": {
+        "name": "collenchyma",
+        "definition": "Living ground tissue with unevenly thickened primary cell walls supporting growing shoots.",
+        "aliases": [
+          "flexible support tissue"
+        ],
+        "parent_ids": [
+          "onto:po_0025059"
+        ]
+      },
+      "onto:po_0005422": {
+        "name": "sclerenchyma",
+        "definition": "Thick-walled lignified mechanical support tissue.",
+        "aliases": [
+          "lignified support tissue"
+        ],
+        "parent_ids": [
+          "onto:po_0025059"
+        ]
+      },
+      "onto:po_0006070": {
+        "name": "mesophyll",
+        "definition": "Chloroplast-rich ground tissue between upper and lower leaf epidermis.",
+        "aliases": [
+          "leaf photosynthetic tissue"
+        ],
+        "parent_ids": [
+          "onto:po_0005421"
+        ]
+      },
+      "onto:po_0005648": {
+        "name": "palisade mesophyll",
+        "definition": "Columnar tightly packed upper mesophyll optimized for light capture.",
+        "aliases": [
+          "palisade parenchyma"
+        ],
+        "parent_ids": [
+          "onto:po_0006070"
+        ]
+      },
+      "onto:po_0005647": {
+        "name": "spongy mesophyll",
+        "definition": "Loosely arranged lower mesophyll with intercellular air spaces for CO2 diffusion.",
+        "aliases": [
+          "spongy parenchyma"
+        ],
+        "parent_ids": [
+          "onto:po_0006070"
+        ]
+      },
+      "onto:po_0005708": {
+        "name": "cortex",
+        "definition": "Ground tissue located between the epidermis and the vascular cylinder.",
+        "aliases": [
+          "cortical ground tissue"
+        ],
+        "parent_ids": [
+          "onto:po_0025059"
+        ]
+      },
+      "onto:po_0000252": {
+        "name": "endodermis",
+        "definition": "The innermost cortical cell layer regulating radial transport into the root stele.",
+        "aliases": [
+          "Casparian strip layer"
+        ],
+        "parent_ids": [
+          "onto:po_0009007"
+        ]
+      },
+      "onto:po_0006109": {
+        "name": "pith",
+        "definition": "Central parenchymatous ground tissue inside a stem.",
+        "aliases": [
+          "medulla"
+        ],
+        "parent_ids": [
+          "onto:po_0025059"
+        ]
+      },
+      "onto:po_0020039": {
+        "name": "leaf lamina",
+        "definition": "The flattened expanded photosynthetic portion of a leaf.",
+        "aliases": [
+          "leaf blade"
+        ],
+        "parent_ids": [
+          "onto:po_0009011"
+        ]
+      },
+      "onto:po_0020038": {
+        "name": "petiole",
+        "definition": "The stalk attaching a leaf lamina to a stem node.",
+        "aliases": [
+          "leaf stalk"
+        ],
+        "parent_ids": [
+          "onto:po_0009011"
+        ]
+      },
+      "onto:po_0020128": {
+        "name": "leaf margin",
+        "definition": "The outer boundary perimeter of a leaf lamina.",
+        "aliases": [
+          "blade edge"
+        ],
+        "parent_ids": [
+          "onto:po_0009011"
+        ]
+      },
+      "onto:po_0020137": {
+        "name": "leaf apex",
+        "definition": "The distal tip of a leaf lamina.",
+        "aliases": [
+          "leaf tip"
+        ],
+        "parent_ids": [
+          "onto:po_0009011"
+        ]
+      },
+      "onto:po_0020040": {
+        "name": "leaf base",
+        "definition": "The proximal region of a leaf lamina where it joins the petiole.",
+        "aliases": [
+          "lamina base"
+        ],
+        "parent_ids": [
+          "onto:po_0009011"
+        ]
+      },
+      "onto:po_0020041": {
+        "name": "stipule",
+        "definition": "A paired lateral outgrowth at the base of a leaf petiole.",
+        "aliases": [
+          "basal leaf appendage"
+        ],
+        "parent_ids": [
+          "onto:po_0009011"
+        ]
+      },
+      "onto:po_0020139": {
+        "name": "midrib",
+        "definition": "The prominent primary central vascular rib running along a leaf lamina.",
+        "aliases": [
+          "central leaf vein"
+        ],
+        "parent_ids": [
+          "onto:po_0020138"
+        ]
+      },
+      "onto:po_0020138": {
+        "name": "leaf vein",
+        "definition": "A vascular strand branching through a leaf lamina.",
+        "aliases": [
+          "foliar vascular bundle"
+        ],
+        "parent_ids": [
+          "onto:po_0005020"
+        ]
+      },
+      "onto:po_0009002": {
+        "name": "plant cell",
+        "definition": "The fundamental cellular unit of a plant enclosed by a cell wall.",
+        "aliases": [
+          "botanical cell"
+        ],
+        "parent_ids": [
+          "onto:po_0025131"
+        ]
+      },
+      "onto:po_0004010": {
+        "name": "meristematic cell",
+        "definition": "An undifferentiated dividing cell residing in a plant meristem.",
+        "aliases": [
+          "plant stem cell",
+          "initial cell"
+        ],
+        "parent_ids": [
+          "onto:po_0009002"
+        ]
+      },
+      "onto:po_0000074": {
+        "name": "parenchyma cell",
+        "definition": "A thin-walled living plant cell forming parenchyma tissue.",
+        "aliases": [
+          "ground parenchyma cell"
+        ],
+        "parent_ids": [
+          "onto:po_0009002"
+        ]
+      },
+      "onto:po_0004013": {
+        "name": "epidermal cell",
+        "definition": "A cell forming the outer protective plant epidermis.",
+        "aliases": [
+          "pavement cell"
+        ],
+        "parent_ids": [
+          "onto:po_0009002"
+        ]
+      },
+      "onto:po_0009012": {
+        "name": "plant structure development stage",
+        "definition": "A stage in the life cycle or morphogenesis of a plant or plant structure.",
+        "aliases": [
+          "plant developmental stage"
+        ]
+      },
+      "onto:po_0007033": {
+        "name": "whole plant development stage",
+        "definition": "A development stage spanning the whole plant organism.",
+        "aliases": [
+          "plant life cycle stage"
+        ],
+        "parent_ids": [
+          "onto:po_0009012"
+        ]
+      },
+      "onto:po_0007057": {
+        "name": "seed germination stage",
+        "definition": "The stage during which a dormant seed imbibes water and the radicle emerges.",
+        "aliases": [
+          "germination"
+        ],
+        "parent_ids": [
+          "onto:po_0007033"
+        ]
+      },
+      "onto:po_0007134": {
+        "name": "vegetative growth stage",
+        "definition": "Whole plant growth focused on roots, stems, and leaves prior to flowering.",
+        "aliases": [
+          "vegetative phase"
+        ],
+        "parent_ids": [
+          "onto:po_0007033"
+        ]
+      },
+      "onto:po_0007112": {
+        "name": "juvenile vegetative stage",
+        "definition": "Early vegetative phase when the shoot apex is incompetent to flower.",
+        "aliases": [
+          "juvenile phase"
+        ],
+        "parent_ids": [
+          "onto:po_0007134"
+        ]
+      },
+      "onto:po_0007113": {
+        "name": "adult vegetative stage",
+        "definition": "Mature vegetative phase competent to respond to floral induction signals.",
+        "aliases": [
+          "adult vegetative phase"
+        ],
+        "parent_ids": [
+          "onto:po_0007134"
+        ]
+      },
+      "onto:po_0007130": {
+        "name": "reproductive growth stage",
+        "definition": "Whole plant development after floral transition through fruit and seed maturation.",
+        "aliases": [
+          "reproductive phase"
+        ],
+        "parent_ids": [
+          "onto:po_0007033"
+        ]
+      },
+      "onto:po_0007016": {
+        "name": "whole plant flowering stage",
+        "definition": "The reproductive stage when open flowers are present on the plant.",
+        "aliases": [
+          "flowering phase",
+          "bloom stage"
+        ],
+        "parent_ids": [
+          "onto:po_0007130"
+        ]
+      },
+      "onto:po_0007042": {
+        "name": "whole plant fruit formation stage",
+        "definition": "The reproductive stage during which fertilized ovaries expand into fruits.",
+        "aliases": [
+          "fruiting stage"
+        ],
+        "parent_ids": [
+          "onto:po_0007130"
+        ]
+      },
+      "onto:po_0007010": {
+        "name": "whole plant fruit ripening stage",
+        "definition": "The stage when fruits complete physiological ripening.",
+        "aliases": [
+          "fruit maturation stage"
+        ],
+        "parent_ids": [
+          "onto:po_0007130"
+        ]
+      },
+      "onto:po_0007017": {
+        "name": "senescence stage",
+        "definition": "The final developmental stage of controlled nutrient remobilization and aging.",
+        "aliases": [
+          "plant senescence"
+        ],
+        "parent_ids": [
+          "onto:po_0007033"
+        ]
+      },
+      "onto:po_0007615": {
+        "name": "flower development stage",
+        "definition": "A developmental stage of an individual flower from meristem initiation to anthesis.",
+        "aliases": [
+          "floral development stage"
+        ],
+        "parent_ids": [
+          "onto:po_0009012"
+        ]
+      },
+      "onto:po_0007600": {
+        "name": "floral organ initiation stage",
+        "definition": "Early flower development during which organ primordia initiate on the floral meristem.",
+        "aliases": [
+          "floral patterning stage"
+        ],
+        "parent_ids": [
+          "onto:po_0007615"
+        ]
+      },
+      "onto:po_0007601": {
+        "name": "flower meristem initiation stage",
+        "definition": "Stage 1 of Arabidopsis flower development when the floral buttress arises on the IM flank.",
+        "aliases": [
+          "Smyth stage 1",
+          "floral buttress stage"
+        ],
+        "parent_ids": [
+          "onto:po_0007600"
+        ]
+      },
+      "onto:po_0007602": {
+        "name": "flower primordium separation stage",
+        "definition": "Stage 2 when the flower primordium separates from the inflorescence meristem.",
+        "aliases": [
+          "Smyth stage 2"
+        ],
+        "parent_ids": [
+          "onto:po_0007600"
+        ]
+      },
+      "onto:po_0007603": {
+        "name": "sepal primordium initiation stage",
+        "definition": "Stage 3 when four sepal primordia arise on the flanks of the floral meristem.",
+        "aliases": [
+          "Smyth stage 3"
+        ],
+        "parent_ids": [
+          "onto:po_0007600"
+        ]
+      },
+      "onto:po_0007604": {
+        "name": "sepal enclosure stage",
+        "definition": "Stage 4 when sepals grow to overlie the floral meristem dome.",
+        "aliases": [
+          "Smyth stage 4"
+        ],
+        "parent_ids": [
+          "onto:po_0007600"
+        ]
+      },
+      "onto:po_0007605": {
+        "name": "petal and stamen primordia initiation stage",
+        "definition": "Stage 5 when petal and stamen primordia arise inside the calyx.",
+        "aliases": [
+          "Smyth stage 5"
+        ],
+        "parent_ids": [
+          "onto:po_0007600"
+        ]
+      },
+      "onto:po_0007606": {
+        "name": "gynoecium initiation stage",
+        "definition": "Stage 6 when sepals enclose the bud and the central gynoecium begins as an open tube.",
+        "aliases": [
+          "Smyth stage 6"
+        ],
+        "parent_ids": [
+          "onto:po_0007600"
+        ]
+      },
+      "onto:po_0007607": {
+        "name": "stamen stalk formation stage",
+        "definition": "Stage 7 when medial stamens elongate and become stalked at their base.",
+        "aliases": [
+          "Smyth stage 7"
+        ],
+        "parent_ids": [
+          "onto:po_0007615"
+        ]
+      },
+      "onto:po_0007608": {
+        "name": "anther locule formation stage",
+        "definition": "Stage 8 when four locules become visible inside developing long anthers.",
+        "aliases": [
+          "Smyth stage 8"
+        ],
+        "parent_ids": [
+          "onto:po_0007615"
+        ]
+      },
+      "onto:po_0007609": {
+        "name": "petal elongation stage",
+        "definition": "Stage 9 when petal primordia become stalked and all floral organs rapidly elongate.",
+        "aliases": [
+          "Smyth stage 9"
+        ],
+        "parent_ids": [
+          "onto:po_0007615"
+        ]
+      },
+      "onto:po_0007610": {
+        "name": "petal level with stamens stage",
+        "definition": "Stage 10 when elongating petals reach the length of the lateral stamens.",
+        "aliases": [
+          "Smyth stage 10"
+        ],
+        "parent_ids": [
+          "onto:po_0007615"
+        ]
+      },
+      "onto:po_0007611": {
+        "name": "stigmatic papilla appearance stage",
+        "definition": "Stage 11 when stigmatic papillae appear on the tip of the gynoecium.",
+        "aliases": [
+          "Smyth stage 11"
+        ],
+        "parent_ids": [
+          "onto:po_0007615"
+        ]
+      },
+      "onto:po_0007616": {
+        "name": "anthesis stage",
+        "definition": "Stage 12 when petals reach sepal length and the mature flower bud opens.",
+        "aliases": [
+          "Smyth stage 12",
+          "flower opening stage"
+        ],
+        "parent_ids": [
+          "onto:po_0007615"
+        ]
+      },
+      "onto:po_0001050": {
+        "name": "leaf development stage",
+        "definition": "A development stage of an individual leaf from initiation to senescence.",
+        "aliases": [
+          "foliar development stage"
+        ],
+        "parent_ids": [
+          "onto:po_0009012"
+        ]
+      },
+      "onto:po_0001051": {
+        "name": "leaf initiation stage",
+        "definition": "The stage when founder cells on the SAM flank form a leaf primordium.",
+        "aliases": [
+          "leaf primordium emergence stage"
+        ],
+        "parent_ids": [
+          "onto:po_0001050"
+        ]
+      },
+      "onto:po_0001052": {
+        "name": "leaf expansion stage",
+        "definition": "The stage of rapid cell proliferation and plate/marginal meristem expansion.",
+        "aliases": [
+          "blade morphogenesis stage"
+        ],
+        "parent_ids": [
+          "onto:po_0001050"
+        ]
+      },
+      "onto:po_0001054": {
+        "name": "leaf senescence stage",
+        "definition": "The terminal stage of leaf chlorophyll breakdown and nutrient export.",
+        "aliases": [
+          "foliar senescence"
+        ],
+        "parent_ids": [
+          "onto:po_0001050"
+        ]
+      },
+      "onto:po_0007520": {
+        "name": "root development stage",
+        "definition": "A developmental stage of a root from emergence through maturation.",
+        "aliases": [
+          "root morphogenesis stage"
+        ],
+        "parent_ids": [
+          "onto:po_0009012"
+        ]
+      },
+      "onto:po_0007521": {
+        "name": "primary root emergence stage",
+        "definition": "The stage when the embryonic radicle breaks through the seed coat.",
+        "aliases": [
+          "radicle protrusion stage"
+        ],
+        "parent_ids": [
+          "onto:po_0007520"
+        ]
+      },
+      "onto:po_0007522": {
+        "name": "lateral root initiation stage",
+        "definition": "The stage when root pericycle cells divide to form a lateral root primordium.",
+        "aliases": [
+          "pericycle founder stage"
+        ],
+        "parent_ids": [
+          "onto:po_0007520"
+        ]
+      },
+      "onto:po_0001002": {
+        "name": "fruit development stage",
+        "definition": "The stage spanning ovary fertilization through pericarp maturation.",
+        "aliases": [
+          "carpel maturation stage"
+        ],
+        "parent_ids": [
+          "onto:po_0009012"
+        ]
+      },
+      "onto:po_0001170": {
+        "name": "seed development stage",
+        "definition": "The stage spanning ovule fertilization through mature dry seed formation.",
+        "aliases": [
+          "seed maturation stage"
+        ],
+        "parent_ids": [
+          "onto:po_0009012"
+        ]
+      },
+      "onto:po_0007631": {
+        "name": "embryo development stage",
+        "definition": "The stage spanning zygote division through mature plant embryo formation.",
+        "aliases": [
+          "embryogenesis"
+        ],
+        "parent_ids": [
+          "onto:po_0009012"
+        ]
+      },
+      "onto:po_0025500": {
+        "name": "vascular tissue differentiation stage",
+        "definition": "The stage when procambium differentiates into xylem and phloem elements.",
+        "aliases": [
+          "xylogenesis and phloemogenesis"
+        ],
+        "parent_ids": [
+          "onto:po_0009012"
+        ]
+      },
+      "onto:po_0001007": {
+        "name": "pollen maturation stage",
+        "definition": "The stage when microspores inside anther locules mature into pollen grains.",
+        "aliases": [
+          "microgametogenesis"
+        ],
+        "parent_ids": [
+          "onto:po_0009012"
+        ]
+      }
+    },
+    "relations": {
+      "onto:part_of": {
+        "name": "part of",
+        "definition": "Transitive whole-part anatomical containment relation.",
+        "domains": [
+          "onto:po_0025131"
+        ],
+        "ranges": [
+          "onto:po_0025131"
+        ],
+        "transitive": true,
+        "inverse_of": "has_part"
+      },
+      "onto:has_part": {
+        "name": "has part",
+        "definition": "Inverse of part_of indicating whole-to-part anatomical containment.",
+        "domains": [
+          "onto:po_0025131"
+        ],
+        "ranges": [
+          "onto:po_0025131"
+        ],
+        "transitive": true,
+        "inverse_of": "part_of"
+      },
+      "onto:develops_from": {
+        "name": "develops from",
+        "definition": "Developmental lineage relation where a structure derives from a precursor.",
+        "domains": [
+          "onto:po_0025131"
+        ],
+        "ranges": [
+          "onto:po_0025131"
+        ],
+        "transitive": true
+      },
+      "onto:participates_in": {
+        "name": "participates in",
+        "definition": "Links a plant anatomical entity to a developmental stage it participates in.",
+        "domains": [
+          "onto:po_0025131"
+        ],
+        "ranges": [
+          "onto:po_0009012"
+        ]
+      },
+      "onto:adjacent_to": {
+        "name": "adjacent to",
+        "definition": "Spatial adjacency between neighboring anatomical tissues or zones.",
+        "domains": [
+          "onto:po_0025131"
+        ],
+        "ranges": [
+          "onto:po_0025131"
+        ],
+        "symmetric": true
+      },
+      "onto:preceded_by": {
+        "name": "preceded by",
+        "definition": "Temporal ordering indicating one developmental stage follows another.",
+        "domains": [
+          "onto:po_0009012"
+        ],
+        "ranges": [
+          "onto:po_0009012"
+        ],
+        "transitive": true
+      }
+    }
+  },
+  "terms": [
+    {
+      "po_id": "PO:0025131",
+      "class_id": "onto:po_0025131",
+      "name": "plant anatomical entity",
+      "parents": [],
+      "synonyms": [
+        "botanical entity"
+      ],
+      "definition": "An anatomical entity that is or was part of a plant.",
+      "relations": []
+    },
+    {
+      "po_id": "PO:0009011",
+      "class_id": "onto:po_0009011",
+      "name": "plant structure",
+      "parents": [
+        "PO:0025131"
+      ],
+      "synonyms": [
+        "botanical structure"
+      ],
+      "definition": "A plant anatomical entity that is a material entity of a plant.",
+      "relations": []
+    },
+    {
+      "po_id": "PO:0000003",
+      "class_id": "onto:po_0000003",
+      "name": "whole plant",
+      "parents": [
+        "PO:0009011"
+      ],
+      "synonyms": [
+        "plant body",
+        "individual plant"
+      ],
+      "definition": "A plant structure that is a whole organism.",
+      "relations": []
+    },
+    {
+      "po_id": "PO:0025022",
+      "class_id": "onto:po_0025022",
+      "name": "collective plant organ structure",
+      "parents": [
+        "PO:0009011"
+      ],
+      "synonyms": [
+        "organ system"
+      ],
+      "definition": "A plant structure that is a proper part of a whole plant and consists of two or more organs.",
+      "relations": []
+    },
+    {
+      "po_id": "PO:0009006",
+      "class_id": "onto:po_0009006",
+      "name": "shoot system",
+      "parents": [
+        "PO:0025022"
+      ],
+      "synonyms": [
+        "aerial shoot",
+        "plant shoot"
+      ],
+      "definition": "A collective plant organ structure that produces shoot-borne organs and stems.",
+      "relations": [
+        {
+          "predicate": "part_of",
+          "target": "PO:0000003"
+        }
+      ]
+    },
+    {
+      "po_id": "PO:0025025",
+      "class_id": "onto:po_0025025",
+      "name": "root system",
+      "parents": [
+        "PO:0025022"
+      ],
+      "synonyms": [
+        "root network"
+      ],
+      "definition": "A collective plant organ structure composed of all roots of a plant.",
+      "relations": [
+        {
+          "predicate": "part_of",
+          "target": "PO:0000003"
+        }
+      ]
+    },
+    {
+      "po_id": "PO:0009008",
+      "class_id": "onto:po_0009008",
+      "name": "plant organ",
+      "parents": [
+        "PO:0009011"
+      ],
+      "synonyms": [
+        "botanical organ"
+      ],
+      "definition": "A multi-tissue plant structure that is a functional unit such as a leaf, root, or flower.",
+      "relations": []
+    },
+    {
+      "po_id": "PO:0006001",
+      "class_id": "onto:po_0006001",
+      "name": "phyllome",
+      "parents": [
+        "PO:0009008"
+      ],
+      "synonyms": [
+        "foliar organ"
+      ],
+      "definition": "A lateral plant organ produced by a shoot apical meristem.",
+      "relations": [
+        {
+          "predicate": "part_of",
+          "target": "PO:0009006"
+        }
+      ]
+    },
+    {
+      "po_id": "PO:0025034",
+      "class_id": "onto:po_0025034",
+      "name": "leaf",
+      "parents": [
+        "PO:0006001"
+      ],
+      "synonyms": [
+        "foliage leaf"
+      ],
+      "definition": "A phyllome that is typically flattened and specialized for photosynthesis.",
+      "relations": [
+        {
+          "predicate": "part_of",
+          "target": "PO:0009006"
+        },
+        {
+          "predicate": "develops_from",
+          "target": "PO:0000017"
+        }
+      ]
+    },
+    {
+      "po_id": "PO:0009025",
+      "class_id": "onto:po_0009025",
+      "name": "vascular leaf",
+      "parents": [
+        "PO:0025034"
+      ],
+      "synonyms": [
+        "true leaf"
+      ],
+      "definition": "A leaf that contains vascular tissue.",
+      "relations": []
+    },
+    {
+      "po_id": "PO:0009047",
+      "class_id": "onto:po_0009047",
+      "name": "stem",
+      "parents": [
+        "PO:0009008"
+      ],
+      "synonyms": [
+        "shoot stem"
+      ],
+      "definition": "A shoot axis plant organ that bears leaves and buds.",
+      "relations": [
+        {
+          "predicate": "part_of",
+          "target": "PO:0009006"
+        }
+      ]
+    },
+    {
+      "po_id": "PO:0025029",
+      "class_id": "onto:po_0025029",
+      "name": "shoot axis",
+      "parents": [
+        "PO:0009008"
+      ],
+      "synonyms": [
+        "cauline axis"
+      ],
+      "definition": "A plant organ that is the axial part of a shoot system.",
+      "relations": [
+        {
+          "predicate": "part_of",
+          "target": "PO:0009006"
+        }
+      ]
+    },
+    {
+      "po_id": "PO:0020142",
+      "class_id": "onto:po_0020142",
+      "name": "stem internode",
+      "parents": [
+        "PO:0009011"
+      ],
+      "synonyms": [
+        "internode"
+      ],
+      "definition": "A portion of stem between two consecutive nodes.",
+      "relations": [
+        {
+          "predicate": "part_of",
+          "target": "PO:0009047"
+        }
+      ]
+    },
+    {
+      "po_id": "PO:0005004",
+      "class_id": "onto:po_0005004",
+      "name": "stem node",
+      "parents": [
+        "PO:0009011"
+      ],
+      "synonyms": [
+        "node"
+      ],
+      "definition": "A portion of stem where one or more leaves or buds attach.",
+      "relations": [
+        {
+          "predicate": "part_of",
+          "target": "PO:0009047"
+        }
+      ]
+    },
+    {
+      "po_id": "PO:0000055",
+      "class_id": "onto:po_0000055",
+      "name": "bud",
+      "parents": [
+        "PO:0009011"
+      ],
+      "synonyms": [
+        "shoot bud"
+      ],
+      "definition": "An undeveloped shoot consisting of a meristem and primordia.",
+      "relations": [
+        {
+          "predicate": "part_of",
+          "target": "PO:0009006"
+        }
+      ]
+    },
+    {
+      "po_id": "PO:0004709",
+      "class_id": "onto:po_0004709",
+      "name": "axillary bud",
+      "parents": [
+        "PO:0000055"
+      ],
+      "synonyms": [
+        "lateral bud"
+      ],
+      "definition": "A bud located in the axil of a leaf.",
+      "relations": [
+        {
+          "predicate": "develops_from",
+          "target": "PO:0000232"
+        }
+      ]
+    },
+    {
+      "po_id": "PO:0000056",
+      "class_id": "onto:po_0000056",
+      "name": "flower bud",
+      "parents": [
+        "PO:0000055"
+      ],
+      "synonyms": [
+        "floral bud"
+      ],
+      "definition": "An unopened bud that will develop into a flower.",
+      "relations": [
+        {
+          "predicate": "develops_from",
+          "target": "PO:0000229"
+        }
+      ]
+    },
+    {
+      "po_id": "PO:0009005",
+      "class_id": "onto:po_0009005",
+      "name": "root",
+      "parents": [
+        "PO:0009008"
+      ],
+      "synonyms": [
+        "plant root"
+      ],
+      "definition": "A plant organ that typically anchors the plant and absorbs water and nutrients.",
+      "relations": [
+        {
+          "predicate": "part_of",
+          "target": "PO:0025025"
+        }
+      ]
+    },
+    {
+      "po_id": "PO:0020127",
+      "class_id": "onto:po_0020127",
+      "name": "primary root",
+      "parents": [
+        "PO:0009005"
+      ],
+      "synonyms": [
+        "taproot",
+        "radicle root"
+      ],
+      "definition": "A root that develops directly from the embryonic radicle.",
+      "relations": [
+        {
+          "predicate": "develops_from",
+          "target": "PO:0020031"
+        }
+      ]
+    },
+    {
+      "po_id": "PO:0020121",
+      "class_id": "onto:po_0020121",
+      "name": "lateral root",
+      "parents": [
+        "PO:0009005"
+      ],
+      "synonyms": [
+        "secondary root"
+      ],
+      "definition": "A root that branches from a preexisting root pericycle.",
+      "relations": [
+        {
+          "predicate": "part_of",
+          "target": "PO:0025025"
+        }
+      ]
+    },
+    {
+      "po_id": "PO:0000042",
+      "class_id": "onto:po_0000042",
+      "name": "adventitious root",
+      "parents": [
+        "PO:0009005"
+      ],
+      "synonyms": [
+        "shoot-borne root"
+      ],
+      "definition": "A root arising from a non-root organ such as a stem or leaf.",
+      "relations": [
+        {
+          "predicate": "part_of",
+          "target": "PO:0025025"
+        }
+      ]
+    },
+    {
+      "po_id": "PO:0020123",
+      "class_id": "onto:po_0020123",
+      "name": "root cap",
+      "parents": [
+        "PO:0009011"
+      ],
+      "synonyms": [
+        "calyptra"
+      ],
+      "definition": "A protective thimble-shaped tissue covering the root apical meristem.",
+      "relations": [
+        {
+          "predicate": "part_of",
+          "target": "PO:0009005"
+        },
+        {
+          "predicate": "adjacent_to",
+          "target": "PO:0020147"
+        }
+      ]
+    },
+    {
+      "po_id": "PO:0000256",
+      "class_id": "onto:po_0000256",
+      "name": "root hair",
+      "parents": [
+        "PO:0009002"
+      ],
+      "synonyms": [
+        "trichoblast outgrowth"
+      ],
+      "definition": "A tubular epidermal cell outgrowth of a root that increases absorption surface.",
+      "relations": [
+        {
+          "predicate": "part_of",
+          "target": "PO:0009005"
+        }
+      ]
+    },
+    {
+      "po_id": "PO:0009013",
+      "class_id": "onto:po_0009013",
+      "name": "meristem",
+      "parents": [
+        "PO:0009007"
+      ],
+      "synonyms": [
+        "meristematic tissue",
+        "plant stem cell tissue"
+      ],
+      "definition": "A portion of plant tissue composed of undifferentiated dividing cells giving rise to organs.",
+      "relations": []
+    },
+    {
+      "po_id": "PO:0020144",
+      "class_id": "onto:po_0020144",
+      "name": "apical meristem",
+      "parents": [
+        "PO:0009013"
+      ],
+      "synonyms": [
+        "terminal meristem"
+      ],
+      "definition": "A meristem located at the growing apex of a shoot or root.",
+      "relations": []
+    },
+    {
+      "po_id": "PO:0020148",
+      "class_id": "onto:po_0020148",
+      "name": "shoot apical meristem",
+      "parents": [
+        "PO:0020144"
+      ],
+      "synonyms": [
+        "SAM",
+        "shoot apex meristem"
+      ],
+      "definition": "An apical meristem at the tip of a shoot producing leaves, stems, and flowers.",
+      "relations": [
+        {
+          "predicate": "part_of",
+          "target": "PO:0009006"
+        }
+      ]
+    },
+    {
+      "po_id": "PO:0020147",
+      "class_id": "onto:po_0020147",
+      "name": "root apical meristem",
+      "parents": [
+        "PO:0020144"
+      ],
+      "synonyms": [
+        "RAM",
+        "root apex meristem"
+      ],
+      "definition": "An apical meristem at the tip of a root driving primary root growth.",
+      "relations": [
+        {
+          "predicate": "part_of",
+          "target": "PO:0009005"
+        }
+      ]
+    },
+    {
+      "po_id": "PO:0000229",
+      "class_id": "onto:po_0000229",
+      "name": "floral meristem",
+      "parents": [
+        "PO:0020144"
+      ],
+      "synonyms": [
+        "flower meristem",
+        "FM"
+      ],
+      "definition": "A determinate apical meristem that gives rise to all organs of a flower.",
+      "relations": [
+        {
+          "predicate": "develops_from",
+          "target": "PO:0000230"
+        },
+        {
+          "predicate": "part_of",
+          "target": "PO:0009049"
+        }
+      ]
+    },
+    {
+      "po_id": "PO:0000230",
+      "class_id": "onto:po_0000230",
+      "name": "inflorescence meristem",
+      "parents": [
+        "PO:0020144"
+      ],
+      "synonyms": [
+        "IM",
+        "reproductive shoot meristem"
+      ],
+      "definition": "An apical meristem producing an inflorescence and floral meristems on its flanks.",
+      "relations": [
+        {
+          "predicate": "develops_from",
+          "target": "PO:0020148"
+        }
+      ]
+    },
+    {
+      "po_id": "PO:0000232",
+      "class_id": "onto:po_0000232",
+      "name": "axillary meristem",
+      "parents": [
+        "PO:0009013"
+      ],
+      "synonyms": [
+        "AM",
+        "lateral shoot meristem"
+      ],
+      "definition": "A meristem formed in the axil of a leaf that produces axillary buds and branches.",
+      "relations": [
+        {
+          "predicate": "part_of",
+          "target": "PO:0009006"
+        }
+      ]
+    },
+    {
+      "po_id": "PO:0005045",
+      "class_id": "onto:po_0005045",
+      "name": "lateral meristem",
+      "parents": [
+        "PO:0009013"
+      ],
+      "synonyms": [
+        "secondary meristem"
+      ],
+      "definition": "A meristem arranged parallel to the sides of an organ that drives secondary thickening.",
+      "relations": []
+    },
+    {
+      "po_id": "PO:0005598",
+      "class_id": "onto:po_0005598",
+      "name": "vascular cambium",
+      "parents": [
+        "PO:0005045"
+      ],
+      "synonyms": [
+        "secondary vascular meristem"
+      ],
+      "definition": "A lateral meristem producing secondary xylem inward and secondary phloem outward.",
+      "relations": [
+        {
+          "predicate": "develops_from",
+          "target": "PO:0025275"
+        }
+      ]
+    },
+    {
+      "po_id": "PO:0025275",
+      "class_id": "onto:po_0025275",
+      "name": "procambium",
+      "parents": [
+        "PO:0009013"
+      ],
+      "synonyms": [
+        "provascular tissue"
+      ],
+      "definition": "A primary meristem that differentiates into primary xylem, primary phloem, and cambium.",
+      "relations": [
+        {
+          "predicate": "develops_from",
+          "target": "PO:0020144"
+        }
+      ]
+    },
+    {
+      "po_id": "PO:0005599",
+      "class_id": "onto:po_0005599",
+      "name": "cork cambium",
+      "parents": [
+        "PO:0005045"
+      ],
+      "synonyms": [
+        "phellogen"
+      ],
+      "definition": "A lateral meristem producing protective periderm cork cells.",
+      "relations": []
+    },
+    {
+      "po_id": "PO:0000231",
+      "class_id": "onto:po_0000231",
+      "name": "intercalary meristem",
+      "parents": [
+        "PO:0009013"
+      ],
+      "synonyms": [
+        "internodal meristem"
+      ],
+      "definition": "A meristem located between regions of mature tissue such as grass stem nodes.",
+      "relations": [
+        {
+          "predicate": "part_of",
+          "target": "PO:0020142"
+        }
+      ]
+    },
+    {
+      "po_id": "PO:0025431",
+      "class_id": "onto:po_0025431",
+      "name": "marginal meristem",
+      "parents": [
+        "PO:0009013"
+      ],
+      "synonyms": [
+        "leaf margin meristem"
+      ],
+      "definition": "A transient meristematic region along the edge of a developing leaf driving blade outgrowth.",
+      "relations": [
+        {
+          "predicate": "part_of",
+          "target": "PO:0025034"
+        }
+      ]
+    },
+    {
+      "po_id": "PO:0025432",
+      "class_id": "onto:po_0025432",
+      "name": "plate meristem",
+      "parents": [
+        "PO:0009013"
+      ],
+      "synonyms": [
+        "lamina plate meristem"
+      ],
+      "definition": "A meristematic zone of anticlinal cell divisions driving flat leaf blade expansion.",
+      "relations": [
+        {
+          "predicate": "part_of",
+          "target": "PO:0025034"
+        }
+      ]
+    },
+    {
+      "po_id": "PO:0000226",
+      "class_id": "onto:po_0000226",
+      "name": "rib meristem",
+      "parents": [
+        "PO:0009013"
+      ],
+      "synonyms": [
+        "rib zone"
+      ],
+      "definition": "The central basal meristematic region beneath the shoot central zone forming pith.",
+      "relations": [
+        {
+          "predicate": "part_of",
+          "target": "PO:0020148"
+        }
+      ]
+    },
+    {
+      "po_id": "PO:0000225",
+      "class_id": "onto:po_0000225",
+      "name": "peripheral zone",
+      "parents": [
+        "PO:0009011"
+      ],
+      "synonyms": [
+        "PZ",
+        "flank meristem"
+      ],
+      "definition": "The outer ring of rapidly dividing cells in the shoot apical meristem where primordia initiate.",
+      "relations": [
+        {
+          "predicate": "part_of",
+          "target": "PO:0020148"
+        }
+      ]
+    },
+    {
+      "po_id": "PO:0000224",
+      "class_id": "onto:po_0000224",
+      "name": "central zone",
+      "parents": [
+        "PO:0009011"
+      ],
+      "synonyms": [
+        "CZ",
+        "apical stem cell zone"
+      ],
+      "definition": "The slowly dividing stem cell pool at the summit of the shoot apical meristem.",
+      "relations": [
+        {
+          "predicate": "part_of",
+          "target": "PO:0020148"
+        }
+      ]
+    },
+    {
+      "po_id": "PO:0025290",
+      "class_id": "onto:po_0025290",
+      "name": "quiescent center",
+      "parents": [
+        "PO:0009011"
+      ],
+      "synonyms": [
+        "QC",
+        "root organizing center"
+      ],
+      "definition": "A small group of slowly dividing organizing cells at the center of the root apical meristem.",
+      "relations": [
+        {
+          "predicate": "part_of",
+          "target": "PO:0020147"
+        }
+      ]
+    },
+    {
+      "po_id": "PO:0025291",
+      "class_id": "onto:po_0025291",
+      "name": "root stem cell niche",
+      "parents": [
+        "PO:0009011"
+      ],
+      "synonyms": [
+        "RAM stem cell niche"
+      ],
+      "definition": "The microenvironment surrounding the quiescent center that maintains root initials.",
+      "relations": [
+        {
+          "predicate": "part_of",
+          "target": "PO:0020147"
+        }
+      ]
+    },
+    {
+      "po_id": "PO:0025292",
+      "class_id": "onto:po_0025292",
+      "name": "root meristematic zone",
+      "parents": [
+        "PO:0009011"
+      ],
+      "synonyms": [
+        "root proliferation zone"
+      ],
+      "definition": "The distal root zone of active cell division adjacent to the quiescent center.",
+      "relations": [
+        {
+          "predicate": "part_of",
+          "target": "PO:0009005"
+        }
+      ]
+    },
+    {
+      "po_id": "PO:0020125",
+      "class_id": "onto:po_0020125",
+      "name": "root elongation zone",
+      "parents": [
+        "PO:0009011"
+      ],
+      "synonyms": [
+        "elongation zone"
+      ],
+      "definition": "The root zone proximal to the meristem where cells rapidly expand longitudinally.",
+      "relations": [
+        {
+          "predicate": "part_of",
+          "target": "PO:0009005"
+        },
+        {
+          "predicate": "adjacent_to",
+          "target": "PO:0025292"
+        }
+      ]
+    },
+    {
+      "po_id": "PO:0020135",
+      "class_id": "onto:po_0020135",
+      "name": "root differentiation zone",
+      "parents": [
+        "PO:0009011"
+      ],
+      "synonyms": [
+        "root maturation zone"
+      ],
+      "definition": "The proximal root zone where cells mature and root hairs emerge.",
+      "relations": [
+        {
+          "predicate": "part_of",
+          "target": "PO:0009005"
+        },
+        {
+          "predicate": "adjacent_to",
+          "target": "PO:0020125"
+        }
+      ]
+    },
+    {
+      "po_id": "PO:0009049",
+      "class_id": "onto:po_0009049",
+      "name": "inflorescence",
+      "parents": [
+        "PO:0025022"
+      ],
+      "synonyms": [
+        "flower cluster"
+      ],
+      "definition": "A reproductive shoot system bearing one or more flowers.",
+      "relations": [
+        {
+          "predicate": "part_of",
+          "target": "PO:0009006"
+        },
+        {
+          "predicate": "develops_from",
+          "target": "PO:0000230"
+        }
+      ]
+    },
+    {
+      "po_id": "PO:0009046",
+      "class_id": "onto:po_0009046",
+      "name": "flower",
+      "parents": [
+        "PO:0009008"
+      ],
+      "synonyms": [
+        "blossom",
+        "angiosperm flower"
+      ],
+      "definition": "A determinate reproductive shoot bearing sepals, petals, stamens, and carpels.",
+      "relations": [
+        {
+          "predicate": "part_of",
+          "target": "PO:0009049"
+        },
+        {
+          "predicate": "develops_from",
+          "target": "PO:0000229"
+        }
+      ]
+    },
+    {
+      "po_id": "PO:0009058",
+      "class_id": "onto:po_0009058",
+      "name": "perianth",
+      "parents": [
+        "PO:0025022"
+      ],
+      "synonyms": [
+        "floral envelope"
+      ],
+      "definition": "The non-reproductive outer whorls of a flower comprising calyx and corolla.",
+      "relations": [
+        {
+          "predicate": "part_of",
+          "target": "PO:0009046"
+        }
+      ]
+    },
+    {
+      "po_id": "PO:0009060",
+      "class_id": "onto:po_0009060",
+      "name": "calyx",
+      "parents": [
+        "PO:0025022"
+      ],
+      "synonyms": [
+        "sepal whorl"
+      ],
+      "definition": "The outermost whorl of a flower formed collectively by all sepals.",
+      "relations": [
+        {
+          "predicate": "part_of",
+          "target": "PO:0009058"
+        }
+      ]
+    },
+    {
+      "po_id": "PO:0009059",
+      "class_id": "onto:po_0009059",
+      "name": "corolla",
+      "parents": [
+        "PO:0025022"
+      ],
+      "synonyms": [
+        "petal whorl"
+      ],
+      "definition": "The inner perianth whorl of a flower formed collectively by all petals.",
+      "relations": [
+        {
+          "predicate": "part_of",
+          "target": "PO:0009058"
+        }
+      ]
+    },
+    {
+      "po_id": "PO:0009031",
+      "class_id": "onto:po_0009031",
+      "name": "sepal",
+      "parents": [
+        "PO:0006001"
+      ],
+      "synonyms": [
+        "calyx leaf"
+      ],
+      "definition": "A sterile outer floral phyllome that encloses and protects the flower bud.",
+      "relations": [
+        {
+          "predicate": "part_of",
+          "target": "PO:0009060"
+        },
+        {
+          "predicate": "develops_from",
+          "target": "PO:0004704"
+        }
+      ]
+    },
+    {
+      "po_id": "PO:0009032",
+      "class_id": "onto:po_0009032",
+      "name": "petal",
+      "parents": [
+        "PO:0006001"
+      ],
+      "synonyms": [
+        "corolla leaf"
+      ],
+      "definition": "A sterile second-whorl floral phyllome often colored to attract pollinators.",
+      "relations": [
+        {
+          "predicate": "part_of",
+          "target": "PO:0009059"
+        },
+        {
+          "predicate": "develops_from",
+          "target": "PO:0000021"
+        }
+      ]
+    },
+    {
+      "po_id": "PO:0009033",
+      "class_id": "onto:po_0009033",
+      "name": "tepal",
+      "parents": [
+        "PO:0006001"
+      ],
+      "synonyms": [
+        "undifferentiated perianth organ"
+      ],
+      "definition": "A perianth phyllome when sepals and petals are morphologically indistinguishable.",
+      "relations": [
+        {
+          "predicate": "part_of",
+          "target": "PO:0009058"
+        }
+      ]
+    },
+    {
+      "po_id": "PO:0009061",
+      "class_id": "onto:po_0009061",
+      "name": "androecium",
+      "parents": [
+        "PO:0025022"
+      ],
+      "synonyms": [
+        "stamen whorl"
+      ],
+      "definition": "The collective male reproductive whorl of stamens in a flower.",
+      "relations": [
+        {
+          "predicate": "part_of",
+          "target": "PO:0009046"
+        }
+      ]
+    },
+    {
+      "po_id": "PO:0009029",
+      "class_id": "onto:po_0009029",
+      "name": "stamen",
+      "parents": [
+        "PO:0006001"
+      ],
+      "synonyms": [
+        "microsporophyll",
+        "male floral organ"
+      ],
+      "definition": "A pollen-producing floral organ consisting of a filament and anther.",
+      "relations": [
+        {
+          "predicate": "part_of",
+          "target": "PO:0009061"
+        },
+        {
+          "predicate": "develops_from",
+          "target": "PO:0004705"
+        }
+      ]
+    },
+    {
+      "po_id": "PO:0009066",
+      "class_id": "onto:po_0009066",
+      "name": "anther",
+      "parents": [
+        "PO:0009011"
+      ],
+      "synonyms": [
+        "pollen-bearing head"
+      ],
+      "definition": "The terminal pollen-producing portion of a stamen containing locules.",
+      "relations": [
+        {
+          "predicate": "part_of",
+          "target": "PO:0009029"
+        }
+      ]
+    },
+    {
+      "po_id": "PO:0009067",
+      "class_id": "onto:po_0009067",
+      "name": "stamen filament",
+      "parents": [
+        "PO:0009011"
+      ],
+      "synonyms": [
+        "filament stalk"
+      ],
+      "definition": "The slender stalk of a stamen supporting the anther.",
+      "relations": [
+        {
+          "predicate": "part_of",
+          "target": "PO:0009029"
+        }
+      ]
+    },
+    {
+      "po_id": "PO:0025277",
+      "class_id": "onto:po_0025277",
+      "name": "pollen sac",
+      "parents": [
+        "PO:0009011"
+      ],
+      "synonyms": [
+        "anther locule",
+        "microsporangium"
+      ],
+      "definition": "A chamber within an anther in which pollen grains develop.",
+      "relations": [
+        {
+          "predicate": "part_of",
+          "target": "PO:0009066"
+        }
+      ]
+    },
+    {
+      "po_id": "PO:0009062",
+      "class_id": "onto:po_0009062",
+      "name": "gynoecium",
+      "parents": [
+        "PO:0025022"
+      ],
+      "synonyms": [
+        "pistil",
+        "carpel whorl"
+      ],
+      "definition": "The innermost female reproductive whorl of a flower composed of one or more carpels.",
+      "relations": [
+        {
+          "predicate": "part_of",
+          "target": "PO:0009046"
+        }
+      ]
+    },
+    {
+      "po_id": "PO:0009030",
+      "class_id": "onto:po_0009030",
+      "name": "carpel",
+      "parents": [
+        "PO:0006001"
+      ],
+      "synonyms": [
+        "megasporophyll",
+        "female floral organ"
+      ],
+      "definition": "An ovule-enclosing floral organ forming part or all of the gynoecium.",
+      "relations": [
+        {
+          "predicate": "part_of",
+          "target": "PO:0009062"
+        },
+        {
+          "predicate": "develops_from",
+          "target": "PO:0004703"
+        }
+      ]
+    },
+    {
+      "po_id": "PO:0009072",
+      "class_id": "onto:po_0009072",
+      "name": "plant ovary",
+      "parents": [
+        "PO:0009011"
+      ],
+      "synonyms": [
+        "carpel ovary"
+      ],
+      "definition": "The enlarged basal portion of a carpel or gynoecium containing ovules.",
+      "relations": [
+        {
+          "predicate": "part_of",
+          "target": "PO:0009062"
+        }
+      ]
+    },
+    {
+      "po_id": "PO:0020003",
+      "class_id": "onto:po_0020003",
+      "name": "plant ovule",
+      "parents": [
+        "PO:0009011"
+      ],
+      "synonyms": [
+        "megasporangium structure"
+      ],
+      "definition": "A structure within the ovary that contains the female gametophyte and develops into a seed.",
+      "relations": [
+        {
+          "predicate": "part_of",
+          "target": "PO:0009072"
+        }
+      ]
+    },
+    {
+      "po_id": "PO:0009073",
+      "class_id": "onto:po_0009073",
+      "name": "stigma",
+      "parents": [
+        "PO:0009011"
+      ],
+      "synonyms": [
+        "pollen-receptive tip"
+      ],
+      "definition": "The apical receptive surface of a carpel where pollen germinates.",
+      "relations": [
+        {
+          "predicate": "part_of",
+          "target": "PO:0009062"
+        }
+      ]
+    },
+    {
+      "po_id": "PO:0009074",
+      "class_id": "onto:po_0009074",
+      "name": "style",
+      "parents": [
+        "PO:0009011"
+      ],
+      "synonyms": [
+        "gynoecial neck"
+      ],
+      "definition": "The elongated portion of a carpel connecting the ovary to the stigma.",
+      "relations": [
+        {
+          "predicate": "part_of",
+          "target": "PO:0009062"
+        }
+      ]
+    },
+    {
+      "po_id": "PO:0025165",
+      "class_id": "onto:po_0025165",
+      "name": "stigmatic papilla",
+      "parents": [
+        "PO:0009002"
+      ],
+      "synonyms": [
+        "stigma papilla cell"
+      ],
+      "definition": "A specialized epidermal cell projecting from the stigma that captures pollen.",
+      "relations": [
+        {
+          "predicate": "part_of",
+          "target": "PO:0009073"
+        }
+      ]
+    },
+    {
+      "po_id": "PO:0009064",
+      "class_id": "onto:po_0009064",
+      "name": "receptacle",
+      "parents": [
+        "PO:0009011"
+      ],
+      "synonyms": [
+        "torus"
+      ],
+      "definition": "The expanded apical stem axis bearing the floral organs.",
+      "relations": [
+        {
+          "predicate": "part_of",
+          "target": "PO:0009046"
+        }
+      ]
+    },
+    {
+      "po_id": "PO:0009052",
+      "class_id": "onto:po_0009052",
+      "name": "pedicel",
+      "parents": [
+        "PO:0025029"
+      ],
+      "synonyms": [
+        "flower stalk"
+      ],
+      "definition": "The stalk supporting an individual flower in an inflorescence.",
+      "relations": [
+        {
+          "predicate": "part_of",
+          "target": "PO:0009049"
+        }
+      ]
+    },
+    {
+      "po_id": "PO:0009053",
+      "class_id": "onto:po_0009053",
+      "name": "peduncle",
+      "parents": [
+        "PO:0025029"
+      ],
+      "synonyms": [
+        "inflorescence stalk"
+      ],
+      "definition": "The primary stalk supporting an entire inflorescence.",
+      "relations": [
+        {
+          "predicate": "part_of",
+          "target": "PO:0009049"
+        }
+      ]
+    },
+    {
+      "po_id": "PO:0009055",
+      "class_id": "onto:po_0009055",
+      "name": "bract",
+      "parents": [
+        "PO:0006001"
+      ],
+      "synonyms": [
+        "floral bract"
+      ],
+      "definition": "A specialized leaf associated with an inflorescence or flower.",
+      "relations": [
+        {
+          "predicate": "part_of",
+          "target": "PO:0009049"
+        }
+      ]
+    },
+    {
+      "po_id": "PO:0025127",
+      "class_id": "onto:po_0025127",
+      "name": "primordium",
+      "parents": [
+        "PO:0009011"
+      ],
+      "synonyms": [
+        "organ primordium"
+      ],
+      "definition": "A nascent plant structure consisting of meristematic cells initiating an organ.",
+      "relations": []
+    },
+    {
+      "po_id": "PO:0000017",
+      "class_id": "onto:po_0000017",
+      "name": "leaf primordium",
+      "parents": [
+        "PO:0025127"
+      ],
+      "synonyms": [
+        "foliar primordium"
+      ],
+      "definition": "A primordium on the flank of a shoot apical meristem that develops into a leaf.",
+      "relations": [
+        {
+          "predicate": "develops_from",
+          "target": "PO:0000225"
+        }
+      ]
+    },
+    {
+      "po_id": "PO:0000228",
+      "class_id": "onto:po_0000228",
+      "name": "flower primordium",
+      "parents": [
+        "PO:0025127"
+      ],
+      "synonyms": [
+        "floral primordium",
+        "floral buttress"
+      ],
+      "definition": "A primordium on the inflorescence meristem flank that develops into a flower.",
+      "relations": [
+        {
+          "predicate": "develops_from",
+          "target": "PO:0000230"
+        }
+      ]
+    },
+    {
+      "po_id": "PO:0004704",
+      "class_id": "onto:po_0004704",
+      "name": "sepal primordium",
+      "parents": [
+        "PO:0025127"
+      ],
+      "synonyms": [
+        "calyx primordium"
+      ],
+      "definition": "A primordium on the floral meristem that develops into a sepal.",
+      "relations": [
+        {
+          "predicate": "develops_from",
+          "target": "PO:0000229"
+        }
+      ]
+    },
+    {
+      "po_id": "PO:0000021",
+      "class_id": "onto:po_0000021",
+      "name": "petal primordium",
+      "parents": [
+        "PO:0025127"
+      ],
+      "synonyms": [
+        "corolla primordium"
+      ],
+      "definition": "A primordium on the floral meristem that develops into a petal.",
+      "relations": [
+        {
+          "predicate": "develops_from",
+          "target": "PO:0000229"
+        }
+      ]
+    },
+    {
+      "po_id": "PO:0004705",
+      "class_id": "onto:po_0004705",
+      "name": "stamen primordium",
+      "parents": [
+        "PO:0025127"
+      ],
+      "synonyms": [
+        "androecial primordium"
+      ],
+      "definition": "A primordium on the floral meristem that develops into a stamen.",
+      "relations": [
+        {
+          "predicate": "develops_from",
+          "target": "PO:0000229"
+        }
+      ]
+    },
+    {
+      "po_id": "PO:0004703",
+      "class_id": "onto:po_0004703",
+      "name": "carpel primordium",
+      "parents": [
+        "PO:0025127"
+      ],
+      "synonyms": [
+        "gynoecial primordium"
+      ],
+      "definition": "A primordium at the center of the floral meristem that develops into a carpel.",
+      "relations": [
+        {
+          "predicate": "develops_from",
+          "target": "PO:0000229"
+        }
+      ]
+    },
+    {
+      "po_id": "PO:0009001",
+      "class_id": "onto:po_0009001",
+      "name": "fruit",
+      "parents": [
+        "PO:0009008"
+      ],
+      "synonyms": [
+        "seed-bearing fruit"
+      ],
+      "definition": "A mature fertilized ovary or carpel enclosing seeds.",
+      "relations": [
+        {
+          "predicate": "develops_from",
+          "target": "PO:0009072"
+        }
+      ]
+    },
+    {
+      "po_id": "PO:0009084",
+      "class_id": "onto:po_0009084",
+      "name": "pericarp",
+      "parents": [
+        "PO:0009011"
+      ],
+      "synonyms": [
+        "fruit wall"
+      ],
+      "definition": "The wall of a ripened fruit developed from the ovary wall.",
+      "relations": [
+        {
+          "predicate": "part_of",
+          "target": "PO:0009001"
+        }
+      ]
+    },
+    {
+      "po_id": "PO:0009085",
+      "class_id": "onto:po_0009085",
+      "name": "exocarp",
+      "parents": [
+        "PO:0009011"
+      ],
+      "synonyms": [
+        "epicarp",
+        "outer fruit skin"
+      ],
+      "definition": "The outermost tissue layer of a pericarp.",
+      "relations": [
+        {
+          "predicate": "part_of",
+          "target": "PO:0009084"
+        }
+      ]
+    },
+    {
+      "po_id": "PO:0009087",
+      "class_id": "onto:po_0009087",
+      "name": "mesocarp",
+      "parents": [
+        "PO:0009011"
+      ],
+      "synonyms": [
+        "middle fruit layer"
+      ],
+      "definition": "The middle fleshy or fibrous tissue layer of a pericarp.",
+      "relations": [
+        {
+          "predicate": "part_of",
+          "target": "PO:0009084"
+        }
+      ]
+    },
+    {
+      "po_id": "PO:0009086",
+      "class_id": "onto:po_0009086",
+      "name": "endocarp",
+      "parents": [
+        "PO:0009011"
+      ],
+      "synonyms": [
+        "inner fruit layer"
+      ],
+      "definition": "The innermost tissue layer of a pericarp surrounding the seed.",
+      "relations": [
+        {
+          "predicate": "part_of",
+          "target": "PO:0009084"
+        }
+      ]
+    },
+    {
+      "po_id": "PO:0030104",
+      "class_id": "onto:po_0030104",
+      "name": "silique",
+      "parents": [
+        "PO:0009001"
+      ],
+      "synonyms": [
+        "Brassicaceae pod"
+      ],
+      "definition": "A dry dehiscent two-carpel fruit characteristic of Arabidopsis and Brassicaceae.",
+      "relations": []
+    },
+    {
+      "po_id": "PO:0030106",
+      "class_id": "onto:po_0030106",
+      "name": "caryopsis",
+      "parents": [
+        "PO:0009001"
+      ],
+      "synonyms": [
+        "cereal grain"
+      ],
+      "definition": "A dry indehiscent fruit in grasses where the pericarp is fused to the seed coat.",
+      "relations": []
+    },
+    {
+      "po_id": "PO:0030103",
+      "class_id": "onto:po_0030103",
+      "name": "achene",
+      "parents": [
+        "PO:0009001"
+      ],
+      "synonyms": [
+        "dry single-seeded fruit"
+      ],
+      "definition": "A small dry indehiscent fruit containing a single seed.",
+      "relations": []
+    },
+    {
+      "po_id": "PO:0009010",
+      "class_id": "onto:po_0009010",
+      "name": "seed",
+      "parents": [
+        "PO:0009008"
+      ],
+      "synonyms": [
+        "plant seed"
+      ],
+      "definition": "A mature fertilized ovule containing an embryo, endosperm, and seed coat.",
+      "relations": [
+        {
+          "predicate": "part_of",
+          "target": "PO:0009001"
+        },
+        {
+          "predicate": "develops_from",
+          "target": "PO:0020003"
+        }
+      ]
+    },
+    {
+      "po_id": "PO:0009088",
+      "class_id": "onto:po_0009088",
+      "name": "seed coat",
+      "parents": [
+        "PO:0009011"
+      ],
+      "synonyms": [
+        "testa"
+      ],
+      "definition": "The protective outer covering of a seed derived from ovule integuments.",
+      "relations": [
+        {
+          "predicate": "part_of",
+          "target": "PO:0009010"
+        }
+      ]
+    },
+    {
+      "po_id": "PO:0009089",
+      "class_id": "onto:po_0009089",
+      "name": "endosperm",
+      "parents": [
+        "PO:0009007"
+      ],
+      "synonyms": [
+        "nutritive seed tissue"
+      ],
+      "definition": "A triploid nutritive tissue inside an angiosperm seed nourishing the embryo.",
+      "relations": [
+        {
+          "predicate": "part_of",
+          "target": "PO:0009010"
+        }
+      ]
+    },
+    {
+      "po_id": "PO:0009009",
+      "class_id": "onto:po_0009009",
+      "name": "plant embryo",
+      "parents": [
+        "PO:0009011"
+      ],
+      "synonyms": [
+        "seed embryo"
+      ],
+      "definition": "A young sporophyte within a seed prior to germination.",
+      "relations": [
+        {
+          "predicate": "part_of",
+          "target": "PO:0009010"
+        }
+      ]
+    },
+    {
+      "po_id": "PO:0020030",
+      "class_id": "onto:po_0020030",
+      "name": "cotyledon",
+      "parents": [
+        "PO:0006001"
+      ],
+      "synonyms": [
+        "seed leaf"
+      ],
+      "definition": "An embryonic leaf inside a seed that stores or absorbs nutrients.",
+      "relations": [
+        {
+          "predicate": "part_of",
+          "target": "PO:0009009"
+        }
+      ]
+    },
+    {
+      "po_id": "PO:0020031",
+      "class_id": "onto:po_0020031",
+      "name": "radicle",
+      "parents": [
+        "PO:0009011"
+      ],
+      "synonyms": [
+        "embryonic root"
+      ],
+      "definition": "The embryonic root axis that emerges first during seed germination.",
+      "relations": [
+        {
+          "predicate": "part_of",
+          "target": "PO:0009009"
+        }
+      ]
+    },
+    {
+      "po_id": "PO:0020100",
+      "class_id": "onto:po_0020100",
+      "name": "hypocotyl",
+      "parents": [
+        "PO:0009011"
+      ],
+      "synonyms": [
+        "embryonic stem below cotyledons"
+      ],
+      "definition": "The embryonic stem axis between the radicle and the cotyledons.",
+      "relations": [
+        {
+          "predicate": "part_of",
+          "target": "PO:0009009"
+        }
+      ]
+    },
+    {
+      "po_id": "PO:0020035",
+      "class_id": "onto:po_0020035",
+      "name": "epicotyl",
+      "parents": [
+        "PO:0009011"
+      ],
+      "synonyms": [
+        "embryonic shoot above cotyledons"
+      ],
+      "definition": "The embryonic shoot axis above the cotyledons bearing the plumule.",
+      "relations": [
+        {
+          "predicate": "part_of",
+          "target": "PO:0009009"
+        }
+      ]
+    },
+    {
+      "po_id": "PO:0020032",
+      "class_id": "onto:po_0020032",
+      "name": "plumule",
+      "parents": [
+        "PO:0000055"
+      ],
+      "synonyms": [
+        "embryonic shoot bud"
+      ],
+      "definition": "The embryonic shoot tip consisting of the epicotyl and young leaves.",
+      "relations": [
+        {
+          "predicate": "part_of",
+          "target": "PO:0009009"
+        }
+      ]
+    },
+    {
+      "po_id": "PO:0009007",
+      "class_id": "onto:po_0009007",
+      "name": "portion of plant tissue",
+      "parents": [
+        "PO:0009011"
+      ],
+      "synonyms": [
+        "plant tissue"
+      ],
+      "definition": "A cohesive group of plant cells performing a shared structural or physiological function.",
+      "relations": []
+    },
+    {
+      "po_id": "PO:0009015",
+      "class_id": "onto:po_0009015",
+      "name": "vascular tissue",
+      "parents": [
+        "PO:0009007"
+      ],
+      "synonyms": [
+        "conducting tissue"
+      ],
+      "definition": "Complex plant tissue specialized for internal transport of water, minerals, and photosynthates.",
+      "relations": [
+        {
+          "predicate": "develops_from",
+          "target": "PO:0025275"
+        }
+      ]
+    },
+    {
+      "po_id": "PO:0005352",
+      "class_id": "onto:po_0005352",
+      "name": "xylem",
+      "parents": [
+        "PO:0009015"
+      ],
+      "synonyms": [
+        "water-conducting tissue"
+      ],
+      "definition": "Vascular tissue that transports water and dissolved minerals upward from roots.",
+      "relations": [
+        {
+          "predicate": "part_of",
+          "target": "PO:0009015"
+        }
+      ]
+    },
+    {
+      "po_id": "PO:0005849",
+      "class_id": "onto:po_0005849",
+      "name": "primary xylem",
+      "parents": [
+        "PO:0005352"
+      ],
+      "synonyms": [
+        "procambial xylem"
+      ],
+      "definition": "Xylem formed during primary growth from the procambium.",
+      "relations": [
+        {
+          "predicate": "develops_from",
+          "target": "PO:0025275"
+        }
+      ]
+    },
+    {
+      "po_id": "PO:0005848",
+      "class_id": "onto:po_0005848",
+      "name": "secondary xylem",
+      "parents": [
+        "PO:0005352"
+      ],
+      "synonyms": [
+        "wood tissue"
+      ],
+      "definition": "Xylem produced during secondary growth by the vascular cambium.",
+      "relations": [
+        {
+          "predicate": "develops_from",
+          "target": "PO:0005598"
+        }
+      ]
+    },
+    {
+      "po_id": "PO:0000272",
+      "class_id": "onto:po_0000272",
+      "name": "protoxylem",
+      "parents": [
+        "PO:0005849"
+      ],
+      "synonyms": [
+        "early primary xylem"
+      ],
+      "definition": "The first-formed primary xylem differentiating while the organ is still elongating.",
+      "relations": []
+    },
+    {
+      "po_id": "PO:0000372",
+      "class_id": "onto:po_0000372",
+      "name": "metaxylem",
+      "parents": [
+        "PO:0005849"
+      ],
+      "synonyms": [
+        "late primary xylem"
+      ],
+      "definition": "Primary xylem that matures after elongation ceases, with wider vessels.",
+      "relations": []
+    },
+    {
+      "po_id": "PO:0000290",
+      "class_id": "onto:po_0000290",
+      "name": "tracheary element",
+      "parents": [
+        "PO:0009002"
+      ],
+      "synonyms": [
+        "xylem conducting cell"
+      ],
+      "definition": "A lignified water-conducting cell of the xylem.",
+      "relations": [
+        {
+          "predicate": "part_of",
+          "target": "PO:0005352"
+        }
+      ]
+    },
+    {
+      "po_id": "PO:0002003",
+      "class_id": "onto:po_0002003",
+      "name": "vessel element",
+      "parents": [
+        "PO:0000290"
+      ],
+      "synonyms": [
+        "xylem vessel member"
+      ],
+      "definition": "A perforated tracheary element joined end-to-end into xylem vessels.",
+      "relations": []
+    },
+    {
+      "po_id": "PO:0000301",
+      "class_id": "onto:po_0000301",
+      "name": "tracheid",
+      "parents": [
+        "PO:0000290"
+      ],
+      "synonyms": [
+        "imperforate tracheary cell"
+      ],
+      "definition": "An elongated tapering lignified xylem cell with pits.",
+      "relations": []
+    },
+    {
+      "po_id": "PO:0005417",
+      "class_id": "onto:po_0005417",
+      "name": "phloem",
+      "parents": [
+        "PO:0009015"
+      ],
+      "synonyms": [
+        "sugar-conducting tissue",
+        "bast tissue"
+      ],
+      "definition": "Vascular tissue that translocates sugars and signaling molecules throughout the plant.",
+      "relations": [
+        {
+          "predicate": "part_of",
+          "target": "PO:0009015"
+        }
+      ]
+    },
+    {
+      "po_id": "PO:0006075",
+      "class_id": "onto:po_0006075",
+      "name": "primary phloem",
+      "parents": [
+        "PO:0005417"
+      ],
+      "synonyms": [
+        "procambial phloem"
+      ],
+      "definition": "Phloem formed during primary growth from the procambium.",
+      "relations": [
+        {
+          "predicate": "develops_from",
+          "target": "PO:0025275"
+        }
+      ]
+    },
+    {
+      "po_id": "PO:0005043",
+      "class_id": "onto:po_0005043",
+      "name": "secondary phloem",
+      "parents": [
+        "PO:0005417"
+      ],
+      "synonyms": [
+        "inner bark phloem"
+      ],
+      "definition": "Phloem produced outward during secondary growth by the vascular cambium.",
+      "relations": [
+        {
+          "predicate": "develops_from",
+          "target": "PO:0005598"
+        }
+      ]
+    },
+    {
+      "po_id": "PO:0025406",
+      "class_id": "onto:po_0025406",
+      "name": "sieve element",
+      "parents": [
+        "PO:0009002"
+      ],
+      "synonyms": [
+        "phloem conducting cell"
+      ],
+      "definition": "A specialized living conducting cell of the phloem.",
+      "relations": [
+        {
+          "predicate": "part_of",
+          "target": "PO:0005417"
+        }
+      ]
+    },
+    {
+      "po_id": "PO:0000289",
+      "class_id": "onto:po_0000289",
+      "name": "sieve tube element",
+      "parents": [
+        "PO:0025406"
+      ],
+      "synonyms": [
+        "sieve tube member"
+      ],
+      "definition": "An angiosperm sieve element with end-wall sieve plates.",
+      "relations": []
+    },
+    {
+      "po_id": "PO:0000071",
+      "class_id": "onto:po_0000071",
+      "name": "companion cell",
+      "parents": [
+        "PO:0009002"
+      ],
+      "synonyms": [
+        "phloem companion cell"
+      ],
+      "definition": "A nucleated parenchyma cell metabolically supporting an adjacent sieve tube element.",
+      "relations": [
+        {
+          "predicate": "part_of",
+          "target": "PO:0005417"
+        },
+        {
+          "predicate": "adjacent_to",
+          "target": "PO:0000289"
+        }
+      ]
+    },
+    {
+      "po_id": "PO:0005020",
+      "class_id": "onto:po_0005020",
+      "name": "vascular bundle",
+      "parents": [
+        "PO:0009015"
+      ],
+      "synonyms": [
+        "fascicle"
+      ],
+      "definition": "A discrete strand of xylem and phloem embedded in ground tissue.",
+      "relations": [
+        {
+          "predicate": "part_of",
+          "target": "PO:0009047"
+        }
+      ]
+    },
+    {
+      "po_id": "PO:0025197",
+      "class_id": "onto:po_0025197",
+      "name": "stele",
+      "parents": [
+        "PO:0009015"
+      ],
+      "synonyms": [
+        "vascular cylinder"
+      ],
+      "definition": "The central vascular core of a root or stem surrounded by the endodermis.",
+      "relations": [
+        {
+          "predicate": "part_of",
+          "target": "PO:0009005"
+        }
+      ]
+    },
+    {
+      "po_id": "PO:0006203",
+      "class_id": "onto:po_0006203",
+      "name": "pericycle",
+      "parents": [
+        "PO:0009007"
+      ],
+      "synonyms": [
+        "root pericycle"
+      ],
+      "definition": "The outermost cell layer of the stele from which lateral roots initiate.",
+      "relations": [
+        {
+          "predicate": "part_of",
+          "target": "PO:0025197"
+        }
+      ]
+    },
+    {
+      "po_id": "PO:0005679",
+      "class_id": "onto:po_0005679",
+      "name": "epidermis",
+      "parents": [
+        "PO:0009007"
+      ],
+      "synonyms": [
+        "dermal tissue",
+        "outer skin layer"
+      ],
+      "definition": "The outermost protective cell layer covering leaves, stems, and roots.",
+      "relations": []
+    },
+    {
+      "po_id": "PO:0000022",
+      "class_id": "onto:po_0000022",
+      "name": "plant cuticle",
+      "parents": [
+        "PO:0025131"
+      ],
+      "synonyms": [
+        "waxy cuticle"
+      ],
+      "definition": "A hydrophobic lipid layer secreted over aerial plant epidermis.",
+      "relations": [
+        {
+          "predicate": "adjacent_to",
+          "target": "PO:0005679"
+        }
+      ]
+    },
+    {
+      "po_id": "PO:0002000",
+      "class_id": "onto:po_0002000",
+      "name": "stomatal complex",
+      "parents": [
+        "PO:0009011"
+      ],
+      "synonyms": [
+        "stoma",
+        "stomate"
+      ],
+      "definition": "A regulated epidermal pore bordered by two guard cells controlling gas exchange.",
+      "relations": [
+        {
+          "predicate": "part_of",
+          "target": "PO:0005679"
+        }
+      ]
+    },
+    {
+      "po_id": "PO:0000293",
+      "class_id": "onto:po_0000293",
+      "name": "guard cell",
+      "parents": [
+        "PO:0009002"
+      ],
+      "synonyms": [
+        "stomatal guard cell"
+      ],
+      "definition": "One of a pair of specialized epidermal cells controlling stomatal aperture.",
+      "relations": [
+        {
+          "predicate": "part_of",
+          "target": "PO:0002000"
+        }
+      ]
+    },
+    {
+      "po_id": "PO:0000282",
+      "class_id": "onto:po_0000282",
+      "name": "trichome",
+      "parents": [
+        "PO:0009011"
+      ],
+      "synonyms": [
+        "plant hair"
+      ],
+      "definition": "An epidermal appendage projecting from aerial plant surfaces.",
+      "relations": [
+        {
+          "predicate": "part_of",
+          "target": "PO:0005679"
+        }
+      ]
+    },
+    {
+      "po_id": "PO:0025059",
+      "class_id": "onto:po_0025059",
+      "name": "ground tissue",
+      "parents": [
+        "PO:0009007"
+      ],
+      "synonyms": [
+        "fundamental tissue"
+      ],
+      "definition": "Non-dermal, non-vascular tissue providing photosynthesis, storage, and support.",
+      "relations": []
+    },
+    {
+      "po_id": "PO:0005421",
+      "class_id": "onto:po_0005421",
+      "name": "parenchyma",
+      "parents": [
+        "PO:0025059"
+      ],
+      "synonyms": [
+        "parenchymatous tissue"
+      ],
+      "definition": "Thin-walled living ground tissue active in metabolism, storage, and wound repair.",
+      "relations": []
+    },
+    {
+      "po_id": "PO:0005423",
+      "class_id": "onto:po_0005423",
+      "name": "collenchyma",
+      "parents": [
+        "PO:0025059"
+      ],
+      "synonyms": [
+        "flexible support tissue"
+      ],
+      "definition": "Living ground tissue with unevenly thickened primary cell walls supporting growing shoots.",
+      "relations": []
+    },
+    {
+      "po_id": "PO:0005422",
+      "class_id": "onto:po_0005422",
+      "name": "sclerenchyma",
+      "parents": [
+        "PO:0025059"
+      ],
+      "synonyms": [
+        "lignified support tissue"
+      ],
+      "definition": "Thick-walled lignified mechanical support tissue.",
+      "relations": []
+    },
+    {
+      "po_id": "PO:0006070",
+      "class_id": "onto:po_0006070",
+      "name": "mesophyll",
+      "parents": [
+        "PO:0005421"
+      ],
+      "synonyms": [
+        "leaf photosynthetic tissue"
+      ],
+      "definition": "Chloroplast-rich ground tissue between upper and lower leaf epidermis.",
+      "relations": [
+        {
+          "predicate": "part_of",
+          "target": "PO:0025034"
+        }
+      ]
+    },
+    {
+      "po_id": "PO:0005648",
+      "class_id": "onto:po_0005648",
+      "name": "palisade mesophyll",
+      "parents": [
+        "PO:0006070"
+      ],
+      "synonyms": [
+        "palisade parenchyma"
+      ],
+      "definition": "Columnar tightly packed upper mesophyll optimized for light capture.",
+      "relations": [
+        {
+          "predicate": "part_of",
+          "target": "PO:0006070"
+        }
+      ]
+    },
+    {
+      "po_id": "PO:0005647",
+      "class_id": "onto:po_0005647",
+      "name": "spongy mesophyll",
+      "parents": [
+        "PO:0006070"
+      ],
+      "synonyms": [
+        "spongy parenchyma"
+      ],
+      "definition": "Loosely arranged lower mesophyll with intercellular air spaces for CO2 diffusion.",
+      "relations": [
+        {
+          "predicate": "part_of",
+          "target": "PO:0006070"
+        }
+      ]
+    },
+    {
+      "po_id": "PO:0005708",
+      "class_id": "onto:po_0005708",
+      "name": "cortex",
+      "parents": [
+        "PO:0025059"
+      ],
+      "synonyms": [
+        "cortical ground tissue"
+      ],
+      "definition": "Ground tissue located between the epidermis and the vascular cylinder.",
+      "relations": []
+    },
+    {
+      "po_id": "PO:0000252",
+      "class_id": "onto:po_0000252",
+      "name": "endodermis",
+      "parents": [
+        "PO:0009007"
+      ],
+      "synonyms": [
+        "Casparian strip layer"
+      ],
+      "definition": "The innermost cortical cell layer regulating radial transport into the root stele.",
+      "relations": [
+        {
+          "predicate": "part_of",
+          "target": "PO:0009005"
+        },
+        {
+          "predicate": "adjacent_to",
+          "target": "PO:0025197"
+        }
+      ]
+    },
+    {
+      "po_id": "PO:0006109",
+      "class_id": "onto:po_0006109",
+      "name": "pith",
+      "parents": [
+        "PO:0025059"
+      ],
+      "synonyms": [
+        "medulla"
+      ],
+      "definition": "Central parenchymatous ground tissue inside a stem.",
+      "relations": [
+        {
+          "predicate": "part_of",
+          "target": "PO:0009047"
+        }
+      ]
+    },
+    {
+      "po_id": "PO:0020039",
+      "class_id": "onto:po_0020039",
+      "name": "leaf lamina",
+      "parents": [
+        "PO:0009011"
+      ],
+      "synonyms": [
+        "leaf blade"
+      ],
+      "definition": "The flattened expanded photosynthetic portion of a leaf.",
+      "relations": [
+        {
+          "predicate": "part_of",
+          "target": "PO:0025034"
+        }
+      ]
+    },
+    {
+      "po_id": "PO:0020038",
+      "class_id": "onto:po_0020038",
+      "name": "petiole",
+      "parents": [
+        "PO:0009011"
+      ],
+      "synonyms": [
+        "leaf stalk"
+      ],
+      "definition": "The stalk attaching a leaf lamina to a stem node.",
+      "relations": [
+        {
+          "predicate": "part_of",
+          "target": "PO:0025034"
+        }
+      ]
+    },
+    {
+      "po_id": "PO:0020128",
+      "class_id": "onto:po_0020128",
+      "name": "leaf margin",
+      "parents": [
+        "PO:0009011"
+      ],
+      "synonyms": [
+        "blade edge"
+      ],
+      "definition": "The outer boundary perimeter of a leaf lamina.",
+      "relations": [
+        {
+          "predicate": "part_of",
+          "target": "PO:0020039"
+        }
+      ]
+    },
+    {
+      "po_id": "PO:0020137",
+      "class_id": "onto:po_0020137",
+      "name": "leaf apex",
+      "parents": [
+        "PO:0009011"
+      ],
+      "synonyms": [
+        "leaf tip"
+      ],
+      "definition": "The distal tip of a leaf lamina.",
+      "relations": [
+        {
+          "predicate": "part_of",
+          "target": "PO:0020039"
+        }
+      ]
+    },
+    {
+      "po_id": "PO:0020040",
+      "class_id": "onto:po_0020040",
+      "name": "leaf base",
+      "parents": [
+        "PO:0009011"
+      ],
+      "synonyms": [
+        "lamina base"
+      ],
+      "definition": "The proximal region of a leaf lamina where it joins the petiole.",
+      "relations": [
+        {
+          "predicate": "part_of",
+          "target": "PO:0020039"
+        }
+      ]
+    },
+    {
+      "po_id": "PO:0020041",
+      "class_id": "onto:po_0020041",
+      "name": "stipule",
+      "parents": [
+        "PO:0009011"
+      ],
+      "synonyms": [
+        "basal leaf appendage"
+      ],
+      "definition": "A paired lateral outgrowth at the base of a leaf petiole.",
+      "relations": [
+        {
+          "predicate": "part_of",
+          "target": "PO:0025034"
+        }
+      ]
+    },
+    {
+      "po_id": "PO:0020139",
+      "class_id": "onto:po_0020139",
+      "name": "midrib",
+      "parents": [
+        "PO:0020138"
+      ],
+      "synonyms": [
+        "central leaf vein"
+      ],
+      "definition": "The prominent primary central vascular rib running along a leaf lamina.",
+      "relations": [
+        {
+          "predicate": "part_of",
+          "target": "PO:0020039"
+        }
+      ]
+    },
+    {
+      "po_id": "PO:0020138",
+      "class_id": "onto:po_0020138",
+      "name": "leaf vein",
+      "parents": [
+        "PO:0005020"
+      ],
+      "synonyms": [
+        "foliar vascular bundle"
+      ],
+      "definition": "A vascular strand branching through a leaf lamina.",
+      "relations": [
+        {
+          "predicate": "part_of",
+          "target": "PO:0020039"
+        }
+      ]
+    },
+    {
+      "po_id": "PO:0009002",
+      "class_id": "onto:po_0009002",
+      "name": "plant cell",
+      "parents": [
+        "PO:0025131"
+      ],
+      "synonyms": [
+        "botanical cell"
+      ],
+      "definition": "The fundamental cellular unit of a plant enclosed by a cell wall.",
+      "relations": []
+    },
+    {
+      "po_id": "PO:0004010",
+      "class_id": "onto:po_0004010",
+      "name": "meristematic cell",
+      "parents": [
+        "PO:0009002"
+      ],
+      "synonyms": [
+        "plant stem cell",
+        "initial cell"
+      ],
+      "definition": "An undifferentiated dividing cell residing in a plant meristem.",
+      "relations": [
+        {
+          "predicate": "part_of",
+          "target": "PO:0009013"
+        }
+      ]
+    },
+    {
+      "po_id": "PO:0000074",
+      "class_id": "onto:po_0000074",
+      "name": "parenchyma cell",
+      "parents": [
+        "PO:0009002"
+      ],
+      "synonyms": [
+        "ground parenchyma cell"
+      ],
+      "definition": "A thin-walled living plant cell forming parenchyma tissue.",
+      "relations": [
+        {
+          "predicate": "part_of",
+          "target": "PO:0005421"
+        }
+      ]
+    },
+    {
+      "po_id": "PO:0004013",
+      "class_id": "onto:po_0004013",
+      "name": "epidermal cell",
+      "parents": [
+        "PO:0009002"
+      ],
+      "synonyms": [
+        "pavement cell"
+      ],
+      "definition": "A cell forming the outer protective plant epidermis.",
+      "relations": [
+        {
+          "predicate": "part_of",
+          "target": "PO:0005679"
+        }
+      ]
+    },
+    {
+      "po_id": "PO:0009012",
+      "class_id": "onto:po_0009012",
+      "name": "plant structure development stage",
+      "parents": [],
+      "synonyms": [
+        "plant developmental stage"
+      ],
+      "definition": "A stage in the life cycle or morphogenesis of a plant or plant structure.",
+      "relations": []
+    },
+    {
+      "po_id": "PO:0007033",
+      "class_id": "onto:po_0007033",
+      "name": "whole plant development stage",
+      "parents": [
+        "PO:0009012"
+      ],
+      "synonyms": [
+        "plant life cycle stage"
+      ],
+      "definition": "A development stage spanning the whole plant organism.",
+      "relations": []
+    },
+    {
+      "po_id": "PO:0007057",
+      "class_id": "onto:po_0007057",
+      "name": "seed germination stage",
+      "parents": [
+        "PO:0007033"
+      ],
+      "synonyms": [
+        "germination"
+      ],
+      "definition": "The stage during which a dormant seed imbibes water and the radicle emerges.",
+      "relations": []
+    },
+    {
+      "po_id": "PO:0007134",
+      "class_id": "onto:po_0007134",
+      "name": "vegetative growth stage",
+      "parents": [
+        "PO:0007033"
+      ],
+      "synonyms": [
+        "vegetative phase"
+      ],
+      "definition": "Whole plant growth focused on roots, stems, and leaves prior to flowering.",
+      "relations": [
+        {
+          "predicate": "preceded_by",
+          "target": "PO:0007057"
+        }
+      ]
+    },
+    {
+      "po_id": "PO:0007112",
+      "class_id": "onto:po_0007112",
+      "name": "juvenile vegetative stage",
+      "parents": [
+        "PO:0007134"
+      ],
+      "synonyms": [
+        "juvenile phase"
+      ],
+      "definition": "Early vegetative phase when the shoot apex is incompetent to flower.",
+      "relations": []
+    },
+    {
+      "po_id": "PO:0007113",
+      "class_id": "onto:po_0007113",
+      "name": "adult vegetative stage",
+      "parents": [
+        "PO:0007134"
+      ],
+      "synonyms": [
+        "adult vegetative phase"
+      ],
+      "definition": "Mature vegetative phase competent to respond to floral induction signals.",
+      "relations": [
+        {
+          "predicate": "preceded_by",
+          "target": "PO:0007112"
+        }
+      ]
+    },
+    {
+      "po_id": "PO:0007130",
+      "class_id": "onto:po_0007130",
+      "name": "reproductive growth stage",
+      "parents": [
+        "PO:0007033"
+      ],
+      "synonyms": [
+        "reproductive phase"
+      ],
+      "definition": "Whole plant development after floral transition through fruit and seed maturation.",
+      "relations": [
+        {
+          "predicate": "preceded_by",
+          "target": "PO:0007134"
+        }
+      ]
+    },
+    {
+      "po_id": "PO:0007016",
+      "class_id": "onto:po_0007016",
+      "name": "whole plant flowering stage",
+      "parents": [
+        "PO:0007130"
+      ],
+      "synonyms": [
+        "flowering phase",
+        "bloom stage"
+      ],
+      "definition": "The reproductive stage when open flowers are present on the plant.",
+      "relations": []
+    },
+    {
+      "po_id": "PO:0007042",
+      "class_id": "onto:po_0007042",
+      "name": "whole plant fruit formation stage",
+      "parents": [
+        "PO:0007130"
+      ],
+      "synonyms": [
+        "fruiting stage"
+      ],
+      "definition": "The reproductive stage during which fertilized ovaries expand into fruits.",
+      "relations": [
+        {
+          "predicate": "preceded_by",
+          "target": "PO:0007016"
+        }
+      ]
+    },
+    {
+      "po_id": "PO:0007010",
+      "class_id": "onto:po_0007010",
+      "name": "whole plant fruit ripening stage",
+      "parents": [
+        "PO:0007130"
+      ],
+      "synonyms": [
+        "fruit maturation stage"
+      ],
+      "definition": "The stage when fruits complete physiological ripening.",
+      "relations": [
+        {
+          "predicate": "preceded_by",
+          "target": "PO:0007042"
+        }
+      ]
+    },
+    {
+      "po_id": "PO:0007017",
+      "class_id": "onto:po_0007017",
+      "name": "senescence stage",
+      "parents": [
+        "PO:0007033"
+      ],
+      "synonyms": [
+        "plant senescence"
+      ],
+      "definition": "The final developmental stage of controlled nutrient remobilization and aging.",
+      "relations": [
+        {
+          "predicate": "preceded_by",
+          "target": "PO:0007010"
+        }
+      ]
+    },
+    {
+      "po_id": "PO:0007615",
+      "class_id": "onto:po_0007615",
+      "name": "flower development stage",
+      "parents": [
+        "PO:0009012"
+      ],
+      "synonyms": [
+        "floral development stage"
+      ],
+      "definition": "A developmental stage of an individual flower from meristem initiation to anthesis.",
+      "relations": []
+    },
+    {
+      "po_id": "PO:0007600",
+      "class_id": "onto:po_0007600",
+      "name": "floral organ initiation stage",
+      "parents": [
+        "PO:0007615"
+      ],
+      "synonyms": [
+        "floral patterning stage"
+      ],
+      "definition": "Early flower development during which organ primordia initiate on the floral meristem.",
+      "relations": []
+    },
+    {
+      "po_id": "PO:0007601",
+      "class_id": "onto:po_0007601",
+      "name": "flower meristem initiation stage",
+      "parents": [
+        "PO:0007600"
+      ],
+      "synonyms": [
+        "Smyth stage 1",
+        "floral buttress stage"
+      ],
+      "definition": "Stage 1 of Arabidopsis flower development when the floral buttress arises on the IM flank.",
+      "relations": []
+    },
+    {
+      "po_id": "PO:0007602",
+      "class_id": "onto:po_0007602",
+      "name": "flower primordium separation stage",
+      "parents": [
+        "PO:0007600"
+      ],
+      "synonyms": [
+        "Smyth stage 2"
+      ],
+      "definition": "Stage 2 when the flower primordium separates from the inflorescence meristem.",
+      "relations": [
+        {
+          "predicate": "preceded_by",
+          "target": "PO:0007601"
+        }
+      ]
+    },
+    {
+      "po_id": "PO:0007603",
+      "class_id": "onto:po_0007603",
+      "name": "sepal primordium initiation stage",
+      "parents": [
+        "PO:0007600"
+      ],
+      "synonyms": [
+        "Smyth stage 3"
+      ],
+      "definition": "Stage 3 when four sepal primordia arise on the flanks of the floral meristem.",
+      "relations": [
+        {
+          "predicate": "preceded_by",
+          "target": "PO:0007602"
+        }
+      ]
+    },
+    {
+      "po_id": "PO:0007604",
+      "class_id": "onto:po_0007604",
+      "name": "sepal enclosure stage",
+      "parents": [
+        "PO:0007600"
+      ],
+      "synonyms": [
+        "Smyth stage 4"
+      ],
+      "definition": "Stage 4 when sepals grow to overlie the floral meristem dome.",
+      "relations": [
+        {
+          "predicate": "preceded_by",
+          "target": "PO:0007603"
+        }
+      ]
+    },
+    {
+      "po_id": "PO:0007605",
+      "class_id": "onto:po_0007605",
+      "name": "petal and stamen primordia initiation stage",
+      "parents": [
+        "PO:0007600"
+      ],
+      "synonyms": [
+        "Smyth stage 5"
+      ],
+      "definition": "Stage 5 when petal and stamen primordia arise inside the calyx.",
+      "relations": [
+        {
+          "predicate": "preceded_by",
+          "target": "PO:0007604"
+        }
+      ]
+    },
+    {
+      "po_id": "PO:0007606",
+      "class_id": "onto:po_0007606",
+      "name": "gynoecium initiation stage",
+      "parents": [
+        "PO:0007600"
+      ],
+      "synonyms": [
+        "Smyth stage 6"
+      ],
+      "definition": "Stage 6 when sepals enclose the bud and the central gynoecium begins as an open tube.",
+      "relations": [
+        {
+          "predicate": "preceded_by",
+          "target": "PO:0007605"
+        }
+      ]
+    },
+    {
+      "po_id": "PO:0007607",
+      "class_id": "onto:po_0007607",
+      "name": "stamen stalk formation stage",
+      "parents": [
+        "PO:0007615"
+      ],
+      "synonyms": [
+        "Smyth stage 7"
+      ],
+      "definition": "Stage 7 when medial stamens elongate and become stalked at their base.",
+      "relations": [
+        {
+          "predicate": "preceded_by",
+          "target": "PO:0007606"
+        }
+      ]
+    },
+    {
+      "po_id": "PO:0007608",
+      "class_id": "onto:po_0007608",
+      "name": "anther locule formation stage",
+      "parents": [
+        "PO:0007615"
+      ],
+      "synonyms": [
+        "Smyth stage 8"
+      ],
+      "definition": "Stage 8 when four locules become visible inside developing long anthers.",
+      "relations": [
+        {
+          "predicate": "preceded_by",
+          "target": "PO:0007607"
+        }
+      ]
+    },
+    {
+      "po_id": "PO:0007609",
+      "class_id": "onto:po_0007609",
+      "name": "petal elongation stage",
+      "parents": [
+        "PO:0007615"
+      ],
+      "synonyms": [
+        "Smyth stage 9"
+      ],
+      "definition": "Stage 9 when petal primordia become stalked and all floral organs rapidly elongate.",
+      "relations": [
+        {
+          "predicate": "preceded_by",
+          "target": "PO:0007608"
+        }
+      ]
+    },
+    {
+      "po_id": "PO:0007610",
+      "class_id": "onto:po_0007610",
+      "name": "petal level with stamens stage",
+      "parents": [
+        "PO:0007615"
+      ],
+      "synonyms": [
+        "Smyth stage 10"
+      ],
+      "definition": "Stage 10 when elongating petals reach the length of the lateral stamens.",
+      "relations": [
+        {
+          "predicate": "preceded_by",
+          "target": "PO:0007609"
+        }
+      ]
+    },
+    {
+      "po_id": "PO:0007611",
+      "class_id": "onto:po_0007611",
+      "name": "stigmatic papilla appearance stage",
+      "parents": [
+        "PO:0007615"
+      ],
+      "synonyms": [
+        "Smyth stage 11"
+      ],
+      "definition": "Stage 11 when stigmatic papillae appear on the tip of the gynoecium.",
+      "relations": [
+        {
+          "predicate": "preceded_by",
+          "target": "PO:0007610"
+        }
+      ]
+    },
+    {
+      "po_id": "PO:0007616",
+      "class_id": "onto:po_0007616",
+      "name": "anthesis stage",
+      "parents": [
+        "PO:0007615"
+      ],
+      "synonyms": [
+        "Smyth stage 12",
+        "flower opening stage"
+      ],
+      "definition": "Stage 12 when petals reach sepal length and the mature flower bud opens.",
+      "relations": [
+        {
+          "predicate": "preceded_by",
+          "target": "PO:0007611"
+        }
+      ]
+    },
+    {
+      "po_id": "PO:0001050",
+      "class_id": "onto:po_0001050",
+      "name": "leaf development stage",
+      "parents": [
+        "PO:0009012"
+      ],
+      "synonyms": [
+        "foliar development stage"
+      ],
+      "definition": "A development stage of an individual leaf from initiation to senescence.",
+      "relations": []
+    },
+    {
+      "po_id": "PO:0001051",
+      "class_id": "onto:po_0001051",
+      "name": "leaf initiation stage",
+      "parents": [
+        "PO:0001050"
+      ],
+      "synonyms": [
+        "leaf primordium emergence stage"
+      ],
+      "definition": "The stage when founder cells on the SAM flank form a leaf primordium.",
+      "relations": []
+    },
+    {
+      "po_id": "PO:0001052",
+      "class_id": "onto:po_0001052",
+      "name": "leaf expansion stage",
+      "parents": [
+        "PO:0001050"
+      ],
+      "synonyms": [
+        "blade morphogenesis stage"
+      ],
+      "definition": "The stage of rapid cell proliferation and plate/marginal meristem expansion.",
+      "relations": [
+        {
+          "predicate": "preceded_by",
+          "target": "PO:0001051"
+        }
+      ]
+    },
+    {
+      "po_id": "PO:0001054",
+      "class_id": "onto:po_0001054",
+      "name": "leaf senescence stage",
+      "parents": [
+        "PO:0001050"
+      ],
+      "synonyms": [
+        "foliar senescence"
+      ],
+      "definition": "The terminal stage of leaf chlorophyll breakdown and nutrient export.",
+      "relations": [
+        {
+          "predicate": "preceded_by",
+          "target": "PO:0001052"
+        }
+      ]
+    },
+    {
+      "po_id": "PO:0007520",
+      "class_id": "onto:po_0007520",
+      "name": "root development stage",
+      "parents": [
+        "PO:0009012"
+      ],
+      "synonyms": [
+        "root morphogenesis stage"
+      ],
+      "definition": "A developmental stage of a root from emergence through maturation.",
+      "relations": []
+    },
+    {
+      "po_id": "PO:0007521",
+      "class_id": "onto:po_0007521",
+      "name": "primary root emergence stage",
+      "parents": [
+        "PO:0007520"
+      ],
+      "synonyms": [
+        "radicle protrusion stage"
+      ],
+      "definition": "The stage when the embryonic radicle breaks through the seed coat.",
+      "relations": []
+    },
+    {
+      "po_id": "PO:0007522",
+      "class_id": "onto:po_0007522",
+      "name": "lateral root initiation stage",
+      "parents": [
+        "PO:0007520"
+      ],
+      "synonyms": [
+        "pericycle founder stage"
+      ],
+      "definition": "The stage when root pericycle cells divide to form a lateral root primordium.",
+      "relations": [
+        {
+          "predicate": "preceded_by",
+          "target": "PO:0007521"
+        }
+      ]
+    },
+    {
+      "po_id": "PO:0001002",
+      "class_id": "onto:po_0001002",
+      "name": "fruit development stage",
+      "parents": [
+        "PO:0009012"
+      ],
+      "synonyms": [
+        "carpel maturation stage"
+      ],
+      "definition": "The stage spanning ovary fertilization through pericarp maturation.",
+      "relations": []
+    },
+    {
+      "po_id": "PO:0001170",
+      "class_id": "onto:po_0001170",
+      "name": "seed development stage",
+      "parents": [
+        "PO:0009012"
+      ],
+      "synonyms": [
+        "seed maturation stage"
+      ],
+      "definition": "The stage spanning ovule fertilization through mature dry seed formation.",
+      "relations": []
+    },
+    {
+      "po_id": "PO:0007631",
+      "class_id": "onto:po_0007631",
+      "name": "embryo development stage",
+      "parents": [
+        "PO:0009012"
+      ],
+      "synonyms": [
+        "embryogenesis"
+      ],
+      "definition": "The stage spanning zygote division through mature plant embryo formation.",
+      "relations": []
+    },
+    {
+      "po_id": "PO:0025500",
+      "class_id": "onto:po_0025500",
+      "name": "vascular tissue differentiation stage",
+      "parents": [
+        "PO:0009012"
+      ],
+      "synonyms": [
+        "xylogenesis and phloemogenesis"
+      ],
+      "definition": "The stage when procambium differentiates into xylem and phloem elements.",
+      "relations": []
+    },
+    {
+      "po_id": "PO:0001007",
+      "class_id": "onto:po_0001007",
+      "name": "pollen maturation stage",
+      "parents": [
+        "PO:0009012"
+      ],
+      "synonyms": [
+        "microgametogenesis"
+      ],
+      "definition": "The stage when microspores inside anther locules mature into pollen grains.",
+      "relations": []
+    }
+  ]
+}

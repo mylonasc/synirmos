@@ -5,27 +5,27 @@ Demonstrates Synirmos 0.6.1 + GestaltDB 0.18.1 end-to-end with **zero direct
 complete 15-chapter public-domain novel (360,867 bytes):
 
 1. Full-novel capture, parsing, and deterministic chunking via
-   ``Synirmos.open()`` and ``KnowledgeStore.ingest_document()``.
+   ``KnowledgeBase.open()`` and ``KnowledgeBase.ingest_document()``.
 2. Drammar narrative ontology (22 classes, 30 object properties with native
    ``Transitive``, ``Symmetric``, ``InverseOf``, and ``PropertyChain`` axioms,
    plus typed ``DatatypeProperty`` attributes) exported as canonical
    ``drammar.ttl`` + ``drammar.policy.json`` and published via
-   ``kg.ontologies.publish()``.
+   ``kb.publish_ontology()``.
 3. Two versioned, pinned ``RulePack`` artifacts published via
-   ``kg.publish_rule_pack()`` (narrative BDI/OCC/detective rules and
-   spatio-temporal alibi rules).
+   ``publish_items()`` + ``RulePackMapper`` (narrative BDI/OCC/detective rules
+   and spatio-temporal alibi rules).
 4. Closed-world extraction validation, explicit invalid-triple rejection, and
-   durable staging/review via ``KnowledgePublisher`` (``kg.publisher()``).
+   durable staging/review via ``KnowledgeStaging`` (``kb.staging()``).
 5. Single-store bitemporal detective deduction (Ch. 12 vs. Ch. 13 portrait
-   revelation) via persisted reviewed ``SameAs`` (``kg.merge_entities()``) and
+   revelation) via persisted reviewed ``SameAs`` (``kb.merge_entities()``) and
    read-time ``EqualityPolicy`` — zero second store needed.
 6. Graph-backed spatio-temporal alibi reasoning via
-   ``Session.reasoning().evaluate_range()`` directly over October 1889
+   ``kb.reasoning(session).evaluate_range()`` directly over October 1889
    story-world ``ValidInterval`` edges (Ch. 5 vs. Ch. 15 flashback).
 7. Native epistemic dramatic irony via ``epistemic_world`` /
-   ``holder_agent_id`` + ``kg.publish_world_accessibility()`` +
-   ``Session.reasoning().evaluate_epistemic()``.
-8. Reviewed cross-chapter synthesis via ``kg.record_synthesis()`` and scoped
+   ``holder_agent_id`` + ``WorldAccessMapper`` +
+   ``kb.reasoning(session).evaluate_epistemic()``.
+8. Reviewed cross-chapter synthesis via ``record_reviewed_synthesis()`` and scoped
    cited retrieval with opt-in ``include_inferred=True``.
 9. Two extraction flows share the identical ``propose`` -> validate -> review
    -> publish -> retrieve seam over the same scene chunks:
@@ -107,6 +107,7 @@ except ImportError:  # pragma: no cover - direct script execution
         write_explorer_html,
     )
 
+from synirmos import KnowledgeBase
 from synirmos.core.contracts import ArtifactSpec, json_fingerprint
 from synirmos.core.documents import SourceSpan
 from synirmos.core.extraction import (
@@ -128,19 +129,21 @@ from synirmos.core.reasoning import (
 )
 from synirmos.core.supports import ReviewedEqualityMerge
 from synirmos.core.synthesis import SynthesisClaim, SynthesisDecision, SynthesisSpan
-from synirmos.core.temporal import ReadPoint, RevisionTiming, ValidInterval
+from synirmos.core.temporal import RevisionTiming, ValidInterval
 from synirmos.extraction.gliner import CPU_TEST_MODEL_ID
-from synirmos.facade import IngestedDocument, KnowledgePublisher, KnowledgeStore
-from synirmos.governance import Synirmos, TrustedAccess
 from synirmos.parsing.chunking import ChunkingSettings, LangChainChunker
 from synirmos.parsing.text import TextParser
 from synirmos.processing.ontology.gliner import gliner_for_release
 from synirmos.resolution import ResolutionMap
+from synirmos.retrieval.retriever import retrieve
+from synirmos.runtime.synthesis import record_reviewed_synthesis
+from synirmos.staging import KnowledgeStaging
+from synirmos.storage.composition import publish_items
+from synirmos.storage.document_ingest import IngestedDocument
 from synirmos.storage.mappings.accessibility import WorldAccessMapper
-from synirmos.storage.mappings.equality import EqualityMapper
+from synirmos.storage.mappings.ontology import GraphOntologyContextProvider
 from synirmos.storage.mappings.rule_pack import RulePackMapper
 from synirmos.storage.mappings.synthesis import SynthesisMapper
-from synirmos.storage.write_policy import WritePolicy
 
 ASSET_PATH = Path(__file__).resolve().parent / "assets" / "hound_of_the_baskervilles.txt"
 NOVEL_SHA256 = "3c3e43511782f4be9a74587b2ffdc4d69fd6b982b572659375b6d41a4acb7f2b"
@@ -329,41 +332,40 @@ def _find_chunk_for_scene(ingested: IngestedDocument, scene: SceneAnnotation):
     )
 
 
-def _store_sources_and_collections(*, flow: str) -> tuple[tuple[str, ...], tuple[str, ...]]:
-    """All finite source instances and collection IDs owned by this single LMDB store."""
+def _publish_rule_pack(kb: KnowledgeBase, pack) -> str:
+    """Persist one versioned RulePack into the workspace graph."""
 
-    rule_mapper = RulePackMapper()
-    eq_mapper = EqualityMapper()
-    access_mapper = WorldAccessMapper()
-    synth_mapper = SynthesisMapper()
-    # Least privilege: only the resolved source the selected flow actually writes.
-    resolved_source = RESOLVED_SOURCE if flow == "fixture" else GLINER_SOURCE
-    sources = (
-        "ontology:releases",
-        DOC_SOURCE,
-        resolved_source,
-        rule_mapper.source_instance,
-        eq_mapper.source_instance,
-        access_mapper.source_instance,
-        synth_mapper.source_instance,
+    mapper = RulePackMapper()
+    pack_id = mapper.identifier(pack)
+    publish_items(
+        kb.graph,
+        (mapper.project(pack),),
+        mapper=mapper,
+        run_id=RUN_ID,
+        capture_id=pack_id,
     )
-    collections = (
-        *KnowledgeStore.collections_for(
-            DOC_SOURCE,
-            include_ontology=True,
-            include_resolved=True,
-            resolved_source=resolved_source,
-        ),
-        rule_mapper.collection_id,
-        eq_mapper.collection_id,
-        access_mapper.collection_id,
-        synth_mapper.collection_id,
+    return pack_id
+
+
+def _publish_world_accessibility(
+    kb: KnowledgeBase, link: WorldAccessibility, timing: RevisionTiming
+) -> str:
+    """Persist one modal WorldAccessibility link into the workspace graph."""
+
+    mapper = WorldAccessMapper()
+    entity = mapper.project(link, timing)
+    publish_items(
+        kb.graph,
+        (entity,),
+        mapper=mapper,
+        run_id=RUN_ID,
+        capture_id=entity.entity_id,
     )
-    return sources, collections
+    return entity.entity_id
 
 
 def _demo_schema_rejection(
-    publisher: KnowledgePublisher,
+    staging: KnowledgeStaging,
     ingested_ch2: IngestedDocument,
     scene: SceneAnnotation,
     session,
@@ -408,8 +410,8 @@ def _demo_schema_rejection(
                 ),
             )
 
-    proposal = publisher.propose(
-        ingested_ch2, InvalidTripleExtractor(), session=session, span=chunk
+    proposal = staging.propose(
+        ingested_ch2, InvalidTripleExtractor(), scope=session.scope, target=chunk
     )
     assert proposal.candidates.relations == (), "Invalid domain triple must be rejected"
     assert proposal.gaps, "Rejected triple must emit an explicit CoverageGap"
@@ -452,11 +454,10 @@ def _link_same_character_mentions(
 
 
 def _run_gliner_pass(
-    kg,
+    kb: KnowledgeBase,
     *,
     published,
-    policy: WritePolicy,
-    access: TrustedAccess,
+    read_limits: ReadLimits,
     scene_chunks: dict[str, tuple[IngestedDocument, object]],
     scenes: tuple[SceneAnnotation, ...],
     options: GlinerOptions,
@@ -472,10 +473,9 @@ def _run_gliner_pass(
     drops and gaps are simply reported as observed.
     """
 
-    publisher = kg.publisher(
-        ontology=published,
-        policy=policy,
-        staging_path=root / "staging" / "gliner_staging.jsonl",
+    staging = kb.staging(
+        root / "staging" / "gliner_staging.jsonl",
+        release=published,
         resolution=ResolutionMap(),
         source_instance=GLINER_SOURCE,
     )
@@ -505,14 +505,17 @@ def _run_gliner_pass(
     scenes_with_candidates = 0
     entities_published = 0
     relations_published = 0
-    with kg.session(
-        ontology=published,
-        access=access,
-        known_at=ReadPoint(valid_time=OCT_15, info_horizon=READING_BASE + timedelta(days=15)),
+    with kb.read_view(
+        valid_time=OCT_15,
+        info_horizon=READING_BASE + timedelta(days=15),
+        ontology_release=published.activation_id,
+        limits=read_limits,
     ) as gliner_session:
         for scene in scenes:
             ingested, chunk = scene_chunks[scene.scene_id]
-            proposal = publisher.propose(ingested, extractor, session=gliner_session, span=chunk)
+            proposal = staging.propose(
+                ingested, extractor, scope=gliner_session.scope, target=chunk
+            )
             report = extractor.report
             for key in report_totals:
                 report_totals[key] += getattr(report, key)
@@ -538,16 +541,23 @@ def _run_gliner_pass(
                         "candidate is byte-grounded and schema-admissible."
                     ),
                 )
-                publisher.publish(proposal, decision=decision, prepare_reads=False)
-        publisher.prepare_reads()
+                staging.apply(proposal, decision=decision, prepare_reads=False)
+        kb.graph.prepare_reads()
 
-    with kg.session(
-        ontology=published,
-        access=access,
-        known_at=ReadPoint(valid_time=OCT_15, info_horizon=READING_BASE + timedelta(days=15)),
+    with kb.read_view(
+        valid_time=OCT_15,
+        info_horizon=READING_BASE + timedelta(days=15),
+        ontology_release=published.activation_id,
+        limits=read_limits,
     ) as retrieval_session:
-        retrieval = retrieval_session.retrieve(
-            "Sherlock Holmes", top_k=3, max_hops=2, include_inferred=False
+        retrieval = retrieve(
+            "Sherlock Holmes",
+            retrieval_session.scope,
+            reader=retrieval_session.reader,
+            ontology=GraphOntologyContextProvider(),
+            top_k=3,
+            max_hops=2,
+            include_inferred=False,
         )
     return {
         "model_id": extractor.model_id,
@@ -620,25 +630,9 @@ def run_example(
     if gliner is not None:
         _require_gliner_extra(gliner)
 
-    flow = "fixture" if gliner is None else "gliner-cpu"
     raw_novel, chapters = load_novel_chapters()
     _, onto_doc = build_drammar_document(at=ONTOLOGY_AT)
-    sources, collections = _store_sources_and_collections(flow=flow)
-    policy = WritePolicy(
-        principal_id=REVIEWER_ID,
-        authorization_fingerprint=json_fingerprint(REVIEWER_ID),
-        source_instances=sources,
-        collection_ids=collections,
-        approvals=(ApprovalStatus.APPROVED,),
-    )
-    access = TrustedAccess(
-        principal_id="analyst:holmes",
-        authorization_fingerprint=json_fingerprint("analyst:holmes"),
-        source_instances=sources,
-        collection_ids=collections,
-        approvals=(ApprovalStatus.APPROVED,),
-        limits=ReadLimits(max_results=10_000, max_output_bytes=32_000_000),
-    )
+    read_limits = ReadLimits(max_results=10_000, max_output_bytes=32_000_000)
 
     def _run_in(root: Path) -> dict:
         export_dir = root / "ontology_export"
@@ -649,11 +643,11 @@ def run_example(
             max_source_bytes=16 * 1024 * 1024,
         )
 
-        with Synirmos.open(store_dir, run_id=RUN_ID) as kg:
+        with KnowledgeBase.open(store_dir, run_id=RUN_ID) as kg:
             # 1. Publish Drammar ontology bundle + export canonical Turtle/JSON pair.
-            published = kg.ontologies.publish(onto_doc, at=ONTOLOGY_AT, policy=policy)
+            published = kg.publish_ontology(onto_doc, at=ONTOLOGY_AT, created_by=REVIEWER_ID)
             compiled = compile_drammar_native(published.release)
-            ttl_path, manifest_path = kg.ontologies.export(onto_doc, export_dir, "drammar")
+            ttl_path, manifest_path = onto_doc.write(export_dir, "drammar")
 
             # 2. Publish both versioned RulePacks (narrative BDI/OCC + spatio-temporal alibi).
             narrative_pack = build_narrative_rule_pack(
@@ -662,8 +656,8 @@ def run_example(
             alibi_pack = build_alibi_rule_pack(
                 ontology_activation=published.activation_id, created_at=ONTOLOGY_AT
             )
-            narrative_pack_id = kg.publish_rule_pack(narrative_pack, policy=policy)
-            alibi_pack_id = kg.publish_rule_pack(alibi_pack, policy=policy)
+            narrative_pack_id = _publish_rule_pack(kg, narrative_pack)
+            alibi_pack_id = _publish_rule_pack(kg, alibi_pack)
 
             # 3. Ingest all 15 chapters of *The Hound of the Baskervilles* via ingest_document().
             parser = TextParser()
@@ -678,7 +672,6 @@ def run_example(
                     f"Chapter {chapter.number}: {chapter.title}",
                     chapter.text,
                     source_instance=DOC_SOURCE,
-                    policy=policy,
                     timing=_chapter_timing(chapter.number),
                     parser=parser,
                     chunker=chunker,
@@ -718,8 +711,7 @@ def run_example(
                 summary["gliner"] = _run_gliner_pass(
                     kg,
                     published=published,
-                    policy=policy,
-                    access=access,
+                    read_limits=read_limits,
                     scene_chunks=scene_chunks,
                     scenes=scenes,
                     options=gliner,
@@ -730,30 +722,28 @@ def run_example(
             # ---- Hard-coded flow (CLI --fixture): curated proposals + full showcase ----
 
             # 5. Propose & validate all 14 Drammar scenes + demonstrate closed-world rejection.
-            publisher = kg.publisher(
-                ontology=published,
-                policy=policy,
-                staging_path=staging_path,
+            staging = kg.staging(
+                staging_path,
+                release=published,
                 source_instance=RESOLVED_SOURCE,
             )
             proposals: list[tuple[SceneAnnotation, object]] = []
-            with kg.session(
-                ontology=published,
-                access=access,
-                known_at=ReadPoint(
-                    valid_time=OCT_15, info_horizon=READING_BASE + timedelta(days=15)
-                ),
+            with kg.read_view(
+                valid_time=OCT_15,
+                info_horizon=READING_BASE + timedelta(days=15),
+                ontology_release=published.activation_id,
+                limits=read_limits,
             ) as ingest_session:
                 schema_rejection_gaps = _demo_schema_rejection(
-                    publisher, ingested_by_chapter[2], scenes[1], ingest_session
+                    staging, ingested_by_chapter[2], scenes[1], ingest_session
                 )
                 for scene in scenes:
                     ingested, chunk = scene_chunks[scene.scene_id]
-                    proposal = publisher.propose(
+                    proposal = staging.propose(
                         ingested,
                         DrammarNarrativeExtractor(scene),
-                        session=ingest_session,
-                        span=chunk,
+                        scope=ingest_session.scope,
+                        target=chunk,
                     )
                     if proposal.gaps:
                         raise AssertionError(
@@ -764,12 +754,11 @@ def run_example(
             # 6. Register conservative mention resolution (Stapleton != Rodger Baskerville!)
             #    and publish approved proposals at each chapter's reading horizon.
             resolution, canonical_by_role, names_by_id = _link_same_character_mentions(
-                publisher.resolution, proposals
+                staging.resolution, proposals
             )
-            publisher = kg.publisher(
-                ontology=published,
-                policy=policy,
-                staging_path=staging_path,
+            staging = kg.staging(
+                staging_path,
+                release=published,
                 resolution=resolution,
                 source_instance=RESOLVED_SOURCE,
             )
@@ -781,20 +770,20 @@ def run_example(
                     decided_at=READING_BASE + timedelta(days=scene.chapter),
                     rationale=f"Verified Drammar extraction for {scene.scene_id}.",
                 )
-                publisher.publish(proposal, decision=decision, prepare_reads=False)
+                staging.apply(proposal, decision=decision, prepare_reads=False)
 
             # 7. Publish Watson's belief accessibility link at Ch. 7's reading clock.
-            kg.publish_world_accessibility(
+            _publish_world_accessibility(
+                kg,
                 WorldAccessibility(
                     from_world="world",
                     to_world=WATSON_BELIEF_WORLD,
                     agent="agent:watson",
                     kind="belief",
                 ),
-                timing=_chapter_timing(7),
-                policy=policy,
+                _chapter_timing(7),
             )
-            publisher.prepare_reads()
+            kg.graph.prepare_reads()
 
             # 8. Chapter 13 Portrait Revelation: persist a reviewed in-store SameAs link
             #    between Jack Stapleton and Rodger Baskerville Line (NO second store!).
@@ -806,7 +795,6 @@ def run_example(
             barrymore_id = canonical_by_role["agent:barrymore"]
             shadow_id = canonical_by_role["action:regent_street_shadowing"]
 
-            review_policy = policy.model_copy(update={"ontology_release": published.activation_id})
             ch13_review_at = READING_BASE + timedelta(days=13, hours=12)
             merge_decision = ReviewedEqualityMerge(
                 left_id=stapleton_id,
@@ -822,13 +810,13 @@ def run_example(
                     ),
                 ),
             )
-            with kg.session(
-                ontology=published,
-                access=access,
-                known_at=ReadPoint(valid_time=OCT_15, info_horizon=ch13_review_at),
-            ) as merge_session:
-                kg.merge_entities(merge_session, merge_decision, policy=review_policy)
-            publisher.prepare_reads()
+            kg.merge_entities(
+                merge_decision,
+                ontology_release=published.activation_id,
+                valid_time=OCT_15,
+                info_horizon=ch13_review_at,
+                read_limits=read_limits,
+            )
 
             # 9. Record cross-chapter reviewed synthesis (Ch. 2 footprints + Ch. 13 portrait)
             #    from a fresh head-pinned review session.
@@ -866,33 +854,36 @@ def run_example(
                     rationale="Approved cross-chapter synthesis of Ch. 2 and Ch. 13 spans.",
                 ),
             )
-            with kg.session(
-                ontology=published,
-                access=access,
-                known_at=ReadPoint(valid_time=OCT_15, info_horizon=ch13_review_at),
+            synth_mapper = SynthesisMapper()
+            with kg.read_view(
+                valid_time=OCT_15,
+                info_horizon=ch13_review_at,
+                ontology_release=published.activation_id,
+                limits=read_limits,
             ) as synth_session:
-                kg.record_synthesis(
-                    synth_session,
+                ont_ctx = GraphOntologyContextProvider().select_pinned(reader=synth_session.reader)
+                record_reviewed_synthesis(
                     synthesis_decision,
+                    reader=synth_session.reader,
+                    ontology=ont_ctx,
                     revisions=frozen_reads,
-                    policy=review_policy,
+                    mapper=synth_mapper,
+                    writer=kg.graph.writer(profile=synth_mapper.profile),
+                    run_id=RUN_ID,
                 )
-            publisher.prepare_reads()
+            kg.graph.prepare_reads()
 
             # 10. Single-store bitemporal reasoning: Ch. 12 (pre-revelation) vs. Ch. 15 (post).
             def _eval_narrative(*, chapter_horizon: int, use_equality: bool):
-                point = ReadPoint(
+                with kg.read_view(
                     valid_time=OCT_15,
                     info_horizon=READING_BASE + timedelta(days=chapter_horizon),
-                )
-                with kg.session(
-                    ontology=published,
-                    access=access,
-                    known_at=point,
+                    ontology_release=published.activation_id,
                     rule_pack_id=narrative_pack_id,
+                    limits=read_limits,
                 ) as session:
-                    res = session.reasoning(
-                        frozen_reads=frozen_reads, limits=reasoning_limits
+                    res = kg.reasoning(
+                        session, frozen_reads=frozen_reads, limits=reasoning_limits
                     ).evaluate(equality=EqualityPolicy() if use_equality else None)
                 rep_map = {
                     member: eq_cls.representative
@@ -939,20 +930,17 @@ def run_example(
             }
 
             def _eval_alibi(*, chapter_horizon: int) -> list[dict]:
-                point = ReadPoint(
+                out = []
+                with kg.read_view(
                     valid_time=OCT_1,
                     info_horizon=READING_BASE + timedelta(days=chapter_horizon),
-                )
-                out = []
-                with kg.session(
-                    ontology=published,
-                    access=access,
-                    known_at=point,
+                    ontology_release=published.activation_id,
                     rule_pack_id=alibi_pack_id,
                     event_end=OCT_6,
+                    limits=read_limits,
                 ) as session:
-                    rng = session.reasoning(
-                        frozen_reads=frozen_reads, limits=reasoning_limits
+                    rng = kg.reasoning(
+                        session, frozen_reads=frozen_reads, limits=reasoning_limits
                     ).evaluate_range(window=ValidInterval(start=OCT_1, end=OCT_6))
                     for item in rng.inferred:
                         if item.fact.predicate not in (
@@ -987,15 +975,14 @@ def run_example(
             sibling_fact = GroundFact(
                 subject=beryl_id, predicate="onto:sibling_of", object=stapleton_id
             )
-            with kg.session(
-                ontology=published,
-                access=access,
-                known_at=ReadPoint(
-                    valid_time=OCT_15, info_horizon=READING_BASE + timedelta(days=15)
-                ),
+            with kg.read_view(
+                valid_time=OCT_15,
+                info_horizon=READING_BASE + timedelta(days=15),
+                ontology_release=published.activation_id,
+                limits=read_limits,
             ) as final_session:
-                reasoner = final_session.reasoning(
-                    frozen_reads=frozen_reads, limits=reasoning_limits
+                reasoner = kg.reasoning(
+                    final_session, frozen_reads=frozen_reads, limits=reasoning_limits
                 )
                 watson_believes = reasoner.evaluate_epistemic(
                     EpistemicQuery(
@@ -1008,14 +995,21 @@ def run_example(
                 world_truth = reasoner.evaluate_epistemic(
                     EpistemicQuery(fact=sibling_fact, world="world")
                 )
-                retrieval_hound = final_session.retrieve(
+                ont_provider = GraphOntologyContextProvider()
+                retrieval_hound = retrieve(
                     "footprints of a gigantic hound",
+                    final_session.scope,
+                    reader=final_session.reader,
+                    ontology=ont_provider,
                     top_k=3,
                     max_hops=2,
                     include_inferred=True,
                 )
-                retrieval_portrait = final_session.retrieve(
+                retrieval_portrait = retrieve(
                     "With designs upon the succession.",
+                    final_session.scope,
+                    reader=final_session.reader,
+                    ontology=ont_provider,
                     top_k=3,
                     max_hops=2,
                     include_inferred=True,
@@ -1089,7 +1083,7 @@ def run_example(
                 ui_payload = collect_explorer_payload(
                     kg=kg,
                     published=published,
-                    access=access,
+                    read_limits=read_limits,
                     narrative_pack_id=narrative_pack_id,
                     reading_base=READING_BASE,
                     oct_15=OCT_15,

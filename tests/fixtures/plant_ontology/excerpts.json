@@ -1,0 +1,76 @@
+{
+  "excerpts": [
+    {
+      "excerpt_id": "ex01_flower_smyth_early",
+      "source": "PMC159928-paraphrase",
+      "title": "Early Arabidopsis Floral Meristem Initiation",
+      "text": "In Arabidopsis thaliana, each floral meristem develops from the flank of the inflorescence meristem during Smyth stage 1. At Smyth stage 2, the flower primordium separates cleanly from the apex, and sepal primordia initiate at stage 3 before enclosing the floral bud at stage 4."
+    },
+    {
+      "excerpt_id": "ex02_flower_smyth_late",
+      "source": "PMC159928-paraphrase",
+      "title": "Stamen, Petal and Gynoecium Maturation",
+      "text": "During Smyth stage 5, petal primordia and stamen primordia emerge inside the calyx. At stage 6, the central gynoecium initiates as an open cylinder, while four pollen sacs become distinct inside each anther by stage 8. Stigmatic papillae appear on the stigma at stage 11 just before anthesis opens the mature flower."
+    },
+    {
+      "excerpt_id": "ex03_sam_maintenance",
+      "source": "PMC7216077-paraphrase",
+      "title": "Shoot Apical Meristem Zones and Axillary Branches",
+      "text": "The shoot apical meristem (SAM) sustains indeterminate aerial growth through a slowly dividing central zone overlying the rib meristem and surrounded by the peripheral zone. Founder cells in the peripheral zone generate each leaf primordium, whereas an axillary meristem in the leaf axil develops into an axillary bud."
+    },
+    {
+      "excerpt_id": "ex04_sam_transition",
+      "source": "PMC7216077-paraphrase",
+      "title": "Floral Transition of the Vegetative Apex",
+      "text": "Upon floral induction in the adult vegetative stage, the SAM transforms into an inflorescence meristem that drives the reproductive growth stage. Auxin maxima on the inflorescence meristem flank specify each flower primordium, shifting the plant toward the whole plant flowering stage."
+    },
+    {
+      "excerpt_id": "ex05_ram_zones",
+      "source": "PMC11878784-paraphrase",
+      "title": "Arabidopsis Root Apical Meristem Zoning",
+      "text": "The root apical meristem (RAM) is shielded by the root cap and organized around the quiescent center inside the root stem cell niche. Cells exit the root meristematic zone into the adjacent root elongation zone and then enter the root differentiation zone, where epidermis cells form each root hair."
+    },
+    {
+      "excerpt_id": "ex06_root_branching",
+      "source": "PMC11878784-paraphrase",
+      "title": "Stele Organization and Lateral Root Initiation",
+      "text": "Inside the primary root, the endodermis borders the central stele and regulates radial solute flow. During the lateral root initiation stage, founder cells in the pericycle divide to establish a new lateral root that expands the root system."
+    },
+    {
+      "excerpt_id": "ex07_vascular_tissue",
+      "source": "wiki:Vascular_tissue-paraphrase",
+      "title": "Primary and Secondary Vascular Differentiation",
+      "text": "Vascular tissue differentiates from the procambium during the vascular tissue differentiation stage into primary xylem and primary phloem. In woody stems, the vascular cambium develops from procambial initials and produces secondary xylem inward and secondary phloem outward."
+    },
+    {
+      "excerpt_id": "ex08_xylem_phloem_cells",
+      "source": "wiki:Vascular_tissue-paraphrase",
+      "title": "Conducting Cells of Xylem and Phloem",
+      "text": "Within xylem, lignified tracheary elements such as vessel elements and tracheids conduct water upward from the root system. In phloem, each sieve tube element depends on an adjacent companion cell for metabolic support while transporting sugars."
+    },
+    {
+      "excerpt_id": "ex09_leaf_anatomy",
+      "source": "wiki:Leaf-paraphrase",
+      "title": "Leaf Blade Morphogenesis and Mesophyll Layers",
+      "text": "A vascular leaf develops from a leaf primordium through the leaf expansion stage, driven by the plate meristem and marginal meristem. Its leaf lamina connects to the stem node via a petiole and contains palisade mesophyll and spongy mesophyll bounded by epidermis with stomatal complexes and guard cells."
+    },
+    {
+      "excerpt_id": "ex10_fruit_seed",
+      "source": "PMC3583023-paraphrase",
+      "title": "Fruit Pericarp Layers and Seed Embryo Anatomy",
+      "text": "After fertilization, a fruit develops from the plant ovary, forming a pericarp composed of exocarp, mesocarp, and endocarp. Each seed develops from a plant ovule and encloses a plant embryo with cotyledons, hypocotyl, and radicle surrounded by endosperm and a protective seed coat."
+    },
+    {
+      "excerpt_id": "ex11_comparative_po",
+      "source": "PMC3583023-paraphrase",
+      "title": "Comparative Homology Across Angiosperms",
+      "text": "Comparative plant anatomy aligns the Brassicaceae silique of Arabidopsis with the grass caryopsis as homologous subtypes of fruit. Similarly, the floral calyx and corolla form the perianth, while the stamen and carpel represent specialized floral phyllomes that participate in the whole plant flowering stage."
+    },
+    {
+      "excerpt_id": "ex12_ambiguous_mentions",
+      "source": "wiki:Plant_anatomy-paraphrase",
+      "title": "Ambiguous Meristem and Cambium Mentions",
+      "text": "In cross-section, the meristem produces new dermal and ground tissues including parenchyma, collenchyma, and sclerenchyma. Secondary thickening along the stem depends on cambium activity, while the SAM and RAM maintain polar organogenesis from seed germination stage through senescence stage."
+    }
+  ]
+}

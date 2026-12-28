@@ -1,5 +1,7 @@
 """Map a bounded parser result to evidence, nodes and edges in one native batch."""
 
+from collections.abc import Sequence
+
 from ...core.context import EvidenceRecord
 from ...core.contracts import ArtifactSpec, canonical_json, contract_id, json_fingerprint
 from ...core.documents import SourceSpan
@@ -14,6 +16,7 @@ from ...core.graph import (
 )
 from ...parsing.enrichment import NativePassage
 from .evidence import EvidenceMapper
+from .local_ontology import CHUNK_LABEL as DEFINITION_CHUNK_LABEL
 from .local_ontology import LABEL as DEFINITION_LABEL
 
 _MAPPING = ArtifactSpec(
@@ -22,7 +25,7 @@ _MAPPING = ArtifactSpec(
     config_fingerprint=json_fingerprint("structural-enrichment-v2"),
 )
 OBSERVATION_LABEL = "EnrichmentObservation"
-_LABELS = {"Evidence", "Chunk", OBSERVATION_LABEL, DEFINITION_LABEL}
+_LABELS = {"Evidence", "Chunk", OBSERVATION_LABEL, DEFINITION_LABEL, DEFINITION_CHUNK_LABEL}
 
 
 def observation_id(source_instance: str, revision_id: str) -> str:
@@ -88,7 +91,7 @@ def map_enrichment(
     run_id,
     limits,
     ontology_fingerprint: str | None = None,
-    definition: EntityWrite | None = None,
+    definition: EntityWrite | Sequence[EntityWrite] | None = None,
     observation_metadata: dict | None = None,
 ):
     """Validate and pack one observation. Refuse oversized input before any commit."""
@@ -265,11 +268,18 @@ def map_enrichment(
             ),
         )
     )
-    total_writes = len(evidence) + len(nodes) + len(edges) + (1 if definition is not None else 0)
+    if definition is None:
+        def_writes: tuple[EntityWrite, ...] = ()
+    elif isinstance(definition, EntityWrite):
+        def_writes = (definition,)
+    else:
+        def_writes = tuple(definition)
+    total_writes = len(evidence) + len(nodes) + len(edges) + len(def_writes)
     if total_writes > limits.max_records:
         raise ValueError(
             "Enrichment exceeds the native write record limit; use a smaller observation"
         )
+    has_def_chunks = any(DEFINITION_CHUNK_LABEL in item.labels for item in def_writes)
     profile = GraphProfile(
         profile_id="enrichment",
         version="1",
@@ -279,6 +289,7 @@ def map_enrichment(
             "Evidence",
             *(n.labels[0] for n in nodes),
             *((DEFINITION_LABEL,) if ontology_fingerprint is not None else ()),
+            *((DEFINITION_CHUNK_LABEL,) if has_def_chunks else ()),
         ),
         predicates=tuple(e.predicate_id for e in edges.values()),
     )
@@ -287,7 +298,7 @@ def map_enrichment(
     )
     return profile, GraphWriteBatch(
         context=context,
-        entities=(*evidence.values(), *nodes, *((definition,) if definition is not None else ())),
+        entities=(*evidence.values(), *nodes, *def_writes),
         relationships=tuple(edges.values()),
         limits=limits,
     )

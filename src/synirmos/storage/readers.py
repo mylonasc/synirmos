@@ -12,7 +12,7 @@ from ..core.context import ContextRequest, ContextResult
 from ..core.contracts import ArtifactSpec, json_fingerprint
 from ..core.graph import (
     EntityRecord,
-    GraphScope,
+    ReadView,
     RelationshipRecord,
     SnapshotPin,
     WriteOperation,
@@ -146,7 +146,7 @@ def current_commit(store, point: ReadPoint, graph_profile_fingerprint: str) -> i
 class GestaltScopedReader:
     """Borrow authenticated history/audit reads from an owned native snapshot."""
 
-    def __init__(self, store, scope: GraphScope, snapshot, view) -> None:
+    def __init__(self, store, scope: ReadView, snapshot, view) -> None:
         self._store, self._scope = store, scope
         self._snapshot, self._view = snapshot, view
         self._closed = False
@@ -161,7 +161,7 @@ class GestaltScopedReader:
         self.ontology_policy_memo: dict[str, object] = {}
 
     @property
-    def scope(self) -> GraphScope:
+    def scope(self) -> ReadView:
         return self._scope
 
     @property
@@ -490,6 +490,69 @@ class GestaltScopedReader:
         record, _ = self._node_winner(evidence_id, includes=self._scope.includes_evidence)
         return None if record is None else evidence_from_entity(record)
 
+    def changed_ids_since(
+        self, prev_commit: int
+    ) -> tuple[frozenset[str], frozenset[str], frozenset[str], bool]:
+        """Inspect commit audit payloads in ``(prev_commit, commit_horizon]`` in O(changed).
+
+        Returns ``(entity_ids, relationship_ids, evidence_ids, requires_full_rebuild)``.
+        Falls back cleanly (``requires_full_rebuild=True``) when ReviewedSameAs or
+        document/section owner metadata changes could affect unchanged records.
+        """
+        if self._closed:
+            raise ReadSessionClosedError("borrowed reader is closed")
+        self._store._ensure_open("inspect changed commit IDs")
+        horizon = self._scope.snapshot.commit_horizon
+        if horizon is None or prev_commit < 0 or prev_commit > horizon:
+            return frozenset(), frozenset(), frozenset(), True
+        if prev_commit == horizon:
+            return frozenset(), frozenset(), frozenset(), False
+
+        entity_ids: set[str] = set()
+        rel_ids: set[str] = set()
+        evidence_ids: set[str] = set()
+        requires_full = False
+
+        for commit_id in range(prev_commit + 1, horizon + 1):
+            intents = self._audit_intents(commit_id)
+            for raw in intents.values():
+                if not isinstance(raw, str):
+                    return frozenset(), frozenset(), frozenset(), True
+                audit = StoredWrite.model_validate_json(raw)
+                write = audit.write
+                if audit.kind == "node":
+                    labels = getattr(write, "labels", ())
+                    eid = write.entity_id
+                    if "ReviewedSameAs" in labels:
+                        requires_full = True
+                        break
+                    if "Evidence" in labels:
+                        evidence_ids.add(eid)
+                        if write.intent.operation == WriteOperation.RETRACT:
+                            requires_full = True
+                            break
+                    else:
+                        entity_ids.add(eid)
+                else:
+                    rid = write.relationship_id
+                    rel_ids.add(rid)
+                    if write.predicate_id == "PART_OF":
+                        # Child/parent owner propagation can affect children when an owner changes
+                        entity_ids.add(write.source_id)
+                        entity_ids.add(write.target_id)
+                    else:
+                        entity_ids.add(write.source_id)
+                        entity_ids.add(write.target_id)
+            if requires_full:
+                break
+
+        return (
+            frozenset(entity_ids),
+            frozenset(rel_ids),
+            frozenset(evidence_ids),
+            requires_full,
+        )
+
     def _reasoning_version(self, record):
         """Audit native metadata only for an already admitted neutral event record."""
         self._ensure(ContextRequest(subject_id="reasoning:version", scope=self._scope))
@@ -514,13 +577,13 @@ class PinnedReadSession:
     def __init__(
         self,
         store,
-        scope: GraphScope,
+        scope: ReadView,
         *,
         _stack: ExitStack | None = None,
         _snapshot: object | None = None,
         _view: object | None = None,
     ) -> None:
-        # Negotiate before index checks, snapshot opening or native authentication.
+        # Negotiate before index checks, snapshot opening or native verification.
         READ_CAPABILITIES.require(scope.limits)
         if scope.snapshot.commit_horizon is None:
             raise ValueError(
@@ -553,7 +616,7 @@ class PinnedReadSession:
         self._scope, self._closed = scope, False
 
     @property
-    def scope(self) -> GraphScope:
+    def scope(self) -> ReadView:
         return self._scope
 
     @property
@@ -602,7 +665,7 @@ class GestaltReadSessionFactory:
                 view, point, graph_profile_fingerprint, ontology_release, rule_pack_id, event_end
             )
 
-    def open(self, scope: GraphScope) -> PinnedReadSession:
+    def open(self, scope: ReadView) -> PinnedReadSession:
         return PinnedReadSession(self._store, scope)
 
     def open_pinned(

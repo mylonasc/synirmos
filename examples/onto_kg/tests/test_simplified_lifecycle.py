@@ -20,3 +20,5 @@ def test_simplified_lifecycle_is_deterministic(tmp_path):
     assert first == second
     assert first["release_fingerprint"]
     assert first["chunk_ids"] and first["quote"] == "Ada holds the artifact."
+    assert first["staged_entities"] == 2 and first["staged_relations"] == 1
+    assert "onto:held_by" in first["inferred_predicates"]

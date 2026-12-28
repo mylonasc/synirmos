@@ -3,7 +3,7 @@
 from __future__ import annotations
 
 from ..core.context import ContextRequest, KnowledgeQuery, ResultStatus
-from ..core.graph import ApprovalStatus, EntityWrite, GraphScope
+from ..core.graph import EntityWrite, ReadView
 from .publication import PublicationError
 
 __all__ = [
@@ -14,21 +14,18 @@ __all__ = [
 ]
 
 
-def require_review_head_scope(reader, ontology, *, label: str) -> GraphScope:
-    """Require an approved-only current-head pin with matching pinned ontology."""
+def require_review_head_scope(reader, ontology, *, label: str) -> ReadView:
+    """Require a current-head pin with matching pinned ontology."""
 
     scope = reader.scope
     is_at_head = getattr(reader, "is_at_head", None)
     if (
         not callable(is_at_head)
-        or scope.approvals != (ApprovalStatus.APPROVED,)
         or ontology.activation_id != scope.snapshot.ontology_release
         or ontology.context.request.scope != scope
         or not is_at_head()
     ):
-        raise PublicationError(
-            f"{label} requires the current commit prefix and same-pin approved ontology"
-        )
+        raise PublicationError(f"{label} requires the current commit prefix and same-pin ontology")
     return scope
 
 

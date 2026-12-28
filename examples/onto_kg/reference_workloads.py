@@ -7,20 +7,28 @@ from tempfile import TemporaryDirectory
 
 import pygit2
 
+from synirmos import KnowledgeBase
+from synirmos.core.budgets import BudgetLedger
 from synirmos.core.contracts import SourceKey, json_fingerprint
 from synirmos.core.documents import TextDocument
 from synirmos.core.graph import ApprovalStatus
-from synirmos.core.temporal import ReadPoint, RevisionTiming, ValidInterval
+from synirmos.core.models import Budgets
+from synirmos.core.temporal import RevisionTiming, ValidInterval
+from synirmos.embeddings.hash import HashEmbeddings
+from synirmos.embeddings.hybrid import IndexerConfig
 from synirmos.enrichment import parse_enriched
-from synirmos.governance import KnowledgeStore, Synirmos, TrustedAccess
 from synirmos.parsing.git import enrich_git_changes
 from synirmos.parsing.python import enrich_python
 from synirmos.processing.ontology.document import OntologyDocument
 from synirmos.processing.ontology.models import OntologyClass, OntologyProperty, PropertyEntailment
 from synirmos.processing.ontology.registry import OntologyRegistry
+from synirmos.retrieval.graph_hybrid import DEFAULT_PROJECTION, GraphHybridIndexer
+from synirmos.retrieval.indexed import retrieve_indexed
+from synirmos.retrieval.retriever import retrieve
 from synirmos.sources.git import FileChangeRecord, GitHistory
 from synirmos.sources.text_document import capture_bytes
-from synirmos.storage.write_policy import WritePolicy
+from synirmos.storage.hybrid import HybridVectorGraphStore
+from synirmos.storage.mappings.ontology import GraphOntologyContextProvider
 
 AT = datetime(2026, 1, 1, tzinfo=UTC)
 APOLLO = "documents:apollo"
@@ -114,26 +122,10 @@ def ontology():
     return OntologyDocument.from_registry(registry, version="v1")
 
 
-def access(*sources):
-    return TrustedAccess(
-        principal_id="reader",
-        authorization_fingerprint=json_fingerprint(list(sources)),
-        source_instances=("ontology:releases", *sources),
-        collection_ids=KnowledgeStore.collections_for(*sources),
-    )
-
-
 def ingest(path, rows, *, initialize=False):
-    policy = WritePolicy(
-        principal_id="writer",
-        authorization_fingerprint=json_fingerprint("s0-writer"),
-        source_instances=("ontology:releases", APOLLO, HERMES),
-        collection_ids=KnowledgeStore.collections_for(APOLLO, HERMES),
-        approvals=(ApprovalStatus.APPROVED,),
-    )
     docs = {}
-    with Synirmos.open(path) as kg:
-        release = kg.ontologies.publish(ontology(), at=AT, policy=policy) if initialize else None
+    with KnowledgeBase.open(path) as kg:
+        release = kg.publish_ontology(ontology(), at=AT, created_by="s0") if initialize else None
         for project, key, text, day in rows:
             observed = AT + timedelta(days=day)
             docs[project, key] = kg.ingest_document(
@@ -141,27 +133,69 @@ def ingest(path, rows, *, initialize=False):
                 key,
                 text,
                 source_instance=project,
-                policy=policy,
                 timing=RevisionTiming(
                     valid=ValidInterval(start=AT), observed_at=observed, info_horizon=observed
                 ),
                 approval=ApprovalStatus.APPROVED,
                 media_type="text/plain",
+                evidence_metadata={"project": project},
             )
     return release, docs
 
 
-def search(path, release, text, day, *projects):
+def search(path, release, text, day):
     now = AT + timedelta(days=day)
     with (
-        Synirmos.open(path) as kg,
-        kg.session(
-            ontology=release,
-            access=access(*projects),
-            known_at=ReadPoint(valid_time=now, info_horizon=now),
+        KnowledgeBase.open(path) as kg,
+        kg.read_view(
+            valid_time=now,
+            info_horizon=now,
+            ontology_release=release.activation_id,
         ) as session,
     ):
-        return session.retrieve(text, top_k=1)
+        return retrieve(
+            text,
+            session.scope,
+            reader=session.reader,
+            ontology=GraphOntologyContextProvider(),
+            top_k=1,
+        )
+
+
+def search_indexed(path, release, text, day, *projects):
+    from synirmos.integrations.lancedb import LanceDBHybridIndex
+
+    now = AT + timedelta(days=day)
+    allowed = set(projects)
+    config = IndexerConfig(
+        provider="fixture",
+        model="hash",
+        model_revision="1",
+        model_options_fingerprint=json_fingerprint({}),
+        dimension=32,
+        projection=DEFAULT_PROJECTION,
+    )
+    indexer = GraphHybridIndexer(config, LanceDBHybridIndex, HashEmbeddings(dimension=32))
+    ledger = BudgetLedger(Budgets())
+    with KnowledgeBase.open(path) as kg:
+        with kg.read_view(
+            valid_time=now,
+            info_horizon=now,
+            ontology_release=release.activation_id,
+        ) as session:
+            scope = session.scope
+        owner = HybridVectorGraphStore(kg.graph, Path(path) / "index", indexer)
+        generation = owner.build(scope, ledger)
+        meta_filter = (lambda meta: meta.get("source_instance") in allowed) if allowed else None
+        with owner.open_candidates(scope, generation.generation_id, ledger=ledger) as view:
+            return retrieve_indexed(
+                text,
+                candidates=view,
+                ontology=GraphOntologyContextProvider(),
+                top_k=1,
+                mode="lexical",
+                metadata_filter=meta_filter,
+            )
 
 
 def seed_technical(path):
@@ -184,8 +218,8 @@ def seed_technical(path):
 def technical(path):
     release, _ = seed_technical(path)
     return {
-        "both": search(path, release, QUERY, 0, APOLLO, HERMES),
-        "apollo": search(path, release, QUERY, 0, APOLLO),
+        "both": search_indexed(path, release, QUERY, 0, APOLLO, HERMES),
+        "apollo": search_indexed(path, release, QUERY, 0, APOLLO),
     }
 
 
@@ -205,19 +239,19 @@ def growing(path):
             (APOLLO, "notes", "Smith introduced the gateway.", 1),
         ],
     )
-    before = search(path, release, "JSmith", 1, APOLLO)
+    before = search(path, release, "JSmith", 1)
     correction = [(APOLLO, "maintainers", CORRECTION, 2)]
     _, revised = ingest(path, correction)
-    after = search(path, release, "JSmith", 2, APOLLO)
+    after = search(path, release, "JSmith", 2)
     _, replay = ingest(path, correction)
     return {
         "before": before,
         "after": after,
-        "historical": search(path, release, "JSmith", 1, APOLLO),
-        "replayed": search(path, release, "JSmith", 2, APOLLO),
-        "early": search(path, release, "FutureOnly", 0, APOLLO),
-        "one_owner": search(path, release, "FutureOnly", 1, APOLLO),
-        "replacement": search(path, release, "withdrew", 2, APOLLO),
+        "historical": search(path, release, "JSmith", 1),
+        "replayed": search(path, release, "JSmith", 2),
+        "early": search(path, release, "FutureOnly", 0),
+        "one_owner": search(path, release, "FutureOnly", 1),
+        "replacement": search(path, release, "withdrew", 2),
         "duplicate_ids": [
             d.chunks[0].occurrence_id for d in (docs[APOLLO, "future"], batch[APOLLO, "duplicate"])
         ],

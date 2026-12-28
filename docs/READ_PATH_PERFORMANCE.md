@@ -22,7 +22,7 @@ wrapped around it. Terms specific to this read path:
 | winner selection | Among all versions of one logical ID that are visible at the read point and admitted by scope, the highest-ranked one by `(valid start, info horizon, observed_at, commit_id, ordinal)` wins. Retractions are versions too: a retraction can win, which means "no record". |
 | neutral audit envelope | For every published version, Synirmos also stores a canonical record of the *write intent* (the neutral model plus the native fields it implies) inside the commit's metadata, keyed by version ID. The reader cross-checks the materialized native version against this envelope on every read. |
 | "authenticated" read | Not cryptographic signing — tamper *evidence*, not tamper *proof*. Pedagogical example: someone edits the stored payload of "Ada7 works at Acme7" directly in the KV store so the edge now says "Acme-Evil". The native version no longer matches the audit envelope's `entity()` projection, so `_verify_version` fails and the reader raises `ReadIntegrityError` instead of returning the edited record. A second example: a version claims `commit_id=7, ordinal=2` but the commit descriptor at that slot lists a different version ID, or a record envelope's SHA-256 no longer matches the digest recorded in its commit descriptor — both also fail closed. Authentication here = "every returned record is cross-checked against independently stored commitments for that exact version." |
-| scope grant / `GraphScope` | The frozen admission set for a session: principal, collections, source instances, approval statuses, limits, and the pinned snapshot. Reads that ask for anything outside it are rejected, not filtered later. |
+| `ReadView` | The frozen bounded view for a session: pinned snapshot (`SnapshotPin`) and `ReadLimits`. Reads that ask for a different view or exceed bounds fail explicitly rather than falling back. |
 | dependency-closed group | An indivisible paging unit: an entity alone, a relationship plus both endpoint entities, or an evidence record. Output is truncated only between groups, so a delivered relationship never dangles an undelivered endpoint. |
 | canonical JSON / fingerprint | `json.dumps` with sorted keys and tight separators, hashed (SHA-256) or byte-counted. Deterministic across runs, so fingerprints and byte totals are stable. |
 | usage accounting | Every result carries exact `results` and `output_bytes` (the canonical-JSON size of the delivered payload) checked against `ReadLimits`. `output_bytes` is not an approximation: a limit breach must stop the read *before* over-delivery. |
@@ -32,7 +32,7 @@ wrapped around it. Terms specific to this read path:
 ## Architecture at a glance
 
 ```
- facade (Session.retrieve / point reasoning)
+ KnowledgeBase (`read_view` / `retrieve` / `reasoning`)
    │  builds ContextRequest, consumes ContextResult
    ▼
  context providers (select / select_pinned / _fit_groups / page_records)

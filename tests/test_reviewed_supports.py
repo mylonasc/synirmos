@@ -6,11 +6,11 @@ import pytest
 
 from synirmos.core.context import ContextRequest
 from synirmos.core.extraction import ClaimFrame, ClaimPolarity
-from synirmos.core.graph import ApprovalStatus, ApprovedVersionReview, GraphWriteBatch, Properties
+from synirmos.core.graph import ApprovedVersionReview, GraphWriteBatch, Properties
 from synirmos.core.supports import PublishedSupportRef, ReviewedSupportChange, SupportCorrection
 from synirmos.core.temporal import ReadPoint, ValidInterval
-from synirmos.facade import KnowledgeStore, PublishedRelease, Session
 from synirmos.runtime.publication import PublicationError
+from synirmos.runtime.supports import revise_published_support
 from synirmos.storage.backends.gestaltdb_writes import (
     StoredWrite,
     WriteConflictError,
@@ -18,7 +18,6 @@ from synirmos.storage.backends.gestaltdb_writes import (
 )
 from synirmos.storage.mappings.ontology import GraphOntologyContextProvider
 from synirmos.storage.readers import GestaltReadSessionFactory
-from synirmos.storage.write_policy import WritePolicy, WritePolicyError
 from tests.test_publication import NOW, PRIORITY, WORKS, _scope, publish_corpus
 
 EFFECTIVE = NOW + timedelta(days=1)
@@ -74,17 +73,6 @@ def _pin(world, *, valid=NOW, known=NOW, through=None):
     )
 
 
-def _policy(scope, mappers):
-    return WritePolicy(
-        principal_id="review-host",
-        authorization_fingerprint=scope.authorization_fingerprint,
-        source_instances=(mappers[-1].source_instance,),
-        collection_ids=(mappers[-1].collection_id,),
-        approvals=(ApprovalStatus.APPROVED,),
-        ontology_release=scope.snapshot.ontology_release,
-    )
-
-
 def _change(target, *, key="review:1", correction=None):
     return ReviewedSupportChange(
         target=PublishedSupportRef.from_record(target),
@@ -96,19 +84,23 @@ def _change(target, *, key="review:1", correction=None):
     )
 
 
-def _apply(world, scope, change, *, frozen_reads=None, policy=None):
+def _apply(world, scope, change, *, frozen_reads=None):
     store, factory, _, _, mappers, _ = world
+    mapper = mappers[-1]
     with factory.open(scope) as inner:
         ontology = GraphOntologyContextProvider().select_pinned(reader=inner.reader)
-        session = Session(
-            inner, ontology=PublishedRelease(ontology.release, ontology.activation_id)
-        )
-        return KnowledgeStore(store, run_id="t").revise_support(
-            session,
+        writer = store.writer(profile=mapper.profile)
+        receipt = revise_published_support(
             change,
-            policy=policy or _policy(scope, mappers),
+            reader=inner.reader,
+            ontology=ontology,
+            mapper=mapper,
+            writer=writer,
+            run_id="t",
             frozen_reads=frozen_reads,
         )
+    store.prepare_reads()
+    return receipt
 
 
 def _edges(world, scope):
@@ -194,8 +186,8 @@ def test_correction_rechecks_bytes_and_schema_then_keeps_support_identity(world)
     assert audit.write.intent.review == change.review
 
 
-def test_review_cannot_rewind_widen_or_borrow_write_authority(world):
-    _, _, target, _, mappers, _ = world
+def test_review_cannot_rewind_or_widen(world):
+    _, _, target, _, _, _ = world
     current = _pin(world)
     request = _change(target)
     with pytest.raises(PublicationError, match="predate"):
@@ -216,6 +208,3 @@ def test_review_cannot_rewind_widen_or_borrow_write_authority(world):
             current,
             request.model_copy(update={"valid": ValidInterval(start=NOW - timedelta(seconds=1))}),
         )
-    denied = _policy(current, mappers).model_copy(update={"source_instances": ()})
-    with pytest.raises(WritePolicyError, match="denies"):
-        _apply(world, current, request, policy=denied)

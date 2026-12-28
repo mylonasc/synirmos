@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 from datetime import UTC, datetime, timedelta
+from functools import partial
 from pathlib import Path
 from tempfile import TemporaryDirectory
 
@@ -11,6 +12,7 @@ import pygit2
 from synirmos import KnowledgeBase, Ontology
 from synirmos.core.contracts import SourceKey
 from synirmos.core.documents import TextDocument
+from synirmos.core.models import TimeWindow
 from synirmos.core.temporal import RevisionTiming, ValidInterval
 from synirmos.parsing.git import enrich_git_changes
 from synirmos.sources.git import GitHistory
@@ -56,6 +58,8 @@ def main(root: Path) -> dict[str, object]:
 
     with GitHistory(repo, "https://github.com/example/apollo") as git:
         changes_c2 = list(git.changes(str(c2), parent_sha=str(c1)))
+        history = git.select(str(c2), TimeWindow(start=AT, end=AT + timedelta(hours=1)))
+        commits = {record.sha: record for record in history.selected_commits}
 
     def snapshot(sha: str, files: dict[str, str], at: datetime):
         for rel, body in files.items():
@@ -80,7 +84,7 @@ def main(root: Path) -> dict[str, object]:
         )
         kb.ingest(
             changes_c2,
-            parser=enrich_git_changes,
+            parser=partial(enrich_git_changes, commits=commits),
             source_instance=SOURCE_ID,
             revision_id=f"git:{c2}",
             observed_at=AT + timedelta(hours=1),
@@ -111,10 +115,15 @@ def main(root: Path) -> dict[str, object]:
             "MATCH (v)-[:CONTAINS]->(s:Section) WHERE f.path = 'docs/guide.md' "
             "RETURN s.heading AS heading"
         ).records
+        authors = kb.cypher(
+            "MATCH (c:Commit) WHERE c.sha = $sha RETURN c.author AS author",
+            params={"sha": str(c2)},
+        ).records
     return {
         "c2_symbols": c2_symbols,
         "languages": all_languages,
         "markdown_sections": sections,
+        "commit_author": authors[0]["author"],
     }
 
 

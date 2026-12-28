@@ -1,18 +1,22 @@
-"""S8 acceptance tests: governance separation, import/artifact isolation, and S6+S7 lifecycle."""
+"""Thematic tests for KnowledgeBase/synirmos.governance boundaries, store isolation, and lifecycle recovery."""
 
 from __future__ import annotations
 
+import importlib
 import importlib.util
+import json
 from datetime import UTC, datetime
 from pathlib import Path
 
 import pytest
 
+import synirmos
 from synirmos import KnowledgeBase, Ontology, Pipeline
-from synirmos import governance as gov
-from synirmos.core.contracts import json_fingerprint
+from synirmos.core.budgets import BudgetLedger
+from synirmos.core.extraction import ReviewDecision
 from synirmos.core.graph import ApprovalStatus
-from synirmos.core.temporal import ReadPoint, RevisionTiming, ValidInterval
+from synirmos.core.models import Budgets
+from synirmos.core.temporal import RevisionTiming, ValidInterval
 from synirmos.embeddings.hash import HashEmbeddings
 from synirmos.extraction.fakes import CapitalizedMentionFake
 from synirmos.extraction.simple import extract
@@ -20,10 +24,29 @@ from synirmos.integrations.lancedb import LanceDBHybridIndex
 from synirmos.processing.ontology.document import OntologyDocument
 from synirmos.processing.ontology.models import OntologyClass, OntologyProperty
 from synirmos.resolution.linking import ExactNameEntityLinker, apply_link_proposals
+from synirmos.retrieval.graph_hybrid import GraphHybridIndexer
+from synirmos.retrieval.local import _embedder_config, _load_pins, _local_view, resolve_read_point
+from synirmos.retrieval.retriever import retrieve
+from synirmos.storage.composition import open_graph_store
+from synirmos.storage.document import document_profile
 from synirmos.storage.hybrid import HybridVectorGraphStore, StaleIndexError
+from synirmos.storage.mappings.ontology import GraphOntologyContextProvider
 
 HAS_LANCEDB = importlib.util.find_spec("lancedb") is not None
 AT = datetime(2026, 2, 1, tzinfo=UTC)
+
+RETIRED_TOP_LEVEL = (
+    "IngestedDocument",
+    "KnowledgePublisher",
+    "KnowledgeStore",
+    "OntologyGateway",
+    "PublicationTrace",
+    "PublishedRelease",
+    "Session",
+    "Synirmos",
+    "TrustedAccess",
+    "ValidatedProposal",
+)
 
 
 def _employment_ontology() -> Ontology:
@@ -39,6 +62,7 @@ def _employment_ontology() -> Ontology:
 
 
 def _alias_extractor(passage, schema, context=None):
+    del schema, context
     entities: list[dict] = []
     relations: list[dict] = []
     text = passage.text
@@ -54,21 +78,11 @@ def _alias_extractor(passage, schema, context=None):
         )
     if "Smith introduced the gateway" in text:
         entities.append(
-            {
-                "key": "mention:smith",
-                "name": "Smith",
-                "label": "Person",
-                "quote": "Smith",
-            }
+            {"key": "mention:smith", "name": "Smith", "label": "Person", "quote": "Smith"}
         )
     if "JSmith patched the proxy" in text:
         entities.append(
-            {
-                "key": "mention:jsmith",
-                "name": "JSmith",
-                "label": "Person",
-                "quote": "JSmith",
-            }
+            {"key": "mention:jsmith", "name": "JSmith", "label": "Person", "quote": "JSmith"}
         )
     if "Gateway depends on Keycloak" in text:
         entities.extend(
@@ -88,6 +102,36 @@ def _alias_extractor(passage, schema, context=None):
     return {"entities": entities, "relations": relations}
 
 
+def test_top_level_synirmos_retires_governed_exports_and_ergonomics(tmp_path: Path) -> None:
+    """Top-level synirmos omits governance/queue boilerplate while exposing concise local ergonomics."""
+    for name in ("KnowledgeBase", "Ontology", "Pipeline", "RetrievalContext"):
+        assert name in synirmos.__all__
+        assert getattr(synirmos, name) is not None
+
+    for name in RETIRED_TOP_LEVEL:
+        assert name not in synirmos.__all__
+        assert name not in dir(synirmos)
+        with pytest.raises(AttributeError):
+            getattr(synirmos, name)
+
+    init_mod = importlib.import_module("synirmos")
+    for forbidden in ("Synirmos", "WritePolicy", "TrustedAccess", "StagingStore", "SqliteJobQueue"):
+        assert not hasattr(init_mod, forbidden)
+
+    ontology = Ontology.from_dict(
+        {"entities": ["Service"], "relations": {"CALLS": {"domain": "Service", "range": "Service"}}}
+    )
+    assert "onto:service" in ontology.schema.allowed_classes
+    pipe = Pipeline(
+        extractor=lambda p, s, context=None: {"entities": [], "relations": []}, context="hybrid"
+    )
+    assert pipe.context == "hybrid"
+
+    with KnowledgeBase.open(tmp_path / "kb", ontology=ontology) as kb:
+        report = kb.ingest_text("Gateway calls Keycloak.", key="arch")
+        assert report.chunks == 1 and kb.document("arch") is not None
+
+
 def test_ordinary_kb_creates_no_governance_artifacts(tmp_path: Path) -> None:
     """Ordinary KnowledgeBase workflows create no job queue, staging journal, or release exports."""
     ontology = _employment_ontology()
@@ -100,68 +144,40 @@ def test_ordinary_kb_creates_no_governance_artifacts(tmp_path: Path) -> None:
             key="staff-note",
             pipeline=Pipeline(extractor=CapitalizedMentionFake(ontology.schema)),
         )
-        assert report.chunks == 1
-        assert report.document.approval == ApprovalStatus.PROPOSED
+        assert report.chunks == 1 and report.document.approval == ApprovalStatus.PROPOSED
         ctx = kb.retrieve(mode="graph", labels=("Organization",), hops=1)
         assert any(rel.predicate == "EMPLOYS" for rel in ctx.relations)
         if HAS_LANCEDB:
             kb.sync_index()
-            hybrid = kb.retrieve("Harbor Ada", mode="hybrid", top_k=2, hops=1)
-            assert hybrid.citations
+            assert kb.retrieve("Harbor Ada", mode="hybrid", top_k=2, hops=1).citations
 
     files = [path for path in kb_dir.rglob("*") if path.is_file()]
     assert files
-    assert not [path for path in files if path.suffix in {".sqlite", ".sqlite3", ".db"}]
-    assert not [path for path in files if path.suffix == ".jsonl"]
-    assert not [path for path in files if path.suffix == ".ttl"]
+    assert not [
+        path for path in files if path.suffix in {".sqlite", ".sqlite3", ".db", ".jsonl", ".ttl"}
+    ]
     assert not [path for path in files if path.name.endswith(".policy.json")]
     assert not any("staging" in path.parts for path in files)
 
 
 def test_synchronous_extraction_and_linking_without_job_queue() -> None:
-    """Shared extraction and linking functions run synchronously without any job queue."""
     ontology = _employment_ontology()
-    fake = CapitalizedMentionFake(ontology.schema)
-    result = extract("Harbor employs Ada.", ontology.schema, extractor=fake)
-    assert len(result.entities) == 2
-    assert len(result.relations) == 1
-
-    # Verify the neutral linker seam runs synchronously on validated candidates too.
-    assert callable(apply_link_proposals)
-    assert ExactNameEntityLinker is not None
-
-
-def test_governance_namespace_isolated_from_local_workspace(tmp_path: Path) -> None:
-    """synirmos.governance exposes explicit governed & queue APIs and isolates store formats."""
-    assert "Synirmos" in dir(gov)
-    assert "SqliteJobQueue" in dir(gov)
-    assert "JobDispatcher" in dir(gov)
-    assert "StagingStore" in dir(gov)
-    with pytest.raises(AttributeError):
-        _ = gov.NoSuchGovernanceExport
-
-    # Verify governed store creation, explicit review/publication, and restricted read.
-    governed_dir = tmp_path / "governed-store"
-    source = "documents:governed"
-    collections = gov.KnowledgeStore.collections_for(source, include_resolved=True)
-    policy = gov.WritePolicy(
-        principal_id="gov-writer",
-        authorization_fingerprint=json_fingerprint("gov-write"),
-        source_instances=("ontology:releases", source, "resolution:canonical"),
-        collection_ids=collections,
-        approvals=(ApprovalStatus.APPROVED,),
+    result = extract(
+        "Harbor employs Ada.", ontology.schema, extractor=CapitalizedMentionFake(ontology.schema)
     )
-    access = gov.TrustedAccess(
-        principal_id="gov-reader",
-        authorization_fingerprint=json_fingerprint("gov-read"),
-        source_instances=("ontology:releases", source, "resolution:canonical"),
-        collection_ids=collections,
-    )
-    point = ReadPoint(valid_time=AT, info_horizon=AT)
+    assert len(result.entities) == 2 and len(result.relations) == 1
+    assert callable(apply_link_proposals) and ExactNameEntityLinker is not None
+
+
+def test_opt_in_staging_workflow_over_knowledge_base(tmp_path: Path) -> None:
+    """Opt-in KnowledgeBase staging isolates unapproved proposals until explicitly applied."""
+    kb_dir = tmp_path / "staged-kb"
     timing = RevisionTiming(valid=ValidInterval(start=AT), observed_at=AT, info_horizon=AT)
 
-    with gov.Synirmos.open(governed_dir, run_id="gov-s8") as kg:
-        reg = kg.ontologies.blank(at=AT)
+    with KnowledgeBase.open(kb_dir, run_id="staged-store") as kb:
+        from synirmos.processing.ontology.registry import OntologyRegistry
+
+        reg = OntologyRegistry(updated_at=AT)
         reg, _ = reg.register_class(OntologyClass(class_id="onto:org", name="Organization"), at=AT)
         reg, _ = reg.register_class(OntologyClass(class_id="onto:person", name="Person"), at=AT)
         reg, _ = reg.register_property(
@@ -174,71 +190,144 @@ def test_governance_namespace_isolated_from_local_workspace(tmp_path: Path) -> N
             ),
             at=AT,
         )
-        release = kg.ontologies.publish(
-            OntologyDocument.from_registry(reg, version="v1"), at=AT, policy=policy
-        )
-        doc = kg.ingest_document(
+        release = kb.publish_ontology(OntologyDocument.from_registry(reg, version="v1"), at=AT)
+        doc = kb.ingest_document(
             "note-1",
             "Note 1",
             "Harbor employs Ada.",
-            source_instance=source,
-            policy=policy,
             timing=timing,
             approval=ApprovalStatus.APPROVED,
             media_type="text/plain",
         )
-        publisher = kg.publisher(
-            ontology=release,
-            policy=policy,
-            staging_path=tmp_path / "staging.jsonl",
-        )
-        with kg.session(ontology=release, access=access, known_at=point) as before:
-            proposal = publisher.propose(
-                doc, CapitalizedMentionFake(publisher.schema), session=before
+        staging = kb.staging(tmp_path / "staging.jsonl", release=release)
+        with kb.read_view(as_of=AT, ontology_release=release.activation_id) as before:
+            proposal = staging.propose(
+                doc, CapitalizedMentionFake(staging.schema), scope=before.scope
             )
             assert not proposal.gaps
-            trace = publisher.publish(
-                proposal,
-                decision=gov.ReviewDecision(
-                    decision_id="rev:1",
-                    actor_id="reviewer:1",
-                    decided_at=AT,
-                    status=ApprovalStatus.APPROVED,
-                    rationale="Verified against note.",
-                ),
+            staged_id = staging.stage(proposal)
+            # Staged proposals live outside the graph until explicitly applied.
+            before_result = retrieve(
+                "Harbor",
+                before.scope,
+                reader=before.reader,
+                ontology=GraphOntologyContextProvider(),
             )
-            assert trace.decision_id == "rev:1"
-            assert not before.retrieve("Harbor")["traversed"]
+            assert not before_result["traversed"]
 
-        with kg.session(ontology=release, access=access, known_at=point) as after:
-            approved = after.retrieve("Harbor")
+        receipt = staging.apply(
+            staged_id,
+            decision=ReviewDecision(
+                decision_id="rev:1",
+                actor_id="reviewer:1",
+                decided_at=AT,
+                status=ApprovalStatus.APPROVED,
+                rationale="Verified against note.",
+            ),
+        )
+        assert receipt.decision_id == "rev:1"
+
+        with kb.read_view(as_of=AT, ontology_release=release.activation_id) as after:
+            approved = retrieve(
+                "Harbor",
+                after.scope,
+                reader=after.reader,
+                ontology=GraphOntologyContextProvider(),
+            )
             assert approved["status"] == "complete"
             assert any(pred == "onto:employs" for _, pred, _ in approved["traversed"])
 
-    # A governed store must NEVER be silently adopted or reopened as a local KnowledgeBase.
-    with pytest.raises(ValueError, match="local workspace"):
-        with KnowledgeBase.open(governed_dir):
-            pass
 
-    # Governance queue works independently in its own dedicated SQLite file.
-    queue = gov.SqliteJobQueue(tmp_path / "jobs.sqlite3")
-    queue.submit(gov.JobSpec(job_id="j1", tasks=(gov.TaskSpec(task_id="t1", kind="extract"),)))
-    claim = queue.claim()
-    assert claim is not None and claim.spec.task_id == "t1"
-    queue.finish(claim, gov.TaskResult(output_ref="ok"))
-    assert queue.snapshot("j1").tasks[0].status == "succeeded"
+def test_incompatible_and_corrupted_stores_refused_without_destructive_upgrade(
+    tmp_path: Path,
+) -> None:
+    """Incompatible unmarked stores, user directories, and corrupt markers fail closed safely."""
+    unmarked_dir = tmp_path / "unmarked"
+    with open_graph_store(unmarked_dir, profile=document_profile(), run_id="existing"):
+        pass
+
+    before_files = sorted(
+        (p.relative_to(unmarked_dir).as_posix(), p.stat().st_size)
+        for p in unmarked_dir.rglob("*")
+        if p.is_file()
+    )
+    with pytest.raises(ValueError, match="local workspace"):
+        with KnowledgeBase.open(unmarked_dir):
+            pass
+    after_files = sorted(
+        (p.relative_to(unmarked_dir).as_posix(), p.stat().st_size)
+        for p in unmarked_dir.rglob("*")
+        if p.is_file()
+    )
+    assert before_files == after_files
+
+    user_dir = tmp_path / "user-data"
+    user_dir.mkdir()
+    sentinel = user_dir / "important.txt"
+    sentinel.write_text("do not touch", encoding="utf-8")
+    with pytest.raises(ValueError, match="local workspace"):
+        with KnowledgeBase.open(user_dir):
+            pass
+    assert sentinel.read_text(encoding="utf-8") == "do not touch"
+
+    corrupt_dir = tmp_path / "corrupt-kb"
+    with KnowledgeBase.open(corrupt_dir) as kb:
+        kb.ingest_text("Original content.", key="k1")
+    marker = corrupt_dir / ".synirmos-local-v2"
+    marker.write_text("0" * 32, encoding="ascii")
+    with pytest.raises(ValueError, match="local workspace"):
+        with KnowledgeBase.open(corrupt_dir):
+            pass
+    assert marker.read_text(encoding="ascii") == "0" * 32
 
 
 @pytest.mark.skipif(not HAS_LANCEDB, reason="rag extra not installed")
-def test_s6_s7_s8_integrated_lifecycle_crash_old_reader_and_withdrawal(
+def test_existing_local_workspace_reopens_and_mismatched_index_fails_closed(
+    tmp_path: Path,
+) -> None:
+    """Reopening preserves data/readiness; incompatible index pins require explicit rebuild."""
+    ontology = Ontology.from_dict(
+        {
+            "entities": ["Service"],
+            "relations": {"DEPENDS_ON": {"domain": "Service", "range": "Service"}},
+        }
+    )
+    embedder = HashEmbeddings(dimension=32)
+    kb_dir = tmp_path / "local-kb"
+
+    with KnowledgeBase.open(kb_dir, ontology=ontology, embeddings=embedder) as kb:
+        first = kb.ingest_text("Gateway depends on Keycloak.", key="guide")
+        assert kb.sync_index() and kb.index_ready
+
+    with KnowledgeBase.open(kb_dir, ontology=ontology, embeddings=embedder) as kb:
+        doc = kb.document("guide")
+        assert doc is not None and doc.revision_id == first.document.revision_id and kb.index_ready
+        ctx = kb.retrieve("Gateway Keycloak", mode="hybrid", top_k=2)
+        assert any(c.quote and "Gateway depends on Keycloak" in c.quote for c in ctx.citations)
+
+    pins_path = kb_dir / "index" / "pins.json"
+    pins = json.loads(pins_path.read_text(encoding="utf-8"))
+    pins["current"]["ontology_fingerprint"] = "legacy-incompatible-fingerprint"
+    pins_path.write_text(json.dumps(pins), encoding="utf-8")
+
+    with KnowledgeBase.open(kb_dir, ontology=ontology, embeddings=embedder) as kb:
+        assert not kb.index_ready
+        with pytest.raises(StaleIndexError):
+            kb.retrieve("Gateway Keycloak", mode="hybrid")
+        assert kb.sync_index(force_rebuild=True) and kb.index_ready
+        repaired = kb.retrieve("Gateway Keycloak", mode="hybrid", top_k=2)
+        assert any(c.quote and "Gateway depends on Keycloak" in c.quote for c in repaired.citations)
+
+
+@pytest.mark.skipif(not HAS_LANCEDB, reason="rag extra not installed")
+def test_local_sync_lifecycle_crash_old_reader_and_withdrawal(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    """End-to-end S6+S7+S8: A -> sync -> B(hybrid) -> replace A -> crash -> old reader -> resume."""
+    """End-to-end lifecycle: A -> sync -> B(hybrid) -> replace A -> crash -> old reader -> resume."""
     ontology = _employment_ontology()
     embedder = HashEmbeddings(dimension=32)
     kb_dir = tmp_path / "integrated-kb"
 
-    # 1. Ingest A (John Smith alias JSmith + Gateway service fact) and sync index.
     with KnowledgeBase.open(kb_dir, ontology=ontology, embeddings=embedder) as kb:
         first = kb.ingest_text(
             "John Smith uses the alias JSmith.",
@@ -255,7 +344,6 @@ def test_s6_s7_s8_integrated_lifecycle_crash_old_reader_and_withdrawal(
         gen_a = kb.sync_index()
         assert gen_a and kb.index_ready
 
-    # 2. Reopen and ingest B with context="hybrid" against synced gen_a; then sync gen_b.
     with KnowledgeBase.open(kb_dir, ontology=ontology, embeddings=embedder) as kb:
         batch_b = kb.ingest_text(
             "Smith introduced the gateway.",
@@ -272,45 +360,29 @@ def test_s6_s7_s8_integrated_lifecycle_crash_old_reader_and_withdrawal(
         gen_b = kb.sync_index()
         assert gen_b != gen_a and kb.index_ready
 
-    # 3. Hold an active old reader on gen_b while replacing A and injecting a sync crash.
     with KnowledgeBase.open(kb_dir, ontology=ontology, embeddings=embedder) as kb:
-        from synirmos.core.budgets import BudgetLedger
-        from synirmos.core.models import Budgets
-        from synirmos.retrieval.graph_hybrid import GraphHybridIndexer
-        from synirmos.retrieval.local import (
-            _embedder_config,
-            _load_pins,
-            _local_scope,
-            resolve_read_point,
-        )
-
         pin_entry = _load_pins(kb._index_dir)["current"]
         assert pin_entry["generation_id"] == gen_b
         point_b = resolve_read_point(as_of=datetime.fromisoformat(pin_entry["valid_time"])).point
-        scope_b = _local_scope(
-            kb._graph, kb._policy, point_b, through_commit=pin_entry["commit_horizon"]
-        )
+        scope_b = _local_view(kb._graph, point_b, through_commit=pin_entry["commit_horizon"])
         cfg = _embedder_config(embedder, fallback_dimension=32)
-        indexer = GraphHybridIndexer(cfg, LanceDBHybridIndex, embedder, allow_proposed=True)
-        owner = HybridVectorGraphStore(kb._graph, kb._index_dir, indexer)
+        owner = HybridVectorGraphStore(
+            kb._graph,
+            kb._index_dir,
+            GraphHybridIndexer(cfg, LanceDBHybridIndex, embedder),
+        )
         with owner.open_candidates(scope_b, gen_b, ledger=BudgetLedger(Budgets())) as old_view:
-            # Replace/withdraw A while old_view stays open.
             replaced = kb.replace_text(
                 "John Smith withdrew the previous alias.",
                 key="maintainers",
                 replacing=first.document.revision_id,
             )
             assert not kb.index_ready
+            assert old_view.search("JSmith", kind="chunk", mode="hybrid", top_k=2)
 
-            # Active old reader on gen_b still sees the old snapshot consistently.
-            old_hits = old_view.search("JSmith", kind="chunk", mode="hybrid", top_k=2)
-            assert old_hits
-
-            # New current hybrid query fails closed (never serves stale current answers).
             with pytest.raises(StaleIndexError):
                 kb.retrieve("JSmith", mode="hybrid")
 
-            # Inject a crash during LanceDB embedding/write on the first sync attempt.
             real_embed = embedder.embed_documents
             failed_once = {"hit": False}
 
@@ -324,21 +396,16 @@ def test_s6_s7_s8_integrated_lifecycle_crash_old_reader_and_withdrawal(
             with pytest.raises(RuntimeError, match="simulated crash"):
                 kb.sync_index()
             assert not kb.index_ready
-
-            # Active old reader STILL serves gen_b cleanly even after the mid-sync crash!
             assert old_view.search("JSmith", kind="chunk", mode="hybrid", top_k=2)
 
-            # Resume sync after crash -> publishes cleanly without duplicates.
             gen_c = kb.sync_index()
             assert gen_c != gen_b and kb.index_ready
 
-    # 4. Reopen and verify withdrawn alias no longer answers queries or influences new ingestion.
     with KnowledgeBase.open(kb_dir, ontology=ontology, embeddings=embedder) as kb:
         after = kb.retrieve("JSmith", mode="hybrid", top_k=5, hops=1)
         assert not any(c.quote and "JSmith" in c.quote for c in after.citations)
         assert not any("JSmith" in str(ent.properties.get("aliases", "")) for ent in after.entities)
 
-        # Subsequent hybrid-assisted ingestion must NOT link "JSmith" to the withdrawn entity!
         followup = kb.ingest_text(
             "JSmith patched the proxy.",
             key="followup",
@@ -356,7 +423,6 @@ def test_s6_s7_s8_integrated_lifecycle_crash_old_reader_and_withdrawal(
             for c in followup.link_candidates
         )
 
-        # Unchanged replay of replacement + sync produces 0 embedded rows after syncing followup.
         kb.sync_index()
         replay = kb.replace_text(
             "John Smith withdrew the previous alias.",
@@ -367,7 +433,5 @@ def test_s6_s7_s8_integrated_lifecycle_crash_old_reader_and_withdrawal(
         kb.sync_index()
         assert kb.last_sync is not None and kb.last_sync.embedded_items == 0
 
-        # Historical lookup still recovers original revision.
         historical = kb.document("maintainers", at=first.document.observed_at)
-        assert historical is not None
-        assert historical.revision_id == first.document.revision_id
+        assert historical is not None and historical.revision_id == first.document.revision_id
