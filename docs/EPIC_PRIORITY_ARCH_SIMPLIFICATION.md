@@ -6,10 +6,17 @@
 
 **Ingestion performance ([#250](https://github.com/mylonasc/synirmos/issues/250)):**
 [#249](https://github.com/mylonasc/synirmos/issues/249) reuses the existing pinned
-session path for local support reads. Focused tests cover zero/one native opens,
-cleanup on failure, and support replay. The fixed-seed probe dropped from 79 to
-44 commit reads; native view-open and write-admission costs remain. Next: replay
-a bounded checkout and isolate destination admission (#248) from retry misses.
+session path for local support reads. Tests cover zero/one native opens, cleanup
+on failure, and support replay. The fixed-seed probe dropped from 79 to 44 commit
+reads; a 24-file checkout replay dropped from 39.3 s to 32.6 s, with identical
+file-stage counts. [#248](https://github.com/mylonasc/synirmos/issues/248) and
+[#231](https://github.com/mylonasc/synirmos/issues/231): metadata-only audits no
+longer detach unrelated native versions (2,334 → 1,818 copies in the wide-seed
+probe; 1,299 decodes unchanged). No API, data or dependency migration. Run the
+linked one-File reproducer from [#250](https://github.com/mylonasc/synirmos/issues/250)
+or the focused support/read/write session tests to verify both seams. Next:
+measure remaining native admission work separately from retry misses and
+rebaseline ABox hydration against its own workload.
 
 **Integration branch:** `priority-api-simplifications` (planning baseline `9051be9`,
 Synirmos 0.6.1, GestaltDB 0.18.1). Treat target examples as proposals except where
