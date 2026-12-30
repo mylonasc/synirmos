@@ -34,6 +34,31 @@ Useful flags:
   per-file parsing, each commit, and the hybrid index sync — so long runs never
   look stuck. `--quiet` keeps only the phase summaries.
 
+## Larger graphs and LMDB sizing
+
+The graph is one embedded GestaltDB LMDB store. Its *map size* is a virtual
+address-space reservation (not disk), so over-reserving is nearly free on 64-bit
+Linux; the file only grows with the pages it actually writes. A big repository
+can outrun the default, which surfaces as `lmdb.MapFullError: MDB_MAP_FULL`. The
+explorer handles this two ways:
+
+- `--graph-map-size SIZE` pre-sizes the store up front (`8G`, `512M`, or bytes;
+  default 8 GiB). Readers reopen the store with the reservation the build
+  actually used, which the snapshot records in `snapshot.json`.
+- If the store still fills mid-build, the run **pauses and asks** before growing
+  it. Answering `y` calls `env.set_mapsize`, then re-runs the exact ingest that
+  failed — safe because one ingest is one write transaction, so a failed one
+  left nothing partial. `--map-growth yes` grows automatically; `--map-growth no`
+  stops with a clear error. Headless runs (no terminal) default to growing.
+
+```
+LMDB graph store is full at 16 MiB. Grow the map to 32 MiB and continue? [Y/n] y
+[   4.1s] lmdb: map full at 16 MiB; grew graph store to 32 MiB
+```
+
+So you rarely need `--graph-map-size` at all — the default plus approved growth
+handles larger graphs. Set it higher only to avoid stopping mid-build.
+
 ## What the snapshot contains
 
 - **Structure first:** one deterministic pass over the whole file listing emits

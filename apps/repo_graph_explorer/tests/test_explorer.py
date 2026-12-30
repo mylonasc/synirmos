@@ -2,8 +2,10 @@
 
 import json
 import re
+import sys
 from pathlib import Path
 from threading import Thread
+from types import SimpleNamespace
 from typing import NamedTuple
 from urllib.parse import urlencode
 from urllib.request import Request, urlopen
@@ -247,3 +249,171 @@ def test_cli_reuses_completed_snapshot(snapshot: Fixture, capsys):
     printed = capsys.readouterr().out
     assert "reusing completed snapshot" in printed
     assert "hybrid index ready" in printed
+
+
+# ------------------------------------------------------------------ LMDB map sizing
+def _fake_env(map_size: int):
+    class FakeEnv:
+        def __init__(self) -> None:
+            self.map_size = map_size
+            self.grew_to: list[int] = []
+
+        def info(self) -> dict:
+            return {"map_size": self.map_size}
+
+        def set_mapsize(self, size: int) -> None:
+            self.grew_to.append(size)
+            self.map_size = size
+
+    return FakeEnv()
+
+
+def _fake_kb(env) -> object:
+    return SimpleNamespace(
+        graph=SimpleNamespace(_db=SimpleNamespace(store=SimpleNamespace(env=env)))
+    )
+
+
+def test_map_growth_pauses_for_approval_then_retries(tmp_path):
+    import lmdb
+
+    from apps.repo_graph_explorer.build import _ingest_with_growth
+
+    env = _fake_env(16 * 1024**2)
+    events: list = []
+    asked: list = []
+    attempts = {"n": 0}
+
+    def do_ingest():
+        attempts["n"] += 1
+        if attempts["n"] == 1:
+            raise lmdb.MapFullError("mdb_put: MDB_MAP_FULL")
+        return "ok"
+
+    def approver(current: int, proposed: int) -> bool:
+        asked.append((current, proposed))
+        return True
+
+    assert _ingest_with_growth(_fake_kb(env), events.append, do_ingest, approver) == "ok"
+    assert attempts["n"] == 2, "the same ingest is re-run after the approved growth"
+    assert asked == [(16 * 1024**2, 32 * 1024**2)]
+    assert env.grew_to == [32 * 1024**2]
+    assert [event["phase"] for event in events] == ["lmdb"]
+
+
+def test_map_growth_denied_or_capped_fails_closed():
+    import lmdb
+
+    from apps.repo_graph_explorer.build import (
+        MAX_GRAPH_MAP_BYTES,
+        GraphCapacityError,
+        _ingest_with_growth,
+    )
+
+    def always_full():
+        raise lmdb.MapFullError("mdb_put: MDB_MAP_FULL")
+
+    env = _fake_env(16 * 1024**2)
+    with pytest.raises(GraphCapacityError, match="growth was not approved"):
+        _ingest_with_growth(_fake_kb(env), None, always_full, lambda current, proposed: False)
+    assert env.grew_to == [], "denied growth must not touch the environment"
+
+    at_ceiling = _fake_env(MAX_GRAPH_MAP_BYTES)
+    asked: list = []
+    with pytest.raises(GraphCapacityError, match="growth ceiling"):
+        _ingest_with_growth(
+            _fake_kb(at_ceiling),
+            None,
+            always_full,
+            lambda current, proposed: asked.append((current, proposed)) or True,
+        )
+    assert asked == [], "the ceiling is checked before asking the approver"
+
+
+def test_ask_approver_prompts_interactively_and_defaults_when_headless(monkeypatch, capsys):
+    from apps.repo_graph_explorer.__main__ import _make_approver
+
+    class _Stdin:
+        def __init__(self, tty: bool) -> None:
+            self._tty = tty
+
+        def isatty(self) -> bool:
+            return self._tty
+
+    ask = _make_approver("ask")
+    monkeypatch.setattr(sys, "stdin", _Stdin(True))
+    monkeypatch.setattr("builtins.input", lambda _prompt="": "n")
+    assert ask(8 * 1024**3, 16 * 1024**3) is False, "the user can refuse growth"
+    monkeypatch.setattr("builtins.input", lambda _prompt="": "")
+    assert ask(8 * 1024**3, 16 * 1024**3) is True, "bare Enter accepts the default"
+    monkeypatch.setattr(sys, "stdin", _Stdin(False))
+    assert ask(8 * 1024**3, 16 * 1024**3) is True, "headless runs fall back to growing"
+    printed = capsys.readouterr().out
+    assert "full at 8.0 GiB" in printed and "16.0 GiB" in printed
+
+
+def test_cli_graph_map_size_persists_and_reader_reopens_it(snapshot: Fixture, tmp_path: Path):
+    out_ws = tmp_path / "cli-ws-size"
+    argv = [
+        str(snapshot.repo),
+        "--workspace",
+        str(out_ws),
+        "--graph-map-size",
+        "64M",
+        "--map-growth",
+        "yes",
+        "--build-only",
+    ]
+    assert main(argv) == 0
+    manifest = json.loads((out_ws / "snapshot.json").read_text(encoding="utf-8"))
+    assert manifest["graph_map_size_bytes"] == 64 * 1024**2
+    session = SnapshotSession(out_ws)
+    try:
+        env = session.kb().graph._db.store.env
+        assert env.info()["map_size"] == 64 * 1024**2, "readers reopen with the built size"
+    finally:
+        session.close()
+
+
+def test_cli_grows_map_mid_build_after_approval(tmp_path: Path, capsys):
+    repo = tmp_path / "big-repo"
+    (repo / "src").mkdir(parents=True)
+    filler = "x" * 800
+    for index in range(40):
+        methods = "\n\n".join(
+            f'    def method{method}(self):\n        """Docstring {index}-{method}."""\n'
+            f'        return {{"{filler}": {index * 100 + method}}}'
+            for method in range(6)
+        )
+        (repo / "src" / f"mod{index:03d}.py").write_text(
+            f'"""Module {index}."""\n\n\nclass Thing{index}:\n    """Thing {index}."""\n\n{methods}\n',
+            encoding="utf-8",
+        )
+    out_ws = tmp_path / "ws-grow"
+    argv = [
+        str(repo),
+        "--workspace",
+        str(out_ws),
+        "--graph-map-size",
+        "16M",
+        "--map-growth",
+        "yes",
+        "--commits",
+        "0",
+        "--quiet",
+        "--build-only",
+    ]
+    assert main(argv) == 0
+    printed = capsys.readouterr().out
+    assert re.search(r"grew graph store to \d+(\.\d+)? (MiB|GiB)", printed), printed
+
+    manifest = json.loads((out_ws / "snapshot.json").read_text(encoding="utf-8"))
+    assert manifest["graph_map_size_bytes"] > 16 * 1024**2, "manifest carries the grown size"
+    session = SnapshotSession(out_ws)
+    try:
+        env = session.kb().graph._db.store.env
+        assert env.info()["map_size"] == manifest["graph_map_size_bytes"]
+        result = queries.search(session, "Docstring", top_k=5)
+        assert result["entities"], "the grown store is fully readable"
+    finally:
+        session.close()

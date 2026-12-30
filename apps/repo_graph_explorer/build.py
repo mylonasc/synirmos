@@ -21,6 +21,7 @@ from functools import partial
 from pathlib import Path, PurePosixPath
 from typing import Any
 
+import lmdb
 import pygit2
 
 from synirmos import KnowledgeBase, Ontology
@@ -43,6 +44,10 @@ MAX_FILE_BYTES = 1024 * 1024
 MAX_TOTAL_BYTES = 24 * 1024 * 1024
 MAX_LISTED_FILES = 4000
 MAX_INGEST_FILES = 1500
+# LMDB map size is an address-space reservation, not allocated disk: over-reserving
+# is nearly free on 64-bit Linux, and the file grows only with actual pages.
+DEFAULT_GRAPH_MAP_BYTES = 8 * 1024**3
+MAX_GRAPH_MAP_BYTES = 256 * 1024**3
 MEDIA_TYPES = {
     ".md": "text/markdown",
     ".markdown": "text/markdown",
@@ -136,6 +141,8 @@ def _is_git_directory(path: Path) -> bool:
 
 
 ProgressFn = Callable[[dict[str, Any]], None]
+GrowthApprover = Callable[[int, int], bool]
+"""``approver(current_bytes, proposed_bytes) -> approve?`` for LMDB map growth."""
 
 
 def _emit(
@@ -153,6 +160,66 @@ def _emit(
     """
     if progress is not None:
         progress({"phase": phase, "done": done, "total": total, "detail": detail})
+
+
+def _lmdb_env(kb: KnowledgeBase):
+    """The live ``lmdb.Env`` behind an open graph store, or None for other backends."""
+    db = getattr(kb.graph, "_db", None)
+    return getattr(getattr(db, "store", None), "env", None)
+
+
+class GraphCapacityError(RuntimeError):
+    """The graph store filled and could not grow (ceiling reached or growth denied)."""
+
+
+def human_bytes(size: int) -> str:
+    """Render a byte count compactly for log and prompt lines."""
+    if size >= 1024**3:
+        return f"{size / 1024**3:.1f} GiB"
+    return f"{max(size // 1024**2, 1)} MiB"
+
+
+def _ingest_with_growth(
+    kb: KnowledgeBase,
+    progress: ProgressFn | None,
+    do_ingest: Callable[[], Any],
+    approver: GrowthApprover | None = None,
+):
+    """Run an ingest; on ``MDB_MAP_FULL`` pause, optionally grow the map, and retry.
+
+    LMDB's map size is an address-space reservation, so raising it at runtime via
+    ``env.set_mapsize`` is cheap and needs no rebuild. One ingest is one write
+    transaction, so a failed ingest left nothing partial behind and re-running it
+    after the growth is safe. ``approver(current, proposed)`` is consulted before
+    each growth; returning False aborts the build with a clear error instead.
+    """
+    while True:
+        try:
+            return do_ingest()
+        except lmdb.MapFullError as exc:
+            env = _lmdb_env(kb)
+            if env is None:
+                raise
+            current = env.info()["map_size"]
+            grown = min(current * 2, MAX_GRAPH_MAP_BYTES)
+            if grown <= current:
+                raise GraphCapacityError(
+                    f"graph store exceeded the {human_bytes(MAX_GRAPH_MAP_BYTES)} growth "
+                    "ceiling; narrow the source or lower --commits"
+                ) from exc
+            if approver is not None and not approver(current, grown):
+                raise GraphCapacityError(
+                    f"graph store is full at {human_bytes(current)} and growth was not "
+                    "approved; rerun with --map-growth yes or a larger --graph-map-size"
+                ) from exc
+            env.set_mapsize(grown)
+            _emit(
+                progress,
+                "lmdb",
+                detail=(
+                    f"map full at {human_bytes(current)}; grew graph store to {human_bytes(grown)}"
+                ),
+            )
 
 
 def acquire(
@@ -324,11 +391,16 @@ def build(
     clone_depth: int = 64,
     reuse: bool = False,
     progress: ProgressFn | None = None,
+    graph_map_size_bytes: int = DEFAULT_GRAPH_MAP_BYTES,
+    map_growth_approver: GrowthApprover | None = None,
 ) -> dict:
     """Build one pinned snapshot: folder structure, symbols, docs, optional Git history.
 
     ``progress`` receives ``{"phase", "done", "total", "detail"}`` events so callers
     can show live logs instead of silence while the snapshot is built.
+    ``graph_map_size_bytes`` pre-sizes the embedded graph store; if it still fills
+    up, ``map_growth_approver`` is asked before the map is grown and the ingest
+    retried (``None`` grows automatically).
     """
     workspace = workspace.expanduser()
     if workspace.exists() and any(workspace.iterdir()):
@@ -364,6 +436,7 @@ def build(
         "gaps": {},
         "embeddings": "offline-hash-32",
         "commits_ingested": 0,
+        "graph_map_size_bytes": graph_map_size_bytes,
     }
     counts: Counter = Counter()
     listing: dict[str, bytes] = {}
@@ -400,15 +473,25 @@ def build(
     workspace.mkdir(parents=True, exist_ok=True)
     embeddings = HashEmbeddings(dimension=32) if _lancedb_available() else None
     ontology = Ontology.structural()
-    with KnowledgeBase.open(workspace / "kb", ontology=ontology, embeddings=embeddings) as kb:
+    with KnowledgeBase.open(
+        workspace / "kb",
+        ontology=ontology,
+        embeddings=embeddings,
+        graph_map_size_bytes=graph_map_size_bytes,
+    ) as kb:
         # 1. Folder structure metadata: one deterministic observation over the full listing.
-        kb.ingest(
-            sorted(listing),
-            parser=enrich_paths,
-            source_instance=source_instance,
-            revision_id=f"tree:{spec.tree_digest[:12]}",
-            observed_at=at,
-            limits=WriteLimits.for_large_document(max_records=12000),
+        _ingest_with_growth(
+            kb,
+            progress,
+            lambda: kb.ingest(
+                sorted(listing),
+                parser=enrich_paths,
+                source_instance=source_instance,
+                revision_id=f"tree:{spec.tree_digest[:12]}",
+                observed_at=at,
+                limits=WriteLimits.for_large_document(max_records=12000),
+            ),
+            map_growth_approver,
         )
         counts["listed"] = len(listing)
         _emit(
@@ -448,11 +531,16 @@ def build(
                 "source_kind": "docs" if suffix in MEDIA_TYPES else "code",
             }
             batch = _with_facets(parse_enriched(capture, enricher.parser), facets)
-            report = kb.ingest(
-                batch,
-                capture=capture,
-                metadata={"repository": source_instance, **facets},
-                limits=WriteLimits.for_large_document(max_records=12000),
+            report = _ingest_with_growth(
+                kb,
+                progress,
+                lambda batch=batch, capture=capture, facets=facets: kb.ingest(
+                    batch,
+                    capture=capture,
+                    metadata={"repository": source_instance, **facets},
+                    limits=WriteLimits.for_large_document(max_records=12000),
+                ),
+                map_growth_approver,
             )
             if report.diagnostics:
                 manifest["gaps"][path] = list(report.diagnostics)
@@ -491,8 +579,19 @@ def build(
         if commits and spec.kind == "git" and spec.clone_path and spec.commit:
             _emit(progress, "commits", detail=f"reading up to {commits} commits of history")
             manifest["commits_ingested"] = _ingest_commits(
-                kb, spec, source_instance=source_instance, limit=commits, now=at, progress=progress
+                kb,
+                spec,
+                source_instance=source_instance,
+                limit=commits,
+                now=at,
+                progress=progress,
+                approver=map_growth_approver,
             )
+        env = _lmdb_env(kb)
+        if env is not None:
+            # Readers must reopen the environment with at least the size that was
+            # actually used, so persist the effective (possibly grown) reservation.
+            manifest["graph_map_size_bytes"] = env.info()["map_size"]
         _emit(progress, "index", detail="syncing the hybrid search index")
         index = _sync_hybrid_index(kb, at)
         manifest.update(index)
@@ -534,6 +633,7 @@ def _ingest_commits(
     limit: int,
     now: datetime,
     progress: ProgressFn | None = None,
+    approver: GrowthApprover | None = None,
 ) -> int:
     """Attach the newest commits' first-parent changes to the pinned graph."""
     assert spec.clone_path and spec.commit
@@ -572,13 +672,18 @@ def _ingest_commits(
                 continue
             observed = min(record.committed_at, now)
             try:
-                kb.ingest(
-                    changes,
-                    parser=partial(enrich_git_changes, commits={record.sha: record}),
-                    source_instance=source_instance,
-                    revision_id=f"git:{record.sha}",
-                    observed_at=observed,
-                    limits=WriteLimits.for_large_document(max_records=12000),
+                _ingest_with_growth(
+                    kb,
+                    progress,
+                    lambda changes=changes, record=record, observed=observed: kb.ingest(
+                        changes,
+                        parser=partial(enrich_git_changes, commits={record.sha: record}),
+                        source_instance=source_instance,
+                        revision_id=f"git:{record.sha}",
+                        observed_at=observed,
+                        limits=WriteLimits.for_large_document(max_records=12000),
+                    ),
+                    approver,
                 )
             except ValueError:
                 _emit(
@@ -601,25 +706,27 @@ def _ingest_commits(
 
 
 def graph_summary(kb: KnowledgeBase) -> dict:
-    """Live label/predicate census for the UI header and schema panel."""
-    labels = kb.cypher(
-        "MATCH (n) UNWIND labels(n) AS label RETURN label, count(*) AS count ORDER BY count DESC"
-    ).records
-    predicates = kb.cypher(
-        "MATCH ()-[r]->() RETURN type(r) AS predicate, count(*) AS count ORDER BY count DESC"
-    ).records
+    """Live label/predicate census for the UI header and schema panel.
+
+    Census uses GestaltDB's native label/type indexes: full ``MATCH ()-[r]->()``
+    Cypher scans take minutes on large graphs, the index counts take
+    milliseconds and agree exactly with the scans.
+    """
+    labels = kb.graph.all_label_counts()
+    predicates = kb.graph.all_relation_counts()
     nodes = kb.cypher("MATCH (n) RETURN count(n) AS count").records
-    edges = kb.cypher("MATCH ()-[r]->() RETURN count(r) AS count").records
+    hidden = {"Evidence", "EnrichmentObservation", "LocalOntologyDefinition"}
     return {
-        "nodes": nodes[0]["count"] if nodes else 0,
-        "edges": edges[0]["count"] if edges else 0,
+        "nodes": nodes[0]["count"] if nodes else sum(labels.values()),
+        "edges": sum(predicates.values()),
         "labels": [
-            {"label": row["label"], "count": row["count"]}
-            for row in labels
-            if row["label"] not in {"Evidence", "EnrichmentObservation", "LocalOntologyDefinition"}
+            {"label": label, "count": count}
+            for label, count in sorted(labels.items(), key=lambda item: (-item[1], item[0]))
+            if label not in hidden
         ],
         "predicates": [
-            {"predicate": row["predicate"], "count": row["count"]} for row in predicates
+            {"predicate": predicate, "count": count}
+            for predicate, count in sorted(predicates.items(), key=lambda item: (-item[1], item[0]))
         ],
     }
 

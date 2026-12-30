@@ -64,10 +64,13 @@ class SnapshotSession:
         if self._kb is None:
             # The build's hash embeddings make the committed hybrid index queryable;
             # the structural ontology fingerprint is content-stable, so pins match.
+            # Reopen the graph with the reservation the build actually used, so a
+            # grown store stays fully readable here.
             self._ctx = KnowledgeBase.open(
                 self.workspace / "kb",
                 ontology=Ontology.structural(),
                 embeddings=HashEmbeddings(dimension=32),
+                graph_map_size_bytes=self.manifest.get("graph_map_size_bytes"),
             )
             self._kb = self._ctx.__enter__()
         return self._kb

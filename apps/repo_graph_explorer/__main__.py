@@ -3,11 +3,71 @@
 from __future__ import annotations
 
 import argparse
+import sys
 import time
 from pathlib import Path
 
-from .build import MANIFEST_NAME, _slug, build
+from .build import (
+    DEFAULT_GRAPH_MAP_BYTES,
+    MANIFEST_NAME,
+    MAX_GRAPH_MAP_BYTES,
+    GraphCapacityError,
+    _slug,
+    build,
+    human_bytes,
+)
 from .server import make_server
+
+_SIZE_SUFFIXES = {"K": 1024, "M": 1024**2, "G": 1024**3, "T": 1024**4}
+_MIN_MAP_BYTES = 16 * 1024 * 1024  # GraphSettings floor for the embedded store
+
+
+def _parse_size(value: str) -> int:
+    """Parse a byte count like ``8G``, ``512M`` or plain bytes for --graph-map-size."""
+    text = value.strip().upper()
+    multiplier = _SIZE_SUFFIXES.get(text[-1:], 1)
+    digits = text[:-1] if multiplier > 1 else text
+    try:
+        size = int(float(digits) * multiplier)
+    except ValueError:
+        raise argparse.ArgumentTypeError(
+            f"invalid size {value!r}; use e.g. 8G, 512M or bytes"
+        ) from None
+    if not _MIN_MAP_BYTES <= size <= MAX_GRAPH_MAP_BYTES:
+        raise argparse.ArgumentTypeError(
+            f"size {value!r} out of range "
+            f"({_MIN_MAP_BYTES // 1024**2} MiB … {MAX_GRAPH_MAP_BYTES // 1024**3} GiB)"
+        )
+    return size
+
+
+def _make_approver(mode: str):
+    """Return a ``map_growth_approver`` for the chosen ``--map-growth`` policy."""
+    if mode == "yes":
+        return lambda current, proposed: True
+    if mode == "no":
+        return lambda current, proposed: False
+
+    def ask(current: int, proposed: int) -> bool:
+        # Pause the build at the exact point the map filled and ask before growing.
+        question = (
+            f"\nLMDB graph store is full at {human_bytes(current)}. "
+            f"Grow the map to {human_bytes(proposed)} and continue? [Y/n] "
+        )
+        if not sys.stdin.isatty():
+            print(
+                f"{question}(no terminal; defaulting to grow — pass --map-growth no to refuse)",
+                flush=True,
+            )
+            return True
+        try:
+            answer = input(question).strip().lower()
+        except (EOFError, KeyboardInterrupt):
+            print("\n(no answer; refusing growth)", flush=True)
+            return False
+        return answer in {"", "y", "yes"}
+
+    return ask
 
 
 def _make_logger(quiet: bool):
@@ -75,6 +135,26 @@ def main(argv: list[str] | None = None) -> int:
         action="store_true",
         help="Print only phase summaries; suppress per-file progress lines",
     )
+    cli.add_argument(
+        "--graph-map-size",
+        type=_parse_size,
+        default=DEFAULT_GRAPH_MAP_BYTES,
+        metavar="SIZE",
+        help=(
+            "Initial LMDB reservation for the graph store, e.g. 8G, 512M or bytes "
+            f"(default: {DEFAULT_GRAPH_MAP_BYTES // 1024**3}G; it is virtual address space, "
+            "not disk)"
+        ),
+    )
+    cli.add_argument(
+        "--map-growth",
+        choices=("ask", "yes", "no"),
+        default="ask",
+        help=(
+            "What to do if the graph store fills up mid-build: pause and ask (default), "
+            "grow automatically, or fail (ask falls back to grow when there is no terminal)"
+        ),
+    )
     cli.add_argument("--port", type=int, default=8791, help="HTTP port (default: 8791)")
     args = cli.parse_args(argv)
 
@@ -95,7 +175,11 @@ def main(argv: list[str] | None = None) -> int:
                 clone_depth=args.clone_depth,
                 reuse=args.reuse,
                 progress=_make_logger(args.quiet),
+                graph_map_size_bytes=args.graph_map_size,
+                map_growth_approver=_make_approver(args.map_growth),
             )
+        except GraphCapacityError as exc:
+            cli.exit(2, f"repo-graph-explorer: {exc}\n")
         except (ValueError, OSError, RuntimeError) as exc:
             cli.exit(2, f"repo-graph-explorer: {exc}\n")
         counts = manifest["counts"]
