@@ -1,0 +1,72 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1090 644" role="img" aria-labelledby="title desc">
+<!-- Generated from src/diagram.mjs and src/themes.mjs by npm run export. -->
+<title id="title">Synirmos · Architecture at a glance</title><desc id="desc">Build an embedded knowledge graph from evidence. Add models and indexes only when useful. The KnowledgeBase workspace encloses ontology, storage and retrieval. Solid arrows show direct graph ingestion and reads. Dashed arrows show optional paths or read-only context.</desc>
+<defs><marker id="direct" markerWidth="13" markerHeight="13" refX="10" refY="6" viewBox="0 0 12 12" markerUnits="userSpaceOnUse" orient="auto"><path d="M1 1 10 6 1 11Z" fill="#aabbe1"/></marker><marker id="optional" markerWidth="13" markerHeight="13" refX="10" refY="6" viewBox="0 0 12 12" markerUnits="userSpaceOnUse" orient="auto"><path d="M1 1 10 6 1 11Z" fill="#c9a7ef"/></marker><pattern id="grid" width="19" height="19" patternUnits="userSpaceOnUse"><circle cx="2" cy="2" r="1" fill="#373c55"/></pattern></defs>
+<style>text{font-family:system-ui,-apple-system,'Segoe UI',sans-serif}.title{font-size:30px;font-weight:750;fill:#e3e9ff}.subtitle{font-size:15px;fill:#bcc6e8}.kicker,.tag,.legend-key{font-size:10.5px;font-weight:750;letter-spacing:1px}.kicker,.legend-key{fill:#7aa2f7}.group-title{font-size:15px;font-weight:750;fill:#c2d0f5}.node-title{font-size:18px;font-weight:740;fill:#e3e9ff}.node-copy{font-size:14px;fill:#bcc6e8}.edge-label,.legend{font-size:12px;font-weight:650;fill:#bcc6e8}</style>
+<rect width="1090" height="644" rx="17" fill="#1a1b26" stroke="#515877"/><rect x="1" y="103" width="1088" height="472" fill="url(#grid)"/>
+<path d="M17 0H1073Q1090 0 1090 17V103H0V17Q0 0 17 0Z" fill="#1e2132"/>
+<text x="29" y="23" class="kicker">SYNIRMOS / EMBEDDED KNOWLEDGE GRAPH</text><text x="28" y="56" class="title">Architecture at a glance</text><text x="29" y="81" class="subtitle">Build an embedded knowledge graph from evidence. Add models and indexes only when useful.</text>
+<g transform="translate(0 103)"><g class="workspace"><rect x="267" y="28" width="797" height="413" rx="20" fill="#202437" stroke="#7181a9" stroke-width="1.5"/>
+<text x="285" y="55" class="group-title">KnowledgeBase workspace</text></g>
+<path d="M 130 150 L 130 182" fill="none" stroke="#aabbe1" stroke-width="2.5" marker-end="url(#direct)"/>
+<path d="M 224 232 L 232 232 Q 240 232 240 224 L 240 137 Q 240 129 248 129 L 285 129" fill="none" stroke="#aabbe1" stroke-width="2.5" marker-end="url(#direct)"/>
+<path d="M 508 129 L 545 129" fill="none" stroke="#aabbe1" stroke-width="2.5" marker-end="url(#direct)"/>
+<path d="M 130 282 L 130 314" fill="none" stroke="#c9a7ef" stroke-width="2.5" stroke-dasharray="6 5" marker-end="url(#optional)"/>
+<path d="M 396.5 364 L 396.5 417 Q 396.5 425 388.5 425 L 185 425 Q 177 425 177 419.5 L 177 414" fill="none" stroke="#c9a7ef" stroke-width="2.5" stroke-dasharray="6 5" marker-end="url(#optional)"/>
+<path d="M 224 364 L 248 364 Q 256 364 256 356 L 256 224 Q 256 216 264 216 L 388.5 216 Q 396.5 216 396.5 208 L 396.5 182" fill="none" stroke="#c9a7ef" stroke-width="2.5" stroke-dasharray="6 5" marker-end="url(#optional)"/>
+<path d="M 763 129 L 800 129" fill="none" stroke="#c9a7ef" stroke-width="2.5" stroke-dasharray="6 5" marker-end="url(#optional)"/>
+<path d="M 654 182 L 654 303 Q 654 311 662 311 L 800 311" fill="none" stroke="#aabbe1" stroke-width="2.5" marker-end="url(#direct)"/>
+<path d="M 923 182 L 923 258" fill="none" stroke="#c9a7ef" stroke-width="2.5" stroke-dasharray="6 5" marker-end="url(#optional)"/>
+<path d="M 923 364 L 923 444 Q 923 452 915 452 L 138 452 Q 130 452 130 444 L 130 414" fill="none" stroke="#c9a7ef" stroke-width="2.5" stroke-dasharray="6 5" marker-end="url(#optional)"/>
+<g transform="translate(36 50)"><title>Captured sources — Capture is explicit and bounded. Synirmos keeps source and revision identity; text evidence can be tied to original byte spans. Native records can instead use stable locators.</title>
+<rect y="3" width="188" height="100" rx="14" fill="#090a1466"/><rect width="188" height="100" rx="14" fill="#252f46" stroke="#566fa3"/>
+<rect x="14" y="14" width="9" height="9" rx="3" fill="#9ab8fc"/><text x="30" y="23" class="tag" fill="#9ab8fc">01 / CAPTURE</text>
+<text x="14" y="50" class="node-title">Captured sources</text><text x="14" y="72" class="node-copy">Git, code, text &amp; PDFs</text><text x="14" y="90" class="node-copy">Stable source evidence</text>
+</g>
+<g transform="translate(36 182)"><title>Enriched parsers — Python, TypeScript/JavaScript, Markdown, Git, and custom parsers can emit graph-ready entities and relationships as well as passages. Docling can supply layout and passages for documents. Structural facts do not have to go through a model.</title>
+<rect y="3" width="188" height="100" rx="14" fill="#090a1466"/><rect width="188" height="100" rx="14" fill="#252f46" stroke="#566fa3"/>
+<rect x="14" y="14" width="9" height="9" rx="3" fill="#9ab8fc"/><text x="30" y="23" class="tag" fill="#9ab8fc">02 / DESCRIBE</text>
+<text x="14" y="50" class="node-title">Enriched parsers</text><text x="14" y="72" class="node-copy">Deterministic structure,</text><text x="14" y="90" class="node-copy">metadata and passages</text>
+</g>
+<g transform="translate(36 314)"><title>Extractors — GLiNER, GLiNER-relex, JERE and the tool-using LangGraph loop share the Extractor task port. Given a bounded operation with a subject and profile, they return candidate entities and relationships. They do not commit graph facts.</title>
+<rect y="3" width="188" height="100" rx="14" fill="#090a1466"/><rect width="188" height="100" rx="14" fill="#312841" stroke="#80639d"/>
+<rect x="14" y="14" width="9" height="9" rx="3" fill="#d4b4fc"/><text x="30" y="23" class="tag" fill="#d4b4fc">OPTIONAL / PROPOSE</text>
+<text x="14" y="50" class="node-title">Extractors</text><text x="14" y="72" class="node-copy">GLiNER / relex or agent</text><text x="14" y="90" class="node-copy">Grounded candidates</text>
+</g>
+<g transform="translate(285 76)"><title>Graph ingestion — KnowledgeBase owns writes. Deterministic enrichment can go straight to ingestion; optional extraction first produces validated proposals. The opt-in staging workflow commits approved changes via an explicit apply, not via ordinary ingestion. Mappers preserve source identity and evidence.</title>
+<rect y="3" width="223" height="106" rx="14" fill="#090a1466"/><rect width="223" height="106" rx="14" fill="#362d32" stroke="#93714d"/>
+<rect x="14" y="14" width="9" height="9" rx="3" fill="#f2c689"/><text x="30" y="23" class="tag" fill="#f2c689">03 / COMMIT</text>
+<text x="14" y="50" class="node-title">Graph ingestion</text><text x="14" y="72" class="node-copy">Project graph records</text><text x="14" y="90" class="node-copy">Commit with source evidence</text>
+</g>
+<g transform="translate(545 76)"><title>GraphDB — The graph is authoritative. Temporal reads pin the dataset, source-valid time and information cutoff; graph traversal and hydration verify records and evidence at that view. Graph-only queries do not require an embedding model or LanceDB.</title>
+<rect y="3" width="218" height="106" rx="14" fill="#090a1466"/><rect width="218" height="106" rx="14" fill="#362d32" stroke="#93714d"/>
+<rect x="14" y="14" width="9" height="9" rx="3" fill="#f2c689"/><text x="30" y="23" class="tag" fill="#f2c689">SOURCE OF TRUTH</text>
+<text x="14" y="50" class="node-title">GraphDB</text><text x="14" y="72" class="node-copy">Implementation: GestaltDB</text><text x="14" y="90" class="node-copy">Versioned facts &amp; evidence</text>
+</g>
+<g transform="translate(800 76)"><title>Hybrid vector index — ABox search can use a derived LanceDB generation bound to a graph view and index recipe. Explicit synchronization can reuse unchanged vectors. Ranked hits are candidates, not authoritative graph records or citations.</title>
+<rect y="3" width="246" height="106" rx="14" fill="#090a1466"/><rect width="246" height="106" rx="14" fill="#203638" stroke="#4e827e"/>
+<rect x="14" y="14" width="9" height="9" rx="3" fill="#86e0d4"/><text x="30" y="23" class="tag" fill="#86e0d4">OPTIONAL / REBUILDABLE</text>
+<text x="14" y="50" class="node-title">Hybrid vector index</text><text x="14" y="72" class="node-copy">Implementation: LanceDB</text><text x="14" y="90" class="node-copy">ABox · BM25 + dense vectors</text>
+</g>
+<g transform="translate(285 258)"><title>Ontology (TBox) — The ontology governs which classes and predicates can be proposed and provides domain/range alternatives for validation. The compiled extraction schema is distinct from native entailment rules. A per-passage slice can narrow proposer vocabulary without weakening full-schema validation.</title>
+<rect y="3" width="223" height="106" rx="14" fill="#090a1466"/><rect width="223" height="106" rx="14" fill="#312841" stroke="#80639d"/>
+<rect x="14" y="14" width="9" height="9" rx="3" fill="#d4b4fc"/><text x="30" y="23" class="tag" fill="#d4b4fc">VOCABULARY &amp; RULES</text>
+<text x="14" y="50" class="node-title">Ontology (TBox)</text><text x="14" y="72" class="node-copy">Classes and predicates</text><text x="14" y="90" class="node-copy">Domain / range rules</text>
+</g>
+<g transform="translate(800 258)"><title>Cited retrieval — KnowledgeBase supports graph-only reads, indexed lexical, vector and hybrid routes, and optional bounded reasoning. KnowledgeSearchService exposes ontology term and graph instance search together without mixing their evidence. Results and citations go to people, apps or read-only agent tools.</title>
+<rect y="3" width="246" height="106" rx="14" fill="#090a1466"/><rect width="246" height="106" rx="14" fill="#203638" stroke="#4e827e"/>
+<rect x="14" y="14" width="9" height="9" rx="3" fill="#86e0d4"/><text x="30" y="23" class="tag" fill="#86e0d4">04 / READ</text>
+<text x="14" y="50" class="node-title">Cited retrieval</text><text x="14" y="72" class="node-copy">Graph or hybrid search</text><text x="14" y="90" class="node-copy">TBox + ABox kept distinct</text>
+</g>
+<rect x="203.6" y="155" width="72.8" height="22" rx="9" fill="#24283b" stroke="#515877"/><text x="240" y="170" text-anchor="middle" class="edge-label">No model</text>
+<rect x="231.75" y="414" width="122.5" height="22" rx="9" fill="#24283b" stroke="#515877"/><text x="293" y="429" text-anchor="middle" class="edge-label">Schema guidance</text>
+<rect x="270.3" y="205" width="115.39999999999999" height="22" rx="9" fill="#24283b" stroke="#515877"/><text x="328" y="220" text-anchor="middle" class="edge-label">Validate first</text>
+<rect x="532.65" y="441" width="136.7" height="22" rx="9" fill="#24283b" stroke="#515877"/><text x="601" y="456" text-anchor="middle" class="edge-label">Read-only context</text></g>
+<path d="M0 575 H1090" stroke="#515877"/>
+<text x="28" y="602" class="legend-key">CARDS</text><rect x="100" y="592" width="11" height="11" rx="3" fill="#9ab8fc"/><text x="118" y="602" class="legend">Capture &amp; parsing</text>
+<rect x="275" y="592" width="11" height="11" rx="3" fill="#d4b4fc"/><text x="293" y="602" class="legend">Schema &amp; proposals</text>
+<rect x="450" y="592" width="11" height="11" rx="3" fill="#f2c689"/><text x="468" y="602" class="legend">Graph &amp; writes</text>
+<rect x="625" y="592" width="11" height="11" rx="3" fill="#86e0d4"/><text x="643" y="602" class="legend">Search &amp; retrieval</text>
+<text x="28" y="625" class="legend-key">ARROWS</text><path d="M100 621h25" stroke="#aabbe1" stroke-width="2.5"/><text x="133" y="625" class="legend">Direct graph flow</text>
+<path d="M275 621h25" stroke="#c9a7ef" stroke-width="2.5" stroke-dasharray="6 5"/><text x="308" y="625" class="legend">Optional path or read-only feedback</text>
+</svg>
