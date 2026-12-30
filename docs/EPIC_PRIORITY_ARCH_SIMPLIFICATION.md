@@ -17,7 +17,8 @@ measured 151.78 → 98.32 → 65.38 ms on the wide update (baseline 0.18.1 →
 baseline 0.18.2 → PR on 0.18.2). Unreleased `main` was similar to 0.18.2.
 No API, data or dependency migration for the performance changes. PR #251 also
 prepares 0.7.1; the changelog covers the earlier governance changes on `main`.
-Next:
+The root and both Studio app locks track the new editable package version.
+Next after release:
 measure remaining native admission work separately from retry misses and
 rebaseline ABox hydration against its own workload.
 
