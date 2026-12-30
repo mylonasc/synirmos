@@ -446,6 +446,26 @@ GESTALTDB_EXPERIMENTAL_TEMPORAL_CATALOG=0 uv run --locked python scripts/experim
 GESTALTDB_EXPERIMENTAL_TEMPORAL_CATALOG=1 uv run --locked python scripts/experiments/ingest_history_probe.py --repeats 5
 ```
 
+The paired 120-file repository replay used the same published wheel in both
+arms, a fresh LMDB workspace per arm, and matching explorer source (`223db0d`
+with Synirmos `97c2b30` and the metadata-only admission accessor). The fixture
+was the Synirmos checkout at `bfe23891`, with Git history ingestion disabled.
+
+| Instrumented stage | Catalog off | Catalog on |
+|---|---:|---:|
+| Total build | 107.76 s | 70.56 s |
+| Temporal view setup | 17.25 s | 17.50 s |
+| Retry-ID checks | 42.81 s | 3.00 s |
+| Destination histories | 9.27 s | 13.41 s |
+| Commit metadata | 20.02 s | 23.64 s |
+| Native envelope decodes | 1,411,104 | 717,678 |
+
+Stages overlap; do not add them. Graph counts and summary, index readiness,
+gaps, and captured blobs matched. This is one instrumented pair, not a release
+throughput guarantee. The catalog reduces decode work, but retry misses still
+verify the history prefix. Metadata validation and view setup remain material
+costs; this replay does not establish an ABox hydration improvement.
+
 ## Reproducing the read benchmarks
 
 ```bash
