@@ -466,6 +466,38 @@ throughput guarantee. The catalog reduces decode work, but retry misses still
 verify the history prefix. Metadata validation and view setup remain material
 costs; this replay does not establish an ABox hydration improvement.
 
+## Targeted hydration locality at 100k records (#231)
+
+First 100k-domain-record botanical warm-search measurements (50,100 entities,
+49,900 relationships, 100 passages + evidence across 101 ~2,004-version commits,
+full Plant Ontology, published GestaltDB `0.18.3`, `HashEmbeddings(dimension=64)`,
+1-hop hybrid query `"floral meristem specimen 10 develops from inflorescence meristem"`):
+
+- Warm TBox `search_ontology`: **11.62 ms** median; warm LanceDB 100k ANN
+  hybrid entity search: **23.65 ms** median.
+- Unprofiled 100k ABox hydration was previously dominated by commit-cache
+  thrashing inside `GestaltScopedReader.read()`: entities, relationships, and
+  evidence were resolved in three separate passes over sorted IDs, cycling
+  through > 8 commits per pass against GestaltDB's 64 MiB `commit_cache` (~8
+  commits of 2,004 versions each) and re-decoding the same commits up to 3×.
+- Grouping targeted (`direction="any"`) lookups so each relationship resolves
+  its evidence and endpoints (and each entity resolves its evidence) while its
+  commit is MRU in GestaltDB's bounded cache — and routing `_audit_intents()`
+  through `get_temporal_commit_metadata()` — reduces 100k exact-index hydration
+  on the same saved workspace (5 warm samples, uninstrumented median):
+
+| Metric (100k saved graph, exact index) | Baseline (`4230d14`) | Commit-local hydration |
+| --- | ---: | ---: |
+| Total warm pinned search median | 3,942.06 ms | 2,827.79 ms (-28.3%) |
+| Hydration median | 3,299.93 ms | 2,151.70 ms (-34.8%) |
+| Cold commit decodes during hydration (14 unique commits) | 29 (58,116 version decodes) | 19 (38,076 version decodes) |
+
+The remaining ~2.1–2.8 s gap to the `< 50 ms` p50 target lives upstream in
+GestaltDB: (1) `open_temporal_view()` re-hashes all ~202k prefix envelopes per
+query (`mylonasc/gestaltdb#630`, ~0.7–1.0 s), and (2) `get_version_at()` on read
+snapshots decodes all 2,004 versions of every touched commit instead of only
+the targeted version (`mylonasc/gestaltdb#622` / targeted read decode).
+
 ## Reproducing the read benchmarks
 
 ```bash

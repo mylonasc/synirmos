@@ -155,6 +155,7 @@ class GestaltScopedReader:
         self._audit_cache_bytes = 0
         self._audit_hits = 0
         self._audit_misses = 0
+        self._targeted_evidence: dict[str, object] | None = None
         # Exact pinned-ontology policies verified against this session's fixed
         # pin. The reader owns the MVCC snapshot, so this memo cannot cross a
         # scope, pin or session; it dies (or is cleared) when the session ends.
@@ -206,40 +207,112 @@ class GestaltScopedReader:
             raise ValueError("request scope differs from the pinned session scope")
         self.capabilities.require(request.scope.limits)
 
+    def _collect_targeted_with_locality(
+        self, edge_ids: list[str], request: ContextRequest, loaded_evidence: dict[str, object]
+    ) -> tuple[list[EntityRecord], list[RelationshipRecord]]:
+        """Resolve targeted records in commit-local groups to avoid cache thrashing.
+
+        Loading a relationship together with its evidence and endpoints (and each
+        entity together with its evidence) keeps records written in the same commit
+        hot in GestaltDB's bounded commit cache without cross-call memoization.
+        """
+        query = request.query
+        assert query.entity_ids is not None
+        requested_eids = set(query.entity_ids)
+        loaded_entities: dict[str, EntityRecord | None] = {}
+
+        def load_evidence(ev_ids: tuple[str, ...]) -> None:
+            for ev_id in ev_ids:
+                if ev_id not in loaded_evidence:
+                    loaded_evidence[ev_id] = self._evidence_at_cutoff(ev_id)
+
+        def load_entity(eid: str) -> EntityRecord | None:
+            if eid not in loaded_entities:
+                rec, _ = self._node_winner(eid, includes=request.includes)
+                if rec is not None and self._keep_entity(rec, request):
+                    loaded_entities[eid] = rec
+                    load_evidence(rec.evidence_ids)
+                else:
+                    loaded_entities[eid] = None
+            return loaded_entities[eid]
+
+        relationships: list[RelationshipRecord] = []
+        for edge_id in edge_ids:
+            rel, _ = self._edge_winner(edge_id, includes=request.includes)
+            if rel is None or not request.admits_relationship(rel):
+                continue
+            if query.predicate_ids is not None and rel.predicate_id not in query.predicate_ids:
+                continue
+            if rel.source_id not in requested_eids or rel.target_id not in requested_eids:
+                continue
+            load_evidence(rel.evidence_ids)
+            src = load_entity(rel.source_id)
+            dst = load_entity(rel.target_id)
+            if src is not None and dst is not None:
+                relationships.append(rel)
+
+        for eid in sorted(requested_eids):
+            load_entity(eid)
+
+        entities = [
+            loaded_entities[eid]
+            for eid in sorted(loaded_entities)
+            if loaded_entities[eid] is not None
+        ]
+        return entities, relationships
+
     def read(self, request: ContextRequest) -> ContextResult:
         self._ensure(request)
         if self._scope.is_empty:
             if request.continuation is not None:
                 raise ValueError("Continuation offset outside empty selection")
             return ContextResult.from_records(request=request, provider=READER_ARTIFACT)
-        evidence_winners = None
-        if request.query.entity_ids is None:
-            # A full-scope discovery pass selects every node winner in that same
-            # pass; the per-id history lookups this replaces re-decoded the same
-            # versions and re-entered the native index-freshness gate per id.
-            node_winners, evidence_winners = self._node_winner_maps(request)
-            entities = self._admit_entities(node_winners, request)
+        if (
+            request.query.entity_ids is not None
+            and request.query.relationship_ids is not None
+            and request.query.direction == "any"
+        ):
+            loaded_evidence: dict[str, object] = {}
+            self._targeted_evidence = loaded_evidence
+            try:
+                entities, relationships = self._collect_relationships(
+                    sorted(request.query.relationship_ids), request, []
+                )
+            finally:
+                self._targeted_evidence = None
+            needed = {i for item in (*entities, *relationships) for i in item.evidence_ids}
+            evidence = [
+                ev for ev_id in sorted(needed) if (ev := loaded_evidence.get(ev_id)) is not None
+            ]
         else:
-            entities = self._collect_entities(sorted(request.query.entity_ids), request)
-        if request.query.relationship_ids is None:
-            entities, relationships = self._admit_relationships(
-                self._edge_winner_map(), request, entities
-            )
-        else:
-            entities, relationships = self._collect_relationships(
-                sorted(request.query.relationship_ids), request, entities
-            )
-        needed = {i for item in (*entities, *relationships) for i in item.evidence_ids}
-        evidence = []
-        for evidence_id in sorted(needed):
-            if evidence_winners is None:
-                item = self._evidence_at_cutoff(evidence_id)
+            evidence_winners = None
+            if request.query.entity_ids is None:
+                # A full-scope discovery pass selects every node winner in that same
+                # pass; the per-id history lookups this replaces re-decoded the same
+                # versions and re-entered the native index-freshness gate per id.
+                node_winners, evidence_winners = self._node_winner_maps(request)
+                entities = self._admit_entities(node_winners, request)
             else:
-                winner = evidence_winners.get(evidence_id)
-                record = None if winner is None else _materialize(*winner)
-                item = None if record is None else evidence_from_entity(record)
-            if item is not None:
-                evidence.append(item)
+                entities = self._collect_entities(sorted(request.query.entity_ids), request)
+            if request.query.relationship_ids is None:
+                entities, relationships = self._admit_relationships(
+                    self._edge_winner_map(), request, entities
+                )
+            else:
+                entities, relationships = self._collect_relationships(
+                    sorted(request.query.relationship_ids), request, entities
+                )
+            needed = {i for item in (*entities, *relationships) for i in item.evidence_ids}
+            evidence = []
+            for evidence_id in sorted(needed):
+                if evidence_winners is None:
+                    item = self._evidence_at_cutoff(evidence_id)
+                else:
+                    winner = evidence_winners.get(evidence_id)
+                    record = None if winner is None else _materialize(*winner)
+                    item = None if record is None else evidence_from_entity(record)
+                if item is not None:
+                    evidence.append(item)
         entities, relationships, evidence, gaps = with_visible_evidence(
             entities, relationships, evidence, self._scope
         )
@@ -360,6 +433,8 @@ class GestaltScopedReader:
     def _collect_relationships(
         self, edge_ids, request: ContextRequest, entities
     ) -> tuple[list, list]:
+        if self._targeted_evidence is not None:
+            return self._collect_targeted_with_locality(edge_ids, request, self._targeted_evidence)
         raw_relationships = [
             self._edge_winner(edge_id, includes=request.includes)[0] for edge_id in edge_ids
         ]
@@ -428,10 +503,10 @@ class GestaltScopedReader:
             self._audit_cache.move_to_end(commit_id)
             return cached[0]
         self._audit_misses += 1
-        # Borrow immutable metadata from the validated commit. No version payload
-        # leaves this scope, so there is no need for detached copies of them all.
-        commit = self._snapshot.temporal.get_commit_cached(commit_id)
-        section = None if commit is None else commit.metadata.get("synirmos_graph")
+        # Borrow immutable metadata from the validated commit without detaching
+        # or copying version payloads.
+        metadata = self._snapshot.temporal.get_temporal_commit_metadata(commit_id)
+        section = None if metadata is None else metadata.get("synirmos_graph")
         if not isinstance(section, Mapping) or section.get("format") != FORMAT:
             raise ReadIntegrityError("unsupported/missing neutral graph audit format")
         intents = section.get("intents")

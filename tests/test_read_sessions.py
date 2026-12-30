@@ -100,7 +100,7 @@ def test_audit_cache_is_session_local_and_verifies_each_version(graph, monkeypat
 
     def instrument(reader):
         native = reader._snapshot.temporal
-        original = native.get_commit_cached
+        original = native.get_temporal_commit_metadata
 
         def counted(commit_id):
             calls.append(commit_id)
@@ -109,7 +109,7 @@ def test_audit_cache_is_session_local_and_verifies_each_version(graph, monkeypat
         def unexpected(*args, **kwargs):
             pytest.fail("metadata-only reads should not detach commit payloads")
 
-        monkeypatch.setattr(native, "get_commit_cached", counted)
+        monkeypatch.setattr(native, "get_temporal_commit_metadata", counted)
         monkeypatch.setattr(native, "get_temporal_commit", unexpected)
 
     with GestaltReadSessionFactory(store).open(scope) as session:
@@ -337,3 +337,105 @@ def test_missing_backend_snapshot_support_is_explicit(graph, monkeypatch):
     monkeypatch.setattr(store._db, "current_read_view", unsupported)
     with pytest.raises(UnsupportedReadError, match="cannot pin"):
         grant(store=store)
+
+
+def test_targeted_read_resolves_relationships_endpoints_and_evidence_with_commit_locality(
+    graph, monkeypatch
+):
+    from synirmos.core.context import KnowledgeQuery
+    from tests.test_context import edge, edge_write_for
+    from tests.test_context_paging import evidence, publish_evidence
+
+    store, publish = graph
+    for ev_id in ("ev_a", "ev_b", "ev_ab", "ev_c", "ev_d", "ev_cd", "ev_only"):
+        publish_evidence(store, evidence(evidence_id=ev_id, version_id=f"{ev_id}:1"))
+    a = write_for(record("a", visibility())).model_copy(update={"evidence_ids": ("ev_a",)})
+    b = write_for(record("b", visibility())).model_copy(update={"evidence_ids": ("ev_b",)})
+    ab = edge_write_for(
+        edge("a", "b", visibility(), version="v:ab").model_copy(update={"relationship_id": "r_ab"})
+    ).model_copy(update={"evidence_ids": ("ev_ab",)})
+    c = write_for(record("c", visibility())).model_copy(update={"evidence_ids": ("ev_c",)})
+    d = write_for(record("d", visibility())).model_copy(update={"evidence_ids": ("ev_d",)})
+    cd = edge_write_for(
+        edge("c", "d", visibility(), version="v:cd").model_copy(update={"relationship_id": "r_cd"})
+    ).model_copy(update={"evidence_ids": ("ev_cd",)})
+    solo = write_for(record("solo", visibility())).model_copy(update={"evidence_ids": ("ev_only",)})
+    publish(a, b, ab)
+    publish(c, d, cd)
+    publish(solo)
+
+    scope = grant(store=store)
+    full_req = ContextRequest(subject_id="q", scope=scope)
+    targeted_req = ContextRequest(
+        subject_id="q",
+        scope=scope,
+        query=KnowledgeQuery(
+            entity_ids=("a", "b", "c", "d", "solo"),
+            relationship_ids=("r_ab", "r_cd"),
+        ),
+    )
+    with GestaltReadSessionFactory(store).open(scope) as session:
+        reader = session.reader
+        full = reader.read(full_req)
+        order: list[tuple[str, str]] = []
+        orig_node = reader._node_winner
+        orig_edge = reader._edge_winner
+        orig_ev = reader._evidence_at_cutoff
+
+        def track_node(lid, *, includes=None):
+            order.append(("node", lid))
+            return orig_node(lid, includes=includes)
+
+        def track_edge(eid, *, includes=None):
+            order.append(("edge", eid))
+            return orig_edge(eid, includes=includes)
+
+        def track_ev(ev_id):
+            order.append(("ev", ev_id))
+            return orig_ev(ev_id)
+
+        monkeypatch.setattr(reader, "_node_winner", track_node)
+        monkeypatch.setattr(reader, "_edge_winner", track_edge)
+        monkeypatch.setattr(reader, "_evidence_at_cutoff", track_ev)
+
+        targeted = reader.read(targeted_req)
+
+        # Exact parity with full-scope scan.
+        assert targeted.entities == full.entities
+        assert targeted.relationships == full.relationships
+        assert targeted.evidence == full.evidence
+        assert targeted.status == full.status and targeted.gaps == full.gaps
+
+        # Commit-local grouping: r_ab's evidence + endpoints + endpoint evidence resolve before r_cd.
+        assert order.index(("edge", "r_ab")) < order.index(("ev", "ev_ab"))
+        assert order.index(("ev", "ev_ab")) < order.index(("node", "a"))
+        assert order.index(("node", "a")) < order.index(("ev", "ev_a"))
+        assert order.index(("ev", "ev_b")) < order.index(("edge", "r_cd"))
+        assert order.index(("edge", "r_cd")) < order.index(("ev", "ev_cd"))
+        assert order.index(("node", "solo")) < order.index(("ev", "ev_only"))
+
+        # Predicate filter skips rejected edges without leaking their evidence.
+        filtered = reader.read(
+            ContextRequest(
+                subject_id="q",
+                scope=scope,
+                query=KnowledgeQuery(
+                    entity_ids=("a", "b"),
+                    relationship_ids=("r_ab",),
+                    predicate_ids=("OTHER_PRED",),
+                ),
+            )
+        )
+        assert filtered.relationships == ()
+        assert {ev.evidence_id for ev in filtered.evidence} == {"ev_a", "ev_b"}
+
+        # Missing endpoint rejects edge without leaking edge evidence.
+        partial_ep = reader.read(
+            ContextRequest(
+                subject_id="q",
+                scope=scope,
+                query=KnowledgeQuery(entity_ids=("a",), relationship_ids=("r_ab",)),
+            )
+        )
+        assert partial_ep.relationships == ()
+        assert {ev.evidence_id for ev in partial_ep.evidence} == {"ev_a"}
