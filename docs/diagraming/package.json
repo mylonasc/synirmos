@@ -1,0 +1,24 @@
+{
+  "name": "synirmos-diagraming",
+  "version": "1.0.0",
+  "private": true,
+  "type": "module",
+  "engines": {
+    "node": ">=20.19.0"
+  },
+  "scripts": {
+    "dev": "vite",
+    "build": "vite build --base=./",
+    "preview": "vite preview",
+    "export": "node export.mjs",
+    "test": "node --test"
+  },
+  "dependencies": {
+    "@xyflow/react": "12.10.0",
+    "react": "18.3.1",
+    "react-dom": "18.3.1"
+  },
+  "devDependencies": {
+    "vite": "6.4.6"
+  }
+}

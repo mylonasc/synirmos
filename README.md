@@ -4,6 +4,10 @@
 
 Synirmos combines deterministic structural parsers (Python, TypeScript/JavaScript, Markdown, Git history, or your own `Enricher`), direct ontology definitions (`Ontology`), contextual entity/relation extraction (`Pipeline`), native GestaltDB graph queries, and incremental LanceDB hybrid + reasoning retrieval (`RetrievalContext`) behind one local workspace API — with zero write policies, review journals, or job queues required for ordinary use.
 
+![Architecture overview: enriched parsers can write directly to GestaltDB through KnowledgeBase. Model extraction, LanceDB indexing, and read-only feedback are optional.](docs/diagraming/assets/architecture-overview.svg)
+
+[Detailed architecture diagram](docs/diagraming/assets/architecture-detailed.svg) · [Run the interactive explorer](docs/diagraming/README.md)
+
 ## Quickstart: acquire → query → contextual re-ingestion
 
 A complete offline flow — define an ontology, ingest with extraction, sync the LanceDB hybrid index, retrieve cited & reasoned context, re-ingest with `context="hybrid"`, and replace superseded text while preserving history:

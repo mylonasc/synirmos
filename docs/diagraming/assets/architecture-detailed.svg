@@ -1,0 +1,101 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1370 940" role="img" aria-labelledby="title desc">
+<!-- Generated from src/diagram.mjs by npm run export; edit the definition instead. -->
+<title id="title">Synirmos · Architecture in detail</title><desc id="desc">Separate parsing, candidate extraction, versioned writes, and pinned retrieval. Solid arrows show direct graph ingestion and reads. Dashed arrows show optional extraction, indexing, review or read-only context.</desc>
+<defs><marker id="direct" markerWidth="13" markerHeight="13" refX="10" refY="6" viewBox="0 0 12 12" markerUnits="userSpaceOnUse" orient="auto"><path d="M1 1 10 6 1 11Z" fill="#385773"/></marker><marker id="optional" markerWidth="13" markerHeight="13" refX="10" refY="6" viewBox="0 0 12 12" markerUnits="userSpaceOnUse" orient="auto"><path d="M1 1 10 6 1 11Z" fill="#865aa1"/></marker><pattern id="grid" width="19" height="19" patternUnits="userSpaceOnUse"><circle cx="2" cy="2" r="1" fill="#cad8e3"/></pattern></defs>
+<style>text{font-family:system-ui,-apple-system,'Segoe UI',sans-serif}.title{font-size:30px;font-weight:750;fill:#fff}.subtitle{font-size:15px;fill:#d9e7f2}.kicker,.tag{font-size:10.5px;font-weight:750;letter-spacing:1px}.kicker{fill:#a9ccdc}.node-title{font-size:18px;font-weight:740;fill:#142b40}.node-copy{font-size:14px;fill:#334e62}.edge-label,.legend{font-size:12px;font-weight:650;fill:#38536a}</style>
+<rect width="1370" height="940" rx="17" fill="#f6f9fc" stroke="#ccdae6"/><rect x="1" y="103" width="1368" height="797" fill="url(#grid)" opacity=".65"/>
+<path d="M17 0H1353Q1370 0 1370 17V103H0V17Q0 0 17 0Z" fill="#122b43"/>
+<text x="29" y="23" class="kicker">SYNIRMOS / EMBEDDED KNOWLEDGE GRAPH</text><text x="28" y="56" class="title">Architecture in detail</text><text x="29" y="81" class="subtitle">Separate parsing, candidate extraction, versioned writes, and pinned retrieval.</text>
+<g transform="translate(0 103)"><path d="M 252 134.5 L 314 134.5" fill="none" stroke="#385773" stroke-width="2.5" marker-end="url(#direct)"/>
+<path d="M 546 134.5 L 649 134.5" fill="none" stroke="#385773" stroke-width="2.5" marker-end="url(#direct)"/>
+<path d="M 893 134.5 L 975 134.5" fill="none" stroke="#385773" stroke-width="2.5" marker-end="url(#direct)"/>
+<path d="M 430 191 L 430 293" fill="none" stroke="#865aa1" stroke-width="2.5" stroke-dasharray="6 5" marker-end="url(#optional)"/>
+<path d="M 252 354 L 314 354" fill="none" stroke="#865aa1" stroke-width="2.5" stroke-dasharray="6 5" marker-end="url(#optional)"/>
+<path d="M 546 354 L 649 354" fill="none" stroke="#865aa1" stroke-width="2.5" stroke-dasharray="6 5" marker-end="url(#optional)"/>
+<path d="M 771 293 L 771 191" fill="none" stroke="#865aa1" stroke-width="2.5" stroke-dasharray="6 5" marker-end="url(#optional)"/>
+<path d="M 1118 191 L 1118 293" fill="none" stroke="#865aa1" stroke-width="2.5" stroke-dasharray="6 5" marker-end="url(#optional)"/>
+<path d="M 1261 134.5 L 1318 134.5 Q 1326 134.5 1326 142.5 L 1326 588.5 Q 1326 596.5 1318 596.5 L 1261 596.5" fill="none" stroke="#385773" stroke-width="2.5" marker-end="url(#direct)"/>
+<path d="M 1118 415 L 1118 536" fill="none" stroke="#865aa1" stroke-width="2.5" stroke-dasharray="6 5" marker-end="url(#optional)"/>
+<path d="M 144 415 L 144 536" fill="none" stroke="#865aa1" stroke-width="2.5" stroke-dasharray="6 5" marker-end="url(#optional)"/>
+<path d="M 144 657 L 144 750 Q 144 758 152 758 L 1110 758 Q 1118 758 1118 750 L 1118 657" fill="none" stroke="#865aa1" stroke-width="2.5" stroke-dasharray="6 5" marker-end="url(#optional)"/>
+<path d="M 975 596.5 L 944 596.5 Q 936 596.5 936 604.5 L 936 700 Q 936 708 928 708 L 438 708 Q 430 708 430 700 L 430 657" fill="none" stroke="#865aa1" stroke-width="2.5" stroke-dasharray="6 5" marker-end="url(#optional)"/>
+<path d="M 430 536 L 430 415" fill="none" stroke="#865aa1" stroke-width="2.5" stroke-dasharray="6 5" marker-end="url(#optional)"/>
+<path d="M 771 415 L 771 536" fill="none" stroke="#865aa1" stroke-width="2.5" stroke-dasharray="6 5" marker-end="url(#optional)"/>
+<path d="M 893 596.5 L 912 596.5 Q 920 596.5 920 588.5 L 920 227 Q 920 219 912 219 L 840 219 Q 832 219 832 211 L 832 191" fill="none" stroke="#865aa1" stroke-width="2.5" stroke-dasharray="6 5" marker-end="url(#optional)"/>
+<g transform="translate(36 78)"><title>Captured sources — Capture is explicit and bounded. Synirmos keeps source and revision identity; text evidence can be tied to original byte spans. Native records can instead use stable locators.</title>
+<rect y="3" width="216" height="113" rx="14" fill="#233d53" opacity=".07"/><rect width="216" height="113" rx="14" fill="#eef5ff" stroke="#b5cae6"/>
+<rect x="14" y="14" width="9" height="9" rx="3" fill="#3966a3"/><text x="30" y="23" class="tag" fill="#214e87">01 / CAPTURE</text>
+<text x="14" y="50" class="node-title">Captured sources</text><text x="14" y="72" class="node-copy">Git, code, text &amp; PDFs</text><text x="14" y="90" class="node-copy">Stable revisions and locators</text>
+</g>
+<g transform="translate(314 78)"><title>Enriched parsers — Python, TypeScript/JavaScript, Markdown, Git, and custom parsers can emit graph-ready entities and relationships as well as passages. Docling can supply layout and passages for documents. Structural facts do not have to go through a model.</title>
+<rect y="3" width="232" height="113" rx="14" fill="#233d53" opacity=".07"/><rect width="232" height="113" rx="14" fill="#eef5ff" stroke="#b5cae6"/>
+<rect x="14" y="14" width="9" height="9" rx="3" fill="#3966a3"/><text x="30" y="23" class="tag" fill="#214e87">02 / DESCRIBE</text>
+<text x="14" y="50" class="node-title">Enriched parsers</text><text x="14" y="72" class="node-copy">Deterministic structure,</text><text x="14" y="90" class="node-copy">metadata and passages</text>
+</g>
+<g transform="translate(649 78)"><title>KnowledgeBase writes — KnowledgeBase owns writes. Deterministic enrichment can go straight to ingestion; optional extraction first produces validated proposals. The opt-in staging workflow commits approved changes via an explicit apply, not via ordinary ingestion. Mappers preserve source identity and evidence.</title>
+<rect y="3" width="244" height="113" rx="14" fill="#233d53" opacity=".07"/><rect width="244" height="113" rx="14" fill="#fdf3e4" stroke="#e5c797"/>
+<rect x="14" y="14" width="9" height="9" rx="3" fill="#9c6719"/><text x="30" y="23" class="tag" fill="#73470c">03 / COMMIT</text>
+<text x="14" y="50" class="node-title">KnowledgeBase writes</text><text x="14" y="72" class="node-copy">Project graph records</text><text x="14" y="90" class="node-copy">Commit with source evidence</text>
+</g>
+<g transform="translate(975 78)"><title>GestaltDB — The graph is authoritative. Temporal reads pin the dataset, source-valid time and information cutoff; graph traversal and hydration verify records and evidence at that view. Graph-only queries do not require an embedding model or LanceDB.</title>
+<rect y="3" width="286" height="113" rx="14" fill="#233d53" opacity=".07"/><rect width="286" height="113" rx="14" fill="#fdf3e4" stroke="#e5c797"/>
+<rect x="14" y="14" width="9" height="9" rx="3" fill="#9c6719"/><text x="30" y="23" class="tag" fill="#73470c">SOURCE OF TRUTH</text>
+<text x="14" y="50" class="node-title">GestaltDB</text><text x="14" y="72" class="node-copy">Embedded knowledge graph</text><text x="14" y="90" class="node-copy">Versioned facts &amp; evidence</text>
+</g>
+<g transform="translate(36 293)"><title>Ontology (TBox) — The ontology governs which classes and predicates can be proposed and provides domain/range alternatives for validation. The compiled extraction schema is distinct from native entailment rules. A per-passage slice can narrow proposer vocabulary without weakening full-schema validation.</title>
+<rect y="3" width="216" height="122" rx="14" fill="#233d53" opacity=".07"/><rect width="216" height="122" rx="14" fill="#f7f0fc" stroke="#d8c5e9"/>
+<rect x="14" y="14" width="9" height="9" rx="3" fill="#8252a5"/><text x="30" y="23" class="tag" fill="#663785">VOCABULARY &amp; RULES</text>
+<text x="14" y="50" class="node-title">Ontology (TBox)</text><text x="14" y="72" class="node-copy">Classes and predicates</text><text x="14" y="90" class="node-copy">Domain / range rules</text>
+</g>
+<g transform="translate(314 293)"><title>Extractors — GLiNER, GLiNER-relex, JERE and the tool-using LangGraph loop share the Extractor task port. Given a bounded operation with a subject and profile, they return candidate entities and relationships. They do not commit graph facts.</title>
+<rect y="3" width="232" height="122" rx="14" fill="#233d53" opacity=".07"/><rect width="232" height="122" rx="14" fill="#f7f0fc" stroke="#d8c5e9"/>
+<rect x="14" y="14" width="9" height="9" rx="3" fill="#8252a5"/><text x="30" y="23" class="tag" fill="#663785">OPTIONAL / PROPOSE</text>
+<text x="14" y="50" class="node-title">Extractors</text><text x="14" y="72" class="node-copy">GLiNER / relex or agent</text><text x="14" y="90" class="node-copy">Grounded candidates</text>
+</g>
+<g transform="translate(649 293)"><title>Validate &amp; link — Validate ontology identifiers, relationship endpoints and source evidence before persistence. Linking may suggest or reuse a grounded identity; it is not a reviewed identity merge. Normalization and scoring are not evidence of identity by themselves.</title>
+<rect y="3" width="244" height="122" rx="14" fill="#233d53" opacity=".07"/><rect width="244" height="122" rx="14" fill="#f7f0fc" stroke="#d8c5e9"/>
+<rect x="14" y="14" width="9" height="9" rx="3" fill="#8252a5"/><text x="30" y="23" class="tag" fill="#663785">CHECK / RESOLVE</text>
+<text x="14" y="50" class="node-title">Validate &amp; link</text><text x="14" y="72" class="node-copy">Check schema and evidence</text><text x="14" y="90" class="node-copy">Optionally link or abstain</text>
+</g>
+<g transform="translate(975 293)"><title>LanceDB index — ABox search can use a derived LanceDB generation bound to a graph view and index recipe. Explicit synchronization can reuse unchanged vectors. Ranked hits are candidates, not authoritative graph records or citations.</title>
+<rect y="3" width="286" height="122" rx="14" fill="#233d53" opacity=".07"/><rect width="286" height="122" rx="14" fill="#e9f7f4" stroke="#b1d8d0"/>
+<rect x="14" y="14" width="9" height="9" rx="3" fill="#237d70"/><text x="30" y="23" class="tag" fill="#175b51">OPTIONAL / DERIVED</text>
+<text x="14" y="50" class="node-title">LanceDB index</text><text x="14" y="72" class="node-copy">BM25 + dense vectors</text><text x="14" y="90" class="node-copy">Rebuildable ABox sidecar</text>
+</g>
+<g transform="translate(36 536)"><title>TBox search index — The ontology term index locates classes and properties and supports hierarchy lookup. It is independent of the ABox instance index. A term definition can guide extraction, but is not evidence for an instance claim.</title>
+<rect y="3" width="216" height="121" rx="14" fill="#233d53" opacity=".07"/><rect width="216" height="121" rx="14" fill="#e9f7f4" stroke="#b1d8d0"/>
+<rect x="14" y="14" width="9" height="9" rx="3" fill="#237d70"/><text x="30" y="23" class="tag" fill="#175b51">OPTIONAL / DERIVED</text>
+<text x="14" y="50" class="node-title">TBox search index</text><text x="14" y="72" class="node-copy">Search ontology terms</text><text x="14" y="90" class="node-copy">Hierarchy, BM25 &amp; vectors</text>
+</g>
+<g transform="translate(314 536)"><title>Read-only context — A pipeline can use structural context, or opt into prior graph or hybrid context. A tool-using extractor may search TBox terms and ABox instances through a configured search service. Captured context is bounded and pinned; it never writes back by itself.</title>
+<rect y="3" width="232" height="121" rx="14" fill="#233d53" opacity=".07"/><rect width="232" height="121" rx="14" fill="#f7f0fc" stroke="#d8c5e9"/>
+<rect x="14" y="14" width="9" height="9" rx="3" fill="#8252a5"/><text x="30" y="23" class="tag" fill="#663785">OPTIONAL / FEEDBACK</text>
+<text x="14" y="50" class="node-title">Read-only context</text><text x="14" y="72" class="node-copy">Bounded prior graph context</text><text x="14" y="90" class="node-copy">Or agent TBox + ABox tools</text>
+</g>
+<g transform="translate(649 536)"><title>Stage &amp; review — Use a staging journal only when you want a review step. Staged changes remain outside the committed graph until explicitly applied. Ordinary ingestion needs no staging journal, authorization policy or job queue.</title>
+<rect y="3" width="244" height="121" rx="14" fill="#233d53" opacity=".07"/><rect width="244" height="121" rx="14" fill="#f7f0fc" stroke="#d8c5e9"/>
+<rect x="14" y="14" width="9" height="9" rx="3" fill="#8252a5"/><text x="30" y="23" class="tag" fill="#663785">OPTIONAL / REVIEW</text>
+<text x="14" y="50" class="node-title">Stage &amp; review</text><text x="14" y="72" class="node-copy">Inspect proposed changes</text><text x="14" y="90" class="node-copy">Apply an explicit decision</text>
+</g>
+<g transform="translate(975 536)"><title>Cited retrieval — KnowledgeBase supports graph-only reads, indexed lexical, vector and hybrid routes, and optional bounded reasoning. KnowledgeSearchService exposes ontology term and graph instance search together without mixing their evidence. Results and citations go to people, apps or read-only agent tools.</title>
+<rect y="3" width="286" height="121" rx="14" fill="#233d53" opacity=".07"/><rect width="286" height="121" rx="14" fill="#e9f7f4" stroke="#b1d8d0"/>
+<rect x="14" y="14" width="9" height="9" rx="3" fill="#237d70"/><text x="30" y="23" class="tag" fill="#175b51">04 / READ</text>
+<text x="14" y="50" class="node-title">Cited retrieval</text><text x="14" y="72" class="node-copy">Graph or hybrid search</text><text x="14" y="90" class="node-copy">Optional bounded reasoning</text>
+</g>
+<rect x="505.8" y="44" width="186.39999999999998" height="22" rx="9" fill="#fff" stroke="#d8e2eb"/><text x="599" y="59" text-anchor="middle" class="edge-label">Direct structural ingest</text>
+<rect x="354.55" y="231" width="150.9" height="22" rx="9" fill="#fff" stroke="#d8e2eb"/><text x="430" y="246" text-anchor="middle" class="edge-label">Passages + metadata</text>
+<rect x="560.05" y="324" width="79.9" height="22" rx="9" fill="#fff" stroke="#d8e2eb"/><text x="600" y="339" text-anchor="middle" class="edge-label">Proposals</text>
+<rect x="702.65" y="231" width="136.7" height="22" rx="9" fill="#fff" stroke="#d8e2eb"/><text x="771" y="246" text-anchor="middle" class="edge-label">Validated records</text>
+<rect x="1042.55" y="231" width="150.9" height="22" rx="9" fill="#fff" stroke="#d8e2eb"/><text x="1118" y="246" text-anchor="middle" class="edge-label">Explicit index sync</text>
+<rect x="1195.65" y="460" width="136.7" height="22" rx="9" fill="#fff" stroke="#d8e2eb"/><text x="1264" y="475" text-anchor="middle" class="edge-label">Pinned graph read</text>
+<rect x="1049.65" y="461" width="136.7" height="22" rx="9" fill="#fff" stroke="#d8e2eb"/><text x="1118" y="476" text-anchor="middle" class="edge-label">Ranked candidates</text>
+<rect x="65" y="461" width="158" height="22" rx="9" fill="#fff" stroke="#d8e2eb"/><text x="144" y="476" text-anchor="middle" class="edge-label">Index ontology terms</text>
+<rect x="454.15" y="747" width="349.7" height="22" rx="9" fill="#fff" stroke="#d8e2eb"/><text x="629" y="762" text-anchor="middle" class="edge-label">TBox term results stay separate from ABox facts</text>
+<rect x="624.35" y="697" width="179.29999999999998" height="22" rx="9" fill="#fff" stroke="#d8e2eb"/><text x="714" y="712" text-anchor="middle" class="edge-label">Read-only prior context</text>
+<rect x="347.45" y="462" width="165.1" height="22" rx="9" fill="#fff" stroke="#d8e2eb"/><text x="430" y="477" text-anchor="middle" class="edge-label">Pinned, bounded input</text>
+<rect x="706.2" y="462" width="129.6" height="22" rx="9" fill="#fff" stroke="#d8e2eb"/><text x="771" y="477" text-anchor="middle" class="edge-label">Staged path only</text>
+<rect x="862.3" y="467" width="115.39999999999999" height="22" rx="9" fill="#fff" stroke="#d8e2eb"/><text x="920" y="482" text-anchor="middle" class="edge-label">Explicit apply</text></g>
+<path d="M0 900 H1370" stroke="#d9e3ec"/>
+<path d="M29 921h30" stroke="#385773" stroke-width="2.5"/><text x="67" y="925" class="legend">Direct graph flow</text>
+<path d="M209 921h30" stroke="#865aa1" stroke-width="2.5" stroke-dasharray="6 5"/><text x="247" y="925" class="legend">Optional path or read-only feedback</text>
+</svg>
