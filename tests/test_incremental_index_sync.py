@@ -462,3 +462,159 @@ def test_context_sync_reopen_correction_and_replay(tmp_path):
         assert all(
             all(c.name != "John Smith" for c in s.candidates) for s in replay_b.link_candidates
         )
+
+
+def test_sync_index_small_result_cap_parity_recovery_and_delta_sync(tmp_path, monkeypatch):
+    """Low max_results cap forces multi-page ABox indexing and matches unconstrained build."""
+    import synirmos.retrieval.local as local_mod
+    from synirmos.core.limits import ReadLimits
+
+    ontology = Ontology.compose(
+        Ontology.structural(),
+        Ontology.from_dict(
+            {
+                "entities": ["Organ"],
+                "relations": {"DEVELOPS_FROM": {"domain": "Organ", "range": "Organ"}},
+            }
+        ),
+    )
+
+    def _seed(kb: KnowledgeBase) -> None:
+        out = Enricher("botany", "rev:1")
+        sec = out.entity(
+            "Section", key="sec:0", evidence="ev:sec:0", metadata={"heading": "Meristem"}
+        )
+        prev = None
+        for idx in range(20):
+            node = out.entity(
+                "Organ",
+                key=f"organ:{idx}",
+                evidence=f"ev:organ:{idx}",
+                metadata={"name": f"Floral meristem specimen {idx}"},
+            )
+            if prev is not None:
+                out.relate(node, "DEVELOPS_FROM", prev, evidence=f"ev:rel:{idx}")
+            prev = node
+        out.native_passage(
+            "Floral meristem specimen 19 develops from floral meristem specimen 18.",
+            owner=sec,
+            locator="sec:0:p0",
+        )
+        kb.ingest(out.finish(), observed_at=T1)
+
+    full_root, paged_root = tmp_path / "full_kb", tmp_path / "paged_kb"
+    full_emb, paged_emb = CountingEmbeddings(dimension=32), CountingEmbeddings(dimension=32)
+
+    with KnowledgeBase.open(full_root, ontology=ontology, embeddings=full_emb) as kb_full:
+        _seed(kb_full)
+        full_gen = kb_full.sync_index()
+        full_index = LanceDBHybridIndex.open(
+            kb_full._index_dir / full_gen.removeprefix("sha256:"),
+            LanceDBHybridIndex.describe(
+                kb_full._index_dir / full_gen.removeprefix("sha256:")
+            ).identity,
+            full_emb,
+        )
+        full_items, _ = full_index.export_items_and_vectors()
+        full_res = {
+            mode: kb_full.retrieve(
+                "floral meristem specimen 19", mode=mode, top_k=2, hops=1
+            ).to_dict()
+            for mode in ("lexical", "vector", "hybrid")
+        }
+
+    # Clone the exact same populated graph (same database_id/source_instance) without its index.
+    copytree(full_root / "graph", paged_root / "graph")
+    (paged_root / ".synirmos-local-v2").write_text(
+        (full_root / ".synirmos-local-v2").read_text(encoding="utf-8"),
+        encoding="utf-8",
+    )
+
+    # Low cap: the full graph has > 80 records (entities + relations + evidence), forcing
+    # multi-page bounded ABox indexing while still fitting each single targeted retrieve() call.
+    tiny_limits = ReadLimits(max_results=32, max_output_bytes=256 * 1024)
+    monkeypatch.setattr(local_mod, "LOCAL_RETRIEVAL_READ_LIMITS", tiny_limits)
+
+    with KnowledgeBase.open(paged_root, ontology=ontology, embeddings=paged_emb) as kb_paged:
+        # Confirm the graph genuinely requires multiple bounded pages under tiny_limits.
+        from synirmos.core.context import ContextRequest
+        from synirmos.retrieval.graph_hybrid import _PROJECTION
+        from synirmos.storage.document import LOCAL_READ_PROFILE_FINGERPRINT
+        from synirmos.storage.readers import GestaltReadSessionFactory
+
+        with GestaltReadSessionFactory(kb_paged._graph).open_pinned(
+            point=resolve_read_point().point,
+            graph_profile_fingerprint=LOCAL_READ_PROFILE_FINGERPRINT,
+            scope_builder=local_mod.local_read_view,
+        ) as check_session:
+            req = ContextRequest(subject_id=_PROJECTION, scope=check_session.scope)
+            pages = []
+            while True:
+                page = check_session.reader.read(req)
+                pages.append(page)
+                if page.continuation is None:
+                    break
+                req = req.model_copy(update={"continuation": page.continuation})
+            assert len(pages) > 1
+            assert all(page.usage.results <= 32 for page in pages)
+
+        # Inject crash right before pins.json publish to verify generation atomicity & resume!
+        orig_save = local_mod._save_pins
+        fail_once = {"armed": True}
+
+        def flaky_save(index_dir, data):
+            if fail_once["armed"]:
+                fail_once["armed"] = False
+                raise OSError("injected crash before paged pins publish")
+            orig_save(index_dir, data)
+
+        monkeypatch.setattr(local_mod, "_save_pins", flaky_save)
+        with pytest.raises(OSError, match="before paged pins publish"):
+            kb_paged.sync_index()
+        assert kb_paged.index_ready is False
+
+        embeds_before_resume = paged_emb.embedded_texts
+        paged_gen = kb_paged.sync_index()
+        assert kb_paged.last_sync is not None
+        assert kb_paged.last_sync.reason == "resumed-existing-generation"
+        assert kb_paged.last_sync.embedded_items == 0
+        assert paged_emb.embedded_texts == embeds_before_resume
+        assert kb_paged.index_ready is True
+
+        paged_index = LanceDBHybridIndex.open(
+            kb_paged._index_dir / paged_gen.removeprefix("sha256:"),
+            LanceDBHybridIndex.describe(
+                kb_paged._index_dir / paged_gen.removeprefix("sha256:")
+            ).identity,
+            paged_emb,
+        )
+        paged_items, _ = paged_index.export_items_and_vectors()
+
+        # Exact item parity (same item IDs, kinds, texts, and metadata).
+        assert set(paged_items) == set(full_items)
+        for item_id, full_item in full_items.items():
+            assert paged_items[item_id] == full_item
+
+        # Exact retrieval & citation parity across lexical, vector, and hybrid modes.
+        for mode in ("lexical", "vector", "hybrid"):
+            paged_res = kb_paged.retrieve(
+                "floral meristem specimen 19", mode=mode, top_k=2, hops=1
+            ).to_dict()
+            assert paged_res["entities"] == full_res[mode]["entities"]
+            assert paged_res["relations"] == full_res[mode]["relations"]
+            assert paged_res["passages"] == full_res[mode]["passages"]
+            assert paged_res["citations"] == full_res[mode]["citations"]
+
+        # Subsequent small incremental edit reuses unchanged vectors under the same tiny cap.
+        out2 = Enricher("botany", "rev:2")
+        out2.entity(
+            "Organ",
+            key="organ:20",
+            evidence="ev:organ:20",
+            metadata={"name": "Floral meristem specimen 20"},
+        )
+        kb_paged.ingest(out2.finish(), observed_at=T2)
+        kb_paged.sync_index()
+        assert kb_paged.last_sync.mode == "incremental"
+        assert kb_paged.last_sync.reused_vectors == len(full_items)
+        assert kb_paged.last_sync.embedded_items == 1

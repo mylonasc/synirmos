@@ -466,6 +466,44 @@ throughput guarantee. The catalog reduces decode work, but retry misses still
 verify the history prefix. Metadata validation and view setup remain material
 costs; this replay does not establish an ABox hydration improvement.
 
+## Bounded same-pin ABox indexing (#255)
+
+`GraphHybridIndexer` previously demanded a single `COMPLETE` `ContextResult`,
+causing `kb.sync_index()` to fail closed once entities + relationships +
+evidence exceeded `LOCAL_RETRIEVAL_READ_LIMITS.max_results` (100,000).
+`GestaltScopedReader.read()` now retains the prepared dependency-closed paging
+state (`PreparedPages`) across continuations of an active paginated read on the
+same immutable MVCC snapshot (cleared on the final page, on a new read, or on
+close), so bounded multi-page reads perform one pinned discovery pass rather
+than rediscovering per page. `GraphHybridIndexer` follows standard
+`KnowledgeReader.read()` continuations, deduplicates repeated endpoints and
+evidence with version-parity checks, computes a streaming SHA-256 projection
+fingerprint, and keeps fail-closed guards on gaps, loops, or over-limit
+dependency groups. `run_incremental_sync()` uses `prepare_items()` so raw graph
+and evidence records are released before LanceDB build. Removing a quadratic
+`set(by_id)` rebuild inside `with_visible_evidence()` also removed the dominant
+Python overhead on large graphs.
+
+Verification against the saved 100k-domain-record botanical graph (50,100
+entities, 49,900 relationships, 100 passages + evidence, full Plant Ontology,
+published GestaltDB `0.18.3`, default `LOCAL_RETRIEVAL_READ_LIMITS`,
+`HashEmbeddings(dimension=64)`, exact vector search):
+
+| Metric | Value |
+| --- | ---: |
+| Total `sync_local_index` wall time | 106.28 s |
+| `run_incremental_sync` prepare / diff / build | 90.97 s / 0.64 s / 3.85 s |
+| LanceDB build (write + FTS + verify) | 1.81 s |
+| Indexed rows / embed calls | 100,000 / 391 |
+| Sealed index size on disk | 122,962,348 bytes (117.3 MiB) |
+| Process peak RSS (includes 2.9 GiB LMDB mmap) | 3,893.1 MiB |
+| Post-build hybrid query (`top_k=5`, `hops=1`) | `complete` (31 entities, 18 relations, 5 passages, 54 citations) |
+
+Small-cap parity, single-pass discovery, fail-closed guards, crash recovery, and
+incremental delta sync are covered by `tests/test_graph_hybrid.py`,
+`tests/test_one_pass_reads.py`, and `tests/test_incremental_index_sync.py`.
+Warm 100k query latency remains tracked separately under #231.
+
 ## Reproducing the read benchmarks
 
 ```bash
