@@ -18,9 +18,12 @@ baseline 0.18.2 → PR on 0.18.2). Unreleased `main` was similar to 0.18.2.
 No API, data or dependency migration for the performance changes. PR #251 also
 prepares 0.7.1; the changelog covers the earlier governance changes on `main`.
 The root and both Studio app locks track the new editable package version.
-Next after release:
-measure remaining native admission work separately from retry misses and
-rebaseline ABox hydration against its own workload.
+The [0.18.3 integration](https://github.com/mylonasc/synirmos/pull/252) is merged.
+[#231](https://github.com/mylonasc/synirmos/issues/231) now has a separate offline
+botanical ABox probe and a candidate fix for unnecessary payload copies in the
+unified search readiness check. The 100k-record hydration target and residual
+destination/endpoint work ([#248](https://github.com/mylonasc/synirmos/issues/248))
+remain open.
 
 **Integration branch:** `priority-api-simplifications` (planning baseline `9051be9`,
 Synirmos 0.6.1, GestaltDB 0.18.1). Treat target examples as proposals except where

@@ -135,7 +135,9 @@ def current_commit(store, point: ReadPoint, graph_profile_fingerprint: str) -> i
                 latest = commit_id
             elif get_meta(temporal.commit_key(commit_id)) is not None:
                 break
-        if latest and temporal.get_temporal_commit(latest) is None:
+        # Verify the commit without detaching versions: status only needs
+        # visibility, not any node or edge payload.
+        if latest and temporal.get_temporal_commit_metadata(latest) is None:
             with _native_view(
                 store, ReadPoint(valid_time=datetime.now(), info_horizon=datetime.now()), None
             ) as (_, view):
