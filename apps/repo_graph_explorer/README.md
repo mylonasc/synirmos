@@ -1,0 +1,73 @@
+# Repo Graph Explorer
+
+One command ingests a Python repository — a GitHub/Git URL, a local Git
+checkout, or a plain directory — into an ontology-grounded entity/relation
+snapshot built with [Synirmos](../../src/synirmos), then serves a React UI for
+navigable **full-text search**, **read-only Cypher**, and graph browsing. Every
+result carries provenance down to the exact captured source lines.
+
+## Run it
+
+Use Node.js 22+, npm and `uv`. From the Synirmos repository root:
+
+```bash
+npm --prefix apps/repo_graph_explorer/frontend ci
+npm --prefix apps/repo_graph_explorer/frontend run build
+
+uv run --locked --extra rag python -m apps.repo_graph_explorer \
+  https://github.com/example/widgets --workspace /tmp/widgets-snapshot
+```
+
+Open **http://127.0.0.1:8791**. The server only listens on loopback, validates
+`Host`/`Origin`, and sends CSP/no-sniff headers. The same command works with a
+local path; plain directories are walked from disk, Git checkouts are read from
+their committed tree at `--ref` (default `HEAD`).
+
+Useful flags:
+
+- `--ref <sha|branch>` pin another revision; `--commits N` also ingest the last
+  N commits as `Commit`/`Change` history (0 disables).
+- `--build-only` stop after building; `--serve-only` / `--reuse` skip the build
+  and serve the completed snapshot in `--workspace`.
+- `--port`, `--clone-depth` control the server and shallow URL clones.
+
+## What the snapshot contains
+
+- **Structure first:** one deterministic pass over the whole file listing emits
+  `Folder -[:CONTAINS]-> Folder/File` even for files that are skipped by policy
+  (binary, oversized, dot-directories, LFS); skips are recorded as manifest gaps.
+- **Per-file parsing:** Python symbols (`Class`/`Function`/`Method` with line
+  numbers, docstring `Chunk`s, `IMPORTS` references), Markdown sections, links,
+  and `FileVersion -[:OF_FILE]-> File` identity nodes with Git blob OIDs.
+- **Self-contained bytes:** captured content is stored content-addressed under
+  `<workspace>/blobs/`, so browsing and the source reader never need the
+  original clone. `snapshot.json` pins the commit and file→blob map.
+- **Hybrid index:** LanceDB BM25 + offline 32-dim hash vectors (no external
+  model service). Without the `rag` extra the app still runs; search falls back
+  to Cypher text matching and the UI says so.
+
+## Search and Cypher
+
+**Full-text search** (default hybrid: lexical + vector, graph traversal for
+related entities) returns entities and passages; clicking a passage opens the
+pinned source reader with real line numbers and, for GitHub snapshots, a link
+to the exact blob at that commit. Filters: label, path prefix, mode.
+
+**Cypher** runs against the native GestaltDB subset (`kb.cypher` rejects write
+clauses at both the app guard and the library). The **Examples** list ships
+ready-made queries with hover tooltips explaining each one; `id(n) AS node_id,
+labels(n) AS node_labels` draws nodes and `src_id / predicate / dst_id` columns
+draw edges into the graph panel. The **Schema** panel lists every label and
+predicate in this snapshot with its ontology definition and live count.
+
+## Develop and test
+
+Keep the backend on 8791 and run `npm --prefix apps/repo_graph_explorer/frontend run dev`
+for the Vite client on http://127.0.0.1:5191 (API requests only are proxied).
+The graph canvas is Studio's `DefaultSvgGraphCanvas`, imported from the sibling
+source tree via the `@studio-graph` alias — no separate Studio install.
+
+```bash
+npm --prefix apps/repo_graph_explorer/frontend test
+uv run --locked --extra rag python -m pytest apps/repo_graph_explorer/tests -q
+```
