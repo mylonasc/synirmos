@@ -466,6 +466,42 @@ throughput guarantee. The catalog reduces decode work, but retry misses still
 verify the history prefix. Metadata validation and view setup remain material
 costs; this replay does not establish an ABox hydration improvement.
 
+## Botanical ABox hydration (#231)
+
+```bash
+uv run --locked --extra rag python -m scripts.experiments.abox_hydration_probe --specimens 1000 --repeats 7
+```
+
+The probe reuses the offline L0 botanical fixture (50 specimens per commit,
+with a `DEVELOPS_FROM` chain inside each commit). It builds the TBox and ABox
+indexes once, warms each search, then reports unprofiled medians and separate
+profiled work counts. `search_graph` exercises the ABox path alone;
+`search_context` adds index status and TBox search. Use `--specimens 100` for a
+quicker iteration. These are fixture measurements, not the full Plant Ontology
+and 100k-record SLO workload.
+
+`search_context` checks visibility of the latest commit before searching. That
+check now uses GestaltDB's validated metadata accessor, rather than copying
+every version from the commit and discarding it. This changes neither the
+status check's validation nor pinned hydration. It does not avoid cold commit
+decoding or the copies of versions actually delivered by native history reads
+([GestaltDB #622](https://github.com/mylonasc/gestaltdb/issues/622)).
+
+Paired results against `4230d14` with the published GestaltDB 0.18.3 wheel,
+LMDB, and seven warm samples per search (unprofiled median milliseconds):
+
+| Specimens | Search | Before → after (ms) | Native payload copies | Version decodes |
+|---:|---|---:|---:|---:|
+| 100 | ABox only | 93.44 → 87.13 | 314 → 110 | 613 → 613 |
+| 100 | Unified | 114.44 → 102.90 | 518 → 110 | 817 → 817 |
+| 1,000 | ABox only | 172.23 → 176.19 | 322 → 118 | 2,026 → 2,026 |
+| 1,000 | Unified | 192.30 → 186.97 | 526 → 118 | 2,230 → 2,230 |
+
+Returned entity and relationship counts were unchanged. The copy reduction is
+repeatable work removed, not evidence of a consistent latency improvement at
+1,000 specimens. The remaining decode and targeted winner selection work still
+merits profiling; this slice does not meet the 100k-record SLO.
+
 ## Reproducing the read benchmarks
 
 ```bash
