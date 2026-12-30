@@ -12,9 +12,10 @@ reads; a 24-file checkout replay dropped from 39.3 s to 32.6 s, with identical
 file-stage counts. [#248](https://github.com/mylonasc/synirmos/issues/248) and
 [#231](https://github.com/mylonasc/synirmos/issues/231): metadata-only audits no
 longer detach unrelated native versions (2,334 → 1,818 copies in the wide-seed
-probe; 1,299 decodes unchanged). No API, data or dependency migration. Run the
-linked one-File reproducer from [#250](https://github.com/mylonasc/synirmos/issues/250)
-or the focused support/read/write session tests to verify both seams. Next:
+probe; 1,299 decodes unchanged). The [cross-version probe](READ_PATH_PERFORMANCE.md#ingestion-history-probe-250)
+measured 151.78 → 98.32 → 65.38 ms on the wide update (baseline 0.18.1 →
+baseline 0.18.2 → PR on 0.18.2). Unreleased `main` was similar to 0.18.2.
+No API, data or dependency migration. Next:
 measure remaining native admission work separately from retry misses and
 rebaseline ABox hydration against its own workload.
 
