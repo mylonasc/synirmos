@@ -3,10 +3,20 @@ import { access, readFile } from 'node:fs/promises';
 import { test } from 'node:test';
 import { render } from '../export.mjs';
 import { diagrams } from '../src/diagram.mjs';
-import { labelWidth, ports, tones } from '../src/geometry.mjs';
+import { labelWidth, ports } from '../src/geometry.mjs';
+import { arrowLabels, categories, defaultTheme, themes } from '../src/themes.mjs';
 
 const root = new URL('../../../', import.meta.url);
 const isInside = ([x, y], [width, height]) => x >= 0 && x <= width && y >= 0 && y <= height;
+
+test('every theme defines a color for every legend entry', () => {
+  assert.ok(themes[defaultTheme]);
+  for (const theme of Object.values(themes)) {
+    assert.deepEqual(Object.keys(theme.tones), Object.keys(categories));
+    assert.deepEqual(Object.keys(theme.arrows), Object.keys(arrowLabels));
+    assert.deepEqual(Object.keys(theme.colors), Object.keys(themes[defaultTheme].colors));
+  }
+});
 
 for (const [name, view] of Object.entries(diagrams)) {
   const nodes = new Map(view.nodes.map(node => [node.id, node]));
@@ -14,11 +24,28 @@ for (const [name, view] of Object.entries(diagrams)) {
 
   test(`${name}: nodes have copy, valid bounds and existing source links`, async () => {
     assert.equal(nodes.size, view.nodes.length, 'duplicate node ID');
-    for (const { id, x, y, width, height, title, tag, tone, lines, info, api, path } of nodes.values()) {
-      assert.ok(title && tag && lines?.length && tones[tone] && info && api && path, `${id}: incomplete card`);
+    for (const { id, x, y, width, height, title, tag, category, lines, info, api, path } of nodes.values()) {
+      assert.ok(title && tag && lines?.length && Object.hasOwn(categories, category) && info && api && path,
+        `${id}: incomplete card`);
       assert.ok(width > 0 && height > 0 && isInside([x, y], view.size)
         && isInside([x + width, y + height], view.size), `${id}: outside canvas`);
       await access(new URL(path, root));
+    }
+  });
+
+  test(`${name}: workspace contains its knowledge-base cards, not upstream producers`, () => {
+    const { title, bounds: [x, y, width, height], members } = view.group;
+    assert.ok(title && width > 0 && height > 0 && isInside([x, y], view.size)
+      && isInside([x + width, y + height], view.size));
+    assert.deepEqual(new Set(members), new Set([...nodes.keys()].filter(id => !['sources', 'parse', 'extract'].includes(id))));
+    for (const n of nodes.values()) {
+      if (members.includes(n.id)) {
+        assert.ok(n.x > x && n.y > y && n.x + n.width < x + width && n.y + n.height < y + height,
+          `${n.id}: not enclosed by workspace`);
+      } else {
+        assert.ok(n.x + n.width <= x || n.x >= x + width || n.y + n.height <= y || n.y >= y + height,
+          `${n.id}: overlaps workspace`);
+      }
     }
   });
 
@@ -67,5 +94,19 @@ for (const [name, view] of Object.entries(diagrams)) {
   test(`${name}: committed SVG matches the current definition`, async () => {
     const svg = await readFile(new URL(`../assets/architecture-${name}.svg`, import.meta.url), 'utf8');
     assert.equal(svg, render(view), 'run npm run export to refresh the SVG');
+  });
+
+  test(`${name}: both palettes export the workspace, legends and implementation labels`, () => {
+    for (const theme of Object.values(themes)) {
+      const svg = render(view, theme);
+      assert.ok(svg.includes(`fill="${theme.colors.group}"`) && svg.includes(view.group.title));
+      for (const label of [...Object.values(categories), ...Object.values(arrowLabels)]) {
+        assert.ok(svg.includes(label.replaceAll('&', '&amp;')), `missing SVG legend: ${label}`);
+      }
+      for (const [title, implementation] of [['GraphDB', 'GestaltDB'], ['Hybrid vector index', 'LanceDB']]) {
+        assert.ok(svg.includes(`class="node-title">${title}</text>`));
+        assert.ok(svg.includes(`class="node-copy">Implementation: ${implementation}</text>`));
+      }
+    }
   });
 }

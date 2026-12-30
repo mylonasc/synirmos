@@ -1,14 +1,7 @@
 // Ports use normalized card coordinates and the side React Flow should attach to.
 export const ports = {
   n: [0.5, 0, 'top'], e: [1, 0.5, 'right'], s: [0.5, 1, 'bottom'], w: [0, 0.5, 'left'],
-  sw: [0.25, 1, 'bottom'], se: [0.75, 1, 'bottom'],
-};
-
-export const tones = {
-  blue: { fill: '#eef5ff', border: '#b5cae6', ink: '#214e87', accent: '#3966a3' },
-  violet: { fill: '#f7f0fc', border: '#d8c5e9', ink: '#663785', accent: '#8252a5' },
-  amber: { fill: '#fdf3e4', border: '#e5c797', ink: '#73470c', accent: '#9c6719' },
-  teal: { fill: '#e9f7f4', border: '#b1d8d0', ink: '#175b51', accent: '#237d70' },
+  nw: [0.25, 0, 'top'], se: [0.75, 1, 'bottom'],
 };
 
 export function route(nodes, edge) {
@@ -31,8 +24,6 @@ export function route(nodes, edge) {
   }
   return `${path} L ${points.at(-1).join(' ')}`;
 }
-
-export const edgeColor = edge => edge.optional ? '#865aa1' : '#385773';
 
 export function labelWidth(text) {
   return 7.1 * text.length + 16;
