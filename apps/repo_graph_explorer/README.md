@@ -88,6 +88,35 @@ labels(n) AS node_labels` draws nodes and `src_id / predicate / dst_id` columns
 draw edges into the graph panel. The **Schema** panel lists every label and
 predicate in this snapshot with its ontology definition and live count.
 
+## Ingestion timing ([#89](https://github.com/mylonasc/synirmos/issues/89))
+
+Run `uv run python -m apps.repo_graph_explorer.trace_ingest` from the project root
+for a temporary-store reproducer. Each tuple gives File counts in
+successive seed commits. The timed operation writes one new or previously seen
+File. Wall times are medians of three unprofiled runs. Nested cProfile times come
+from a separate run; don't sum them. Generator entry and exit both count as calls.
+
+On GestaltDB 0.18.1, a separate Synirmos checkout replay slowed from 1.3 s/file
+(files 11–20) to 7.0 s/file (161–170). A 120-file profile spent 627 of 758 s
+in `get_commit`, including 3.76 million payload copies. Support reads pin and
+open views, each walking the commit prefix. Writer `_fresh` also reads history.
+
+| Seed | New File (ms) | Existing File (ms) | Existing File payload copies |
+|---|---:|---:|---:|
+| 1 | 10 | 16 | 56 |
+| 16 separate commits of 1 | 10 | 30 | 139 |
+| 32 | 16 | 47 | 738 |
+| 128 | 33 | 158 | 2,850 |
+| 128 then 1 | 18 | 97 | 1,071 |
+
+Holding the first and last commits at one File each, inserting 32 unrelated
+two-File commits raised `get_commit` calls from 15 to 79 on an update, exactly
+two extra reads per intervening commit. The new-ID control stayed at five calls.
+
+Diagnosis verified; optimization pending. Next measure one pinned support session
+and validated horizon reads that avoid copying entire commits. Check isolation,
+corruption detection and replay alongside timing and copy counts.
+
 ## Develop and test
 
 Keep the backend on 8791 and run `npm --prefix apps/repo_graph_explorer/frontend run dev`

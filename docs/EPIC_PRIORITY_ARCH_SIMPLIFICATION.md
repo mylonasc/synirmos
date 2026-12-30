@@ -4,6 +4,11 @@
 
 ## Execution status and LOC ledger
 
+Explorer follow-up [#89](https://github.com/mylonasc/synirmos/issues/89):
+[one-File trace](../apps/repo_graph_explorer/README.md#ingestion-timing-89)
+verified repeated temporal reads (627/758 s in `get_commit` on a 120-file replay).
+Next: benchmark single-session pinning and upstream horizon reads; fix pending.
+
 **Integration branch:** `priority-api-simplifications` (planning baseline `9051be9`,
 Synirmos 0.6.1, GestaltDB 0.18.1). Treat target examples as proposals except where
 verified below. Keep this table terse (one row per milestone; link PRs/issues for
