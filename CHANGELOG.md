@@ -5,6 +5,12 @@ available on PyPI.
 
 ## [Unreleased]
 
+### Performance
+
+- Require GestaltDB 0.18.3 and use its validated metadata-only commit accessor
+  for write admission (#250, #248). The experimental writer catalog remains
+  off by default.
+
 ## [0.7.1] - 2026-12-30
 
 ### Performance

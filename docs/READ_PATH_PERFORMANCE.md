@@ -415,6 +415,37 @@ For the unpublished GestaltDB build, install
 `gestaltdb @ git+https://github.com/mylonasc/gestaltdb.git@3f9395033d2fbd1b6bbb3ecb737dbf5977bcbe43`
 instead of the PyPI wheel spec.
 
+### Installed GestaltDB 0.18.3 rebaseline (#250)
+
+The previous comparison predates the final 0.18.3 release. The new lockfile
+installs the published PyPI wheel. Write admission uses its validated
+metadata-only accessor. The experimental LMDB writer catalog stays off by
+default; set `GESTALTDB_EXPERIMENTAL_TEMPORAL_CATALOG=1` before opening the
+workspace to compare it.
+
+Five unprofiled samples per one-File case (CPython 3.11.14, LMDB); work counts
+come from separate profiled runs. The 0.18.1 column uses Synirmos `97c2b30`
+with #251 already merged; the two 0.18.3 columns also include the write-admission
+accessor change. Parentheses show envelope decodes.
+
+| Case | 0.18.1 ms (decodes) | 0.18.3 default ms (decodes) | 0.18.3 opt-in ms (decodes) | 0.18.3 view / strict-miss slots |
+|---|---:|---:|---:|---:|
+| Narrow update | 12.10 (38) | 11.01 (27) | 9.81 (26) | 2 / 2 |
+| Wide new | 32.90 (267) | 21.15 (267) | 20.03 (267) | 0 / 1 |
+| Wide update | 97.64 (1,299) | 48.29 (783) | 45.16 (783) | 1 / 1 |
+| Deep new | 14.73 (176) | 14.85 (176) | 6.47 (12) | 0 / 34 |
+| Deep update | 30.86 (358) | 26.35 (347) | 18.09 (186) | 34 / 34 |
+
+New Files open no support view; overlapping Files open one. On the wide update,
+payload copies fell from 1,818 to 12. The optional catalog removes many repeated
+decodes in the deep case, not the canonical slot visits. Full-commit path calls
+are not a proxy for those visits on 0.18.3.
+
+```bash
+GESTALTDB_EXPERIMENTAL_TEMPORAL_CATALOG=0 uv run --locked python scripts/experiments/ingest_history_probe.py --repeats 5
+GESTALTDB_EXPERIMENTAL_TEMPORAL_CATALOG=1 uv run --locked python scripts/experiments/ingest_history_probe.py --repeats 5
+```
+
 ## Reproducing the read benchmarks
 
 ```bash
