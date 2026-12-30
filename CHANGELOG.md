@@ -5,8 +5,22 @@ available on PyPI.
 
 ## [Unreleased]
 
+## [0.7.1] - 2026-12-30
+
+### Performance
+
+- Overlapping observations reuse one pinned temporal view for support merging
+  rather than opening it twice (#249). Read and write audits no longer copy
+  version payloads when they only need validated commit metadata (#248, #231).
+- Added a reproducible [cross-version ingestion probe](docs/READ_PATH_PERFORMANCE.md#ingestion-history-probe-250).
+  On GestaltDB 0.18.2, the measured one-File update after a 128-File seed dropped
+  from 98.32 ms to 65.38 ms. The GestaltDB dependency range is unchanged.
+
 ### Breaking Changes (Governance & Authorization Phase-Out, #241, #239)
 
+- See [the migration guide](docs/MIGRATION.md) before upgrading an existing
+  governed or v1 workspace. These architecture changes landed on `main` after
+  0.7.0 and are included in this release.
 - **Retired hosted governance & authorization stack (#241):** Removed
   `synirmos.governance`, `synirmos.facade` (`Synirmos`, `KnowledgeStore`,
   `KnowledgePublisher`, `OntologyGateway`, `Session`, `TrustedAccess`),

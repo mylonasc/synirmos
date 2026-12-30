@@ -15,7 +15,9 @@ longer detach unrelated native versions (2,334 → 1,818 copies in the wide-seed
 probe; 1,299 decodes unchanged). The [cross-version probe](READ_PATH_PERFORMANCE.md#ingestion-history-probe-250)
 measured 151.78 → 98.32 → 65.38 ms on the wide update (baseline 0.18.1 →
 baseline 0.18.2 → PR on 0.18.2). Unreleased `main` was similar to 0.18.2.
-No API, data or dependency migration. Next:
+No API, data or dependency migration for the performance changes. PR #251 also
+prepares 0.7.1; the changelog covers the earlier governance changes on `main`.
+Next:
 measure remaining native admission work separately from retry misses and
 rebaseline ABox hydration against its own workload.
 
