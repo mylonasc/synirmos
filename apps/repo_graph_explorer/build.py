@@ -14,11 +14,12 @@ import os
 import re
 import shutil
 from collections import Counter
-from collections.abc import Iterator
+from collections.abc import Callable, Iterator
 from dataclasses import dataclass, replace
 from datetime import UTC, datetime, timedelta
 from functools import partial
 from pathlib import Path, PurePosixPath
+from typing import Any
 
 import pygit2
 
@@ -134,6 +135,26 @@ def _is_git_directory(path: Path) -> bool:
     return True
 
 
+ProgressFn = Callable[[dict[str, Any]], None]
+
+
+def _emit(
+    progress: ProgressFn | None,
+    phase: str,
+    *,
+    done: int | None = None,
+    total: int | None = None,
+    detail: str = "",
+) -> None:
+    """Report one build milestone so callers can show live progress and logs.
+
+    Events carry ``{"phase", "done", "total", "detail"}``; file- and commit-level
+    events are per item, so renderers decide how much to print.
+    """
+    if progress is not None:
+        progress({"phase": phase, "done": done, "total": total, "detail": detail})
+
+
 def acquire(
     source: str,
     workspace: Path,
@@ -141,6 +162,7 @@ def acquire(
     ref: str = "HEAD",
     clone_depth: int = 64,
     fresh_clone: bool = False,
+    progress: ProgressFn | None = None,
 ) -> SourceSpec:
     """Resolve the input to an immutable capture source; only explicit clones touch the network."""
     if is_url(source):
@@ -148,7 +170,9 @@ def acquire(
         if url.endswith("/") or any(part in {".", ".."} for part in PurePosixPath(url).parts):
             raise ValueError(f"Unsupported repository URL: {source!r}")
         cache_dir = workspace.parent / f"{workspace.name}.repos"
+        _emit(progress, "acquire", detail=f"cloning {url} (ref {ref}, depth {clone_depth})")
         clone, sha = _acquire_git(url, cache_dir, ref=ref, depth=clone_depth, fresh=fresh_clone)
+        _emit(progress, "acquire", done=1, total=1, detail=f"pinned commit {sha[:8]}")
         return SourceSpec(
             kind="git",
             label=url,
@@ -164,6 +188,13 @@ def acquire(
     if git_dir:
         repository = pygit2.Repository(git_dir)
         sha = str(repository.revparse_single(ref).peel(pygit2.Commit).id)
+        _emit(
+            progress,
+            "acquire",
+            done=1,
+            total=1,
+            detail=f"local Git repository, pinned commit {sha[:8]}",
+        )
         return SourceSpec(
             kind="git",
             label=str(path),
@@ -173,6 +204,7 @@ def acquire(
             tree_digest=sha,
             repository_url=_local_repo_url(path),
         )
+    _emit(progress, "acquire", done=1, total=1, detail=f"plain directory walk of {path}")
     return SourceSpec(
         kind="directory",
         label=str(path),
@@ -291,16 +323,23 @@ def build(
     max_files: int = MAX_INGEST_FILES,
     clone_depth: int = 64,
     reuse: bool = False,
+    progress: ProgressFn | None = None,
 ) -> dict:
-    """Build one pinned snapshot: folder structure, symbols, docs, optional Git history."""
+    """Build one pinned snapshot: folder structure, symbols, docs, optional Git history.
+
+    ``progress`` receives ``{"phase", "done", "total", "detail"}`` events so callers
+    can show live logs instead of silence while the snapshot is built.
+    """
     workspace = workspace.expanduser()
     if workspace.exists() and any(workspace.iterdir()):
         if not reuse:
             raise ValueError(f"{workspace} is not empty; pass --reuse or choose a new directory")
         if not (workspace / MANIFEST_NAME).is_file():
             raise ValueError(f"{workspace} exists but is not a completed snapshot")
+        _emit(progress, "reuse", detail=f"reusing completed snapshot in {workspace}")
         return build_report(workspace)
-    spec = acquire(source, workspace, ref=ref, clone_depth=clone_depth)
+    spec = acquire(source, workspace, ref=ref, clone_depth=clone_depth, progress=progress)
+    _emit(progress, "listing", detail="capturing the file listing")
     at = datetime.now(UTC)
     source_instance = (
         f"repo:{spec.git_url.removeprefix('https://').lower()}"
@@ -346,6 +385,13 @@ def build(
             raise ValueError("repository exceeds the explorer's total UTF-8 input budget")
     if not listing:
         raise ValueError("no eligible UTF-8 files found under the selected source")
+    _emit(
+        progress,
+        "listed",
+        done=len(listing),
+        total=len(listing),
+        detail=f"{len(listing)} eligible files ({counts['excluded']} excluded)",
+    )
     if spec.kind == "directory":
         digest = hashlib.sha256("\n".join(sorted(listing)).encode()).hexdigest()[:16]
         spec = replace(spec, tree_digest=digest)
@@ -365,6 +411,13 @@ def build(
             limits=WriteLimits.for_large_document(max_records=12000),
         )
         counts["listed"] = len(listing)
+        _emit(
+            progress,
+            "tree",
+            done=1,
+            total=1,
+            detail=f"folder structure captured for {len(listing)} files",
+        )
         # 2. Version-addressed content: symbols, docstrings, sections, imports per file.
         parsed = 0
         for path in sorted(
@@ -403,6 +456,13 @@ def build(
             )
             if report.diagnostics:
                 manifest["gaps"][path] = list(report.diagnostics)
+            _emit(
+                progress,
+                "file",
+                done=parsed,
+                total=len(listing),
+                detail=f"{path} (+{report.entities} entities, +{report.passages} passages)",
+            )
             _store_blob(blobs_dir, git_blob_oid(data), data)
             oid = git_blob_oid(data)
             manifest["files"][path] = {
@@ -417,19 +477,44 @@ def build(
             counts["entities"] += report.entities
             counts["relationships"] += report.relationships
             counts["passages"] += report.passages
+        _emit(
+            progress,
+            "files",
+            done=parsed,
+            total=len(listing),
+            detail=(
+                f"parsed {parsed} files: {counts['entities']} entities, "
+                f"{counts['relationships']} relationships, {counts['passages']} passages"
+            ),
+        )
         # 3. Optional Git history: commits, changes and prior file versions.
         if commits and spec.kind == "git" and spec.clone_path and spec.commit:
+            _emit(progress, "commits", detail=f"reading up to {commits} commits of history")
             manifest["commits_ingested"] = _ingest_commits(
-                kb, spec, source_instance=source_instance, limit=commits, now=at
+                kb, spec, source_instance=source_instance, limit=commits, now=at, progress=progress
             )
+        _emit(progress, "index", detail="syncing the hybrid search index")
         index = _sync_hybrid_index(kb, at)
         manifest.update(index)
+        _emit(
+            progress,
+            "index",
+            done=1,
+            total=1,
+            detail=(
+                "hybrid index ready"
+                if index["index_ready"]
+                else "hybrid index unavailable; lexical + Cypher search only"
+            ),
+        )
         manifest["counts"] = dict(counts)
+        _emit(progress, "census", done=1, total=1, detail="counting nodes and relationships")
         manifest["graph_summary"] = graph_summary(kb)
     manifest["blobs"] = True
     pending = workspace / f"{MANIFEST_NAME}.pending"
     pending.write_text(json.dumps(manifest, indent=2), encoding="utf-8")
     pending.replace(workspace / MANIFEST_NAME)
+    _emit(progress, "ready", done=1, total=1, detail=f"snapshot written to {workspace}")
     return manifest
 
 
@@ -448,6 +533,7 @@ def _ingest_commits(
     source_instance: str,
     limit: int,
     now: datetime,
+    progress: ProgressFn | None = None,
 ) -> int:
     """Attach the newest commits' first-parent changes to the pinned graph."""
     assert spec.clone_path and spec.commit
@@ -460,12 +546,29 @@ def _ingest_commits(
             selection.selected_commits, key=lambda record: (record.committed_at, record.sha)
         )[-limit:]
         ingested = 0
-        for record in reversed(recent):
+        for index, record in enumerate(reversed(recent), start=1):
+            subject = (
+                record.message.strip().splitlines()[0] if record.message.strip() else "(no message)"
+            )
             try:
                 changes = list(git.changes(record.sha))
             except (MissingParentObject, pygit2.GitError):
+                _emit(
+                    progress,
+                    "commit",
+                    done=index,
+                    total=len(recent),
+                    detail=f"{record.sha[:8]} {subject} (history beyond the clone depth)",
+                )
                 continue
             if not changes:
+                _emit(
+                    progress,
+                    "commit",
+                    done=index,
+                    total=len(recent),
+                    detail=f"{record.sha[:8]} {subject} (no changes)",
+                )
                 continue
             observed = min(record.committed_at, now)
             try:
@@ -478,8 +581,22 @@ def _ingest_commits(
                     limits=WriteLimits.for_large_document(max_records=12000),
                 )
             except ValueError:
+                _emit(
+                    progress,
+                    "commit",
+                    done=index,
+                    total=len(recent),
+                    detail=f"{record.sha[:8]} {subject} (rejected by write limits)",
+                )
                 continue
             ingested += 1
+            _emit(
+                progress,
+                "commit",
+                done=index,
+                total=len(recent),
+                detail=f"{record.sha[:8]} {subject} ({len(changes)} changes)",
+            )
         return ingested
 
 

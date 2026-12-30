@@ -30,6 +30,9 @@ Useful flags:
 - `--build-only` stop after building; `--serve-only` / `--reuse` skip the build
   and serve the completed snapshot in `--workspace`.
 - `--port`, `--clone-depth` control the server and shallow URL clones.
+- The build streams timestamped progress lines — clone, listing, folder tree,
+  per-file parsing, each commit, and the hybrid index sync — so long runs never
+  look stuck. `--quiet` keeps only the phase summaries.
 
 ## What the snapshot contains
 

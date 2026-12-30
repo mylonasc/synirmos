@@ -3,10 +3,34 @@
 from __future__ import annotations
 
 import argparse
+import time
 from pathlib import Path
 
 from .build import MANIFEST_NAME, _slug, build
 from .server import make_server
+
+
+def _make_logger(quiet: bool):
+    """Render build progress events as timestamped log lines on stdout."""
+    started = time.monotonic()
+    state = {"step": 0}
+
+    def log(event: dict) -> None:
+        phase, done, total = event["phase"], event.get("done"), event.get("total")
+        if phase == "file":
+            # Throttle per-file lines to ~40 rows so big repos stay readable;
+            # --quiet keeps only the phase summaries.
+            if quiet or not total:
+                return
+            if not state["step"]:
+                state["step"] = max(1, -(-total // 40))
+            if done % state["step"] and done != total:
+                return
+        elapsed = time.monotonic() - started
+        counter = f" {done}/{total}" if done is not None and total else ""
+        print(f"[{elapsed:6.1f}s] {phase}{counter}: {event.get('detail', '')}", flush=True)
+
+    return log
 
 
 def main(argv: list[str] | None = None) -> int:
@@ -46,6 +70,11 @@ def main(argv: list[str] | None = None) -> int:
         "--serve-only", action="store_true", help="Skip building; requires a completed --workspace"
     )
     cli.add_argument("--build-only", action="store_true", help="Build the snapshot and exit")
+    cli.add_argument(
+        "--quiet",
+        action="store_true",
+        help="Print only phase summaries; suppress per-file progress lines",
+    )
     cli.add_argument("--port", type=int, default=8791, help="HTTP port (default: 8791)")
     args = cli.parse_args(argv)
 
@@ -65,6 +94,7 @@ def main(argv: list[str] | None = None) -> int:
                 commits=args.commits,
                 clone_depth=args.clone_depth,
                 reuse=args.reuse,
+                progress=_make_logger(args.quiet),
             )
         except (ValueError, OSError, RuntimeError) as exc:
             cli.exit(2, f"repo-graph-explorer: {exc}\n")

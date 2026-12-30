@@ -1,8 +1,10 @@
 """End-to-end checks of the snapshot builder, read layer, and HTTP boundary."""
 
 import json
+import re
 from pathlib import Path
 from threading import Thread
+from typing import NamedTuple
 from urllib.parse import urlencode
 from urllib.request import Request, urlopen
 
@@ -22,8 +24,14 @@ INIT = b'"""Package root."""\nfrom .core import Engine\n'
 README = b"# Guide\n\nSee the engine [core module](src/pkg/core.py).\n"
 
 
+class Fixture(NamedTuple):
+    workspace: Path
+    repo: Path
+    events: list
+
+
 @pytest.fixture(scope="module")
-def snapshot(tmp_path_factory) -> Path:
+def snapshot(tmp_path_factory) -> Fixture:
     """One pinned snapshot of a two-commit fixture repo, shared by every test."""
     root = tmp_path_factory.mktemp("explorer")
     repo = root / "demo"
@@ -55,18 +63,19 @@ def snapshot(tmp_path_factory) -> Path:
         [first],
     )
     workspace = root / "ws"
-    manifest = build(str(repo), workspace, commits=5)
+    events: list = []
+    manifest = build(str(repo), workspace, commits=5, progress=events.append)
     assert manifest["index_ready"], manifest.get("gaps")
-    return workspace
+    return Fixture(workspace, repo, events)
 
 
-def test_snapshot_census_and_vocabulary(snapshot: Path):
-    manifest = json.loads((snapshot / "snapshot.json").read_text(encoding="utf-8"))
+def test_snapshot_census_and_vocabulary(snapshot: Fixture):
+    manifest = json.loads((snapshot.workspace / "snapshot.json").read_text(encoding="utf-8"))
     assert manifest["kind"] == "git"
     assert manifest["counts"]["listed"] == 3
     labels = {item["label"] for item in manifest["graph_summary"]["labels"]}
     assert {"Folder", "File", "FileVersion", "Class", "Method", "Commit", "Change"} <= labels
-    session = SnapshotSession(snapshot)
+    session = SnapshotSession(snapshot.workspace)
     try:
         schema = queries.schema(session)
         defined = {term["name"]: term["definition"] for term in schema["labels"]}
@@ -81,8 +90,8 @@ def test_snapshot_census_and_vocabulary(snapshot: Path):
         session.close()
 
 
-def test_every_example_query_executes(snapshot: Path):
-    session = SnapshotSession(snapshot)
+def test_every_example_query_executes(snapshot: Fixture):
+    session = SnapshotSession(snapshot.workspace)
     try:
         for example in queries.EXAMPLES:
             params = {"needle": "engine"} if "$needle" in example["query"] else None
@@ -101,11 +110,11 @@ def test_every_example_query_executes(snapshot: Path):
         session.close()
 
 
-def test_http_routes_graph_search_cypher_and_source(snapshot: Path, tmp_path: Path):
+def test_http_routes_graph_search_cypher_and_source(snapshot: Fixture, tmp_path: Path):
     dist = tmp_path / "dist"
     dist.mkdir()
     (dist / "index.html").write_text("<h1>Repo Graph Explorer</h1>", encoding="utf-8")
-    with make_server(snapshot, port=0, dist=dist) as server:
+    with make_server(snapshot.workspace, port=0, dist=dist) as server:
         thread = Thread(target=server.serve_forever, daemon=True)
         thread.start()
 
@@ -183,7 +192,58 @@ def test_http_routes_graph_search_cypher_and_source(snapshot: Path, tmp_path: Pa
             server.shutdown()
 
 
-def test_cli_reuses_completed_snapshot(snapshot: Path, capsys):
-    assert main([str(snapshot), "--workspace", str(snapshot), "--reuse", "--build-only"]) == 0
+def test_build_progress_events_are_ordered_and_counted(snapshot: Fixture):
+    phases = [event["phase"] for event in snapshot.events]
+    for phase in ("acquire", "listing", "listed", "tree", "files", "commits", "index", "ready"):
+        assert phase in phases, phases
+    assert (
+        phases.index("acquire")
+        < phases.index("listed")
+        < phases.index("tree")
+        < phases.index("files")
+        < phases.index("index")
+        < phases.index("ready")
+    )
+    file_events = [event for event in snapshot.events if event["phase"] == "file"]
+    assert file_events and all(event["total"] == 3 for event in file_events)
+    assert file_events[-1]["done"] == 3 and file_events[-1]["detail"].startswith(("docs", "src"))
+    commit_events = [event for event in snapshot.events if event["phase"] == "commit"]
+    assert commit_events, "git history ingests report each commit"
+    assert re.search(
+        r"^[0-9a-f]{8} (docs: setup|initial) \(\d+ changes\)", commit_events[-1]["detail"]
+    )
+
+
+def test_cli_prints_progress_logs(snapshot: Fixture, tmp_path: Path, capsys):
+    out_ws = tmp_path / "cli-ws"
+    assert main([str(snapshot.repo), "--workspace", str(out_ws), "--build-only"]) == 0
     printed = capsys.readouterr().out
+    assert re.search(r"\[\s*\d+\.\ds\] acquire", printed)
+    assert "files 3/3: parsed 3 files" in printed
+    assert re.search(r"commit 2/2: [0-9a-f]{8} docs: setup \(\d+ changes\)", printed)
+    assert "hybrid index ready" in printed
+    assert "src/pkg/core.py (+5 entities" in printed or "src/pkg/core.py (+" in printed
+
+    quiet_ws = tmp_path / "cli-ws-quiet"
+    assert main([str(snapshot.repo), "--workspace", str(quiet_ws), "--quiet", "--build-only"]) == 0
+    printed = capsys.readouterr().out
+    assert "parsed 3 files" in printed
+    assert "src/pkg/core.py (+" not in printed, "quiet suppresses per-file lines"
+
+
+def test_cli_reuses_completed_snapshot(snapshot: Fixture, capsys):
+    assert (
+        main(
+            [
+                str(snapshot.workspace),
+                "--workspace",
+                str(snapshot.workspace),
+                "--reuse",
+                "--build-only",
+            ]
+        )
+        == 0
+    )
+    printed = capsys.readouterr().out
+    assert "reusing completed snapshot" in printed
     assert "hybrid index ready" in printed
