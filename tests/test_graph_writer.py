@@ -455,7 +455,7 @@ def test_sibling_audits_reuse_one_validated_commit_without_detaching(world, monk
     calls = []
     from gestaltdb.temporal_engine import TemporalEngine
 
-    read = TemporalEngine.get_commit_cached
+    read = TemporalEngine.get_temporal_commit_metadata
 
     def count(self, commit_id, **kwargs):
         calls.append(commit_id)
@@ -464,7 +464,7 @@ def test_sibling_audits_reuse_one_validated_commit_without_detaching(world, monk
     def unexpected(*args, **kwargs):
         pytest.fail("metadata-only admission should not detach commit payloads")
 
-    monkeypatch.setattr(TemporalEngine, "get_commit_cached", count)
+    monkeypatch.setattr(TemporalEngine, "get_temporal_commit_metadata", count)
     monkeypatch.setattr(TemporalEngine, "get_temporal_commit", unexpected)
     world.writer().write(batch)
     assert calls == [world.commits()[0].commit_id]
