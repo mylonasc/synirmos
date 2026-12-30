@@ -4,6 +4,13 @@
 
 ## Execution status and LOC ledger
 
+**Ingestion performance ([#250](https://github.com/mylonasc/synirmos/issues/250)):**
+[#249](https://github.com/mylonasc/synirmos/issues/249) reuses the existing pinned
+session path for local support reads. Focused tests cover zero/one native opens,
+cleanup on failure, and support replay. The fixed-seed probe dropped from 79 to
+44 commit reads; native view-open and write-admission costs remain. Next: replay
+a bounded checkout and isolate destination admission (#248) from retry misses.
+
 **Integration branch:** `priority-api-simplifications` (planning baseline `9051be9`,
 Synirmos 0.6.1, GestaltDB 0.18.1). Treat target examples as proposals except where
 verified below. Keep this table terse (one row per milestone; link PRs/issues for
