@@ -4,10 +4,12 @@
 
 ## Execution status and LOC ledger
 
-Explorer follow-up [#89](https://github.com/mylonasc/synirmos/issues/89):
+Explorer ingestion P0 tracker [#250](https://github.com/mylonasc/synirmos/issues/250):
 [one-File trace](../apps/repo_graph_explorer/README.md#ingestion-timing-89)
 verified repeated temporal reads (627/758 s in `get_commit` on a 120-file replay).
-Next: benchmark single-session pinning and upstream horizon reads; fix pending.
+GestaltDB v0.18.2 removed setup copies; a source rerun still showed growing
+view-open cost. Next: benchmark single-session pinning and bounded native view
+setup; implementation and an integrated replay remain pending.
 
 **Integration branch:** `priority-api-simplifications` (planning baseline `9051be9`,
 Synirmos 0.6.1, GestaltDB 0.18.1). Treat target examples as proposals except where
