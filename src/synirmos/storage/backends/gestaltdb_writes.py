@@ -241,7 +241,9 @@ class _Admission:
         if len(self.audits) >= self.limits.max_versions:
             raise WriteLimitError("Write admission exceeds max history versions")
         if version.commit_id not in self.commits:
-            commit = self.db.temporal.get_temporal_commit(version.commit_id)
+            # Same native validation as get_temporal_commit; borrow only immutable
+            # metadata, not the mutable versions the detached accessor would copy.
+            commit = self.db.temporal.get_commit_cached(version.commit_id)
             if commit is None:
                 raise WriteConflictError("Missing native commit for retained version")
             self.commits[version.commit_id] = commit.metadata

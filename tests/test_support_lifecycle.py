@@ -1,5 +1,6 @@
 """Repeated observations union supports; withdrawal retires only unsupported facts."""
 
+from contextlib import contextmanager
 from datetime import UTC, datetime, timedelta
 
 import pytest
@@ -9,7 +10,9 @@ from synirmos.core.context import ContextRequest, KnowledgeQuery
 from synirmos.core.graph import WriteLimits
 from synirmos.core.limits import ReadLimits
 from synirmos.enrichment import Enricher
+from synirmos.storage import readers
 from synirmos.storage.local_supports import SupportStats, WithdrawalStats
+from synirmos.workspace import ingest
 
 DAY = timedelta(days=1)
 HOUR = timedelta(hours=1)
@@ -77,6 +80,43 @@ def _edge_rows(kb):
 def _located(kb, supports):
     located = _locators(kb)
     return {located[value] for value in supports}
+
+
+def test_support_merge_uses_one_native_view_and_releases_it_on_failure(tmp_path, monkeypatch):
+    opens, closes = [], []
+    native_view = readers._native_view
+
+    @contextmanager
+    def track(*args, **kwargs):
+        with native_view(*args, **kwargs) as (snapshot, view):
+            opens.append(view.provenance.commit_horizon)
+            try:
+                yield snapshot, view
+            finally:
+                closes.append(view.provenance.commit_horizon)
+
+    monkeypatch.setattr(readers, "_native_view", track)
+    now = _anchor()
+    with KnowledgeBase.open(tmp_path) as kb:
+        _ingest(kb, "rev1", at=now)
+        assert opens == closes == []
+        sequence = kb.graph._db.temporal.sequence()[0]
+
+        def fail(reader, *args, **kwargs):
+            assert reader.scope.snapshot.commit_horizon == sequence
+            assert opens == [sequence] and not closes
+            raise RuntimeError("support read failed")
+
+        with monkeypatch.context() as patch:
+            patch.setattr(ingest, "merge_supports", fail)
+            with pytest.raises(RuntimeError, match="support read failed"):
+                _ingest(kb, "rev2", at=now + DAY)
+        assert opens == closes == [sequence]
+        assert kb.graph._db.temporal.sequence()[0] == sequence
+
+        report = _ingest(kb, "rev2", at=now + DAY)
+        assert opens == closes == [sequence, sequence]
+        assert report.supports == SupportStats(new=0, supported=3, recorded=0)
 
 
 def test_repeated_fact_keeps_one_row_with_distinct_supports(tmp_path):

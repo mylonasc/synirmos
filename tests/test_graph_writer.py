@@ -450,18 +450,22 @@ def test_cumulative_history_admission_caps_stop_without_publishing(world, limits
     assert len(world.commits()) == 1
 
 
-def test_sibling_audits_reuse_one_commit_decode_per_admission(world, monkeypatch):
+def test_sibling_audits_reuse_one_validated_commit_without_detaching(world, monkeypatch):
     batch = seed(world)
     calls = []
     from gestaltdb.temporal_engine import TemporalEngine
 
-    read = TemporalEngine.get_temporal_commit
+    read = TemporalEngine.get_commit_cached
 
     def count(self, commit_id, **kwargs):
         calls.append(commit_id)
         return read(self, commit_id, **kwargs)
 
-    monkeypatch.setattr(TemporalEngine, "get_temporal_commit", count)
+    def unexpected(*args, **kwargs):
+        pytest.fail("metadata-only admission should not detach commit payloads")
+
+    monkeypatch.setattr(TemporalEngine, "get_commit_cached", count)
+    monkeypatch.setattr(TemporalEngine, "get_temporal_commit", unexpected)
     world.writer().write(batch)
     assert calls == [world.commits()[0].commit_id]
 

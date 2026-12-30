@@ -428,8 +428,9 @@ class GestaltScopedReader:
             self._audit_cache.move_to_end(commit_id)
             return cached[0]
         self._audit_misses += 1
-        # Keep only the neutral audit table, detached by the native accessor.
-        commit = self._snapshot.temporal.get_temporal_commit(commit_id)
+        # Borrow immutable metadata from the validated commit. No version payload
+        # leaves this scope, so there is no need for detached copies of them all.
+        commit = self._snapshot.temporal.get_commit_cached(commit_id)
         section = None if commit is None else commit.metadata.get("synirmos_graph")
         if not isinstance(section, Mapping) or section.get("format") != FORMAT:
             raise ReadIntegrityError("unsupported/missing neutral graph audit format")

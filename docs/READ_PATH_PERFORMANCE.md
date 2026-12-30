@@ -355,7 +355,67 @@ The alternative was an in-memory session-local memo keyed by
   The full-scope path now contains none: every decoded version is
   cross-checked against independently stored commitments exactly once.
 
-## Reproducing
+## Ingestion history probe (#250)
+
+`scripts/experiments/ingest_history_probe.py` times one File observation against
+a temporary LMDB workspace. The cases vary whether the File already exists and
+whether history contains one wide commit or many unrelated commits. Seed time is
+excluded. Each case reports unprofiled wall-clock samples and work counts from a
+separate profiled run. `_get_commit_cached` counts validation/lookup entries,
+including cache hits; it is not a count of distinct commits or disk reads.
+
+### Measured comparison
+
+Median milliseconds across seven fresh stores per case, on the same CPython
+3.11.14 / LMDB environment. Synirmos baseline is `bfe23891`; the PR #251
+implementation is `7ba1df6`. GestaltDB 0.18.2 is the latest published release
+at measurement time; 0.18.3 below is **unreleased** `main` (`3f93950`).
+
+| Synirmos | GestaltDB | Narrow update | Wide new | Wide update | Deep new | Deep update |
+|---|---|---:|---:|---:|---:|---:|
+| Baseline | 0.18.1 | 14.17 | 32.29 | 151.78 | 14.17 | 44.08 |
+| Baseline | 0.18.2 | 13.03 | 19.21 | 98.32 | 13.97 | 36.07 |
+| Baseline | `3f93950` | 12.86 | 19.14 | 96.68 | 14.11 | 35.56 |
+| PR #251 | 0.18.1 | 11.64 | 31.78 | 95.20 | 14.27 | 30.25 |
+| PR #251 | 0.18.2 | 10.81 | 18.98 | 65.38 | 14.03 | 26.23 |
+| PR #251 | `3f93950` | 10.65 | 18.98 | 64.90 | 13.84 | 26.19 |
+
+- **Wide update** (128-File seed): the GestaltDB release alone saves 35%; PR
+  #251 on 0.18.2 saves another 34%, relative to the baseline on 0.18.2. Together
+  they cut latency by 57%. Payload copies go from 2,850 to 528 to 12, and
+  decodes go from 1,815 to 1,815 to 1,299.
+- **Deep update** (32 unrelated two-File commits between fixed one-File seed
+  commits): on 0.18.2, PR #251 brings native view opens from 2 to 1 and commit
+  checks from 119 to 84. The remaining history cost is visible: 26.23 ms versus
+  10.81 ms with no intervening commits. `3f93950` does not materially change these
+  cases. The deep new-ID control still decodes 176 versions without opening a
+  view; retry-ID admission is a separate bottleneck.
+
+These are single-observation measurements, not repository throughput or ABox
+hydration SLO results. No dependency pin was changed.
+
+### Run the probe
+
+Run the probe with the locked dependencies using
+`uv run --locked python scripts/experiments/ingest_history_probe.py --repeats 7`.
+To change only GestaltDB, install its wheel into a temporary overlay, keeping
+all other dependencies and the project lock unchanged:
+
+```bash
+uv sync --locked
+overlay=$(mktemp -d)
+uv pip install --no-deps --target "$overlay" 'gestaltdb==0.18.2'
+PYTHONPATH="$overlay:$PWD/src" .venv/bin/python scripts/experiments/ingest_history_probe.py --repeats 7
+```
+
+Repeat with a new overlay for each GestaltDB version. To compare Synirmos
+revisions, replace `$PWD/src` in `PYTHONPATH` with the `src` directory of the
+revision under test; keep the interpreter, overlay and benchmark script fixed.
+For the unpublished GestaltDB build, install
+`gestaltdb @ git+https://github.com/mylonasc/gestaltdb.git@3f9395033d2fbd1b6bbb3ecb737dbf5977bcbe43`
+instead of the PyPI wheel spec.
+
+## Reproducing the read benchmarks
 
 ```bash
 uv run python scripts/benchmark_reads.py            # rebuild + measured reads, ~3 min

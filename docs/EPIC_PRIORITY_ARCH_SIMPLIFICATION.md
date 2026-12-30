@@ -4,6 +4,24 @@
 
 ## Execution status and LOC ledger
 
+**Ingestion performance ([#250](https://github.com/mylonasc/synirmos/issues/250)):**
+[#249](https://github.com/mylonasc/synirmos/issues/249) reuses the existing pinned
+session path for local support reads. Tests cover zero/one native opens, cleanup
+on failure, and support replay. The fixed-seed probe dropped from 79 to 44 commit
+reads; a 24-file checkout replay dropped from 39.3 s to 32.6 s, with identical
+file-stage counts. [#248](https://github.com/mylonasc/synirmos/issues/248) and
+[#231](https://github.com/mylonasc/synirmos/issues/231): metadata-only audits no
+longer detach unrelated native versions (2,334 → 1,818 copies in the wide-seed
+probe; 1,299 decodes unchanged). The [cross-version probe](READ_PATH_PERFORMANCE.md#ingestion-history-probe-250)
+measured 151.78 → 98.32 → 65.38 ms on the wide update (baseline 0.18.1 →
+baseline 0.18.2 → PR on 0.18.2). Unreleased `main` was similar to 0.18.2.
+No API, data or dependency migration for the performance changes. PR #251 also
+prepares 0.7.1; the changelog covers the earlier governance changes on `main`.
+The root and both Studio app locks track the new editable package version.
+Next after release:
+measure remaining native admission work separately from retry misses and
+rebaseline ABox hydration against its own workload.
+
 **Integration branch:** `priority-api-simplifications` (planning baseline `9051be9`,
 Synirmos 0.6.1, GestaltDB 0.18.1). Treat target examples as proposals except where
 verified below. Keep this table terse (one row per milestone; link PRs/issues for

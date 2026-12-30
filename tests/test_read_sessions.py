@@ -100,13 +100,17 @@ def test_audit_cache_is_session_local_and_verifies_each_version(graph, monkeypat
 
     def instrument(reader):
         native = reader._snapshot.temporal
-        original = native.get_temporal_commit
+        original = native.get_commit_cached
 
         def counted(commit_id):
             calls.append(commit_id)
             return original(commit_id)
 
-        monkeypatch.setattr(native, "get_temporal_commit", counted)
+        def unexpected(*args, **kwargs):
+            pytest.fail("metadata-only reads should not detach commit payloads")
+
+        monkeypatch.setattr(native, "get_commit_cached", counted)
+        monkeypatch.setattr(native, "get_temporal_commit", unexpected)
 
     with GestaltReadSessionFactory(store).open(scope) as session:
         reader = session.reader
