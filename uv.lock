@@ -407,16 +407,16 @@ wheels = [
 
 [[package]]
 name = "gestaltdb"
-version = "0.18.1"
+version = "0.18.3"
 source = { registry = "https://pypi.org/simple" }
 dependencies = [
     { name = "lark" },
     { name = "numpy", version = "2.4.6", source = { registry = "https://pypi.org/simple" }, marker = "python_full_version < '3.12'" },
     { name = "numpy", version = "2.5.5", source = { registry = "https://pypi.org/simple" }, marker = "python_full_version >= '3.12'" },
 ]
-sdist = { url = "https://files.pythonhosted.org/packages/33/aa/de2787c93796e8000f461d87e51345373a8f69624b73fb364f4c0f19053a/gestaltdb-0.18.1.tar.gz", hash = "sha256:999c5e6f55401d2812df1f192334cdc28bda6eebad79051271ce34f072936b71", size = 1126529, upload-time = "2026-12-20T23:58:17.851Z" }
+sdist = { url = "https://files.pythonhosted.org/packages/f7/74/d1529293d9c9c04de97dfc8a4b39d908f7a2c4ea93e51e3e6097896b6750/gestaltdb-0.18.3.tar.gz", hash = "sha256:2ded5145ef552e09303af5d6d001b5fd72ec6a7605a3235839ee7fb525ac55e6", size = 1138844, upload-time = "2026-12-30T21:29:49.598Z" }
 wheels = [
-    { url = "https://files.pythonhosted.org/packages/7f/8b/8ee040028ed8897e2fa5e11742422574a8d02624bd17a3ccf8e12c8aba16/gestaltdb-0.18.1-py3-none-any.whl", hash = "sha256:6141cca2159e9707a486d4919304fe5fe104c4d948c753c4a3d58218f2211b6f", size = 810209, upload-time = "2026-12-20T23:58:16.12Z" },
+    { url = "https://files.pythonhosted.org/packages/de/46/4dfeb1fbbcdf8178bb99a254e1cd816d1c6a3aca569181b0cdfd9f2d3c49/gestaltdb-0.18.3-py3-none-any.whl", hash = "sha256:98910530a30528cdd4925959f8f7ffa21a00878e562cc1ae2d30d3cece40b5fc", size = 818107, upload-time = "2026-12-30T21:29:47.596Z" },
 ]
 
 [package.optional-dependencies]
@@ -2273,7 +2273,7 @@ dev = [
 
 [package.metadata]
 requires-dist = [
-    { name = "gestaltdb", extras = ["lmdb", "arrow"], specifier = ">=0.18.1,<0.19" },
+    { name = "gestaltdb", extras = ["lmdb", "arrow"], specifier = ">=0.18.3,<0.19" },
     { name = "gliner", marker = "extra == 'gliner-relex'", specifier = ">=0.2.30,<0.3" },
     { name = "gliner2", extras = ["local"], marker = "extra == 'gliner'", specifier = ">=2.2,<3" },
     { name = "httpx", specifier = ">=0.27,<1" },

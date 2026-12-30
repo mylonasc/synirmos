@@ -73,6 +73,23 @@ def _counters(profile):
         )
     # cProfile sees both the entry and resumed exit of this one-yield generator.
     result["view_opens"] = result.pop("open_temporal_view") // 2
+    # The full decoded-commit path no longer counts every verified slot on
+    # 0.18.3. The two hot loops expose their actual prefix visits separately.
+    from gestaltdb._graph.temporal_reads import TemporalReader
+
+    for metric, method in (
+        ("view_prefix_slots", "_visible_view_marker"),
+        ("strict_miss_slots", "_strict_miss_has_member"),
+    ):
+        result[metric] = (
+            sum(
+                counts[1]
+                for (file, _, func), counts in stats.items()
+                if file.endswith("/gestaltdb/_graph/temporal_reads.py") and func == method
+            )
+            if hasattr(TemporalReader, method)
+            else None
+        )
     return result
 
 
