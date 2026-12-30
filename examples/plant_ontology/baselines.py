@@ -419,6 +419,51 @@ def benchmark_extractor_scaling(
     return rows
 
 
+def seed_botanical_abox(kb: KnowledgeBase, count: int, *, at: datetime) -> None:
+    """Seed the L0 botanical workload in 50-specimen batches with chained edges."""
+    for batch_idx, start in enumerate(range(0, count, 50)):
+        out = Enricher("plant:corpus", f"rev:seed:{batch_idx}")
+        owner = out.entity(
+            "Section",
+            key=f"sec:{batch_idx}",
+            evidence=f"sec:{batch_idx}",
+            metadata={"project": "Arabidopsis", "heading": f"Batch {batch_idx}"},
+        )
+        previous = None
+        for i in range(start, min(count, start + 50)):
+            uid = out.entity(
+                "Po0009046",
+                key=f"organ:{i}",
+                evidence=f"organ:{i}",
+                metadata={
+                    "name": f"Arabidopsis floral meristem specimen {i}",
+                    "ontology_class": "onto:po_0000229",
+                    "project": "Arabidopsis",
+                },
+            )
+            if previous is not None:
+                out.relate(
+                    uid,
+                    "DEVELOPS_FROM",
+                    previous,
+                    evidence=f"rel:{i}",
+                    metadata={"ontology_predicate": "onto:develops_from"},
+                )
+            previous = uid
+        out.native_passage(
+            f"Batch {batch_idx}: floral meristem develops from inflorescence meristem "
+            f"in specimen {start}.",
+            owner=owner,
+            locator=f"sec:{batch_idx}:p0",
+            metadata={"project": "Arabidopsis"},
+        )
+        kb.ingest(
+            out.finish(),
+            observed_at=at + timedelta(seconds=batch_idx),
+            limits=WriteLimits(max_records=1024),
+        )
+
+
 def benchmark_abox_scaling(
     entity_counts: Sequence[int] = (100, 400, 1000),
 ) -> list[ABoxScaleRow]:
@@ -432,51 +477,7 @@ def benchmark_abox_scaling(
     for count in entity_counts:
         with tempfile.TemporaryDirectory() as tmp:
             with KnowledgeBase.open(Path(tmp) / "kb", ontology=ontology, embeddings=embedder) as kb:
-                # Populate count entities + chained part_of edges in bounded batches of 50
-                batch_size = 50
-                write_limits = WriteLimits(max_records=1024)
-                for batch_idx, start in enumerate(range(0, count, batch_size)):
-                    end = min(count, start + batch_size)
-                    out = Enricher("plant:corpus", f"rev:seed:{batch_idx}")
-                    owner = out.entity(
-                        "Section",
-                        key=f"sec:{batch_idx}",
-                        evidence=f"sec:{batch_idx}",
-                        metadata={"project": "Arabidopsis", "heading": f"Batch {batch_idx}"},
-                    )
-                    prev_uid: str | None = None
-                    for i in range(start, end):
-                        uid = out.entity(
-                            "Po0009046",
-                            key=f"organ:{i}",
-                            evidence=f"organ:{i}",
-                            metadata={
-                                "name": f"Arabidopsis floral meristem specimen {i}",
-                                "ontology_class": "onto:po_0000229",
-                                "project": "Arabidopsis",
-                            },
-                        )
-                        if prev_uid is not None:
-                            out.relate(
-                                uid,
-                                "DEVELOPS_FROM",
-                                prev_uid,
-                                evidence=f"rel:{i}",
-                                metadata={"ontology_predicate": "onto:develops_from"},
-                            )
-                        prev_uid = uid
-                    out.native_passage(
-                        f"Batch {batch_idx}: floral meristem develops from inflorescence meristem "
-                        f"in specimen {start}.",
-                        owner=owner,
-                        locator=f"sec:{batch_idx}:p0",
-                        metadata={"project": "Arabidopsis"},
-                    )
-                    kb.ingest(
-                        out.finish(),
-                        observed_at=base_time + timedelta(seconds=batch_idx),
-                        limits=write_limits,
-                    )
+                seed_botanical_abox(kb, count, at=base_time)
 
                 kb.sync_index()
 
