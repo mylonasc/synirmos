@@ -6,7 +6,7 @@ import pytest
 
 from synirmos import KnowledgeBase
 from synirmos.core.context import ContextRequest
-from synirmos.core.graph import ApprovalStatus, ReadView
+from synirmos.core.graph import ApprovalStatus, ReadView, WriteLimits
 from synirmos.storage.composition import open_graph_store
 from synirmos.storage.document import document_profile
 from synirmos.storage.errors import GraphClosedError
@@ -106,3 +106,54 @@ def test_legacy_workspace_is_refused_without_modification(tmp_path):
     with pytest.raises(ValueError, match="Unsupported local workspace v1"):
         with KnowledgeBase.open(tmp_path):
             pytest.fail("opened partial v1 workspace")
+
+
+def test_graph_map_size_override_and_runtime_growth(tmp_path):
+    """``graph_map_size_bytes`` sizes the env; set_mapsize mid-session recovers it."""
+    import lmdb
+
+    def parser(payload, out):
+        for index in range(120):
+            handle = out.entity("Document", key=f"{payload[0]}-{index}", evidence="inline")
+            out.native_passage("y" * 4000, owner=handle, locator=f"src/{payload[0]}-{index}")
+
+    limits = WriteLimits.for_large_document(max_records=12000)
+    with KnowledgeBase.open(tmp_path, graph_map_size_bytes=16 * 1024 * 1024) as kb:
+        env = kb.graph._db.store.env
+        assert env.info()["map_size"] == 16 * 1024 * 1024
+        observed = datetime.now(UTC)
+        kb.ingest(
+            ["a"],
+            parser=parser,
+            source_instance="growth",
+            revision_id="r0",
+            observed_at=observed,
+            limits=limits,
+        )
+        baseline = len(kb.cypher("MATCH (d) RETURN id(d) AS id").records)
+        with pytest.raises(lmdb.MapFullError):
+            kb.ingest(
+                ["b"],
+                parser=parser,
+                source_instance="growth",
+                revision_id="r1",
+                observed_at=observed,
+                limits=limits,
+            )
+        # The failed ingest was one write transaction: nothing partial survived.
+        assert len(kb.cypher("MATCH (d) RETURN id(d) AS id").records) == baseline
+        env.set_mapsize(32 * 1024 * 1024)
+        kb.ingest(
+            ["b"],
+            parser=parser,
+            source_instance="growth",
+            revision_id="r1",
+            observed_at=observed,
+            limits=limits,
+        )
+        assert env.info()["map_size"] == 32 * 1024 * 1024
+        assert len(kb.cypher("MATCH (d) RETURN id(d) AS id").records) == 2 * baseline, (
+            "r0 survived and the retried r1 landed whole on the grown map"
+        )
+    with KnowledgeBase.open(tmp_path, graph_map_size_bytes=32 * 1024 * 1024) as reopened:
+        assert len(reopened.cypher("MATCH (d) RETURN id(d) AS id").records) == 2 * baseline

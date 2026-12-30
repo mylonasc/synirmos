@@ -114,10 +114,13 @@ class KnowledgeBase:
         ontology: Ontology | None = None,
         embeddings: EmbeddingModel | None = None,
         run_id: str = "local",
+        graph_map_size_bytes: int | None = None,
     ) -> Iterator[Self]:
         """Open a local workspace with an optional ontology and embedding model.
 
         Opening a workspace never invokes the embedding model or builds an index.
+        ``graph_map_size_bytes`` sizes the embedded graph store for larger graphs;
+        it is an address-space reservation, so a generous value costs nothing.
         """
         if ontology is not None and not isinstance(ontology, Ontology):
             raise TypeError("ontology must be an Ontology definition")
@@ -158,7 +161,11 @@ class KnowledgeBase:
                 raise ValueError("Expected an empty directory or an intact local workspace")
             identity = UUID(hex=marker.read_text(encoding="ascii"))
         with open_graph_store(
-            graph, profile=document_profile(), run_id=run_id, reopen=True
+            graph,
+            profile=document_profile(),
+            run_id=run_id,
+            reopen=True,
+            map_size_bytes=graph_map_size_bytes,
         ) as store:
             if fresh:
                 for target in (marker, manifest):

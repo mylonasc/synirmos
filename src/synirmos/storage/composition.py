@@ -27,11 +27,13 @@ def open_graph_store(
     run_id: str,
     backend: str = "lmdb",
     reopen: bool = False,
+    map_size_bytes: int | None = None,
 ):
     """Create a store with profile indexes; optionally reopen a populated directory.
 
     An invalid existing directory raises from the native opener. No fallback
     creates over it, and the configured backend applies only to creation.
+    ``map_size_bytes`` sizes the LMDB address-space reservation for larger graphs.
     """
 
     from .backends.gestaltdb import GestaltGraphStore
@@ -46,8 +48,11 @@ def open_graph_store(
     opening = GestaltGraphStore.create
     if reopen and target.exists() and (not target.is_dir() or any(target.iterdir())):
         opening = GestaltGraphStore.open
+    options: dict[str, object] = {"path": str(target), "backend": backend}
+    if map_size_bytes is not None:
+        options["map_size_bytes"] = map_size_bytes
     return opening(
-        GraphSettings(path=str(target), backend=backend),
+        GraphSettings(**options),
         run_id=run_id,
         node_indexes=node_indexes,
         edge_indexes=edge_indexes,
