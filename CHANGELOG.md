@@ -5,6 +5,23 @@ available on PyPI.
 
 ## [Unreleased]
 
+## [0.7.4] - 2027-01-01
+
+### Performance
+
+- Require GestaltDB `0.18.5` (`gestaltdb[lmdb,arrow]>=0.18.5,<0.19`), which
+  skips full-commit decoding of verified assertion-only horizon commits in
+  `open_temporal_view()` on unchanged verifiable MVCC snapshots (#250, #231,
+  #248; `mylonasc/gestaltdb#630`).
+- On the 1,000-specimen botanical ABox hydration probe, warm
+  `open_temporal_view()` drops from `18.97 → 0.23 ms` (82× faster), total
+  version decodes drop from `318 → 118` (exact 1:1 with hydrated audit records,
+  zero wasted decodes), native `copy_payload` drops from `4 → 0`, and unified
+  `search_context` median improves from `120.96 → 114.35 ms`.
+- On the ingestion history probe, `wide-update` drops from `36.70 ms`
+  (`526` decodes) to `29.83 ms` (`270` decodes, -18.7% default; `30.92 ms` /
+  `270` decodes with the opt-in writer catalog).
+
 ## [0.7.3] - 2027-01-01
 
 ### Performance
