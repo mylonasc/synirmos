@@ -27,7 +27,12 @@ in `0.7.2`. `0.7.3` adopts GestaltDB `0.18.4` (`iter_node_versions_batch` /
 `iter_edge_versions_batch`, targeted snapshot decoding, and MVCC view-prefix
 reuse) across write admission, targeted reads, and range reads, cutting 1,000-specimen
 warm ABox hydration by 40% (`176.19 → 105.67 ms`, `2,026 → 318` decodes) and
-deep-update ingestion by 30–44%. Remaining 100k warm-search SLO validation
+deep-update ingestion by 30–44%. `0.7.4` adopts GestaltDB `0.18.5`
+(skipping full-commit decode of verified assertion-only horizon commits in
+`open_temporal_view()`), dropping warm view opens from `18.97 → 0.23 ms`,
+cutting 1,000-specimen ABox decodes to `118` (1:1 with hydrated audits, `0`
+payload copies), and cutting `wide-update` ingestion from `36.70 → 29.83 ms`
+(`526 → 270` decodes). Remaining 100k warm-search SLO validation
 ([#231](https://github.com/mylonasc/synirmos/issues/231)), write-admission
 horizon tuning ([#248](https://github.com/mylonasc/synirmos/issues/248)), and
 fresh-workspace seeding ([#254](https://github.com/mylonasc/synirmos/issues/254))

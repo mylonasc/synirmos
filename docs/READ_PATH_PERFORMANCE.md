@@ -497,6 +497,19 @@ Botanical ABox hydration probe (`abox_hydration_probe.py --repeats 7`, same envi
 | 1,000 | ABox only | 176.19 → 105.67 (-40.0%) | 118 → 4 | 2,026 → 318 |
 | 1,000 | Unified | 186.97 → 120.96 (-35.3%) | 118 → 4 | 2,230 → 318 |
 
+### GestaltDB 0.18.5 assertion-only horizon view opens (#250, #231, #248)
+
+Synirmos `0.7.4` requires `gestaltdb>=0.18.5,<0.19`, which skips full-commit
+decoding of verified assertion-only horizon commits in `open_temporal_view()`
+on unchanged verifiable MVCC snapshots (`mylonasc/gestaltdb#630`).
+
+- **Botanical ABox hydration (`abox_hydration_probe.py --repeats 7`, CPython 3.11.14, LMDB):**
+  - `100 specimens`: `open_temporal_view` `19.10 → 0.16 ms`; decodes `280 → 110` (exact 1:1 with hydrated audits); `copy_payload` `34 → 0`.
+  - `1,000 specimens`: `open_temporal_view` `18.97 → 0.23 ms` (82× faster); decodes `318 → 118` (exact 1:1 with hydrated audits); `copy_payload` `4 → 0`; `search_graph` `105.69 ms`, `search_context` `120.96 → 114.35 ms`.
+- **Ingestion history probe (`ingest_history_probe.py --repeats 5`, same environment):**
+  - `wide-update`: default `36.70 ms` (`526` decodes) → **`29.83 ms` (`270` decodes, -18.7%)**; opt-in catalog `36.58 ms` (`526` decodes) → **`30.92 ms` (`270` decodes)**.
+  - `narrow-update` / `deep-update` (opt-in catalog): `21 → 18` decodes (`9.58 ms` / `10.37 ms`).
+
 ## Botanical ABox hydration (#231)
 
 ```bash
