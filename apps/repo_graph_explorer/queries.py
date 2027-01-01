@@ -33,7 +33,7 @@ MAX_ROWS = 500
 _WRITE_CLAUSE = re.compile(
     r"\b(create|merge|delete|detach|set|remove|foreach|constraint|drop)\b", re.IGNORECASE
 )
-_NODE_ID = re.compile(r"^(entity|passage):[0-9a-f]{64}$")
+_GRAPH_ID = re.compile(r"[A-Za-z0-9:_.-]{1,256}")
 
 # Passages own their text via PART_OF; the structural packs describe the rest.
 _EXTRA_VOCABULARY: dict[str, str] = {
@@ -144,13 +144,17 @@ def schema(session: SnapshotSession) -> dict:
     label_counts = {row["label"]: row["count"] for row in graph.get("labels", [])}
     predicate_counts = {row["predicate"]: row["count"] for row in graph.get("predicates", [])}
     known_labels = {item["name"] for item in labels}
-    for label, _count in label_counts.items():
+    for label in label_counts:
         if label not in known_labels:
             labels.append({"name": label, "definition": "", "domains": [], "ranges": []})
+    known_predicates = {item["name"] for item in predicates}
+    for predicate in predicate_counts.keys() - known_predicates:
+        predicates.append({"name": predicate, "definition": "", "domains": [], "ranges": []})
     return {
         "labels": [{**item, "count": label_counts.get(item["name"], 0)} for item in labels],
         "predicates": [
-            {**item, "count": predicate_counts.get(item["name"], 0)} for item in predicates
+            {**item, "count": predicate_counts.get(item["name"], 0)}
+            for item in sorted(predicates, key=lambda item: item["name"])
         ],
     }
 
@@ -217,7 +221,7 @@ def _cypher_text_search(session: SnapshotSession, query: str, options) -> dict:
                 "labels": row["labels"],
                 "name": row["name"],
                 "score": None,
-                "why": ["Cypher CONTAINS over names and paths (hybrid index unavailable)"],
+                "why": "Cypher CONTAINS over names and paths (hybrid index unavailable)",
                 "citation_ids": [],
             }
             for row in entities + files
@@ -228,7 +232,7 @@ def _cypher_text_search(session: SnapshotSession, query: str, options) -> dict:
                 "text": (row["text"] or "")[:600],
                 "owner_id": None,
                 "score": None,
-                "why": ["Cypher CONTAINS over indexed chunks"],
+                "why": "Cypher CONTAINS over indexed chunks",
                 "citation_ids": [],
                 "metadata": {
                     k: row.get(k) for k in ("path", "language", "kind") if row.get(k) is not None
@@ -319,42 +323,42 @@ def _jsonable(rows: list[dict]) -> list[dict]:
 
 def _project(session: SnapshotSession, rows: list[dict]) -> dict:
     """Draw rows that follow the node/edge projection convention."""
-    nodes: dict[str, dict] = {}
-    edges: list[dict] = []
+    overrides: dict[str, dict] = {}
+    edges: dict[str, dict] = {}
     for row in rows:
         node_id = row.get("node_id")
-        if isinstance(node_id, str) and _NODE_ID.match(node_id):
-            nodes[node_id] = {
-                "id": node_id,
-                "labels": row.get("node_labels") or [],
-                "name": row.get("node_name") or row.get("name") or node_id[:22],
-            }
+        if isinstance(node_id, str) and _GRAPH_ID.fullmatch(node_id):
+            name = row.get("node_name") or row.get("name")
+            overrides[node_id] = {"name": name} if isinstance(name, str) and name else {}
         src, dst = row.get("src_id"), row.get("dst_id")
         predicate = row.get("predicate")
         if (
             isinstance(src, str)
             and isinstance(dst, str)
-            and _NODE_ID.match(src)
-            and _NODE_ID.match(dst)
+            and _GRAPH_ID.fullmatch(src)
+            and _GRAPH_ID.fullmatch(dst)
             and isinstance(predicate, str)
         ):
-            edges.append(
-                {
-                    "id": f"cypher:{src}:{predicate}:{dst}",
-                    "source_id": src,
-                    "target_id": dst,
-                    "predicate": predicate,
-                }
-            )
-    endpoint_ids = {e["source_id"] for e in edges} | {e["target_id"] for e in edges}
-    endpoint_ids -= set(nodes)
-    if endpoint_ids:
+            edge_id = f"cypher:{src}:{predicate}:{dst}"
+            edges[edge_id] = {
+                "id": edge_id,
+                "source_id": src,
+                "target_id": dst,
+                "predicate": predicate,
+            }
+    node_ids = (
+        set(overrides)
+        | {e["source_id"] for e in edges.values()}
+        | {e["target_id"] for e in edges.values()}
+    )
+    nodes = {}
+    if node_ids:
         found = (
             session.kb()
             .cypher(
                 "MATCH (n) WHERE n.id IN $ids RETURN id(n) AS id, labels(n) AS labels, "
                 "coalesce(n.name, n.path, n.qualname) AS name",
-                params={"ids": sorted(endpoint_ids)[:200]},
+                params={"ids": sorted(node_ids)},
             )
             .records
         )
@@ -363,8 +367,12 @@ def _project(session: SnapshotSession, rows: list[dict]) -> dict:
                 "id": row["id"],
                 "labels": row["labels"],
                 "name": row.get("name") or row["id"][:22],
+                **overrides.get(row["id"], {}),
             }
-    return {"nodes": list(nodes.values()), "edges": edges}
+    return {
+        "nodes": list(nodes.values()),
+        "edges": [e for e in edges.values() if e["source_id"] in nodes and e["target_id"] in nodes],
+    }
 
 
 # --------------------------------------------------------------------------- browsing
@@ -407,16 +415,90 @@ def subgraph(
     ).to_dict()
 
 
-def node_detail(session: SnapshotSession, node_id: str) -> dict:
-    if not _NODE_ID.match(node_id):
-        raise ValueError("Use an entity:<hex> or passage:<hex> id from the graph")
-    kb = session.kb()
-    props = kb.cypher(
-        "MATCH (n {id: $id}) RETURN id(n) AS id, labels(n) AS labels, properties(n) AS props",
-        params={"id": node_id},
-    ).records
-    if not props:
+def _node_record(session: SnapshotSession, node_id: str) -> dict:
+    if not _GRAPH_ID.fullmatch(node_id):
+        raise ValueError("Use a stable node id from the graph")
+    rows = (
+        session.kb()
+        .cypher(
+            "MATCH (n {id: $id}) RETURN id(n) AS id, labels(n) AS labels, properties(n) AS props",
+            params={"id": node_id},
+        )
+        .records
+    )
+    if not rows:
         raise ValueError("Node is not present in this snapshot")
+    return rows[0]
+
+
+def neighborhood(
+    session: SnapshotSession,
+    node_id: str,
+    *,
+    label: str = "",
+    predicate: str = "",
+    direction: str = "both",
+    cursor: str | None = None,
+    limit: int = 40,
+) -> dict:
+    """Page direct links, filtering before pagination and repeating the anchor on each page."""
+    if direction not in {"both", "out", "in"}:
+        raise ValueError("direction must be both, out, or in")
+    if cursor and not _GRAPH_ID.fullmatch(cursor):
+        raise ValueError("Invalid neighborhood cursor")
+    limit = min(max(limit, 1), 60)
+    anchor = _node_record(session, node_id)
+    props = anchor["props"]
+    nodes = {
+        node_id: {
+            "id": node_id,
+            "labels": anchor["labels"],
+            "name": props.get("name") or props.get("path") or props.get("qualname") or node_id,
+            "is_seed": True,
+        }
+    }
+    kb = session.kb()
+    links = {}
+    for side, pattern in (
+        ("out", "(n {id: $id})-[r]->(m)"),
+        ("in", "(n {id: $id})<-[r]-(m)"),
+    ):
+        if direction not in {"both", side}:
+            continue
+        rows = kb.cypher(
+            f"MATCH {pattern} WHERE id(r) > $after AND ($label = '' OR $label IN labels(m)) "
+            "AND ($predicate = '' OR type(r) = $predicate) "
+            "RETURN id(r) AS edge_id, type(r) AS predicate, id(m) AS id, labels(m) AS labels, "
+            "coalesce(m.name, m.path, m.qualname) AS name ORDER BY edge_id LIMIT $limit",
+            params={
+                "id": node_id,
+                "label": label,
+                "predicate": predicate,
+                "after": cursor or "",
+                "limit": limit + 1,
+            },
+        ).records
+        links.update({row["edge_id"]: (row, side) for row in rows})
+    ids = sorted(links)
+    edges = []
+    for edge_id in ids[:limit]:
+        row, side = links[edge_id]
+        peer = row["id"]
+        nodes.setdefault(peer, {"id": peer, "labels": row["labels"], "name": row["name"] or peer})
+        source, target = (node_id, peer) if side == "out" else (peer, node_id)
+        edges.append(
+            {"id": edge_id, "source_id": source, "target_id": target, "predicate": row["predicate"]}
+        )
+    return {
+        "nodes": list(nodes.values()),
+        "edges": edges,
+        "page": {"next_cursor": ids[limit - 1] if len(ids) > limit else None},
+    }
+
+
+def node_detail(session: SnapshotSession, node_id: str) -> dict:
+    record = _node_record(session, node_id)
+    kb = session.kb()
     outgoing = kb.cypher(
         "MATCH (n {id: $id})-[r]->(m) RETURN type(r) AS predicate, id(m) AS id, "
         "labels(m) AS labels, coalesce(m.name, m.path, m.qualname) AS name LIMIT 60",
@@ -427,16 +509,31 @@ def node_detail(session: SnapshotSession, node_id: str) -> dict:
         "labels(m) AS labels, coalesce(m.name, m.path, m.qualname) AS name LIMIT 60",
         params={"id": node_id},
     ).records
+    props = record["props"]
+    path = props.get("path")
+    line = props.get("line")
+    start = line if isinstance(line, int) and line > 0 else 1
+    preview = None
+    if (
+        isinstance(path, str)
+        and path in session.manifest.get("files", {})
+        and "Folder" not in record["labels"]
+        and "Change" not in record["labels"]
+    ):
+        preview = _location(session, path, start, start + 39)
     return {
         "id": node_id,
-        "labels": props[0]["labels"],
-        "properties": _jsonable([props[0]["props"]])[0],
+        "labels": record["labels"],
+        "properties": _jsonable([props])[0],
+        "source_preview": preview,
         "outgoing": _jsonable(outgoing),
         "incoming": _jsonable(incoming),
     }
 
 
-def read_source(session: SnapshotSession, path: str, start: int, end: int) -> dict:
+def read_source(
+    session: SnapshotSession, path: str, start: int, end: int, *, preview: bool = False
+) -> dict:
     entry = session.manifest.get("files", {}).get(path)
     if not entry:
         raise ValueError("Path is not among the files captured in this snapshot")
@@ -444,6 +541,8 @@ def read_source(session: SnapshotSession, path: str, start: int, end: int) -> di
         raise ValueError("Read requires an inclusive range of 1 to 200 positive lines")
     raw = _read_blob(session, entry["oid"])
     starts = _line_offsets(raw)
+    if preview and start <= len(starts):
+        end = min(end, len(starts))
     if end > len(starts):
         raise ValueError(f"Requested range exceeds the {len(starts)} lines in {path}")
     text = raw[starts[start - 1] : starts[end] if end < len(starts) else len(raw)].decode("utf-8")
@@ -461,21 +560,19 @@ EXAMPLES: tuple[dict, ...] = (
         "title": "Folder tree",
         "tooltip": "Folder structure metadata: every folder with the files and folders it contains (CONTAINS).",
         "query": (
-            "MATCH (f:Folder)-[:CONTAINS]->(child)\n"
-            "RETURN f.path AS folder, labels(child) AS child_labels, child.path AS child\n"
+            "MATCH (f:Folder)-[r:CONTAINS]->(child)\n"
+            "RETURN f.path AS folder, labels(child) AS child_labels, child.path AS child,\n"
+            "       id(f) AS src_id, type(r) AS predicate, id(child) AS dst_id\n"
             "ORDER BY folder, child LIMIT 60"
         ),
     },
     {
         "group": "structure",
         "title": "Plot: files and their symbols",
-        "tooltip": (
-            "Graph projection convention: id(a) AS src_id, a predicate literal, and id(b) AS "
-            "dst_id draw edges. This links each File to the symbols defined in its current version."
-        ),
+        "tooltip": ("Shows the actual DEFINES edges from captured file versions to their symbols."),
         "query": (
-            "MATCH (f:File)<-[:OF_FILE]-(v:FileVersion)-[:DEFINES]->(s)\n"
-            "RETURN id(f) AS src_id, 'DEFINES' AS predicate, id(s) AS dst_id,\n"
+            "MATCH (v:FileVersion)-[r:DEFINES]->(s)\n"
+            "RETURN id(v) AS src_id, type(r) AS predicate, id(s) AS dst_id, v.path AS file,\n"
             "       s.name AS symbol, s.qualname AS qualname LIMIT 40"
         ),
     },
@@ -493,8 +590,9 @@ EXAMPLES: tuple[dict, ...] = (
         "title": "Classes and their methods",
         "tooltip": "DEFINES edges connect a Class to each of its Methods, with source line numbers.",
         "query": (
-            "MATCH (c:Class)-[:DEFINES]->(m:Method)\n"
-            "RETURN c.name AS class_name, m.name AS method, m.line AS line\n"
+            "MATCH (c:Class)-[r:DEFINES]->(m:Method)\n"
+            "RETURN c.name AS class_name, m.name AS method, m.line AS line,\n"
+            "       id(c) AS src_id, type(r) AS predicate, id(m) AS dst_id\n"
             "ORDER BY class_name, line LIMIT 80"
         ),
     },
@@ -506,8 +604,9 @@ EXAMPLES: tuple[dict, ...] = (
             "It records syntax, not that the module resolved at runtime."
         ),
         "query": (
-            "MATCH (v:FileVersion)-[:IMPORTS]->(i:ImportReference)\n"
-            "RETURN v.path AS file, i.module AS module, i.name AS symbol\n"
+            "MATCH (v:FileVersion)-[r:IMPORTS]->(i:ImportReference)\n"
+            "RETURN v.path AS file, i.module AS module, i.name AS symbol,\n"
+            "       id(v) AS src_id, type(r) AS predicate, id(i) AS dst_id\n"
             "ORDER BY module, file LIMIT 80"
         ),
     },
@@ -518,7 +617,8 @@ EXAMPLES: tuple[dict, ...] = (
         "query": (
             "MATCH (c:Chunk {kind: 'docstring'})\n"
             "WHERE toLower(c.text) CONTAINS 'test'\n"
-            "RETURN c.text AS docstring LIMIT 25"
+            "RETURN c.text AS docstring, id(c) AS node_id, labels(c) AS node_labels,\n"
+            "       c.path AS node_name LIMIT 25"
         ),
     },
     {
@@ -526,8 +626,9 @@ EXAMPLES: tuple[dict, ...] = (
         "title": "Markdown sections",
         "tooltip": "Markdown file versions CONTAIN Section nodes with heading text and level.",
         "query": (
-            "MATCH (v:FileVersion)-[:CONTAINS]->(s:Section)\n"
-            "RETURN v.path AS file, s.heading AS heading, s.level AS level\n"
+            "MATCH (v:FileVersion)-[r:CONTAINS]->(s:Section)\n"
+            "RETURN v.path AS file, s.heading AS heading, s.level AS level,\n"
+            "       id(v) AS src_id, type(r) AS predicate, id(s) AS dst_id\n"
             "ORDER BY file, level LIMIT 60"
         ),
     },
@@ -537,16 +638,17 @@ EXAMPLES: tuple[dict, ...] = (
         "tooltip": "Aggregate traversal: count outgoing edges per node — finds hubs of the graph.",
         "query": (
             "MATCH (n)-[r]->()\n"
-            "RETURN labels(n) AS labels, n.name AS name, n.path AS path,\n"
+            "RETURN id(n) AS node_id, labels(n) AS node_labels,\n"
+            "       coalesce(n.name, n.path, n.qualname) AS node_name,\n"
             "       count(r) AS degree ORDER BY degree DESC LIMIT 12"
         ),
     },
     {
         "group": "cypher",
         "title": "Parameterized name search",
+        "params": {"needle": "__init__"},
         "tooltip": (
-            'Queries may bind $parameters. Send {"needle": "Engine"} in the optional JSON '
-            "params box to run this one."
+            "Queries may bind $parameters. Edit the supplied needle in the JSON params box."
         ),
         "query": (
             "MATCH (n) WHERE n.name IS NOT NULL AND toLower(n.name) CONTAINS toLower($needle)\n"
@@ -561,9 +663,9 @@ EXAMPLES: tuple[dict, ...] = (
             "Commit -[:HAS_CHANGE]-> Change -[:MODIFIES]-> File."
         ),
         "query": (
-            "MATCH (c:Commit)-[:HAS_CHANGE]->(ch)-[:MODIFIES]->(f:File)\n"
+            "MATCH (c:Commit)-[:HAS_CHANGE]->(ch)-[r:MODIFIES]->(f:File)\n"
             "RETURN c.author AS author, left(c.sha, 8) AS commit, c.sha AS full_sha,\n"
-            "       f.path AS file LIMIT 40"
+            "       f.path AS file, id(ch) AS src_id, type(r) AS predicate, id(f) AS dst_id LIMIT 40"
         ),
     },
 )

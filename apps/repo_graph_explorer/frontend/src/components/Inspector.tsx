@@ -9,30 +9,22 @@ const INTERNAL_KEYS = /^(prov_|evidence|source_key|_)/;
 
 type Props = {
   nodeId: string | null;
-  location: SourceLocation | null;
+  source: { location: SourceLocation; preview: boolean } | null;
   onCloseLocation: () => void;
-  onOpenNode: (id: string) => void;
+  onOpenNode: (id: string, name?: string) => void;
   onOpenSource: (location: SourceLocation) => void;
 };
 
-export function Inspector({ nodeId, location, onCloseLocation, onOpenNode, onOpenSource }: Props) {
+export function Inspector({ nodeId, source, onCloseLocation, onOpenNode, onOpenSource }: Props) {
   const node = useQuery({
     queryKey: ["node", nodeId],
     enabled: !!nodeId,
     queryFn: ({ signal }) => api.node(nodeId!, signal),
   });
 
-  // FileVersion (and Folder/File paths) allow reading the pinned bytes directly.
-  const properties = node.data?.properties ?? {};
-  const path = typeof properties.path === "string" ? properties.path : null;
-  const line = typeof properties.line === "number" ? properties.line : null;
-  const fileSource =
-    location ??
-    (path && !node.data?.labels.includes("File")
-      ? { path, commit: null, start_line: line ?? 1, end_line: (line ?? 0) + 24, url: null }
-      : path
-        ? { path, commit: null, start_line: 1, end_line: 40, url: null }
-        : null);
+  const fileSource = node.data?.source_preview;
+  const properties = node.data?.properties;
+  const name = [properties?.name, properties?.path, properties?.qualname].find((value) => typeof value === "string" && value);
 
   return (
     <section className="panel inspector" aria-label="Inspector">
@@ -41,13 +33,14 @@ export function Inspector({ nodeId, location, onCloseLocation, onOpenNode, onOpe
         {node.data && <span className="tag">{node.data.labels.join(" · ")}</span>}
       </div>
       <div className="panel-body scroll-body">
-        {location && (
-          <SourceReader location={location} onClose={onCloseLocation} />
+        {source && (
+          <SourceReader {...source} onClose={onCloseLocation} />
         )}
         {nodeId && node.isFetching && <p className="status">Reading node detail…</p>}
         {node.error && <p className="status error">{node.error.message}</p>}
         {node.data && (
           <>
+            {typeof name === "string" && <h3 className="inspector-name">{name}</h3>}
             <table className="kv">
               <tbody>
                 {Object.entries(node.data.properties)
@@ -66,7 +59,7 @@ export function Inspector({ nodeId, location, onCloseLocation, onOpenNode, onOpe
                 <code className="mono" style={{ fontSize: ".62rem", color: "var(--muted)" }}>{node.data.id}</code>
               </Hint>
             </div>
-            {fileSource && (
+            {fileSource && !source && (
               <button
                 type="button"
                 className="citation"
@@ -75,18 +68,18 @@ export function Inspector({ nodeId, location, onCloseLocation, onOpenNode, onOpe
               >
                 <FileCode2 size={16} />
                 <span className="mono">
-                  Read {fileSource.path}:{fileSource.start_line}–{fileSource.end_line}
+                  Preview {fileSource.path} from line {fileSource.start_line}
                 </span>
               </button>
             )}
             {(["outgoing", "incoming"] as const).map((direction) => (
               <div key={direction}>
                 <p className="kicker" style={{ marginTop: ".5rem" }}>
-                  {direction === "outgoing" ? "Outgoing links" : "Incoming links"} ({node.data![direction].length})
+                  {direction === "outgoing" ? "Outgoing links" : "Incoming links"} ({node.data![direction].length === 60 ? "60+" : node.data![direction].length})
                 </p>
                 <div className="link-list">
-                  {node.data![direction].slice(0, 30).map((link) => (
-                    <button key={`${link.predicate}${link.id}`} type="button" onClick={() => onOpenNode(link.id)}>
+                  {node.data![direction].map((link, index) => (
+                    <button key={`${link.predicate}:${link.id}:${index}`} type="button" onClick={() => onOpenNode(link.id, link.name ?? undefined)}>
                       <span className="mono tag">{direction === "outgoing" ? "→" : "←"} {link.predicate}</span>
                       <span>{link.name || link.id.slice(0, 20)}</span>
                       <span className="count tag">{link.labels.join(",")}</span>
@@ -97,7 +90,7 @@ export function Inspector({ nodeId, location, onCloseLocation, onOpenNode, onOpe
             ))}
           </>
         )}
-        {!nodeId && !location && (
+        {!nodeId && !source && (
           <p className="status">
             Select a node, run a search, or execute Cypher. The inspector shows ontology-grounded properties,
             links, and the exact source lines behind the selection.
@@ -108,10 +101,10 @@ export function Inspector({ nodeId, location, onCloseLocation, onOpenNode, onOpe
   );
 }
 
-function SourceReader({ location, onClose }: { location: SourceLocation; onClose: () => void }) {
+function SourceReader({ location, preview, onClose }: { location: SourceLocation; preview: boolean; onClose: () => void }) {
   const source = useQuery({
-    queryKey: ["source", location.path, location.start_line, location.end_line],
-    queryFn: ({ signal }) => api.source(location.path, location.start_line, location.end_line, signal),
+    queryKey: ["source", location.path, location.start_line, location.end_line, preview],
+    queryFn: ({ signal }) => api.source(location.path, location.start_line, location.end_line, preview, signal),
   });
   const data = source.data;
   const lines = data?.text.split(/\r\n|\n|\r/) ?? [];
@@ -153,7 +146,7 @@ function SourceReader({ location, onClose }: { location: SourceLocation; onClose
               ))}
             </code>
           </pre>
-          {data.truncated && <p className="status">Preview capped; widen the range with a Cypher query.</p>}
+          {data.truncated && <p className="status">Source display capped at 24,000 characters.</p>}
         </>
       )}
     </div>

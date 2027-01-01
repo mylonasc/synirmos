@@ -1,6 +1,6 @@
-import { useMemo, useState, type FormEvent } from "react";
+import { useMemo, useRef, useState, type FormEvent } from "react";
 import { useQuery } from "@tanstack/react-query";
-import { BookOpen, CodeXml, Network, Search, Terminal } from "lucide-react";
+import { BookOpen, Network, Search, Terminal } from "lucide-react";
 import { api, graphParams, type CypherResponse, type SearchParams } from "./api";
 import { CypherPanel } from "./components/CypherPanel";
 import { GraphPanel, type GraphData } from "./components/GraphPanel";
@@ -13,7 +13,14 @@ import type { Citation, SourceLocation } from "./api";
 
 type View =
   | { kind: "query"; search: string; title: string }
-  | { kind: "projection"; data: GraphData };
+  | { kind: "neighbors"; id: string; title: string; label: string; predicate: string; direction: string; cursor?: string }
+  | { kind: "projection"; title: string; data: GraphData };
+
+const overview: View = {
+  kind: "query",
+  search: new URLSearchParams([["label", "Folder"], ["label", "File"]]).toString(),
+  title: "Repository structure · Folder and File",
+};
 
 const buildSearch = (init: {
   seeds?: string[];
@@ -43,59 +50,85 @@ function Workspace() {
   const [tab, setTab] = useState<"search" | "cypher">("search");
   const [draft, setDraft] = useState<SearchParams>({ q: "", mode: "", label: "", path_prefix: "", source_kind: "" });
   const [request, setRequest] = useState<SearchParams | null>(null);
-  const [cypherSeed, setCypherSeed] = useState({ query: "", params: "" });
-  const [view, setView] = useState<View>({
-    kind: "query",
-    search: buildSearch({ labels: ["Folder", "File"], hops: 1, limit: 40 }),
-    title: "Browsing Folder → File structure (click a node to inspect, double-click to expand)",
-  });
+  const [view, setView] = useState<View>(overview);
+  const [history, setHistory] = useState<{ view: View; node: string | null }[]>([]);
+  const navigationVersion = useRef(0);
   const [selectedNode, setSelectedNode] = useState<string | null>(null);
   const [selectedEdge, setSelectedEdge] = useState<string | null>(null);
-  const [location, setLocation] = useState<SourceLocation | null>(null);
+  const [source, setSource] = useState<{ location: SourceLocation; preview: boolean } | null>(null);
+
+  const neighborSearch = view.kind === "neighbors" ? new URLSearchParams({
+    id: view.id, label: view.label, predicate: view.predicate, direction: view.direction,
+    ...(view.cursor ? { cursor: view.cursor } : {}),
+  }).toString() : "";
 
   const graph = useQuery({
-    queryKey: ["graph", view.kind === "query" ? view.search : null],
-    enabled: view.kind === "query",
-    queryFn: ({ signal }) => api.subgraph(view.kind === "query" ? view.search : "", signal),
+    queryKey: ["graph", view.kind, view.kind === "query" ? view.search : neighborSearch],
+    enabled: view.kind !== "projection",
+    queryFn: ({ signal }) => view.kind === "neighbors" ? api.neighborhood(neighborSearch, signal)
+      : api.subgraph(view.kind === "query" ? view.search : "", signal),
   });
 
   const graphData: GraphData | undefined = useMemo(() => {
     if (view.kind === "projection") return view.data;
     if (!graph.data) return undefined;
-    const active = new URLSearchParams(view.search).getAll("label");
     return {
       nodes: graph.data.nodes,
       edges: graph.data.edges,
-      title: `Browsing ${active.join(", ") || "all nodes"} · double-click to expand`,
       total: graph.data.page.total_matched_nodes,
+      limits: graph.data.page.truncation_reasons,
       nextCursor: graph.data.page.next_cursor ?? undefined,
+      firstPage: view.kind === "query" ? !graphParams(view.search).cursor : !view.cursor,
+      emptyMessage: view.kind === "neighbors" ? "No direct connections match these filters." : "No nodes match this view.",
     };
   }, [graph.data, view]);
 
-  function focusNode(id: string) {
-    const name = graphData?.nodes.find((node) => node.id === id)?.name;
-    setView({
-      kind: "query",
-      search: buildSearch({ seeds: [id], hops: 2, fanout: 15, limit: 60 }),
-      title: `Neighborhood of ${truncate(name || id, 60)}`,
-    });
+  function selectNode(id: string | null) {
+    navigationVersion.current++;
     setSelectedNode(id);
     setSelectedEdge(null);
+    setSource(null);
+  }
+
+  function navigate(next: View, node: string | null = null) {
+    setHistory((previous) => [...previous.slice(-29), { view, node: selectedNode }]);
+    setView(next);
+    selectNode(node);
+  }
+
+  function goBack() {
+    const previous = history.at(-1);
+    if (!previous) return;
+    setHistory(history.slice(0, -1));
+    setView(previous.view);
+    selectNode(previous.node);
+  }
+
+  function focusNode(id: string, name?: string) {
+    const label = name || graphData?.nodes.find((node) => node.id === id)?.name;
+    navigate({
+      kind: "query",
+      search: buildSearch({ seeds: [id], hops: 2, fanout: 15, limit: 60 }),
+      title: `Traversal from ${truncate(label || id, 60)}`,
+    }, id);
+  }
+
+  function showConnections(id: string, name?: string) {
+    navigate({ kind: "neighbors", id, title: `Direct connections of ${name || id}`, label: "", predicate: "", direction: "both" }, id);
   }
 
   function browseLabels(labels: string[]) {
-    setView({
+    navigate({
       kind: "query",
       search: buildSearch({ labels, hops: 1, limit: 40 }),
       title: `Browsing ${labels.join(", ")}`,
     });
-    setSelectedNode(null);
-    setSelectedEdge(null);
   }
 
   function applyFilters(patch: { hops?: number; predicate?: string }) {
     if (view.kind !== "query") return;
     const current = graphParams(view.search);
+    navigationVersion.current++;
     setView({
       ...view,
       search: buildSearch({
@@ -109,10 +142,39 @@ function Workspace() {
     });
   }
 
-  function showCypher(result: CypherResponse, query: string) {
+  function showCypher(result: CypherResponse, title: string, node: string | null = null) {
     const { nodes, edges } = result.graph;
-    if (nodes.length + edges.length === 0) return;
-    setView({ kind: "projection", data: { nodes, edges, title: `Cypher: ${truncate(query, 70)}` } });
+    const emptyMessage = result.record_count === 0 ? "The Cypher query matched no rows."
+      : "Table-only result. Return node IDs or edge endpoint IDs to draw a graph.";
+    if (node && view.kind === "projection" && view.data.nodes === nodes) {
+      selectNode(node);
+    } else {
+      navigate({ kind: "projection", title: `Cypher · ${truncate(title, 70)}`, data: { nodes, edges, emptyMessage } }, node);
+    }
+  }
+
+  function beginCypher() {
+    // Keep a late query response from replacing a view the user has navigated to.
+    const version = navigationVersion.current;
+    return (result: CypherResponse, title: string) => {
+      if (navigationVersion.current === version) showCypher(result, title);
+    };
+  }
+
+  function pageTo(cursor?: string) {
+    if (view.kind === "neighbors") {
+      setView({ ...view, cursor });
+      selectNode(view.id);
+    } else if (view.kind === "query") {
+      const current = graphParams(view.search);
+      setView({ ...view, search: buildSearch({ ...current, cursor }) });
+      selectNode(null);
+    }
+  }
+
+  function switchTab(next: typeof tab) {
+    navigationVersion.current++;
+    setTab(next);
   }
 
   function submit(event: FormEvent) {
@@ -120,27 +182,21 @@ function Workspace() {
     const trimmed = { ...draft, q: draft.q.trim() };
     if (!trimmed.q) return;
     setRequest(trimmed);
-    setSelectedNode(null);
-    setSelectedEdge(null);
-    setLocation(null);
-  }
-
-  function openEntity(id: string) {
-    focusNode(id);
-    setLocation(null);
+    selectNode(null);
   }
 
   function openPassage(passage: { owner_id: string | null }, citations: Citation[]) {
     const source = citations.find((citation) => citation.source)?.source ?? null;
-    setLocation(source);
     if (passage.owner_id) {
-      setView({
+      navigate({
         kind: "query",
         search: buildSearch({ seeds: [passage.owner_id], hops: 1, fanout: 15, limit: 40 }),
         title: `Owner of the matched passage`,
-      });
-      setSelectedNode(passage.owner_id);
+      }, passage.owner_id);
+    } else {
+      selectNode(null);
     }
+    if (source) setSource({ location: source, preview: false });
   }
 
   const s = summary.data;
@@ -184,10 +240,10 @@ function Workspace() {
       </header>
       <main>
         <nav className="view-tabs" aria-label="Search mode">
-          <button type="button" aria-pressed={tab === "search"} onClick={() => setTab("search")}>
+          <button type="button" aria-pressed={tab === "search"} onClick={() => switchTab("search")}>
             <Search size={14} /> Full-text search
           </button>
-          <button type="button" aria-pressed={tab === "cypher"} onClick={() => setTab("cypher")}>
+          <button type="button" aria-pressed={tab === "cypher"} onClick={() => switchTab("cypher")}>
             <Terminal size={14} /> Cypher query
           </button>
         </nav>
@@ -197,6 +253,7 @@ function Workspace() {
             <label className="searchbox">
               <Search size={18} />
               <input
+                type="search"
                 aria-label="Search the repository"
                 placeholder="Symbol, docstring phrase, path… e.g. “run the engine”"
                 maxLength={1000}
@@ -228,47 +285,28 @@ function Workspace() {
           </form>
         )}
 
-        {tab === "cypher" && examples.data && (
-          <div style={{ marginBottom: ".8rem", display: "flex", gap: ".45rem", flexWrap: "wrap" }}>
-            {examples.data.examples.slice(0, 4).map((example) => (
-              <button
-                key={example.title}
-                type="button"
-                className="chip"
-                onClick={() => {
-                  setCypherSeed({
-                    query: example.query,
-                    params: example.query.includes("$needle") ? '{"needle": "Engine"}' : "",
-                  });
-                  setTab("cypher");
-                }}
-              >
-                <CodeXml size={12} /> {example.title} <Hint title={example.tooltip} />
-              </button>
-            ))}
+        <div className={`panels ${tab === "cypher" ? "query-workspace" : ""}`}>
+          <div className="workbench">
+            {tab === "search" && <SearchPanel request={request} onOpenEntity={focusNode} onOpenPassage={openPassage} />}
+            <div hidden={tab !== "cypher"}>
+              {examples.error && <p role="alert" className="status error">{examples.error.message}</p>}
+              {examples.isPending && <p role="status" className="status">Loading Cypher examples…</p>}
+              {examples.data && (
+                <CypherPanel
+                  examples={examples.data.examples}
+                  help={examples.data.help}
+                  onRun={beginCypher}
+                  onInspect={showCypher}
+                />
+              )}
+            </div>
           </div>
-        )}
-
-        <div className="panels">
-          {tab === "search" ? (
-            <SearchPanel request={request} onOpenEntity={openEntity} onOpenPassage={openPassage} />
-          ) : (
-            examples.data && (
-              <CypherPanel
-                key={cypherSeed.query}
-                examples={examples.data.examples}
-                help={examples.data.help}
-                initialQuery={cypherSeed.query || examples.data.examples[0].query}
-                initialParams={cypherSeed.params}
-                onGraph={showCypher}
-              />
-            )
-          )}
 
           <GraphPanel
             data={graphData}
-            isLoading={view.kind === "query" && graph.isFetching}
-            error={view.kind === "query" ? graph.error : null}
+            title={view.title}
+            isLoading={view.kind !== "projection" && graph.isFetching}
+            error={view.kind !== "projection" ? graph.error : null}
             schema={schema.data ?? { labels: [], predicates: [] }}
             filters={
               view.kind === "query"
@@ -280,36 +318,40 @@ function Workspace() {
                   }
                 : undefined
             }
+            neighbors={view.kind === "neighbors" ? {
+              label: view.label,
+              predicate: view.predicate,
+              direction: view.direction,
+              onChange: (patch) => {
+                setView({ ...view, ...patch, cursor: undefined });
+                selectNode(view.id);
+              },
+            } : undefined}
             selectedNodeId={selectedNode}
             selectedEdgeId={selectedEdge}
-            onSelectNode={(id) => { setSelectedNode(id); setSelectedEdge(null); }}
-            onSelectEdge={(id) => setSelectedEdge(id)}
+            onSelectNode={selectNode}
+            onSelectEdge={(id) => { selectNode(null); setSelectedEdge(id); }}
             onExpandNode={focusNode}
-            onNextPage={() => {
-              if (view.kind !== "query" || !graph.data?.page.next_cursor) return;
-              const current = graphParams(view.search);
-              setView({ ...view, search: buildSearch({ ...current, cursor: graph.data.page.next_cursor! }) });
-            }}
-            onResetPage={() => {
-              if (view.kind !== "query") return;
-              const current = graphParams(view.search);
-              setView({ ...view, search: buildSearch(current) });
-            }}
+            onConnections={showConnections}
+            onNextPage={() => pageTo(graphData?.nextCursor)}
+            onResetPage={() => pageTo()}
+            onBack={history.length ? goBack : undefined}
+            onOverview={view === overview ? undefined : () => navigate(overview)}
           />
 
-          <div style={{ display: "grid", gap: ".75rem" }}>
+          <div className="side-panels">
             <Inspector
               nodeId={selectedNode}
-              location={location}
-              onCloseLocation={() => setLocation(null)}
-              onOpenNode={focusNode}
-              onOpenSource={(sourceLocation) => setLocation(sourceLocation)}
+              source={source}
+              onCloseLocation={() => setSource(null)}
+              onOpenNode={showConnections}
+              onOpenSource={(location) => setSource({ location, preview: true })}
             />
             {schema.data && (
               <SchemaPanel
                 schema={schema.data}
                 activeLabels={view.kind === "query" ? graphParams(view.search).labels : []}
-                onBrowse={(labels) => { setTab("search"); browseLabels(labels); }}
+                onBrowse={browseLabels}
               />
             )}
           </div>

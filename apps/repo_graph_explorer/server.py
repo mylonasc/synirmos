@@ -100,9 +100,23 @@ class Handler(BaseHTTPRequestHandler):
             return queries.run_cypher(session, str(body.get("query", "")), body.get("params"))
         if route == "/api/node":
             return queries.node_detail(session, one("id", ""))
+        if route == "/api/neighborhood":
+            return queries.neighborhood(
+                session,
+                one("id", ""),
+                label=one("label", ""),
+                predicate=one("predicate", ""),
+                direction=one("direction", "both"),
+                cursor=one("cursor"),
+                limit=int(one("limit", "40")),
+            )
         if route == "/api/source":
             return queries.read_source(
-                session, one("path", ""), int(one("start", "1")), int(one("end", "1"))
+                session,
+                one("path", ""),
+                int(one("start", "1")),
+                int(one("end", "1")),
+                preview=one("preview") == "1",
             )
         raise KeyError(route)
 

@@ -360,7 +360,9 @@ export function DefaultSvgGraphCanvas({
               const isSelected = selectedEdgeId === edge.id;
               const touchesFocus =
                 focusNodeId !== null &&
-                (edge.sourceId === focusNodeId || edge.targetId === focusNodeId);
+                (edge.sourceId === focusNodeId || edge.targetId === focusNodeId) &&
+                (!highlightedNodeIds?.size ||
+                  (highlightedNodeIds.has(edge.sourceId) && highlightedNodeIds.has(edge.targetId)));
               const active = isSelected || touchesFocus;
               const dimmed =
                 focusNodeId !== null

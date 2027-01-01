@@ -35,9 +35,9 @@ const source = { path: "src/pkg/core.py", commit, start_line: 5, end_line: 5, ur
 const search = {
   mode: "hybrid",
   status: "complete",
-  entities: [{ id: "class1", labels: ["Class"], name: "Engine", score: 0.42, why: [], citation_ids: [] }],
+  entities: [{ id: "class1", labels: ["Class"], name: "Engine", score: 0.42, why: "hybrid entity hit", citation_ids: [] }],
   passages: [
-    { id: "chunk1", text: '"""Runs the pipeline."""', owner_id: "class1", score: 0.4, why: [], citation_ids: ["ev1"], metadata: { kind: "docstring", path: "src/pkg/core.py" } },
+    { id: "chunk1", text: '"""Runs the pipeline."""', owner_id: "class1", score: 0.4, why: "hybrid passage hit", citation_ids: ["ev1"], metadata: { kind: "docstring", path: "src/pkg/core.py" } },
   ],
   relations: [],
   citations: [{ evidence_id: "ev1", quote: "Runs the pipeline", locator: "span:1", source }],
@@ -92,10 +92,11 @@ test("renders the pinned snapshot census and graph canvas", async () => {
 test("search finds the Engine class and opens its pinned source lines", async () => {
   stubRoutes();
   mount();
-  fireEvent.change(await screen.findByRole("textbox", { name: "Search the repository" }), {
+  fireEvent.change(await screen.findByRole("searchbox", { name: "Search the repository" }), {
     target: { value: "runs the pipeline" },
   });
   fireEvent.click(screen.getByRole("button", { name: "Search" }));
+  expect(await screen.findByText("hybrid entity hit")).toBeTruthy();
   const passage = await screen.findByText('"""Runs the pipeline."""');
   fireEvent.click(passage.closest("button")!);
   const reader = await screen.findByLabelText("Pinned source reader");

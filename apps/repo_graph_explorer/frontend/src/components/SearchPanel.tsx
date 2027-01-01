@@ -1,11 +1,10 @@
 import { useQuery } from "@tanstack/react-query";
 import { ArrowDownRight, FileCode2 } from "lucide-react";
 import { api, type Citation, type SearchParams, type SearchResponse } from "../api";
-import { Hint } from "./Tooltip";
 
 type Props = {
   request: SearchParams | null;
-  onOpenEntity: (id: string) => void;
+  onOpenEntity: (id: string, name: string) => void;
   onOpenPassage: (passage: SearchResponse["passages"][number], citations: Citation[]) => void;
 };
 
@@ -39,12 +38,12 @@ export function SearchPanel({ request, onOpenEntity, onOpenPassage }: Props) {
           <p key={gap} className="notice">{gap}</p>
         ))}
         {search.data?.entities.map((entity) => (
-          <button type="button" key={entity.id} className="result" onClick={() => onOpenEntity(entity.id)}>
+          <button type="button" key={entity.id} className="result" onClick={() => onOpenEntity(entity.id, entity.name)}>
             <span className="tag">{entity.labels.join(" · ") || "Node"}</span>
             <span className="result-name">{entity.name || entity.id.slice(0, 24)}</span>
             {entity.score !== null && <span className="score">{entity.score.toFixed(3)}</span>}
             <ArrowDownRight size={14} className="result-icon" />
-            {entity.why.length > 0 && <span className="why">{entity.why.join(" · ")}</span>}
+            {entity.why && <span className="why">{entity.why}</span>}
           </button>
         ))}
         {search.data?.passages.map((passage) => (
@@ -57,7 +56,6 @@ export function SearchPanel({ request, onOpenEntity, onOpenPassage }: Props) {
             <span className="tag">
               {passage.metadata.kind ?? "passage"}
               {passage.metadata.path ? ` · ${passage.metadata.path}` : ""}
-              <Hint title={"Indexed text (Chunk). Click to read the exact source lines it was captured from."} />
             </span>
             <span className="excerpt">{passage.text.trim()}</span>
             {passage.score !== null && <span className="score">{passage.score.toFixed(3)}</span>}

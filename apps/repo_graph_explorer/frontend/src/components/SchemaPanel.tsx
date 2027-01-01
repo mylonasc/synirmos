@@ -21,7 +21,7 @@ export function SchemaPanel({ schema, activeLabels, onBrowse }: Props) {
         <div className="chips">
           {schema.labels.map((term) => (
             <span key={term.name} className={`chip ${activeLabels.includes(term.name) ? "active" : ""}`}>
-              <button type="button" style={{ display: "contents" }} onClick={() => onBrowse([term.name])}>
+              <button type="button" aria-pressed={activeLabels.includes(term.name)} onClick={() => onBrowse([term.name])}>
                 {term.name} <span className="count">{term.count}</span>
               </button>
               <Hint

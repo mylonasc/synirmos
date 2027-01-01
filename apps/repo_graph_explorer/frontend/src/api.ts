@@ -28,7 +28,7 @@ export type VocabTerm = {
 
 export type Schema = { labels: VocabTerm[]; predicates: VocabTerm[] };
 
-export type Example = { group: string; title: string; tooltip: string; query: string };
+export type Example = { group: string; title: string; tooltip: string; query: string; params?: Record<string, unknown> };
 export type CypherHelp = {
   dialect: string;
   conventions: { title: string; detail: string }[];
@@ -55,7 +55,7 @@ export type RetrievedEntity = {
   labels: string[];
   name: string;
   score: number | null;
-  why: string[];
+  why: string;
   citation_ids: string[];
 };
 
@@ -64,9 +64,9 @@ export type RetrievedPassage = {
   text: string;
   owner_id: string | null;
   score: number | null;
-  why: string[];
+  why: string;
   citation_ids: string[];
-  metadata: Record<string, string>;
+  metadata: Record<string, unknown> & { kind?: string; path?: string };
 };
 
 export type SearchResponse = {
@@ -101,7 +101,7 @@ export type GraphEdge = {
 export type GraphPage = {
   nodes: GraphNode[];
   edges: GraphEdge[];
-  page: { next_cursor: string | null; total_matched_nodes?: number };
+  page: { next_cursor: string | null; total_matched_nodes?: number; truncation_reasons?: string[] };
 };
 
 export type CypherResponse = {
@@ -117,6 +117,7 @@ export type NodeDetail = {
   id: string;
   labels: string[];
   properties: Record<string, unknown>;
+  source_preview?: SourceLocation | null;
   outgoing: { predicate: string; id: string; labels: string[]; name: string | null }[];
   incoming: { predicate: string; id: string; labels: string[]; name: string | null }[];
 };
@@ -170,6 +171,8 @@ export const api = {
   },
   subgraph: (search: string, signal?: AbortSignal) =>
     request<GraphPage>(`/api/subgraph?${search}`, { signal }),
+  neighborhood: (search: string, signal?: AbortSignal) =>
+    request<GraphPage>(`/api/neighborhood?${search}`, { signal }),
   cypher: (query: string, params: Record<string, unknown> | undefined, signal?: AbortSignal) =>
     request<CypherResponse>("/api/cypher", {
       method: "POST",
@@ -179,9 +182,9 @@ export const api = {
     }),
   node: (id: string, signal?: AbortSignal) =>
     request<NodeDetail>(`/api/node?id=${encodeURIComponent(id)}`, { signal }),
-  source: (path: string, start: number, end: number, signal?: AbortSignal) =>
+  source: (path: string, start: number, end: number, preview: boolean, signal?: AbortSignal) =>
     request<SourceRead>(
-      `/api/source?path=${encodeURIComponent(path)}&start=${start}&end=${end}`,
+      `/api/source?path=${encodeURIComponent(path)}&start=${start}&end=${end}${preview ? "&preview=1" : ""}`,
       { signal },
     ),
 };

@@ -10,7 +10,6 @@ from typing import NamedTuple
 from urllib.parse import urlencode
 from urllib.request import Request, urlopen
 
-import pygit2
 import pytest
 
 from apps.repo_graph_explorer import queries
@@ -18,12 +17,9 @@ from apps.repo_graph_explorer.__main__ import main
 from apps.repo_graph_explorer.build import build
 from apps.repo_graph_explorer.queries import SnapshotSession
 from apps.repo_graph_explorer.server import make_server
+from apps.repo_graph_explorer.tests.fixture_repo import make_repo
 
 pytest.importorskip("lancedb")
-
-CORE = b'"""Core engine."""\n\n\nclass Engine:\n    """Runs the pipeline."""\n\n    def run(self, value):\n        """Run the engine on a value."""\n        return value + 1\n'
-INIT = b'"""Package root."""\nfrom .core import Engine\n'
-README = b"# Guide\n\nSee the engine [core module](src/pkg/core.py).\n"
 
 
 class Fixture(NamedTuple):
@@ -36,34 +32,7 @@ class Fixture(NamedTuple):
 def snapshot(tmp_path_factory) -> Fixture:
     """One pinned snapshot of a two-commit fixture repo, shared by every test."""
     root = tmp_path_factory.mktemp("explorer")
-    repo = root / "demo"
-    repo.mkdir()
-    git = pygit2.init_repository(str(repo))
-    signature = pygit2.Signature("Fixture", "fixture@example.test", time=1_700_000_000)
-
-    def commit(files, message, parents):
-        index = pygit2.Index()
-        for name, raw in files.items():
-            entry = pygit2.IndexEntry(name, git.create_blob(raw), pygit2.enums.FileMode.BLOB)
-            index.add(entry)
-        return str(
-            git.create_commit("HEAD", signature, signature, message, index.write_tree(git), parents)
-        )
-
-    first = commit(
-        {"src/pkg/__init__.py": INIT, "src/pkg/core.py": CORE, "docs/README.md": README},
-        "initial",
-        [],
-    )
-    commit(
-        {
-            "src/pkg/__init__.py": INIT,
-            "src/pkg/core.py": CORE,
-            "docs/README.md": README + b"\n## Setup\n",
-        },
-        "docs: setup",
-        [first],
-    )
+    repo = make_repo(root / "demo")
     workspace = root / "ws"
     events: list = []
     manifest = build(str(repo), workspace, commits=5, progress=events.append)
@@ -96,9 +65,11 @@ def test_every_example_query_executes(snapshot: Fixture):
     session = SnapshotSession(snapshot.workspace)
     try:
         for example in queries.EXAMPLES:
-            params = {"needle": "engine"} if "$needle" in example["query"] else None
-            result = queries.run_cypher(session, example["query"], params)
-            assert result["record_count"] >= 0, example["title"]
+            result = queries.run_cypher(session, example["query"], example.get("params"))
+            if result["record_count"]:
+                assert result["graph"]["nodes"], example["title"]
+            if example["title"] in {"Folder tree", "Classes and their methods", "Who imports what"}:
+                assert result["graph"]["edges"], example["title"]
         proven = queries.run_cypher(
             session,
             "MATCH (v:FileVersion)-[r:OF_FILE]->(f:File) "
@@ -169,6 +140,32 @@ def test_http_routes_graph_search_cypher_and_source(snapshot: Fixture, tmp_path:
             node = get("/api/node", id=seed)
             assert "File" in node["labels"] and node["properties"]["path"]
 
+            engine = get("/api/search", q="engine pipeline")["entities"]
+            anchor = next(item["id"] for item in engine if item["labels"] == ["Class"])
+            direct = get("/api/neighborhood", id=anchor)
+            assert direct["nodes"][0]["id"] == anchor
+            directions = {"out" if e["source_id"] == anchor else "in" for e in direct["edges"]}
+            assert directions == {"in", "out"}
+            visited = []
+            options = {"id": anchor, "limit": 1}
+            while True:
+                page = get("/api/neighborhood", **options)
+                assert page["nodes"][0]["id"] == anchor
+                assert len(page["edges"]) == 1
+                edge_id = page["edges"][0]["id"]
+                assert edge_id not in visited
+                visited.append(edge_id)
+                if cursor := page["page"]["next_cursor"]:
+                    options["cursor"] = cursor
+                else:
+                    break
+            assert set(visited) == {edge["id"] for edge in direct["edges"]}
+            methods = get(
+                "/api/neighborhood", id=anchor, label="Method", direction="out", predicate="DEFINES"
+            )
+            assert [n["name"] for n in methods["nodes"]] == ["Engine", "run"]
+            assert not get("/api/neighborhood", id=anchor, label="Method", direction="in")["edges"]
+
             projection = post(
                 "/api/cypher",
                 {
@@ -185,6 +182,8 @@ def test_http_routes_graph_search_cypher_and_source(snapshot: Fixture, tmp_path:
 
             source = get("/api/source", path="src/pkg/core.py", start=4, end=6)
             assert "class Engine" in source["text"]
+            preview = get("/api/source", path="src/pkg/core.py", start=4, end=43, preview=1)
+            assert preview["end_line"] == 9 and "return value + 1" in preview["text"]
             try:
                 get("/api/source", path="src/pkg/core.py", start=0, end=6)
                 raise AssertionError("bad line range must be rejected")
