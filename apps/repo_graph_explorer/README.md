@@ -82,11 +82,22 @@ pinned source reader with real line numbers and, for GitHub snapshots, a link
 to the exact blob at that commit. Filters: label, path prefix, mode.
 
 **Cypher** runs against the native GestaltDB subset (`kb.cypher` rejects write
-clauses at both the app guard and the library). The **Examples** list ships
-ready-made queries with hover tooltips explaining each one; `id(n) AS node_id,
-labels(n) AS node_labels` draws nodes and `src_id / predicate / dst_id` columns
-draw edges into the graph panel. The **Schema** panel lists every label and
-predicate in this snapshot with its ontology definition and live count.
+clauses at both the app guard and the library). In the workbench, click an
+example to load and run it, or edit it and press Ctrl/Cmd+Enter. A result updates
+both the table and the graph; an empty or table-only result says so instead of
+leaving the previous graph in place. Failed runs leave the graph unchanged.
+`id(n) AS node_id` draws nodes, and `src_id / predicate / dst_id` draws edges.
+Select **Inspect** in a result row to open a node in the inspector. Existing
+snapshots do not need to be rebuilt for this release.
+
+**Graph navigation.** Select a node on the canvas or in **Nodes in this view**.
+Use **Highlight connected types** to spotlight a type among the visible neighbors,
+or **Explore connections** to fetch direct links from the snapshot, not just the
+current graph. Filter by node type, relationship, and direction; filters apply
+before paging, and every page retains the selected anchor. **Expand by hops**
+instead shows a bounded multi-hop traversal. **Back** restores the previous view
+and selected node; **Overview** returns to the repository structure. **Schema** lists
+the labels and relationship types and lets you start a new browse by label.
 
 ## Ingestion timing ([#89](https://github.com/mylonasc/synirmos/issues/89))
 
@@ -113,9 +124,8 @@ Holding the first and last commits at one File each, inserting 32 unrelated
 two-File commits raised `get_commit` calls from 15 to 79 on an update, exactly
 two extra reads per intervening commit. The new-ID control stayed at five calls.
 
-Diagnosis verified; optimization pending. Next measure one pinned support session
-and validated horizon reads that avoid copying entire commits. Check isolation,
-corruption detection and replay alongside timing and copy counts.
+This is the original baseline; see [#250](https://github.com/mylonasc/synirmos/issues/250)
+for subsequent pinned-session and horizon-read optimizations and remaining work.
 
 ## Develop and test
 
@@ -127,4 +137,51 @@ source tree via the `@studio-graph` alias — no separate Studio install.
 ```bash
 npm --prefix apps/repo_graph_explorer/frontend test
 uv run --locked --extra rag python -m pytest apps/repo_graph_explorer/tests -q
+npm --prefix apps/repo_graph_explorer/frontend exec -- playwright install chromium
+npm --prefix apps/repo_graph_explorer/frontend run test:e2e
 ```
+
+Playwright builds the production bundle, ingests a temporary two-commit Git
+fixture, and drives the real HTTP server without mocks. Set `EXPLORER_E2E_PORT`
+if port 8797 is busy. Traces and screenshots are saved on failure.
+
+### Real-repository demo
+
+The smoke test uses a pinned public `mylonasc/tf_gnns` revision and requires GitHub
+access only for ingestion. Start with a new snapshot directory:
+
+```bash
+export EXPLORER_DEMO_SNAPSHOT=/tmp/tf-gnns-explorer-86e3c0db
+uv run --locked --extra rag python -m apps.repo_graph_explorer \
+  https://github.com/mylonasc/tf_gnns --ref 86e3c0db83fa290d25169817423b9fd308ba058c \
+  --workspace "$EXPLORER_DEMO_SNAPSHOT" --commits 0 --build-only
+npm --prefix apps/repo_graph_explorer/frontend run test:e2e
+uv run --locked --extra rag python -m apps.repo_graph_explorer.server "$EXPLORER_DEMO_SNAPSHOT"
+```
+
+For a manual walkthrough: open Cypher and run **Classes and their methods**, or
+query `MATCH (c:Class {name: 'TfGNNsMPNN'}) RETURN id(c) AS node_id, c.path AS path`.
+Use the path to distinguish the two implementations, inspect the class, choose
+**Explore connections → Method → DEFINES**, and preview its pinned Python source.
+The GitHub link should point to the snapshot SHA, not the branch tip.
+
+### Usability review
+
+- Cypher examples previously loaded text without running, and scalar/empty
+  results could be mistaken for the graph from another query. The workbench now
+  exposes the result type and connects projected rows directly to inspection.
+- Canvas selection previously only highlighted links already drawn, and the
+  multi-hop fanout could omit neighbors. The direct-connection view enumerates
+  the snapshot in pages; the on-canvas spotlight explicitly covers visible nodes.
+- Inspector previews previously requested a fixed range as an exact citation,
+  failing on short files or near EOF. Previews now stop at EOF; citations still
+  request exact line ranges.
+- The first production-browser run caught a search crash the mocked test did not:
+  Synirmos returns a string for `why`, but the UI called `.join()` on it. Both the
+  hybrid and fallback UI contracts now use a string.
+- Index-free search still has incomplete filter and citation coverage; use the
+  `rag` extra for the verified workflow. Tracked in [#261](https://github.com/mylonasc/synirmos/issues/261).
+- Next: make graph/selection state shareable with snapshot-pinned URLs and offer
+  a copyable, structured node-and-source packet for an agent handoff. For bigger
+  repositories, profile high-degree connection reads and dense graph rendering
+  before increasing page sizes.

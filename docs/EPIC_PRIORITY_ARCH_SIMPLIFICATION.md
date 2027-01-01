@@ -40,6 +40,18 @@ stay tracked under `#250`.
 The explorer's [original one-File trace](../apps/repo_graph_explorer/README.md#ingestion-timing-89)
 records the 0.18.1 baseline (627/758 s in `get_commit` on a 120-file replay).
 
+**Explorer app follow-up:** synchronized the explorer branch with `main` (0.7.4)
+in a separate worktree. Runnable Cypher projections, paged typed connections,
+graph navigation, and EOF-safe previews are implemented without snapshot migration.
+The first real browser run caught a hybrid search result type mismatch; fixed
+and verified through exact source citations. Full Python quality gates passed,
+plus 11 app Python tests, four UI tests, four fixture browser workflows and two
+browser workflows on the [pinned tf_gnns demo](../apps/repo_graph_explorer/README.md#real-repository-demo)
+(157 listed files, hybrid index ready). Implementation pushed as `da13fcc`,
+not merged. The CI job uses the offline fixture. Index-free filter/citation
+parity is a separate follow-up ([#261](https://github.com/mylonasc/synirmos/issues/261));
+next, review the app branch and run the CI browser job. This does not change #250.
+
 **Integration branch:** `priority-api-simplifications` (planning baseline `9051be9`,
 Synirmos 0.6.1, GestaltDB 0.18.1). Treat target examples as proposals except where
 verified below. Keep this table terse (one row per milestone; link PRs/issues for

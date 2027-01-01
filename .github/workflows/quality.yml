@@ -83,3 +83,32 @@ jobs:
           npm run build
       - name: Verify the pinned snapshot HTTP API
         run: uv run --locked --extra rag python -m pytest apps/repo_intelligence/tests -q
+
+  repo-graph-explorer:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: "22"
+          cache: npm
+          cache-dependency-path: apps/repo_graph_explorer/frontend/package-lock.json
+      - uses: astral-sh/setup-uv@v6
+        with:
+          version: "0.12.21"
+          python-version: "3.11"
+          enable-cache: true
+      - name: Verify the snapshot HTTP API
+        run: uv run --locked --extra rag python -m pytest apps/repo_graph_explorer/tests -q
+      - name: Test explorer workflows in Chromium
+        working-directory: apps/repo_graph_explorer/frontend
+        run: |
+          npm ci
+          npm test
+          npx playwright install --with-deps chromium
+          npm run test:e2e
+      - uses: actions/upload-artifact@v4
+        if: failure()
+        with:
+          name: repo-graph-explorer-browser-failures
+          path: apps/repo_graph_explorer/frontend/test-results/
