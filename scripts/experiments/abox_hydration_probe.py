@@ -34,7 +34,12 @@ def _sample(search, repeats: int) -> dict:
         raise RuntimeError("benchmark requires non-empty ABox hydration")
     stats = pstats.Stats(profile).stats
     names = {
-        "readers.py": ("_node_winner", "_edge_winner", "_evidence_at_cutoff", "_audit_intents"),
+        "readers.py": (
+            "_node_winners_batch",
+            "_edge_winners_batch",
+            "_node_winner",
+            "_audit_intents",
+        ),
         "local.py": ("hydrate",),
         "temporal_reads.py": (
             "open_temporal_view",

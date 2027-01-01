@@ -102,8 +102,9 @@ def range_segments(
         reader._ensure(request)
         nodes, edges = _records_at(rows, start)
         needed = {item for record in chain(nodes, edges) for item in record.evidence_ids}
-        for evidence_id in sorted(needed - evidence_cache.keys()):
-            evidence_cache[evidence_id] = reader._evidence_at_cutoff(evidence_id)
+        missing_ev = sorted(needed - evidence_cache.keys())
+        if missing_ev:
+            evidence_cache.update(reader._evidence_batch_at_cutoff(missing_ev))
         nodes, edges, evidence, gaps = with_visible_evidence(
             nodes,
             edges,

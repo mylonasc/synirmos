@@ -364,9 +364,7 @@ def test_missing_backend_snapshot_support_is_explicit(graph, monkeypatch):
         grant(store=store)
 
 
-def test_targeted_read_resolves_relationships_endpoints_and_evidence_with_commit_locality(
-    graph, monkeypatch
-):
+def test_targeted_read_uses_batch_history_lookups_with_full_parity(graph, monkeypatch):
     from synirmos.core.context import KnowledgeQuery
     from tests.test_context import edge, edge_write_for
     from tests.test_context_paging import evidence, publish_evidence
@@ -402,26 +400,28 @@ def test_targeted_read_resolves_relationships_endpoints_and_evidence_with_commit
     with GestaltReadSessionFactory(store).open(scope) as session:
         reader = session.reader
         full = reader.read(full_req)
-        order: list[tuple[str, str]] = []
-        orig_node = reader._node_winner
-        orig_edge = reader._edge_winner
-        orig_ev = reader._evidence_at_cutoff
+        node_batches: list[tuple[str, ...]] = []
+        edge_batches: list[tuple[str, ...]] = []
+        orig_node_batch = reader._view.iter_node_versions_batch
+        orig_edge_batch = reader._view.iter_edge_versions_batch
 
-        def track_node(lid, *, includes=None):
-            order.append(("node", lid))
-            return orig_node(lid, includes=includes)
+        def track_node_batch(ids, **kwargs):
+            batch = tuple(ids)
+            node_batches.append(batch)
+            return orig_node_batch(batch, **kwargs)
 
-        def track_edge(eid, *, includes=None):
-            order.append(("edge", eid))
-            return orig_edge(eid, includes=includes)
+        def track_edge_batch(ids, **kwargs):
+            batch = tuple(ids)
+            edge_batches.append(batch)
+            return orig_edge_batch(batch, **kwargs)
 
-        def track_ev(ev_id):
-            order.append(("ev", ev_id))
-            return orig_ev(ev_id)
+        def unexpected_single(*args, **kwargs):
+            pytest.fail("targeted read must batch logical-history lookups instead of per-id calls")
 
-        monkeypatch.setattr(reader, "_node_winner", track_node)
-        monkeypatch.setattr(reader, "_edge_winner", track_edge)
-        monkeypatch.setattr(reader, "_evidence_at_cutoff", track_ev)
+        monkeypatch.setattr(reader._view, "iter_node_versions_batch", track_node_batch)
+        monkeypatch.setattr(reader._view, "iter_edge_versions_batch", track_edge_batch)
+        monkeypatch.setattr(reader._view, "iter_node_versions", unexpected_single)
+        monkeypatch.setattr(reader._view, "iter_edge_versions", unexpected_single)
 
         targeted = reader.read(targeted_req)
 
@@ -431,13 +431,31 @@ def test_targeted_read_resolves_relationships_endpoints_and_evidence_with_commit
         assert targeted.evidence == full.evidence
         assert targeted.status == full.status and targeted.gaps == full.gaps
 
-        # Commit-local grouping: r_ab's evidence + endpoints + endpoint evidence resolve before r_cd.
-        assert order.index(("edge", "r_ab")) < order.index(("ev", "ev_ab"))
-        assert order.index(("ev", "ev_ab")) < order.index(("node", "a"))
-        assert order.index(("node", "a")) < order.index(("ev", "ev_a"))
-        assert order.index(("ev", "ev_b")) < order.index(("edge", "r_cd"))
-        assert order.index(("edge", "r_cd")) < order.index(("ev", "ev_cd"))
-        assert order.index(("node", "solo")) < order.index(("ev", "ev_only"))
+        # One node batch for entities, one edge batch for relationships, one node batch for evidence.
+        assert node_batches == [
+            ("a", "b", "c", "d", "solo"),
+            ("ev_a", "ev_ab", "ev_b", "ev_c", "ev_cd", "ev_d", "ev_only"),
+        ]
+        assert edge_batches == [("r_ab", "r_cd")]
+
+        # Directed expansion batches missing peers too.
+        node_batches.clear()
+        edge_batches.clear()
+        directed = reader.read(
+            ContextRequest(
+                subject_id="q",
+                scope=scope,
+                query=KnowledgeQuery(
+                    entity_ids=("a",),
+                    relationship_ids=("r_ab",),
+                    direction="out",
+                ),
+            )
+        )
+        assert [e.entity_id for e in directed.entities] == ["a", "b"]
+        assert [r.relationship_id for r in directed.relationships] == ["r_ab"]
+        assert node_batches == [("a",), ("b",), ("ev_a", "ev_ab", "ev_b")]
+        assert edge_batches == [("r_ab",)]
 
         # Predicate filter skips rejected edges without leaking their evidence.
         filtered = reader.read(

@@ -466,6 +466,37 @@ throughput guarantee. The catalog reduces decode work, but retry misses still
 verify the history prefix. Metadata validation and view setup remain material
 costs; this replay does not establish an ABox hydration improvement.
 
+### GestaltDB 0.18.4 batch history and snapshot reads (#250, #248, #231)
+
+Synirmos `0.7.3` requires `gestaltdb>=0.18.4,<0.19` and adopts its transaction-
+and snapshot-scoped batch logical-history APIs (`iter_node_versions_batch`,
+`iter_edge_versions_batch`) across write admission (`_Admission.prefetch_destinations`
+in `gestaltdb_writes.py`), targeted reads (`GestaltScopedReader._node_winners_batch`
+and `_edge_winners_batch` in `readers.py`), and range-read evidence loading
+(`range_reads.py`). Pinned LMDB snapshots also pick up GestaltDB `0.18.4`'s
+targeted single-version decoding (`SnapshotDescriptorCache`), MVCC sequence-verified
+view-prefix reuse, and faster detached payload cloning.
+
+Ingestion history probe (`scripts/experiments/ingest_history_probe.py --repeats 5`,
+CPython 3.11.14, LMDB; parentheses show native version decodes):
+
+| Case | 0.18.3 default ms (decodes) | 0.18.4 default ms (decodes) | 0.18.3 opt-in ms (decodes) | 0.18.4 opt-in ms (decodes) |
+|---|---:|---:|---:|---:|
+| Narrow update | 11.01 (27) | 9.83 (22) | 9.81 (26) | 10.01 (21) |
+| Wide new | 21.15 (267) | 19.20 (267) | 20.03 (267) | 18.21 (267) |
+| Wide update | 48.29 (783) | 36.70 (526) | 45.16 (783) | 36.58 (526) |
+| Deep new | 14.85 (176) | 14.52 (176) | 6.47 (12) | 6.37 (12) |
+| Deep update | 26.35 (347) | 18.52 (182) | 18.09 (186) | 10.15 (21) |
+
+Botanical ABox hydration probe (`abox_hydration_probe.py --repeats 7`, same environment):
+
+| Specimens | Search | 0.18.3 → 0.18.4 (ms) | Native payload copies | Version decodes |
+|---:|---|---:|---:|---:|
+| 100 | ABox only | 87.13 → 84.25 | 110 → 34 | 613 → 280 |
+| 100 | Unified | 102.90 → 97.95 | 110 → 34 | 817 → 280 |
+| 1,000 | ABox only | 176.19 → 105.67 (-40.0%) | 118 → 4 | 2,026 → 318 |
+| 1,000 | Unified | 186.97 → 120.96 (-35.3%) | 118 → 4 | 2,230 → 318 |
+
 ## Botanical ABox hydration (#231)
 
 ```bash

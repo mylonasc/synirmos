@@ -8,7 +8,7 @@ native commit metadata. No parallel temporal engine or idempotence database.
 from __future__ import annotations
 
 import uuid
-from collections.abc import Mapping
+from collections.abc import Iterable, Mapping
 from dataclasses import dataclass, field
 from typing import TYPE_CHECKING, Self
 
@@ -265,23 +265,9 @@ class _Admission:
         self.audits[version.version_id] = audit
         return audit
 
-    def destination(self, kind: str, logical_id: str) -> StoredWrite | None:
-        key = (kind, logical_id)
-        if key in self.destinations:
-            return self.destinations[key]
-        latest = None
-        history: list[Version] = []
-        if self.horizon > 0:
-            versions = (
-                self.db.temporal.iter_node_versions(logical_id)
-                if kind == "node"
-                else self.db.temporal.iter_edge_versions(logical_id)
-            )
-            # Conservative: authority must cover all retained destination versions,
-            # not just an incoming record that claims a different source/collection.
-            for version in versions:
-                latest = self.audit(version)
-                history.append(version)
+    def _verify_destination_projection(
+        self, kind: str, logical_id: str, latest: StoredWrite | None, history: list[Version]
+    ) -> StoredWrite | None:
         current = self.db.get_node(logical_id) if kind == "node" else self.db.get_edge(logical_id)
         retract = latest is not None and latest.write.intent.operation == WriteOperation.RETRACT
         if latest is None or (retract and kind == "edge"):
@@ -299,9 +285,48 @@ class _Admission:
             raise WriteConflictError(
                 "Current projection differs from authenticated destination history"
             )
+        key = (kind, logical_id)
         self.destinations[key] = latest
         self.destination_versions[key] = history
         return latest
+
+    def prefetch_destinations(
+        self, node_ids: Iterable[str] = (), edge_ids: Iterable[str] = ()
+    ) -> None:
+        """Load and authenticate destination histories in one batch per entity kind."""
+        for kind, raw_ids in (("node", node_ids), ("edge", edge_ids)):
+            missing = list(
+                dict.fromkeys(lid for lid in raw_ids if (kind, lid) not in self.destinations)
+            )
+            if not missing:
+                continue
+            latest_by_id: dict[str, StoredWrite | None] = {lid: None for lid in missing}
+            history_by_id: dict[str, list[Version]] = {lid: [] for lid in missing}
+            if self.horizon > 0:
+                stream = (
+                    self.db.temporal.iter_node_versions_batch(missing)
+                    if kind == "node"
+                    else self.db.temporal.iter_edge_versions_batch(missing)
+                )
+                # Conservative: authority must cover all retained destination versions.
+                # Streaming in ascending (commit_id, commit_ordinal) order preserves
+                # per-id version order and enforces WriteHistoryLimits incrementally.
+                for logical_id, version in stream:
+                    latest_by_id[logical_id] = self.audit(version)
+                    history_by_id[logical_id].append(version)
+            for logical_id in missing:
+                self._verify_destination_projection(
+                    kind, logical_id, latest_by_id[logical_id], history_by_id[logical_id]
+                )
+
+    def destination(self, kind: str, logical_id: str) -> StoredWrite | None:
+        key = (kind, logical_id)
+        if key not in self.destinations:
+            if kind == "node":
+                self.prefetch_destinations(node_ids=(logical_id,))
+            else:
+                self.prefetch_destinations(edge_ids=(logical_id,))
+        return self.destinations[key]
 
 
 class GestaltGraphWriter:
@@ -374,6 +399,10 @@ class GestaltGraphWriter:
             )
             if horizon
             else {}
+        )
+        admission.prefetch_destinations(
+            node_ids=(audit.logical_id for audit in writes if audit.kind == "node"),
+            edge_ids=(audit.logical_id for audit in writes if audit.kind == "edge"),
         )
         fresh = []
         for audit in writes:
@@ -477,6 +506,18 @@ class GestaltGraphWriter:
     @staticmethod
     def _endpoints(fresh: list[StoredWrite], admission: _Admission) -> None:
         proposed = {audit.logical_id: audit for audit in fresh if audit.kind == "node"}
+        endpoint_nodes: list[str] = []
+        for audit in fresh:
+            if not isinstance(audit.write, RelationshipWrite):
+                continue
+            previous = admission.destination("edge", audit.logical_id)
+            if previous is not None:
+                endpoint_nodes.extend((previous.write.source_id, previous.write.target_id))
+            if audit.write.intent.operation != WriteOperation.RETRACT:
+                for endpoint in (audit.write.source_id, audit.write.target_id):
+                    if endpoint not in proposed:
+                        endpoint_nodes.append(endpoint)
+        admission.prefetch_destinations(node_ids=endpoint_nodes)
         for audit in fresh:
             if not isinstance(audit.write, RelationshipWrite):
                 continue

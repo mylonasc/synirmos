@@ -638,6 +638,60 @@ def test_commit_growth_is_per_batch_and_replay_adds_no_commits(world, batch_size
     assert len(world.commits()) == 32 // batch_size
 
 
+def test_write_admission_batches_destination_and_endpoint_history_lookups(world, monkeypatch):
+    from gestaltdb.temporal_engine import TemporalEngine
+
+    world.writer().write(world.batch((entity("a"), entity("b"), entity("c")), (relationship(),)))
+    node_batches: list[tuple[str, ...]] = []
+    edge_batches: list[tuple[str, ...]] = []
+    orig_node_batch = TemporalEngine.iter_node_versions_batch
+    orig_edge_batch = TemporalEngine.iter_edge_versions_batch
+
+    def track_node_batch(self, logical_ids, **kwargs):
+        batch = tuple(logical_ids)
+        node_batches.append(batch)
+        return orig_node_batch(self, batch, **kwargs)
+
+    def track_edge_batch(self, logical_ids, **kwargs):
+        batch = tuple(logical_ids)
+        edge_batches.append(batch)
+        return orig_edge_batch(self, batch, **kwargs)
+
+    def unexpected_single(*args, **kwargs):
+        pytest.fail("write admission must batch destination and endpoint history lookups")
+
+    monkeypatch.setattr(TemporalEngine, "iter_node_versions_batch", track_node_batch)
+    monkeypatch.setattr(TemporalEngine, "iter_edge_versions_batch", track_edge_batch)
+    monkeypatch.setattr(TemporalEngine, "iter_node_versions", unexpected_single)
+    monkeypatch.setattr(TemporalEngine, "iter_edge_versions", unexpected_single)
+
+    rel_bc = relationship(
+        relationship_id="relation:bc",
+        source_id="document:b",
+        target_id="document:c",
+        intent=VersionIntent(version_key="bc:v1"),
+    )
+    updated_a = entity(
+        "a",
+        properties=Properties({"name": "a-updated"}),
+        intent=VersionIntent(
+            version_key="a:v2",
+            operation=WriteOperation.CORRECT,
+            supersedes_version_id=native_version_id("a:v1"),
+        ),
+    )
+    world.writer().write(world.batch((updated_a, entity("d")), (rel_bc,)))
+
+    assert node_batches == [
+        ("document:a", "document:d"),
+        ("document:b", "document:c"),
+    ]
+    assert edge_batches == [("relation:bc",)]
+    assert world.store.current_node("document:a")["name"] == "a-updated"
+    assert world.store.current_node("document:d")["name"] == "d"
+    assert world.store._db.get_edge("relation:bc") is not None
+
+
 def test_neutral_admission_never_repairs_stale_indexes(world, monkeypatch):
     db = world.store._db
     db.temporal.commit_versions(
