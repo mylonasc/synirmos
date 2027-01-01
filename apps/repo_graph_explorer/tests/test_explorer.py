@@ -117,6 +117,12 @@ def test_http_routes_graph_search_cypher_and_source(snapshot: Fixture, tmp_path:
             assert summary["snapshot_id"] == SnapshotSession(snapshot.workspace).snapshot_id
             schema = get("/api/schema")
             assert any(t["definition"] for t in schema["labels"])
+            terms = {term["name"]: term for term in schema["predicates"]}
+            assert terms["DEFINES"]["ranges"] == ["CodeSymbol"]
+            assert {"Class", "Method"} <= set(terms["DEFINES"]["compatible"]["ranges"])
+            assert "File" not in terms["DEFINES"]["compatible"]["ranges"]
+            assert terms["IMPORTS"]["compatible"]["ranges"] == ["ImportReference"]
+            assert "compatible" not in terms["PART_OF"]
             examples = get("/api/examples")
             assert len(examples["examples"]) >= 8 and examples["help"]["safety"]
 

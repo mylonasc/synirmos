@@ -1,5 +1,23 @@
 import { expect, test } from "@playwright/test";
 
+test("filter a real repository Cypher plot to classes, methods, and compatible links", async ({ page }) => {
+  await page.goto("/");
+  await page.getByRole("button", { name: "Cypher query", exact: true }).click();
+  await page.getByRole("button", { name: "Run Classes and their methods", exact: true }).click();
+  const graph = page.getByRole("region", { name: "Graph navigation" });
+  const links = graph.getByRole("list", { name: "Graph links" });
+  await expect(links).toContainText("DEFINES");
+  const schema = page.getByRole("region", { name: "Graph schema" });
+  await schema.getByRole("button", { name: /^Class\s+\d+$/ }).click();
+  await expect(links).toHaveCount(0);
+  await schema.getByRole("button", { name: /^Method\s+\d+$/ }).click({ modifiers: ["Control"] });
+  await schema.getByRole("button", { name: "Filter compatible relations" }).click();
+  await expect(schema.getByRole("button", { name: /^DEFINES\s+\d+$/ })).toHaveAttribute("aria-pressed", "true");
+  await expect(schema.getByRole("button", { name: /^IMPORTS\s+\d+$/ })).toHaveAttribute("aria-pressed", "false");
+  await expect(links).toContainText("DEFINES");
+  await expect(page.getByRole("table")).toBeVisible();
+});
+
 test("locate and hand off the TfGNNsMPNN class in the pinned tf_gnns snapshot", async ({ page, context }) => {
   await context.grantPermissions(["clipboard-read", "clipboard-write"]);
   await page.goto("/");

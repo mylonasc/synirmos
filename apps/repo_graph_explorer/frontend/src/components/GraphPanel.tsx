@@ -36,6 +36,8 @@ type Props = {
   onOverview?: () => void;
   shareLink?: string;
   shareLabel: string;
+  plotFiltered: boolean;
+  hiddenSelection: boolean;
 };
 
 export function GraphPanel({
@@ -58,6 +60,8 @@ export function GraphPanel({
   onOverview,
   shareLink,
   shareLabel,
+  plotFiltered,
+  hiddenSelection,
 }: Props) {
   const [spotlight, setSpotlight] = useState("");
   const degrees = useMemo(() => {
@@ -100,16 +104,16 @@ export function GraphPanel({
   const highlighted = activeLabel && picked ? new Set([picked.id, ...[...peers].filter(
     (id) => byId.get(id)?.labels.includes(activeLabel),
   )]) : undefined;
-  const noConnections = neighbors && data?.edges.length === 0;
+  const noConnections = neighbors && !plotFiltered && data?.edges.length === 0;
   const definitions = new Map(schema.predicates.map((term) => [term.name, term] as const));
 
   return (
     <section className="panel" aria-label="Graph navigation">
       <div className="panel-head">
         <h2>Graph</h2>
-        <span className="tag">
+        <span className="tag" aria-live="polite">
           {nodes.length} nodes · {edges.length} edges
-          {data?.total !== undefined && ` · ${data.total} matching nodes`}
+          {data?.total !== undefined && ` · ${data.total} nodes in browse scope`}
         </span>
       </div>
       <div className="panel-body">
@@ -120,6 +124,8 @@ export function GraphPanel({
         </div>
         {isLoading && <p className="status" role="status">Loading graph…</p>}
         {error && <p className="status error" role="alert">{error.message}</p>}
+        {plotFiltered && <p className="status">Schema filters applied to this plot{data?.nextCursor ? " page" : ""}.</p>}
+        {hiddenSelection && <p className="status">The inspected node is hidden by the current plot filters.</p>}
         {shareLink && <CopyAction key={shareLink} label={shareLabel} prepare={() => shareLink} />}
         {filters && (
           <div className="graph-tools">
@@ -129,7 +135,7 @@ export function GraphPanel({
                 {[1, 2, 3].map((hops) => <option key={hops} value={hops}>{hops}</option>)}
               </select>
             </label>
-            <select aria-label="Relationship filter" value={filters.predicate} onChange={(event) => filters.onPredicate(event.target.value)}>
+            <select aria-label="Traversal relationship" value={filters.predicate} onChange={(event) => filters.onPredicate(event.target.value)}>
               <option value="">All links</option>
               {schema.predicates.map((term) => <option key={term.name}>{term.name}</option>)}
             </select>
@@ -178,6 +184,9 @@ export function GraphPanel({
               </div>
             )}
             {noConnections && <p className="status" role="status">{data.emptyMessage}</p>}
+            {plotFiltered && nodes.length > 0 && edges.length === 0 && (
+              <p className="status">No relationships on this plot match the selected types and endpoints.</p>
+            )}
             {nodes.length > 0 ? (
               <>
                 <p className="status graph-guide">Select a node to inspect it, or double-click to expand. Drag to reposition.</p>

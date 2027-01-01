@@ -102,11 +102,20 @@ or **Explore connections** to fetch direct links from the snapshot, not just the
 current graph. Filter by node type, relationship, and direction; filters apply
 before paging, and every page retains the selected anchor. **Expand by hops**
 instead shows a bounded multi-hop traversal. **Back** restores the previous view
-and selected node; **Overview** returns to the repository structure. **Schema** lists
-the labels and relationship types and lets you start a new browse by label.
+and selected node; **Overview** returns to the repository structure.
+
+**Filter the plot.** In **Schema**, click a node label or relationship type to
+select it; Ctrl/Cmd-click to add or remove types. **Add to selection** does the
+same without a modifier. This filters the current page or Cypher plot, not the
+Cypher result table. A relationship is shown only when both of its nodes remain
+visible. **Filter compatible relations** selects ontology relationships that
+can connect the chosen labels: one allowed domain and one allowed range must
+match, including subtypes. Undeclared relationships can be selected manually.
+Use **Clear plot filters** to restore the plot, or **Browse selected labels**
+to start a repository-wide browse instead. No snapshot rebuild is needed.
 
 **Share a view or hand it to an agent.** Use **Copy view link** to reopen the
-browse or direct-connection scope, page, and selected node. Serve the same
+browse or direct-connection scope, page, plot filters, and selected node. Serve the same
 snapshot on the receiving machine; a link aimed at a different snapshot is
 rejected even if it has the same Git commit. Adjust the loopback port if needed.
 A Cypher projection can share a selected node's direct connections, but the URL
@@ -187,6 +196,9 @@ Use the path to distinguish the two implementations, inspect the class, choose
 The GitHub link should point to the snapshot SHA, not the branch tip.
 Use **Copy agent handoff** to inspect the same commit, class, and captured
 source in the copied JSON.
+On the **Classes and their methods** plot, click **Class**, Ctrl/Cmd-click
+**Method**, then click **Filter compatible relations**. **DEFINES** is selected
+and the table still contains all rows from the query.
 
 ### Usability review
 

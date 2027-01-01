@@ -1,9 +1,11 @@
+import { hasPlotFilters, type PlotFilters } from "./plotFilters";
+
 type Browse = { kind: "query"; search: string; title: string };
 type Direct = {
   kind: "neighbors"; id: string; title: string; label: string;
   predicate: string; direction: string; cursor?: string;
 };
-export type SavedView = Browse | Direct;
+export type SavedView = (Browse | Direct) & { plot?: PlotFilters };
 type OpenLink = { view: SavedView; node: string | null } | { error: string } | null;
 
 const idPattern = /^[a-z0-9:_.-]{1,256}$/i;
@@ -20,6 +22,13 @@ export function viewLink(base: string, snapshot: string, view: SavedView, node: 
   url.search = "";
   const params = new URLSearchParams({ explore: "1", snapshot, view: view.kind });
   if (node) params.set("node", node);
+  if (view.plot && hasPlotFilters(view.plot)) {
+    for (const label of view.plot.labels) params.append("plot-label", label);
+    if (view.plot.predicates !== null) {
+      params.set("plot-edges", "selected");
+      for (const predicate of view.plot.predicates) params.append("plot-predicate", predicate);
+    }
+  }
   if (view.kind === "query") {
     params.set("scope", view.search);
   } else {
@@ -59,11 +68,17 @@ export function openViewLink(hash: string, snapshot: string): OpenLink {
   }
   const node = params.get("node");
   if (node !== null && !idPattern.test(node)) return invalid;
+  const labels = [...new Set(params.getAll("plot-label"))];
+  const predicates = [...new Set(params.getAll("plot-predicate"))];
+  const edges = params.get("plot-edges");
+  if ([...labels, ...predicates].some((value) => !selectorPattern.test(value)) ||
+      (edges !== "selected" && (edges !== null || predicates.length > 0))) return invalid;
+  const plot = labels.length || edges ? { plot: { labels, predicates: edges ? predicates : null } } : {};
   if (params.get("view") === "query") {
     const scope = new URLSearchParams(params.get("scope") ?? "");
     if (!validBrowse(scope)) return invalid;
-    const labels = scope.getAll("label");
-    return { view: { kind: "query", search: scope.toString(), title: labels.length ? `Browsing ${labels.join(", ")}` : "Saved traversal" }, node };
+    const browseLabels = scope.getAll("label");
+    return { view: { kind: "query", search: scope.toString(), title: browseLabels.length ? `Browsing ${browseLabels.join(", ")}` : "Saved traversal", ...plot }, node };
   }
   if (params.get("view") === "neighbors") {
     const id = params.get("id") ?? "";
@@ -73,7 +88,7 @@ export function openViewLink(hash: string, snapshot: string): OpenLink {
     const cursor = params.get("cursor") ?? undefined;
     if (!idPattern.test(id) || (label && !selectorPattern.test(label)) || (predicate && !selectorPattern.test(predicate))
       || !["both", "in", "out"].includes(direction) || (cursor && !idPattern.test(cursor))) return invalid;
-    return { view: { ...directView(id), label, predicate, direction, cursor }, node };
+    return { view: { ...directView(id), label, predicate, direction, cursor, ...plot }, node };
   }
   return invalid;
 }

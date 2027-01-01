@@ -24,6 +24,7 @@ export type VocabTerm = {
   definition: string;
   domains: string[];
   ranges: string[];
+  compatible?: { domains: string[]; ranges: string[] };
   count: number;
 };
 

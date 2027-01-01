@@ -11,8 +11,9 @@ import { Hint } from "./components/Tooltip";
 import { truncate } from "./components/display";
 import type { Citation, SourceLocation, Summary } from "./api";
 import { directView, openViewLink, viewLink, type SavedView } from "./viewLinks";
+import { emptyPlotFilters, filterPlot, hasPlotFilters, type PlotFilters } from "./plotFilters";
 
-type View = SavedView | { kind: "projection"; title: string; data: GraphData };
+type View = SavedView | { kind: "projection"; title: string; data: GraphData; plot?: PlotFilters };
 
 const overview: View = {
   kind: "query",
@@ -85,7 +86,7 @@ function Workspace({ summary: s }: { summary: Summary }) {
       : api.subgraph(view.kind === "query" ? view.search : "", signal),
   });
 
-  const graphData: GraphData | undefined = useMemo(() => {
+  const baseGraph: GraphData | undefined = useMemo(() => {
     if (view.kind === "projection") return view.data;
     if (!graph.data) return undefined;
     return {
@@ -98,6 +99,17 @@ function Workspace({ summary: s }: { summary: Summary }) {
       emptyMessage: view.kind === "neighbors" ? "No direct connections match these filters." : "No nodes match this view.",
     };
   }, [graph.data, view]);
+  const plot = view.plot ?? emptyPlotFilters;
+  const filtered = hasPlotFilters(plot);
+  const graphData = useMemo(() => {
+    if (!baseGraph || !filtered) return baseGraph;
+    const subset = filterPlot(baseGraph, plot);
+    return {
+      ...baseGraph, ...subset,
+      emptyMessage: baseGraph.nodes.length
+        ? "No nodes on this plot match the selected labels." : baseGraph.emptyMessage,
+    };
+  }, [baseGraph, filtered, plot]);
 
   function selectNode(id: string | null) {
     navigationVersion.current++;
@@ -133,11 +145,13 @@ function Workspace({ summary: s }: { summary: Summary }) {
     navigate(directView(id, name || id), id);
   }
 
-  function browseLabels(labels: string[]) {
+  function browseLabels() {
+    const { labels } = plot;
     navigate({
       kind: "query",
       search: buildSearch({ labels, hops: 1, limit: 40 }),
       title: `Browsing ${labels.join(", ")}`,
+      plot,
     });
   }
 
@@ -361,6 +375,9 @@ function Workspace({ summary: s }: { summary: Summary }) {
             onOverview={view === overview ? undefined : () => navigate(overview)}
             shareLink={savedLink}
             shareLabel={view.kind === "projection" ? "Copy selected node link" : "Copy view link"}
+            plotFiltered={filtered}
+            hiddenSelection={filtered && !!selectedNode && !!baseGraph?.nodes.some((node) => node.id === selectedNode)
+              && !graphData?.nodes.some((node) => node.id === selectedNode)}
           />
 
           <div className="side-panels">
@@ -376,7 +393,8 @@ function Workspace({ summary: s }: { summary: Summary }) {
             {schema.data && (
               <SchemaPanel
                 schema={schema.data}
-                activeLabels={view.kind === "query" ? graphParams(view.search).labels : []}
+                filters={plot}
+                onChange={(plot) => setView((current) => ({ ...current, plot }))}
                 onBrowse={browseLabels}
               />
             )}

@@ -56,7 +56,13 @@ view links and a bounded node/source handoff ([#262](https://github.com/mylonasc
 passed seven fixture and two real-repository browser workflows, including link
 rejection across independently built snapshots of the same commit and clipboard
 provenance checks on `tf_gnns`. Seven frontend unit tests passed. Next: review
-the branch and rerun the fixture job in CI. This does not change #250.
+the branch and rerun the fixture job in CI. [#263](https://github.com/mylonasc/synirmos/issues/263)
+adds multi-select filters to the current plot rather than rewriting a Cypher
+query or rescoping traversal; label browsing remains separate. Compatibility uses
+compiled ontology domain/range alternatives. Verified with 10 frontend unit
+tests, 12 app Python tests, eight fixture and three demo browser workflows,
+including empty matches and saved view round trips. Next: review the branch and
+run the CI fixture job. This does not change #250.
 
 **Integration branch:** `priority-api-simplifications` (planning baseline `9051be9`,
 Synirmos 0.6.1, GestaltDB 0.18.1). Treat target examples as proposals except where

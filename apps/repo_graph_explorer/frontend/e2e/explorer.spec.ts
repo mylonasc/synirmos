@@ -101,6 +101,7 @@ test("browse schema at a narrow viewport without horizontal page overflow", asyn
   const schema = page.getByRole("region", { name: "Graph schema" });
   const graph = page.getByRole("region", { name: "Graph navigation" });
   await schema.getByRole("button", { name: /^Class\s+1$/ }).click();
+  await schema.getByRole("button", { name: "Browse selected labels" }).click();
   await expect(graph.getByText("Browsing Class", { exact: true })).toBeVisible();
   await graph.getByRole("button", { name: "Overview" }).click();
   await expect(graph.getByText(/Repository structure/)).toBeVisible();
@@ -121,6 +122,10 @@ test("copy a filtered graph view and reopen it only against its pinned snapshot"
   await graph.getByLabel("Connected node type").selectOption("Method");
   await graph.getByLabel("Connection relationship").selectOption("DEFINES");
   await graph.getByLabel("Connection direction").selectOption("out");
+  const schema = page.getByRole("region", { name: "Graph schema" });
+  await schema.getByRole("button", { name: /^Class\s+\d+$/ }).click();
+  await schema.getByRole("button", { name: /^Method\s+\d+$/ }).click({ modifiers: ["Control"] });
+  await schema.getByRole("button", { name: "Filter compatible relations" }).click();
   await graph.getByRole("button", { name: "Copy view link" }).click();
   await expect(graph.getByRole("status").getByText("Copied", { exact: true })).toBeVisible();
   const link = new URL(await page.evaluate(() => navigator.clipboard.readText()));
@@ -132,6 +137,10 @@ test("copy a filtered graph view and reopen it only against its pinned snapshot"
   await expect(restored.getByLabel("Connected node type")).toHaveValue("Method");
   await expect(restored.getByLabel("Connection relationship")).toHaveValue("DEFINES");
   await expect(restored.getByLabel("Connection direction")).toHaveValue("out");
+  const restoredSchema = other.getByRole("region", { name: "Graph schema" });
+  await expect(restoredSchema.getByRole("button", { name: /^Class\s+\d+$/ })).toHaveAttribute("aria-pressed", "true");
+  await expect(restoredSchema.getByRole("button", { name: /^Method\s+\d+$/ })).toHaveAttribute("aria-pressed", "true");
+  await expect(restoredSchema.getByRole("button", { name: /^DEFINES\s+\d+$/ })).toHaveAttribute("aria-pressed", "true");
   await expect(restored.getByRole("list", { name: "Graph links" })).toContainText("Engine → run");
   await expect(other.getByRole("region", { name: "Inspector" }).getByRole("heading", { name: "Engine" })).toBeVisible();
 
@@ -147,6 +156,58 @@ test("copy a filtered graph view and reopen it only against its pinned snapshot"
   await expect(restored.getByLabel("Connected node type")).toHaveCount(0);
   expect(cypherRequests).toEqual([]);
   expect(pinnedReads).toEqual([]);
+});
+
+test("multi-select schema labels and relationships without replacing a Cypher plot", async ({ page }) => {
+  await page.goto("/");
+  const writes: string[] = [];
+  page.on("request", (request) => { if (request.method() === "POST") writes.push(request.url()); });
+  await page.getByRole("button", { name: "Cypher query", exact: true }).click();
+  await page.getByRole("textbox", { name: "Cypher query", exact: true }).fill(
+    "MATCH (a)-[r]->(b) WHERE type(r) IN ['DEFINES', 'IMPORTS', 'OF_FILE'] " +
+    "RETURN id(a) AS src_id, type(r) AS predicate, id(b) AS dst_id",
+  );
+  await page.getByRole("button", { name: "Run read-only query" }).click();
+  const graph = page.getByRole("region", { name: "Graph navigation" });
+  const links = graph.getByRole("list", { name: "Graph links" });
+  await expect(links).toContainText("OF_FILE");
+  const rows = page.getByRole("table").getByRole("row");
+  await expect(rows.nth(1)).toBeVisible();
+  const rowCount = await rows.count();
+  const schema = page.getByRole("region", { name: "Graph schema" });
+  const chip = (name: string) => schema.getByRole("button", { name: new RegExp(`^${name}\\s+\\d+$`) });
+  await chip("Class").click();
+  await expect(graph.getByText("1 nodes · 0 edges", { exact: true })).toBeVisible();
+  await chip("Method").click({ modifiers: ["Control"] });
+  await chip("FileVersion").click({ modifiers: ["Meta"] });
+  await schema.getByRole("checkbox", { name: "Add to selection" }).check();
+  await chip("ImportReference").press("Enter");
+  await expect(chip("Class")).toHaveAttribute("aria-pressed", "true");
+  await expect(chip("Method")).toHaveAttribute("aria-pressed", "true");
+  await expect(chip("ImportReference")).toHaveAttribute("aria-pressed", "true");
+  await expect(links).not.toContainText("OF_FILE");
+  await expect(links).toContainText("Engine → run");
+  await expect(links).toContainText("IMPORTS");
+  await schema.getByRole("checkbox", { name: "Add to selection" }).uncheck();
+  await chip("DEFINES").click();
+  await expect(links).not.toContainText("IMPORTS");
+  await chip("IMPORTS").click({ modifiers: ["Control"] });
+  await expect(links).toContainText("IMPORTS");
+  await chip("DEFINES").click({ modifiers: ["Control"] });
+  await expect(links).not.toContainText("DEFINES");
+  await schema.getByRole("button", { name: "Filter compatible relations" }).click();
+  await expect(chip("DEFINES")).toHaveAttribute("aria-pressed", "true");
+  await expect(chip("IMPORTS")).toHaveAttribute("aria-pressed", "true");
+  await expect(chip("OF_FILE")).toHaveAttribute("aria-pressed", "false");
+  await expect(links).toContainText("DEFINES");
+  await chip("ImportReference").click();
+  await schema.getByRole("button", { name: "Filter compatible relations" }).click();
+  await expect(schema.getByText(/No relationship types selected/)).toBeVisible();
+  await expect(links).toHaveCount(0);
+  await schema.getByRole("button", { name: "Clear plot filters" }).click();
+  await expect(links).toContainText("OF_FILE");
+  await expect(rows).toHaveCount(rowCount);
+  expect(writes).toHaveLength(1);
 });
 
 test("copy an agent handoff with the open citation and stable graph identity", async ({ page, context }) => {

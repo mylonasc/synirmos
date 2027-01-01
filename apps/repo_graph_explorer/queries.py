@@ -109,7 +109,10 @@ def summary(session: SnapshotSession) -> dict:
 
 def vocabulary() -> tuple[list[dict], list[dict]]:
     """Ontology-backed label and predicate descriptions used for tooltips."""
-    release = Ontology.structural().vocabulary
+    ontology = Ontology.structural()
+    release = ontology.vocabulary
+    domains = ontology.schema.domains.to_dict()
+    ranges = ontology.schema.ranges.to_dict()
     labels = [
         {
             "name": native_class_label(cls.class_id),
@@ -127,6 +130,10 @@ def vocabulary() -> tuple[list[dict], list[dict]]:
             ),
             "domains": [native_class_label(class_id_for_native(d)) for d in prop.domains],
             "ranges": [native_class_label(class_id_for_native(r)) for r in prop.ranges],
+            "compatible": {
+                "domains": [native_class_label(d) for d in domains[prop.property_id]],
+                "ranges": [native_class_label(r) for r in ranges[prop.property_id]],
+            },
         }
         for prop in release.properties
         if prop.datatype is None

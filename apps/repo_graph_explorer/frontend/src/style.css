@@ -66,6 +66,8 @@ select, .path-input { padding: .55rem .65rem; min-width: 0; }
 .chip .count { color: var(--muted); font: .65rem var(--mono); }
 .chip[aria-pressed="true"] { border-color: var(--accent); background: #10242e; }
 .chip.active { border-color: #8f5f2f; background: #2a2013; }
+.chip:disabled { opacity: .52; cursor: not-allowed; }
+.schema-relationships { margin: .85rem 0 .35rem; }
 
 .panels { display: grid; grid-template-columns: minmax(14rem, 1fr) minmax(19rem, 1.6fr) minmax(14rem, 1fr); gap: .75rem; align-items: start; }
 .workbench, .side-panels { min-width: 0; }

@@ -24,3 +24,9 @@ test("reject unsupported view kinds, injected query parameters, and out-of-range
     expect(openViewLink(hash, snapshot)).toMatchObject({ error: expect.stringContaining("invalid") });
   }
 });
+
+test("preserve a deliberately empty relationship filter when sharing a browse view", () => {
+  const plot = { labels: ["ImportReference"], predicates: [] };
+  const link = new URL(viewLink(base, snapshot, { kind: "query", title: "Saved traversal", search: "", plot }, null));
+  expect(openViewLink(link.hash, snapshot)).toMatchObject({ view: { plot } });
+});
