@@ -4,6 +4,7 @@ from contextlib import contextmanager
 from dataclasses import replace
 
 import pytest
+from gestaltdb.temporal_engine import TemporalEngine
 
 from synirmos.core.context import ContextRequest
 from synirmos.core.contracts import json_fingerprint
@@ -20,7 +21,7 @@ from synirmos.core.temporal import ReadPoint
 from synirmos.storage.backends.gestaltdb import GestaltGraphStore
 from synirmos.storage.document import document_profile
 from synirmos.storage.errors import ReadIntegrityError
-from synirmos.storage.readers import GestaltReadSessionFactory
+from synirmos.storage.readers import GestaltReadSessionFactory, current_commit
 from tests.test_context import (
     LATER,
     NOW,
@@ -65,6 +66,30 @@ def graph(tmp_path):
 def read(store, scope):
     with GestaltReadSessionFactory(store).open(scope) as session:
         return session.reader.read(ContextRequest(subject_id="q", scope=scope))
+
+
+def test_current_commit_validates_visibility_without_copying_payloads(graph, monkeypatch):
+    store, publish = graph
+    empty = grant(store=store).snapshot
+    point, profile = empty.point, empty.graph_profile_fingerprint
+    assert current_commit(store, point, profile) == 0
+
+    publish(write_for(record("a", visibility())), write_for(record("b", visibility())))
+    pinned = grant(store=store).snapshot
+    read_metadata = TemporalEngine.get_temporal_commit_metadata
+    commits = []
+
+    def tracked(self, commit_id):
+        commits.append(commit_id)
+        return read_metadata(self, commit_id)
+
+    def unexpected(*args, **kwargs):
+        pytest.fail("index status must not detach commit payloads")
+
+    monkeypatch.setattr(TemporalEngine, "get_temporal_commit_metadata", tracked)
+    monkeypatch.setattr(TemporalEngine, "get_temporal_commit", unexpected)
+    assert current_commit(store, point, profile) == pinned.commit_horizon
+    assert commits == [pinned.commit_horizon]
 
 
 def test_empty_pin_is_explicit_stable_and_replayable_after_first_write(graph):

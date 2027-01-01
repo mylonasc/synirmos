@@ -466,6 +466,80 @@ throughput guarantee. The catalog reduces decode work, but retry misses still
 verify the history prefix. Metadata validation and view setup remain material
 costs; this replay does not establish an ABox hydration improvement.
 
+## Botanical ABox hydration (#231)
+
+```bash
+uv run --locked --extra rag python -m scripts.experiments.abox_hydration_probe --specimens 1000 --repeats 7
+```
+
+The probe reuses the offline L0 botanical fixture (50 specimens per commit,
+with a `DEVELOPS_FROM` chain inside each commit). It builds the TBox and ABox
+indexes once, warms each search, then reports unprofiled medians and separate
+profiled work counts. `search_graph` exercises the ABox path alone;
+`search_context` adds index status and TBox search. Use `--specimens 100` for a
+quicker iteration. These are fixture measurements, not the full Plant Ontology
+and 100k-record SLO workload.
+
+`search_context` checks visibility of the latest commit before searching. That
+check now uses GestaltDB's validated metadata accessor, rather than copying
+every version from the commit and discarding it. This changes neither the
+status check's validation nor pinned hydration. It does not avoid cold commit
+decoding or the copies of versions actually delivered by native history reads
+([GestaltDB #622](https://github.com/mylonasc/gestaltdb/issues/622)).
+
+Paired results against `4230d14` with the published GestaltDB 0.18.3 wheel,
+LMDB, and seven warm samples per search (unprofiled median milliseconds):
+
+| Specimens | Search | Before → after (ms) | Native payload copies | Version decodes |
+|---:|---|---:|---:|---:|
+| 100 | ABox only | 93.44 → 87.13 | 314 → 110 | 613 → 613 |
+| 100 | Unified | 114.44 → 102.90 | 518 → 110 | 817 → 817 |
+| 1,000 | ABox only | 172.23 → 176.19 | 322 → 118 | 2,026 → 2,026 |
+| 1,000 | Unified | 192.30 → 186.97 | 526 → 118 | 2,230 → 2,230 |
+
+Returned entity and relationship counts were unchanged. The copy reduction is
+repeatable work removed, not evidence of a consistent latency improvement at
+1,000 specimens. The remaining decode and targeted winner selection work still
+merits profiling; this slice does not meet the 100k-record SLO.
+
+## Bounded same-pin ABox indexing (#255)
+
+`GraphHybridIndexer` previously demanded a single `COMPLETE` `ContextResult`,
+causing `kb.sync_index()` to fail closed once entities + relationships +
+evidence exceeded `LOCAL_RETRIEVAL_READ_LIMITS.max_results` (100,000).
+`GestaltScopedReader.read()` now retains the prepared dependency-closed paging
+state (`PreparedPages`) across continuations of an active paginated read on the
+same immutable MVCC snapshot (cleared on the final page, on a new read, or on
+close), so bounded multi-page reads perform one pinned discovery pass rather
+than rediscovering per page. `GraphHybridIndexer` follows standard
+`KnowledgeReader.read()` continuations, deduplicates repeated endpoints and
+evidence with version-parity checks, computes a streaming SHA-256 projection
+fingerprint, and keeps fail-closed guards on gaps, loops, or over-limit
+dependency groups. `run_incremental_sync()` uses `prepare_items()` so raw graph
+and evidence records are released before LanceDB build. Removing a quadratic
+`set(by_id)` rebuild inside `with_visible_evidence()` also removed the dominant
+Python overhead on large graphs.
+
+Verification against the saved 100k-domain-record botanical graph (50,100
+entities, 49,900 relationships, 100 passages + evidence, full Plant Ontology,
+published GestaltDB `0.18.3`, default `LOCAL_RETRIEVAL_READ_LIMITS`,
+`HashEmbeddings(dimension=64)`, exact vector search):
+
+| Metric | Value |
+| --- | ---: |
+| Total `sync_local_index` wall time | 106.28 s |
+| `run_incremental_sync` prepare / diff / build | 90.97 s / 0.64 s / 3.85 s |
+| LanceDB build (write + FTS + verify) | 1.81 s |
+| Indexed rows / embed calls | 100,000 / 391 |
+| Sealed index size on disk | 122,962,348 bytes (117.3 MiB) |
+| Process peak RSS (includes 2.9 GiB LMDB mmap) | 3,893.1 MiB |
+| Post-build hybrid query (`top_k=5`, `hops=1`) | `complete` (31 entities, 18 relations, 5 passages, 54 citations) |
+
+Small-cap parity, single-pass discovery, fail-closed guards, crash recovery, and
+incremental delta sync are covered by `tests/test_graph_hybrid.py`,
+`tests/test_one_pass_reads.py`, and `tests/test_incremental_index_sync.py`.
+Warm 100k query latency remains tracked separately under #231.
+
 ## Targeted hydration locality at 100k records (#231)
 
 First 100k-domain-record botanical warm-search measurements (50,100 entities,

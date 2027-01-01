@@ -19,7 +19,7 @@ from ..core.graph import (
 )
 from ..core.limits import ReadCapabilities, UnsupportedReadError
 from ..core.models import ensure_utc
-from ..core.paging import page_records, with_visible_evidence
+from ..core.paging import PreparedPages, prepare_pages, with_visible_evidence
 from ..core.ports.knowledge import ReadSessionClosedError
 from ..core.temporal import ReadPoint
 from .backends.gestaltdb_writes import FORMAT, StoredWrite, _verify_version
@@ -135,7 +135,9 @@ def current_commit(store, point: ReadPoint, graph_profile_fingerprint: str) -> i
                 latest = commit_id
             elif get_meta(temporal.commit_key(commit_id)) is not None:
                 break
-        if latest and temporal.get_temporal_commit(latest) is None:
+        # Verify the commit without detaching versions: status only needs
+        # visibility, not any node or edge payload.
+        if latest and temporal.get_temporal_commit_metadata(latest) is None:
             with _native_view(
                 store, ReadPoint(valid_time=datetime.now(), info_horizon=datetime.now()), None
             ) as (_, view):
@@ -160,6 +162,9 @@ class GestaltScopedReader:
         # pin. The reader owns the MVCC snapshot, so this memo cannot cross a
         # scope, pin or session; it dies (or is cleared) when the session ends.
         self.ontology_policy_memo: dict[str, object] = {}
+        # Single in-flight paginated selection on this immutable MVCC snapshot,
+        # cleared on the final page, on a new non-continuation read, or on close.
+        self._active_pages: PreparedPages | None = None
 
     @property
     def scope(self) -> ReadView:
@@ -174,6 +179,7 @@ class GestaltScopedReader:
         self._audit_cache.clear()
         self._audit_cache_bytes = 0
         self.ontology_policy_memo.clear()
+        self._active_pages = None
 
     def belongs_to(self, store) -> bool:
         """Whether this borrowed reader is bound to the given graph store."""
@@ -261,12 +267,7 @@ class GestaltScopedReader:
         ]
         return entities, relationships
 
-    def read(self, request: ContextRequest) -> ContextResult:
-        self._ensure(request)
-        if self._scope.is_empty:
-            if request.continuation is not None:
-                raise ValueError("Continuation offset outside empty selection")
-            return ContextResult.from_records(request=request, provider=READER_ARTIFACT)
+    def _select_records(self, request: ContextRequest):
         if (
             request.query.entity_ids is not None
             and request.query.relationship_ids is not None
@@ -313,10 +314,26 @@ class GestaltScopedReader:
                     item = None if record is None else evidence_from_entity(record)
                 if item is not None:
                     evidence.append(item)
-        entities, relationships, evidence, gaps = with_visible_evidence(
-            entities, relationships, evidence, self._scope
-        )
-        return page_records(
+        return with_visible_evidence(entities, relationships, evidence, self._scope)
+
+    def read(self, request: ContextRequest) -> ContextResult:
+        self._ensure(request)
+        if self._scope.is_empty:
+            if request.continuation is not None:
+                raise ValueError("Continuation offset outside empty selection")
+            return ContextResult.from_records(request=request, provider=READER_ARTIFACT)
+        if (
+            request.continuation is not None
+            and self._active_pages is not None
+            and request.model_copy(update={"continuation": None}) == self._active_pages.base_request
+        ):
+            page = self._active_pages.page(request)
+            if page.continuation is None:
+                self._active_pages = None
+            return page
+        self._active_pages = None
+        entities, relationships, evidence, gaps = self._select_records(request)
+        prepared = prepare_pages(
             request,
             READER_ARTIFACT,
             tuple(entities),
@@ -326,6 +343,10 @@ class GestaltScopedReader:
             read_bytes=None,
             gaps=gaps,
         )
+        page = prepared.page(request)
+        if page.continuation is not None:
+            self._active_pages = prepared
+        return page
 
     def _winner_maps(self, versions, *inclusions) -> tuple[dict, ...]:
         """One native pass selecting the winner per logical id under each policy.
