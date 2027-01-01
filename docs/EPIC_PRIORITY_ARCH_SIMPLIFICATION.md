@@ -51,8 +51,12 @@ browser workflows on the [pinned tf_gnns demo](../apps/repo_graph_explorer/READM
 not merged. The CI job uses the offline fixture. Index-free literal search
 ([#261](https://github.com/mylonasc/synirmos/issues/261)) now filters before
 capping results and opens captured citations without creating an index; 12 app
-tests and five browser workflows passed. Next: round-trip snapshot links and an
-explicit agent handoff export. This does not change #250.
+tests and five browser workflows passed; pushed as `6de526d`. Snapshot-pinned
+view links and a bounded node/source handoff ([#262](https://github.com/mylonasc/synirmos/issues/262))
+passed seven fixture and two real-repository browser workflows, including link
+rejection across independently built snapshots of the same commit and clipboard
+provenance checks on `tf_gnns`. Seven frontend unit tests passed. Next: review
+the branch and rerun the fixture job in CI. This does not change #250.
 
 **Integration branch:** `priority-api-simplifications` (planning baseline `9051be9`,
 Synirmos 0.6.1, GestaltDB 0.18.1). Treat target examples as proposals except where

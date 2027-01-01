@@ -113,6 +113,8 @@ def test_http_routes_graph_search_cypher_and_source(snapshot: Fixture, tmp_path:
             assert "Repo Graph Explorer" in get("/")
             summary = get("/api/summary")
             assert summary["graph"]["nodes"] > 0 and summary["index_ready"]
+            assert re.fullmatch(r"[0-9a-f]{64}", summary["snapshot_id"])
+            assert summary["snapshot_id"] == SnapshotSession(snapshot.workspace).snapshot_id
             schema = get("/api/schema")
             assert any(t["definition"] for t in schema["labels"])
             examples = get("/api/examples")

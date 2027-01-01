@@ -5,6 +5,7 @@ import type { GraphCanvasEdge, GraphCanvasNode } from "@studio-graph/types";
 import type { GraphEdge, GraphNode, Schema } from "../api";
 import { colorFor } from "./display";
 import { Hint } from "./Tooltip";
+import { CopyAction } from "./CopyAction";
 
 export type GraphData = {
   nodes: GraphNode[]; edges: GraphEdge[]; emptyMessage: string;
@@ -33,6 +34,8 @@ type Props = {
   onResetPage: () => void;
   onBack?: () => void;
   onOverview?: () => void;
+  shareLink?: string;
+  shareLabel: string;
 };
 
 export function GraphPanel({
@@ -53,6 +56,8 @@ export function GraphPanel({
   onResetPage,
   onBack,
   onOverview,
+  shareLink,
+  shareLabel,
 }: Props) {
   const [spotlight, setSpotlight] = useState("");
   const degrees = useMemo(() => {
@@ -115,6 +120,7 @@ export function GraphPanel({
         </div>
         {isLoading && <p className="status" role="status">Loading graph…</p>}
         {error && <p className="status error" role="alert">{error.message}</p>}
+        {shareLink && <CopyAction key={shareLink} label={shareLabel} prepare={() => shareLink} />}
         {filters && (
           <div className="graph-tools">
             <label>

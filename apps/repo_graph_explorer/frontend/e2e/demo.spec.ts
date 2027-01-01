@@ -1,6 +1,7 @@
 import { expect, test } from "@playwright/test";
 
-test("locate and inspect the TfGNNsMPNN class in the pinned tf_gnns snapshot", async ({ page }) => {
+test("locate and hand off the TfGNNsMPNN class in the pinned tf_gnns snapshot", async ({ page, context }) => {
+  await context.grantPermissions(["clipboard-read", "clipboard-write"]);
   await page.goto("/");
   await expect(page.getByRole("link", { name: "86e3c0db", exact: true })).toBeVisible();
   await page.getByRole("button", { name: "Cypher query", exact: true }).click();
@@ -23,6 +24,12 @@ test("locate and inspect the TfGNNsMPNN class in the pinned tf_gnns snapshot", a
   const reader = page.getByLabel("Pinned source reader");
   await expect(reader.getByLabel("Source lines")).toContainText("class TfGNNsMPNN");
   await expect(reader.getByRole("link", { name: "Open on GitHub" })).toHaveAttribute("href", /mylonasc\/tf_gnns\/blob\/86e3c0db83fa290d25169817423b9fd308ba058c\//);
+  await inspector.getByRole("button", { name: "Copy agent handoff" }).click();
+  await expect(inspector.getByText("Copied", { exact: true })).toBeVisible();
+  const packet = JSON.parse(await page.evaluate(() => navigator.clipboard.readText()));
+  expect(packet.snapshot.commit).toBe("86e3c0db83fa290d25169817423b9fd308ba058c");
+  expect(packet.source.text).toContain("class TfGNNsMPNN");
+  expect(packet.source.kind).toBe("preview");
 });
 
 test("page a high-degree file version without losing the anchor", async ({ page }) => {

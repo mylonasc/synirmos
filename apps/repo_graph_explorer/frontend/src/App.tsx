@@ -1,5 +1,5 @@
-import { useMemo, useRef, useState, type FormEvent } from "react";
-import { useQuery } from "@tanstack/react-query";
+import { useEffect, useMemo, useRef, useState, type FormEvent } from "react";
+import { QueryClient, QueryClientProvider, useQuery } from "@tanstack/react-query";
 import { BookOpen, Network, Search, Terminal } from "lucide-react";
 import { api, graphParams, type CypherResponse, type SearchParams } from "./api";
 import { CypherPanel } from "./components/CypherPanel";
@@ -9,12 +9,10 @@ import { SchemaPanel } from "./components/SchemaPanel";
 import { SearchPanel } from "./components/SearchPanel";
 import { Hint } from "./components/Tooltip";
 import { truncate } from "./components/display";
-import type { Citation, SourceLocation } from "./api";
+import type { Citation, SourceLocation, Summary } from "./api";
+import { directView, openViewLink, viewLink, type SavedView } from "./viewLinks";
 
-type View =
-  | { kind: "query"; search: string; title: string }
-  | { kind: "neighbors"; id: string; title: string; label: string; predicate: string; direction: string; cursor?: string }
-  | { kind: "projection"; title: string; data: GraphData };
+type View = SavedView | { kind: "projection"; title: string; data: GraphData };
 
 const overview: View = {
   kind: "query",
@@ -42,20 +40,38 @@ const buildSearch = (init: {
   return params.toString();
 };
 
-function Workspace() {
-  const summary = useQuery({ queryKey: ["summary"], queryFn: ({ signal }) => api.summary(signal) });
+function Workspace({ summary: s }: { summary: Summary }) {
   const schema = useQuery({ queryKey: ["schema"], queryFn: ({ signal }) => api.schema(signal) });
   const examples = useQuery({ queryKey: ["examples"], queryFn: ({ signal }) => api.examples(signal) });
 
   const [tab, setTab] = useState<"search" | "cypher">("search");
   const [draft, setDraft] = useState<SearchParams>({ q: "", mode: "", label: "", path_prefix: "", source_kind: "" });
   const [request, setRequest] = useState<SearchParams | null>(null);
-  const [view, setView] = useState<View>(overview);
+  const [initial] = useState(() => openViewLink(window.location.hash, s.snapshot_id));
+  const [view, setView] = useState<View>(initial && "view" in initial ? initial.view : overview);
+  const [linkError, setLinkError] = useState(initial && "error" in initial ? initial.error : "");
   const [history, setHistory] = useState<{ view: View; node: string | null }[]>([]);
   const navigationVersion = useRef(0);
-  const [selectedNode, setSelectedNode] = useState<string | null>(null);
+  const [selectedNode, setSelectedNode] = useState<string | null>(initial && "node" in initial ? initial.node : null);
   const [selectedEdge, setSelectedEdge] = useState<string | null>(null);
   const [source, setSource] = useState<{ location: SourceLocation; preview: boolean } | null>(null);
+
+  useEffect(() => {
+    function openLink() {
+      const linked = openViewLink(window.location.hash, s.snapshot_id);
+      setLinkError(linked && "error" in linked ? linked.error : "");
+      if (!linked || !("view" in linked)) return;
+      navigationVersion.current++;
+      setHistory([]);
+      setView(linked.view);
+      setSelectedNode(linked.node);
+      setSelectedEdge(null);
+      setSource(null);
+      setTab("search");
+    }
+    window.addEventListener("hashchange", openLink);
+    return () => window.removeEventListener("hashchange", openLink);
+  }, [s.snapshot_id]);
 
   const neighborSearch = view.kind === "neighbors" ? new URLSearchParams({
     id: view.id, label: view.label, predicate: view.predicate, direction: view.direction,
@@ -114,7 +130,7 @@ function Workspace() {
   }
 
   function showConnections(id: string, name?: string) {
-    navigate({ kind: "neighbors", id, title: `Direct connections of ${name || id}`, label: "", predicate: "", direction: "both" }, id);
+    navigate(directView(id, name || id), id);
   }
 
   function browseLabels(labels: string[]) {
@@ -199,7 +215,12 @@ function Workspace() {
     if (source) setSource({ location: source, preview: false });
   }
 
-  const s = summary.data;
+  function shareView(saved: SavedView, node: string | null) {
+    return viewLink(window.location.href, s.snapshot_id, saved, node);
+  }
+
+  const saved = view.kind === "projection" ? selectedNode ? directView(selectedNode) : null : view;
+  const savedLink = saved ? shareView(saved, selectedNode) : undefined;
   const repo = s?.github_url ? s.github_url.replace("https://github.com/", "") : s?.repository ?? "";
 
   return (
@@ -239,6 +260,7 @@ function Workspace() {
         </div>
       </header>
       <main>
+        {linkError && <p className="notice" role="alert">{linkError}</p>}
         <nav className="view-tabs" aria-label="Search mode">
           <button type="button" aria-pressed={tab === "search"} onClick={() => switchTab("search")}>
             <Search size={14} /> Full-text search
@@ -337,12 +359,16 @@ function Workspace() {
             onResetPage={() => pageTo()}
             onBack={history.length ? goBack : undefined}
             onOverview={view === overview ? undefined : () => navigate(overview)}
+            shareLink={savedLink}
+            shareLabel={view.kind === "projection" ? "Copy selected node link" : "Copy view link"}
           />
 
           <div className="side-panels">
             <Inspector
               nodeId={selectedNode}
               source={source}
+              snapshot={s}
+              nodeLink={selectedNode ? shareView(directView(selectedNode), selectedNode) : undefined}
               onCloseLocation={() => setSource(null)}
               onOpenNode={showConnections}
               onOpenSource={(location) => setSource({ location, preview: true })}
@@ -388,5 +414,13 @@ export function App() {
       </main>
     );
   }
-  return <Workspace key={summary.data.built_at} />;
+  return <SnapshotWorkspace key={summary.data.snapshot_id} summary={summary.data} />;
+}
+
+function SnapshotWorkspace({ summary }: { summary: Summary }) {
+  // A different snapshot must not reuse responses cached under the same node ID or path.
+  const [client] = useState(() => new QueryClient({
+    defaultOptions: { queries: { staleTime: Infinity, retry: false, refetchOnWindowFocus: false } },
+  }));
+  return <QueryClientProvider client={client}><Workspace summary={summary} /></QueryClientProvider>;
 }

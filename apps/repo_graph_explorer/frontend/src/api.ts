@@ -1,4 +1,5 @@
 export type Summary = {
+  snapshot_id: string;
   repository: string;
   kind: "git" | "directory";
   github_url: string | null;

@@ -15,6 +15,7 @@ import json
 import re
 from bisect import bisect_right
 from datetime import UTC, datetime
+from hashlib import sha256
 from pathlib import Path
 from time import perf_counter
 from urllib.parse import quote
@@ -57,6 +58,7 @@ class SnapshotSession:
     def __init__(self, workspace: Path) -> None:
         self.workspace = workspace.resolve(strict=True)
         self.manifest = load_manifest(self.workspace)
+        self.snapshot_id = sha256(json.dumps(self.manifest, sort_keys=True).encode()).hexdigest()
         self._ctx = None
         self._kb: KnowledgeBase | None = None
 
@@ -102,7 +104,7 @@ def summary(session: SnapshotSession) -> dict:
             "counts",
             "gaps",
         )
-    } | {"graph": session.manifest.get("graph_summary", {})}
+    } | {"snapshot_id": session.snapshot_id, "graph": session.manifest.get("graph_summary", {})}
 
 
 def vocabulary() -> tuple[list[dict], list[dict]]:

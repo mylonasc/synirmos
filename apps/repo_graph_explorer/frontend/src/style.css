@@ -58,6 +58,9 @@ select, .path-input { padding: .55rem .65rem; min-width: 0; }
 .primary:disabled { opacity: .55; cursor: wait; }
 
 .chips { display: flex; flex-wrap: wrap; gap: .35rem; margin: .35rem 0; }
+.copy-action { display: flex; flex-wrap: wrap; align-items: center; gap: .3rem; margin-bottom: .45rem; }
+.copy-action label, .copy-action textarea { width: 100%; }
+.copy-action textarea { display: block; background: #0b141f; border: 1px solid var(--border); border-radius: .35rem; padding: .4rem; }
 .chip { display: inline-flex; align-items: baseline; gap: .35rem; border: 1px solid var(--border); background: #0d1926; border-radius: .35rem; padding: .22rem .5rem; font-size: .73rem; color: #e2ebf7; }
 .chip:hover, button.chip:hover { border-color: var(--accent); }
 .chip .count { color: var(--muted); font: .65rem var(--mono); }

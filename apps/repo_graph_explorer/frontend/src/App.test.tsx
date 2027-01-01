@@ -5,6 +5,7 @@ import { App } from "./App";
 
 const commit = "abcdef0123456789abcdef0123456789abcdef01";
 const summary = {
+  snapshot_id: "a".repeat(64),
   repository: "/fixture/demo",
   kind: "git",
   github_url: null,
@@ -58,16 +59,24 @@ function mount() {
   );
 }
 
-function stubRoutes() {
+function stubRoutes(citationEnd = source.end_line) {
   vi.stubGlobal("fetch", async (url: string) => {
     const request = new URL(url, "http://localhost");
     if (request.pathname === "/api/summary") return Response.json(summary);
     if (request.pathname === "/api/schema") return Response.json(schema);
     if (request.pathname === "/api/examples") return Response.json(examples);
     if (request.pathname === "/api/subgraph") return Response.json(browse);
-    if (request.pathname === "/api/search") return Response.json(search);
+    if (request.pathname === "/api/search") return Response.json({
+      ...search,
+      citations: search.citations.map((citation) => ({ ...citation, source: { ...source, end_line: citationEnd } })),
+    });
     if (request.pathname === "/api/node") return Response.json(nodeDetail);
-    if (request.pathname === "/api/source") return Response.json({ ...source, text: "    \"\"\"Runs the pipeline.\"\"\"\n", truncated: false });
+    if (request.pathname === "/api/source") {
+      const start = Number(request.searchParams.get("start"));
+      const end = Number(request.searchParams.get("end"));
+      if (end - start >= 200) return Response.json({ error: "Request exceeded 200 lines" }, { status: 400 });
+      return Response.json({ ...source, start_line: start, end_line: end, text: '    """Runs the pipeline."""\n', truncated: false });
+    }
     if (request.pathname === "/api/cypher")
       return Response.json({
         columns: ["name"],
@@ -113,6 +122,21 @@ test("Cypher examples run read-only and project into the table", async () => {
   expect(await screen.findByRole("cell", { name: "Engine" })).toBeTruthy();
   const editor = screen.getByRole("textbox", { name: "Cypher query" });
   expect((editor as HTMLTextAreaElement).value).toContain("MATCH (c:Class)");
+});
+
+test("reads a citation longer than the source API page size in exact line ranges", async () => {
+  stubRoutes(220);
+  mount();
+  fireEvent.change(await screen.findByRole("searchbox", { name: "Search the repository" }), {
+    target: { value: "runs the pipeline" },
+  });
+  fireEvent.click(screen.getByRole("button", { name: "Search" }));
+  fireEvent.click((await screen.findByText('"""Runs the pipeline."""')).closest("button")!);
+  const reader = within(await screen.findByLabelText("Pinned source reader"));
+  expect(await reader.findByText(/Lines 5–204/)).toBeTruthy();
+  fireEvent.click(reader.getByRole("button", { name: "Next lines" }));
+  expect(await reader.findByText(/Lines 205–220/)).toBeTruthy();
+  expect((reader.getByRole("button", { name: "Next lines" }) as HTMLButtonElement).disabled).toBe(true);
 });
 
 test("shows a useful error when the snapshot cannot be opened", async () => {

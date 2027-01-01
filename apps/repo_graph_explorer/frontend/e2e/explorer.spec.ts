@@ -109,3 +109,68 @@ test("browse schema at a narrow viewport without horizontal page overflow", asyn
   await expect(page.getByRole("table")).toBeVisible();
   expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBeLessThanOrEqual(390);
 });
+
+test("copy a filtered graph view and reopen it only against its pinned snapshot", async ({ page, context }) => {
+  await context.grantPermissions(["clipboard-read", "clipboard-write"]);
+  await page.goto("/");
+  await page.getByRole("button", { name: "Cypher query", exact: true }).click();
+  await page.getByRole("button", { name: "Run Classes and their methods" }).click();
+  await page.getByRole("button", { name: "Inspect Engine (Class)" }).click();
+  const graph = page.getByRole("region", { name: "Graph navigation" });
+  await graph.getByRole("button", { name: "Explore connections" }).click();
+  await graph.getByLabel("Connected node type").selectOption("Method");
+  await graph.getByLabel("Connection relationship").selectOption("DEFINES");
+  await graph.getByLabel("Connection direction").selectOption("out");
+  await graph.getByRole("button", { name: "Copy view link" }).click();
+  await expect(graph.getByRole("status").getByText("Copied", { exact: true })).toBeVisible();
+  const link = new URL(await page.evaluate(() => navigator.clipboard.readText()));
+  const other = await context.newPage();
+  const cypherRequests: string[] = [];
+  other.on("request", (request) => { if (request.method() === "POST") cypherRequests.push(request.url()); });
+  await other.goto(link.href);
+  const restored = other.getByRole("region", { name: "Graph navigation" });
+  await expect(restored.getByLabel("Connected node type")).toHaveValue("Method");
+  await expect(restored.getByLabel("Connection relationship")).toHaveValue("DEFINES");
+  await expect(restored.getByLabel("Connection direction")).toHaveValue("out");
+  await expect(restored.getByRole("list", { name: "Graph links" })).toContainText("Engine → run");
+  await expect(other.getByRole("region", { name: "Inspector" }).getByRole("heading", { name: "Engine" })).toBeVisible();
+
+  // The fallback fixture has the same Git commit but is a different snapshot.
+  const pinnedReads: string[] = [];
+  other.on("request", (request) => {
+    if (/\/api\/(neighborhood|node)\?/.test(request.url())) pinnedReads.push(request.url());
+  });
+  link.port = String(Number(link.port) + 1);
+  await other.goto(link.href);
+  await expect(other.getByRole("alert")).toContainText("belongs to a different snapshot");
+  await expect(restored.getByText(/Repository structure/)).toBeVisible();
+  await expect(restored.getByLabel("Connected node type")).toHaveCount(0);
+  expect(cypherRequests).toEqual([]);
+  expect(pinnedReads).toEqual([]);
+});
+
+test("copy an agent handoff with the open citation and stable graph identity", async ({ page, context }) => {
+  await context.grantPermissions(["clipboard-read", "clipboard-write"]);
+  await page.goto("/");
+  await page.getByRole("searchbox", { name: "Search the repository" }).fill("engine pipeline");
+  await page.getByRole("button", { name: "Search", exact: true }).click();
+  await page.getByRole("region", { name: "Search results" }).getByRole("button", { name: /Runs the pipeline/ }).click();
+  const inspector = page.getByRole("region", { name: "Inspector" });
+  await expect(inspector.getByLabel("Pinned source reader").getByText(/Lines 5–5/)).toBeVisible();
+  await inspector.getByRole("button", { name: "Copy agent handoff" }).click();
+  await expect(inspector.getByRole("status").getByText("Copied", { exact: true })).toBeVisible();
+  const packet = JSON.parse(await page.evaluate(() => navigator.clipboard.readText()));
+  expect(packet).toMatchObject({
+    format: "synirmos.repo-node-handoff.v1",
+    node: { name: "Engine", labels: ["Class"], path: "src/pkg/core.py", line: 4 },
+    source: { path: "src/pkg/core.py", start_line: 5, end_line: 5, kind: "citation", truncated: false,
+      text: '    """Runs the pipeline."""\n' },
+  });
+  expect(packet.source.commit).toBe(packet.snapshot.commit);
+  const params = new URLSearchParams(new URL(packet.view_url).hash.slice(1));
+  expect(params.get("snapshot")).toBe(packet.snapshot.id);
+  expect(params.get("node")).toBe(packet.node.id);
+  expect(packet.direct_links.outgoing.links).toEqual(expect.arrayContaining([
+    expect.objectContaining({ predicate: "DEFINES", name: "run" }),
+  ]));
+});

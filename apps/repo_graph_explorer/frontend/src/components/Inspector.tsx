@@ -2,7 +2,9 @@ import { useState } from "react";
 import { useQuery } from "@tanstack/react-query";
 import { ExternalLink, FileCode2, X } from "lucide-react";
 import { api } from "../api";
-import type { SourceLocation } from "../api";
+import type { SourceLocation, Summary } from "../api";
+import { nodeHandoff, type OpenSource } from "../handoff";
+import { CopyAction } from "./CopyAction";
 import { cellText } from "./display";
 import { Hint } from "./Tooltip";
 
@@ -10,13 +12,15 @@ const INTERNAL_KEYS = /^(prov_|evidence|source_key|_)/;
 
 type Props = {
   nodeId: string | null;
-  source: { location: SourceLocation; preview: boolean } | null;
+  source: OpenSource | null;
+  snapshot: Summary;
+  nodeLink?: string;
   onCloseLocation: () => void;
   onOpenNode: (id: string, name?: string) => void;
   onOpenSource: (location: SourceLocation) => void;
 };
 
-export function Inspector({ nodeId, source, onCloseLocation, onOpenNode, onOpenSource }: Props) {
+export function Inspector({ nodeId, source, snapshot, nodeLink, onCloseLocation, onOpenNode, onOpenSource }: Props) {
   const node = useQuery({
     queryKey: ["node", nodeId],
     enabled: !!nodeId,
@@ -25,6 +29,7 @@ export function Inspector({ nodeId, source, onCloseLocation, onOpenNode, onOpenS
 
   const fileSource = node.data?.source_preview;
   const properties = node.data?.properties;
+  const detail = node.data;
   const name = [properties?.name, properties?.path, properties?.qualname].find((value) => typeof value === "string" && value);
 
   return (
@@ -39,9 +44,13 @@ export function Inspector({ nodeId, source, onCloseLocation, onOpenNode, onOpenS
         )}
         {nodeId && node.isFetching && <p className="status">Reading node detail…</p>}
         {node.error && <p className="status error">{node.error.message}</p>}
-        {node.data && (
+        {detail && (
           <>
             {typeof name === "string" && <h3 className="inspector-name">{name}</h3>}
+            {nodeLink && (
+              <CopyAction key={`${nodeLink}/${JSON.stringify(source)}`} label="Copy agent handoff"
+                prepare={() => nodeHandoff(snapshot, detail, nodeLink, source)} />
+            )}
             <table className="kv">
               <tbody>
                 {Object.entries(node.data.properties)

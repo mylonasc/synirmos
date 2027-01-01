@@ -105,6 +105,20 @@ instead shows a bounded multi-hop traversal. **Back** restores the previous view
 and selected node; **Overview** returns to the repository structure. **Schema** lists
 the labels and relationship types and lets you start a new browse by label.
 
+**Share a view or hand it to an agent.** Use **Copy view link** to reopen the
+browse or direct-connection scope, page, and selected node. Serve the same
+snapshot on the receiving machine; a link aimed at a different snapshot is
+rejected even if it has the same Git commit. Adjust the loopback port if needed.
+A Cypher projection can share a selected node's direct connections, but the URL
+never includes or runs the query. Existing snapshots need no rebuild.
+
+**Copy agent handoff** in the inspector produces versioned JSON with the
+snapshot and node IDs, a view link, up to 12 direct links per direction, and the
+first 40 lines of the open citation or node preview, if available. The packet
+marks excerpts and link lists that were shortened. It may include repository
+paths and captured source code; review it before sending it to another person or
+agent. The app copies locally and does not send the packet anywhere.
+
 ## Ingestion timing ([#89](https://github.com/mylonasc/synirmos/issues/89))
 
 Run `uv run python -m apps.repo_graph_explorer.trace_ingest` from the project root
@@ -171,6 +185,8 @@ query `MATCH (c:Class {name: 'TfGNNsMPNN'}) RETURN id(c) AS node_id, c.path AS p
 Use the path to distinguish the two implementations, inspect the class, choose
 **Explore connections → Method → DEFINES**, and preview its pinned Python source.
 The GitHub link should point to the snapshot SHA, not the branch tip.
+Use **Copy agent handoff** to inspect the same commit, class, and captured
+source in the copied JSON.
 
 ### Usability review
 
@@ -189,7 +205,5 @@ The GitHub link should point to the snapshot SHA, not the branch tip.
 - The index-free fallback previously ignored filters and returned ungrounded
   passages. Real HTTP and Chromium tests now verify scope, exact captured source,
   and search without an index ([#261](https://github.com/mylonasc/synirmos/issues/261)).
-- Next: make graph/selection state shareable with snapshot-pinned URLs and offer
-  a copyable, structured node-and-source packet for an agent handoff. For bigger
-  repositories, profile high-degree connection reads and dense graph rendering
-  before increasing page sizes.
+- For bigger repositories, profile high-degree connection reads and dense graph
+  rendering before increasing page sizes.
