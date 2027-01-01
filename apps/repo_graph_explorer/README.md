@@ -156,6 +156,47 @@ two extra reads per intervening commit. The new-ID control stayed at five calls.
 This is the original baseline; see [#250](https://github.com/mylonasc/synirmos/issues/250)
 for subsequent pinned-session and horizon-read optimizations and remaining work.
 
+### `langchain-ollie` replay on Synirmos 0.7.4
+
+Commit `aee744f99b1e51726f2ec045fd47dd77d06fbf24`; CPython 3.11.14, GestaltDB
+0.18.5, fresh LMDB, and a local Git cache (no network clone). With 20 Git
+commits and the hybrid index enabled, the build took 101.95 s: 61.85 s ingesting
+97 parsed files, 32.73 s ingesting history, 5.82 s indexing, 0.41 s parsing
+source, and 1.14 s for everything else. Git history selection and diffs took
+0.06 s of that remainder. This was one wall-clock run, not a throughput target.
+Counts, graph census, gaps, index readiness, and all captured blob IDs matched
+the original `/tmp/ollie` snapshot. Median file ingest rose from 0.11 s for the
+first 20 files to 1.27 s for the last 20; file sizes and graph shapes also vary.
+With `--commits 0 --no-index`, a second run took 63.90 s and kept the same
+captured files, at the cost of history queries and hybrid search.
+One matching run with `GESTALTDB_EXPERIMENTAL_TEMPORAL_CATALOG=1` took 47.67 s
+with the same census, gaps, and blobs. This is an opt-in experiment, not a
+recommendation to change the default.
+
+The [fixed-size ingestion probe](../../scripts/experiments/ingest_history_probe.py)
+still shows history-dependent work on 0.18.5: one new File took a median of
+17.87 ms after one wide commit (267 envelope decodes) and 16.00 ms after 34
+narrow commits (176 decodes). The wide **update** median was 28.93 ms with
+270 decodes, matching the work count from the 0.18.5 release probe. Unlike the
+repository run, each case holds the incoming batch size at one File.
+
+Use Python 3.12 or 3.13 for repositories using Python 3.12 syntax; the Python
+parser uses the running interpreter's AST. On this repository a fresh Python
+3.13 run eliminated four `python-syntax` gaps and produced 256 more entities
+and 38 more passages. Use the same interpreter when comparing timings.
+
+To replay without counting clone time, point `source` at a local checkout or
+bare clone containing the pinned commit. Omit `--no-index` to measure the hybrid
+index; change `--commits 0` to `--commits 20` to include the history phase.
+
+```bash
+source=/path/to/langchain-ollie
+output=$(mktemp -d)/snapshot
+uv run --locked --extra rag python -m apps.repo_graph_explorer \
+  "$source" --ref aee744f99b1e51726f2ec045fd47dd77d06fbf24 \
+  --workspace "$output" --commits 0 --no-index --build-only
+```
+
 ## Develop and test
 
 Keep the backend on 8791 and run `npm --prefix apps/repo_graph_explorer/frontend run dev`
