@@ -5,6 +5,27 @@ available on PyPI.
 
 ## [Unreleased]
 
+## [0.7.3] - 2027-01-01
+
+### Performance
+
+- Require GestaltDB `0.18.4` (`gestaltdb[lmdb,arrow]>=0.18.4,<0.19`), picking up
+  targeted single-version snapshot decoding, MVCC sequence-verified view-prefix
+  reuse, and faster detached payload cloning (#250, #231, #248).
+- Batch write-admission destination and relationship-endpoint history lookups via
+  `iter_node_versions_batch` / `iter_edge_versions_batch` in
+  `GestaltGraphWriter` (`_Admission.prefetch_destinations`), reducing wide-update
+  ingestion median by 24.0% (`48.29 → 36.70 ms`, `783 → 526` decodes) and
+  deep-update ingestion median by 29.7% default (`26.35 → 18.52 ms`,
+  `347 → 182` decodes) and 43.9% with the opt-in writer catalog (`18.09 →
+  10.15 ms`, `186 → 21` decodes) (#250, #248, #254).
+- Batch targeted entity, relationship, directed peer, and evidence history
+  lookups via `iter_node_versions_batch` / `iter_edge_versions_batch` in
+  `GestaltScopedReader` and `range_reads`, replacing the 0.7.2 per-id
+  commit-locality workaround and cutting 1,000-specimen warm ABox hydration
+  median by 40.0% (`176.19 → 105.67 ms`, `2,026 → 318` decodes, `118 → 4`
+  payload copies) and unified search by 35.3% (`186.97 → 120.96 ms`) (#231).
+
 ## [0.7.2] - 2027-01-01
 
 ### Performance

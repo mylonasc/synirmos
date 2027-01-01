@@ -337,16 +337,16 @@ wheels = [
 
 [[package]]
 name = "gestaltdb"
-version = "0.18.3"
+version = "0.18.4"
 source = { registry = "https://pypi.org/simple" }
 dependencies = [
     { name = "lark" },
     { name = "numpy", version = "2.4.6", source = { registry = "https://pypi.org/simple" }, marker = "python_full_version < '3.12'" },
     { name = "numpy", version = "2.5.5", source = { registry = "https://pypi.org/simple" }, marker = "python_full_version >= '3.12'" },
 ]
-sdist = { url = "https://files.pythonhosted.org/packages/f7/74/d1529293d9c9c04de97dfc8a4b39d908f7a2c4ea93e51e3e6097896b6750/gestaltdb-0.18.3.tar.gz", hash = "sha256:2ded5145ef552e09303af5d6d001b5fd72ec6a7605a3235839ee7fb525ac55e6", size = 1138844, upload-time = "2026-12-30T21:29:49.598Z" }
+sdist = { url = "https://files.pythonhosted.org/packages/c6/6a/2ec1621b41d53be040a9b5550e744b3493c614b9136c7f37a3c78cd2807e/gestaltdb-0.18.4.tar.gz", hash = "sha256:d896816efd5b3024fdb9f41ee9141a81c76b8434afd61cb32e7dac31ad62dd1e", size = 1153328, upload-time = "2027-01-01T15:08:02.96Z" }
 wheels = [
-    { url = "https://files.pythonhosted.org/packages/de/46/4dfeb1fbbcdf8178bb99a254e1cd816d1c6a3aca569181b0cdfd9f2d3c49/gestaltdb-0.18.3-py3-none-any.whl", hash = "sha256:98910530a30528cdd4925959f8f7ffa21a00878e562cc1ae2d30d3cece40b5fc", size = 818107, upload-time = "2026-12-30T21:29:47.596Z" },
+    { url = "https://files.pythonhosted.org/packages/1e/e8/b57a8da9c4a4b9f2735dea2459d5cc40aff3a5c0ee7d982007b5cd17027c/gestaltdb-0.18.4-py3-none-any.whl", hash = "sha256:ce1cdd11f3cffdb64070fe5a3eabd951b7c0e0b91928d95e607f90bae648e80b", size = 826479, upload-time = "2027-01-01T15:08:01.588Z" },
 ]
 
 [package.optional-dependencies]
@@ -1966,7 +1966,7 @@ wheels = [
 
 [[package]]
 name = "synirmos"
-version = "0.7.2"
+version = "0.7.3"
 source = { editable = "../../" }
 dependencies = [
     { name = "gestaltdb", extra = ["arrow", "lmdb"] },
@@ -1985,7 +1985,7 @@ dependencies = [
 
 [package.metadata]
 requires-dist = [
-    { name = "gestaltdb", extras = ["lmdb", "arrow"], specifier = ">=0.18.3,<0.19" },
+    { name = "gestaltdb", extras = ["lmdb", "arrow"], specifier = ">=0.18.4,<0.19" },
     { name = "gliner", marker = "extra == 'gliner-relex'", specifier = ">=0.2.30,<0.3" },
     { name = "gliner2", extras = ["local"], marker = "extra == 'gliner'", specifier = ">=2.2,<3" },
     { name = "httpx", specifier = ">=0.27,<1" },

@@ -3,7 +3,7 @@
 from __future__ import annotations
 
 from collections import OrderedDict
-from collections.abc import Mapping
+from collections.abc import Mapping, Sequence
 from contextlib import ExitStack, contextmanager
 from datetime import datetime
 from sys import getsizeof
@@ -157,7 +157,6 @@ class GestaltScopedReader:
         self._audit_cache_bytes = 0
         self._audit_hits = 0
         self._audit_misses = 0
-        self._targeted_evidence: dict[str, object] | None = None
         # Exact pinned-ontology policies verified against this session's fixed
         # pin. The reader owns the MVCC snapshot, so this memo cannot cross a
         # scope, pin or session; it dies (or is cleared) when the session ends.
@@ -213,105 +212,38 @@ class GestaltScopedReader:
             raise ValueError("request scope differs from the pinned session scope")
         self.capabilities.require(request.scope.limits)
 
-    def _collect_targeted_with_locality(
-        self, edge_ids: list[str], request: ContextRequest, loaded_evidence: dict[str, object]
-    ) -> tuple[list[EntityRecord], list[RelationshipRecord]]:
-        """Resolve targeted records in commit-local groups to avoid cache thrashing.
-
-        Loading a relationship together with its evidence and endpoints (and each
-        entity together with its evidence) keeps records written in the same commit
-        hot in GestaltDB's bounded commit cache without cross-call memoization.
-        """
-        query = request.query
-        assert query.entity_ids is not None
-        requested_eids = set(query.entity_ids)
-        loaded_entities: dict[str, EntityRecord | None] = {}
-
-        def load_evidence(ev_ids: tuple[str, ...]) -> None:
-            for ev_id in ev_ids:
-                if ev_id not in loaded_evidence:
-                    loaded_evidence[ev_id] = self._evidence_at_cutoff(ev_id)
-
-        def load_entity(eid: str) -> EntityRecord | None:
-            if eid not in loaded_entities:
-                rec, _ = self._node_winner(eid, includes=request.includes)
-                if rec is not None and self._keep_entity(rec, request):
-                    loaded_entities[eid] = rec
-                    load_evidence(rec.evidence_ids)
-                else:
-                    loaded_entities[eid] = None
-            return loaded_entities[eid]
-
-        relationships: list[RelationshipRecord] = []
-        for edge_id in edge_ids:
-            rel, _ = self._edge_winner(edge_id, includes=request.includes)
-            if rel is None or not request.admits_relationship(rel):
-                continue
-            if query.predicate_ids is not None and rel.predicate_id not in query.predicate_ids:
-                continue
-            if rel.source_id not in requested_eids or rel.target_id not in requested_eids:
-                continue
-            load_evidence(rel.evidence_ids)
-            src = load_entity(rel.source_id)
-            dst = load_entity(rel.target_id)
-            if src is not None and dst is not None:
-                relationships.append(rel)
-
-        for eid in sorted(requested_eids):
-            load_entity(eid)
-
-        entities = [
-            loaded_entities[eid]
-            for eid in sorted(loaded_entities)
-            if loaded_entities[eid] is not None
-        ]
-        return entities, relationships
-
     def _select_records(self, request: ContextRequest):
-        if (
-            request.query.entity_ids is not None
-            and request.query.relationship_ids is not None
-            and request.query.direction == "any"
-        ):
-            loaded_evidence: dict[str, object] = {}
-            self._targeted_evidence = loaded_evidence
-            try:
-                entities, relationships = self._collect_relationships(
-                    sorted(request.query.relationship_ids), request, []
-                )
-            finally:
-                self._targeted_evidence = None
-            needed = {i for item in (*entities, *relationships) for i in item.evidence_ids}
+        evidence_winners = None
+        if request.query.entity_ids is None:
+            # A full-scope discovery pass selects every node winner in that same
+            # pass; the per-id history lookups this replaces re-decoded the same
+            # versions and re-entered the native index-freshness gate per id.
+            node_winners, evidence_winners = self._node_winner_maps(request)
+            entities = self._admit_entities(node_winners, request)
+        else:
+            entities = self._collect_entities(sorted(request.query.entity_ids), request)
+        if request.query.relationship_ids is None:
+            entities, relationships = self._admit_relationships(
+                self._edge_winner_map(), request, entities
+            )
+        else:
+            entities, relationships = self._collect_relationships(
+                sorted(request.query.relationship_ids), request, entities
+            )
+        needed = sorted({i for item in (*entities, *relationships) for i in item.evidence_ids})
+        evidence = []
+        if evidence_winners is None:
+            evidence_by_id = self._evidence_batch_at_cutoff(needed)
             evidence = [
-                ev for ev_id in sorted(needed) if (ev := loaded_evidence.get(ev_id)) is not None
+                item
+                for evidence_id in needed
+                if (item := evidence_by_id.get(evidence_id)) is not None
             ]
         else:
-            evidence_winners = None
-            if request.query.entity_ids is None:
-                # A full-scope discovery pass selects every node winner in that same
-                # pass; the per-id history lookups this replaces re-decoded the same
-                # versions and re-entered the native index-freshness gate per id.
-                node_winners, evidence_winners = self._node_winner_maps(request)
-                entities = self._admit_entities(node_winners, request)
-            else:
-                entities = self._collect_entities(sorted(request.query.entity_ids), request)
-            if request.query.relationship_ids is None:
-                entities, relationships = self._admit_relationships(
-                    self._edge_winner_map(), request, entities
-                )
-            else:
-                entities, relationships = self._collect_relationships(
-                    sorted(request.query.relationship_ids), request, entities
-                )
-            needed = {i for item in (*entities, *relationships) for i in item.evidence_ids}
-            evidence = []
-            for evidence_id in sorted(needed):
-                if evidence_winners is None:
-                    item = self._evidence_at_cutoff(evidence_id)
-                else:
-                    winner = evidence_winners.get(evidence_id)
-                    record = None if winner is None else _materialize(*winner)
-                    item = None if record is None else evidence_from_entity(record)
+            for evidence_id in needed:
+                winner = evidence_winners.get(evidence_id)
+                record = None if winner is None else _materialize(*winner)
+                item = None if record is None else evidence_from_entity(record)
                 if item is not None:
                     evidence.append(item)
         return with_visible_evidence(entities, relationships, evidence, self._scope)
@@ -454,11 +386,8 @@ class GestaltScopedReader:
     def _collect_relationships(
         self, edge_ids, request: ContextRequest, entities
     ) -> tuple[list, list]:
-        if self._targeted_evidence is not None:
-            return self._collect_targeted_with_locality(edge_ids, request, self._targeted_evidence)
-        raw_relationships = [
-            self._edge_winner(edge_id, includes=request.includes)[0] for edge_id in edge_ids
-        ]
+        winners = self._edge_winners_batch(edge_ids, includes=request.includes)
+        raw_relationships = [winners.get(edge_id) for edge_id in edge_ids]
         return self._select_relationships(raw_relationships, request, entities)
 
     def _select_relationships(
@@ -484,6 +413,8 @@ class GestaltScopedReader:
             if query.entity_ids is not None
             else ({request.subject_id} if request.subject_id in entity_map else set())
         )
+        pending: list[tuple[RelationshipRecord, str]] = []
+        missing_peers: list[str] = []
         for record in raw_relationships:
             if record is None or not request.admits_relationship(record):
                 continue
@@ -500,7 +431,15 @@ class GestaltScopedReader:
             if peer_id in entity_map:
                 kept.append(record)
             elif query.entity_ids is not None:
-                peer, _ = self._node_winner(peer_id, includes=request.includes)
+                pending.append((record, peer_id))
+                missing_peers.append(peer_id)
+        if pending:
+            peers = self._node_winners_batch(missing_peers, includes=request.includes)
+            for record, peer_id in pending:
+                if peer_id in entity_map:
+                    kept.append(record)
+                    continue
+                peer = peers.get(peer_id)
                 if (
                     peer is not None
                     and "Evidence" not in peer.labels
@@ -511,9 +450,10 @@ class GestaltScopedReader:
         return sorted(entity_map.values(), key=lambda e: e.entity_id), kept
 
     def _collect_entities(self, node_ids, request) -> list:
+        winners = self._node_winners_batch(node_ids, includes=request.includes)
         kept = []
         for logical_id in node_ids:
-            record, _ = self._node_winner(logical_id, includes=request.includes)
+            record = winners.get(logical_id)
             if record is not None and self._keep_entity(record, request):
                 kept.append(record)
         return kept
@@ -563,6 +503,39 @@ class GestaltScopedReader:
             raise ReadIntegrityError("native version and neutral audit disagree") from exc
         return audit
 
+    def _winners_batch(self, versions, *, includes=None) -> dict:
+        includes = self._scope.includes if includes is None else includes
+        best: dict[str, tuple[tuple, StoredWrite, str]] = {}
+        for logical_id, version in versions:
+            audit = self._audit(version)
+            write = audit.write
+            if not includes(write.visibility):
+                continue
+            candidate = _winner_key(write.visibility.timing, version)
+            current = best.get(logical_id)
+            if current is None or candidate > current[0]:
+                best[logical_id] = (candidate, audit, version.version_id)
+        return {
+            logical_id: _materialize(audit, version_id)
+            for logical_id, (_, audit, version_id) in best.items()
+        }
+
+    def _node_winners_batch(
+        self, logical_ids: Sequence[str], *, includes=None
+    ) -> dict[str, EntityRecord | None]:
+        unique = tuple(dict.fromkeys(logical_ids))
+        if not unique:
+            return {}
+        return self._winners_batch(self._view.iter_node_versions_batch(unique), includes=includes)
+
+    def _edge_winners_batch(
+        self, edge_ids: Sequence[str], *, includes=None
+    ) -> dict[str, RelationshipRecord | None]:
+        unique = tuple(dict.fromkeys(edge_ids))
+        if not unique:
+            return {}
+        return self._winners_batch(self._view.iter_edge_versions_batch(unique), includes=includes)
+
     def _winner(self, versions, *, includes=None):
         includes = self._scope.includes if includes is None else includes
         winner, key, count = None, None, 0
@@ -580,12 +553,14 @@ class GestaltScopedReader:
     def _node_winner(self, logical_id: str, *, includes=None) -> tuple[EntityRecord | None, int]:
         return self._winner(self._view.iter_node_versions(logical_id), includes=includes)
 
-    def _edge_winner(self, edge_id: str, *, includes=None) -> tuple[RelationshipRecord | None, int]:
-        return self._winner(self._view.iter_edge_versions(edge_id), includes=includes)
-
-    def _evidence_at_cutoff(self, evidence_id: str):
-        record, _ = self._node_winner(evidence_id, includes=self._scope.includes_evidence)
-        return None if record is None else evidence_from_entity(record)
+    def _evidence_batch_at_cutoff(self, evidence_ids: Sequence[str]) -> dict[str, object]:
+        records = self._node_winners_batch(evidence_ids, includes=self._scope.includes_evidence)
+        return {
+            evidence_id: (
+                None if (rec := records.get(evidence_id)) is None else evidence_from_entity(rec)
+            )
+            for evidence_id in evidence_ids
+        }
 
     def changed_ids_since(
         self, prev_commit: int

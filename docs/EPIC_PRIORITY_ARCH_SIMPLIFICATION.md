@@ -22,12 +22,16 @@ The [0.18.3 integration](https://github.com/mylonasc/synirmos/pull/252),
 read-side readiness copy removal ([#253](https://github.com/mylonasc/synirmos/pull/253)),
 bounded same-pin ABox indexing ([#256](https://github.com/mylonasc/synirmos/pull/256),
 closing [#255](https://github.com/mylonasc/synirmos/issues/255)), and commit-local
-targeted hydration ([#257](https://github.com/mylonasc/synirmos/pull/257)) are
-merged on `main` and packaged in `0.7.2`. Remaining 100k warm-search latency
+targeted hydration ([#257](https://github.com/mylonasc/synirmos/pull/257)) shipped
+in `0.7.2`. `0.7.3` adopts GestaltDB `0.18.4` (`iter_node_versions_batch` /
+`iter_edge_versions_batch`, targeted snapshot decoding, and MVCC view-prefix
+reuse) across write admission, targeted reads, and range reads, cutting 1,000-specimen
+warm ABox hydration by 40% (`176.19 → 105.67 ms`, `2,026 → 318` decodes) and
+deep-update ingestion by 30–44%. Remaining 100k warm-search SLO validation
 ([#231](https://github.com/mylonasc/synirmos/issues/231)), write-admission
-horizon overhead ([#248](https://github.com/mylonasc/synirmos/issues/248)), and
+horizon tuning ([#248](https://github.com/mylonasc/synirmos/issues/248)), and
 fresh-workspace seeding ([#254](https://github.com/mylonasc/synirmos/issues/254))
-remain open pending upstream GestaltDB work (`#622`, `#627`, `#630`, `#635`, `#636`).
+stay tracked under `#250`.
 
 **Integration branch:** `priority-api-simplifications` (planning baseline `9051be9`,
 Synirmos 0.6.1, GestaltDB 0.18.1). Treat target examples as proposals except where
