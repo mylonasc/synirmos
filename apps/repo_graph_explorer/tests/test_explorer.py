@@ -215,6 +215,61 @@ def test_build_progress_events_are_ordered_and_counted(snapshot: Fixture):
     )
 
 
+def test_index_free_http_search_applies_scope_and_reads_pinned_bytes(tmp_path: Path):
+    repo = make_repo(tmp_path / "fixture")
+    workspace = tmp_path / "no-index"
+    assert main([str(repo), "--workspace", str(workspace), "--no-index", "--build-only"]) == 0
+    assert not (workspace / "kb" / "index").exists()
+    with make_server(workspace, port=0) as server:
+        thread = Thread(target=server.serve_forever, daemon=True)
+        thread.start()
+
+        def get(route, **params):
+            with urlopen(
+                f"http://127.0.0.1:{server.server_port}{route}?{urlencode(params)}", timeout=20
+            ) as response:
+                return json.load(response)
+
+        try:
+            summary = get("/api/summary")
+            assert not summary["index_ready"] and summary["embeddings"] is None
+            scoped = get(
+                "/api/search",
+                q="pipeline",
+                label="Class",
+                path_prefix="src/pkg/",
+                source_kind="code",
+                top_k=1,
+            )
+            assert scoped["mode"] == "cypher-contains" and not scoped["entities"]
+            (passage,) = scoped["passages"]
+            owner = get("/api/node", id=passage["owner_id"])
+            assert owner["properties"]["name"] == "Engine"
+            (citation,) = scoped["citations"]
+            assert passage["citation_ids"] == [citation["evidence_id"]]
+            location = citation["source"]
+            assert (location["path"], location["start_line"], location["end_line"]) == (
+                "src/pkg/core.py",
+                5,
+                5,
+            )
+            source = get("/api/source", path=location["path"], start=5, end=5)
+            assert source["commit"] == summary["commit"]
+            assert source["text"] == '    """Runs the pipeline."""\n'
+            for filters in [{"source_kind": "docs"}, {"path_prefix": "docs/"}, {"label": "Folder"}]:
+                assert get("/api/search", q="pipeline", **filters)["status"] == "empty"
+            broad = get("/api/search", q="pipeline")
+            assert len(broad["passages"]) == 1
+            literal = get("/api/search", q="core", label="File", source_kind="code")
+            assert [entity["name"] for entity in literal["entities"]] == ["src/pkg/core.py"]
+            assert len(get("/api/search", q=".py", label="File")["entities"]) == 2
+            assert len(get("/api/search", q=".py", label="File", top_k=1)["entities"]) == 1
+        finally:
+            server.shutdown()
+            server.session.close()
+    assert not (workspace / "kb" / "index").exists(), "fallback must not repair or build an index"
+
+
 def test_cli_prints_progress_logs(snapshot: Fixture, tmp_path: Path, capsys):
     out_ws = tmp_path / "cli-ws"
     assert main([str(snapshot.repo), "--workspace", str(out_ws), "--build-only"]) == 0

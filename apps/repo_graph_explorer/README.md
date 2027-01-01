@@ -30,6 +30,7 @@ Useful flags:
 - `--build-only` stop after building; `--serve-only` / `--reuse` skip the build
   and serve the completed snapshot in `--workspace`.
 - `--port`, `--clone-depth` control the server and shallow URL clones.
+- `--no-index` skips building the hybrid index and uses literal search.
 - The build streams timestamped progress lines — clone, listing, folder tree,
   per-file parsing, each commit, and the hybrid index sync — so long runs never
   look stuck. `--quiet` keeps only the phase summaries.
@@ -72,7 +73,7 @@ handles larger graphs. Set it higher only to avoid stopping mid-build.
   original clone. `snapshot.json` pins the commit and file→blob map.
 - **Hybrid index:** LanceDB BM25 + offline 32-dim hash vectors (no external
   model service). Without the `rag` extra the app still runs; search falls back
-  to Cypher text matching and the UI says so.
+  to literal Cypher text matching and the UI says so. No index is created on read.
 
 ## Search and Cypher
 
@@ -80,6 +81,11 @@ handles larger graphs. Set it higher only to avoid stopping mid-build.
 related entities) returns entities and passages; clicking a passage opens the
 pinned source reader with real line numbers and, for GitHub snapshots, a link
 to the exact blob at that commit. Filters: label, path prefix, mode.
+If the index is unavailable, label, path prefix and API `source_kind` still
+apply before the limit. A passage can match the selected label through its owner
+(or as `Chunk`). The fallback searches names, paths and passage text literally;
+it does not provide BM25, vector ranking, or graph expansion. Use the same search
+form on a snapshot built with `--no-index` to try it. Older snapshots work unchanged.
 
 **Cypher** runs against the native GestaltDB subset (`kb.cypher` rejects write
 clauses at both the app guard and the library). In the workbench, click an
@@ -142,8 +148,9 @@ npm --prefix apps/repo_graph_explorer/frontend run test:e2e
 ```
 
 Playwright builds the production bundle, ingests a temporary two-commit Git
-fixture, and drives the real HTTP server without mocks. Set `EXPLORER_E2E_PORT`
-if port 8797 is busy. Traces and screenshots are saved on failure.
+fixture with and without the index, and drives real HTTP servers without mocks.
+Set `EXPLORER_E2E_PORT` if ports 8797 and 8798 are busy. Traces and screenshots
+are saved on failure.
 
 ### Real-repository demo
 
@@ -179,8 +186,9 @@ The GitHub link should point to the snapshot SHA, not the branch tip.
 - The first production-browser run caught a search crash the mocked test did not:
   Synirmos returns a string for `why`, but the UI called `.join()` on it. Both the
   hybrid and fallback UI contracts now use a string.
-- Index-free search still has incomplete filter and citation coverage; use the
-  `rag` extra for the verified workflow. Tracked in [#261](https://github.com/mylonasc/synirmos/issues/261).
+- The index-free fallback previously ignored filters and returned ungrounded
+  passages. Real HTTP and Chromium tests now verify scope, exact captured source,
+  and search without an index ([#261](https://github.com/mylonasc/synirmos/issues/261)).
 - Next: make graph/selection state shareable with snapshot-pinned URLs and offer
   a copyable, structured node-and-source packet for an agent handoff. For bigger
   repositories, profile high-degree connection reads and dense graph rendering

@@ -263,9 +263,9 @@ function Workspace() {
               />
             </label>
             <select aria-label="Search mode" value={draft.mode} onChange={(event) => setDraft({ ...draft, mode: event.target.value })}>
-              <option value="">Auto (hybrid)</option>
-              <option value="hybrid">Hybrid</option>
-              <option value="lexical">Lexical</option>
+              <option value="">{s?.index_ready ? "Auto (hybrid)" : "Literal (no index)"}</option>
+              {s?.index_ready && <option value="hybrid">Hybrid</option>}
+              {s?.index_ready && <option value="lexical">Lexical</option>}
               <option value="graph">Graph only</option>
             </select>
             <select aria-label="Entity label" value={draft.label} onChange={(event) => setDraft({ ...draft, label: event.target.value })}>

@@ -69,7 +69,9 @@ class SnapshotSession:
             self._ctx = KnowledgeBase.open(
                 self.workspace / "kb",
                 ontology=Ontology.structural(),
-                embeddings=HashEmbeddings(dimension=32),
+                embeddings=HashEmbeddings(dimension=32)
+                if self.manifest.get("index_ready")
+                else None,
                 graph_map_size_bytes=self.manifest.get("graph_map_size_bytes"),
             )
             self._kb = self._ctx.__enter__()
@@ -164,14 +166,25 @@ def search(session: SnapshotSession, query: str, **options) -> dict:
     query = query.strip()
     if not 1 <= len(query) <= 1000:
         raise ValueError("Search requires 1 to 1000 characters")
-    mode = options.get("mode") or ("hybrid" if session.manifest.get("index_ready") else "graph")
+    mode = options.get("mode") or "hybrid"
     if mode not in {"lexical", "hybrid", "graph"}:
         raise ValueError("mode must be lexical, hybrid, or graph")
-    if not session.manifest.get("index_ready") and mode in {"lexical", "hybrid"}:
-        return _cypher_text_search(session, query, options)
+    top_k = int(options.get("top_k", 10))
+    if top_k < 1:
+        raise ValueError("top_k must be positive")
+    top_k = min(top_k, 25)
     label = options.get("label") or None
     path_prefix = options.get("path_prefix") or None
     source_kind = options.get("source_kind") or None
+    if not session.manifest.get("index_ready") and mode != "graph":
+        return _cypher_text_search(
+            session,
+            query,
+            label=label,
+            path_prefix=path_prefix,
+            source_kind=source_kind,
+            top_k=top_k,
+        )
     filters = {
         key: value
         for key, value in {
@@ -186,54 +199,77 @@ def search(session: SnapshotSession, query: str, **options) -> dict:
         mode=mode,
         filters=filters or None,
         entity_types=(label,) if label else None,
-        top_k=min(int(options.get("top_k", 10)), 25),
+        top_k=top_k,
         hops=1,
         max_tokens=2600,
     )
     return _cite(session, result.to_dict())
 
 
-def _cypher_text_search(session: SnapshotSession, query: str, options) -> dict:
-    needle = query.lower()
+def _cypher_text_search(
+    session: SnapshotSession,
+    query: str,
+    *,
+    label: str | None,
+    path_prefix: str | None,
+    source_kind: str | None,
+    top_k: int,
+) -> dict:
     kb = session.kb()
-    passages = kb.cypher(
-        "MATCH (c:Chunk) WHERE toLower(coalesce(c.text, '')) CONTAINS $needle "
-        "RETURN id(c) AS id, c.text AS text, c.path AS path, c.language AS language, "
-        "c.kind AS kind LIMIT 25",
-        params={"needle": needle},
-    ).records
+    params = {
+        "needle": query.lower(),
+        "label": label or "",
+        "prefix": path_prefix or "",
+        "limit": top_k,
+    }
+    scope = " AND ($prefix = '' OR n.path STARTS WITH $prefix)"
+    if source_kind:
+        params["source_kind"] = source_kind
+        params["source_files"] = [
+            path
+            for path, file in session.manifest.get("files", {}).items()
+            if file.get("source_kind") == source_kind
+        ]
+        scope += " AND (n.source_kind = $source_kind OR ('File' IN labels(n) AND n.path IN $source_files))"
     entities = kb.cypher(
-        "MATCH (n) WHERE n.name IS NOT NULL AND toLower(n.name) CONTAINS $needle "
-        "RETURN id(n) AS id, labels(n) AS labels, n.name AS name LIMIT 25",
-        params={"needle": needle},
+        "MATCH (n) WHERE NOT ('Evidence' IN labels(n)) AND NOT ('Chunk' IN labels(n)) "
+        "AND ($label = '' OR $label IN labels(n)) "
+        "AND (toLower(n.name) CONTAINS $needle OR toLower(n.path) CONTAINS $needle)"
+        + scope
+        + " RETURN id(n) AS id, labels(n) AS labels, "
+        "coalesce(n.name, n.path) AS name, n.prov_evidence_ids AS citation_ids "
+        "ORDER BY name, id LIMIT $limit",
+        params=params,
     ).records
-    files = kb.cypher(
-        "MATCH (f:File) WHERE toLower(f.path) CONTAINS $needle "
-        "RETURN id(f) AS id, labels(f) AS labels, f.path AS name LIMIT 25",
-        params={"needle": needle},
+    passages = kb.cypher(
+        "MATCH (n:Chunk)-[:PART_OF]->(owner) WHERE toLower(n.text) CONTAINS $needle "
+        "AND ($label = '' OR $label IN labels(owner) OR $label = 'Chunk')"
+        + scope
+        + " RETURN DISTINCT id(n) AS id, left(n.text, 600) AS text, id(owner) AS owner_id, "
+        "n.path AS path, n.language AS language, n.kind AS kind, "
+        "n.prov_evidence_ids AS citation_ids ORDER BY path, id LIMIT $limit",
+        params=params,
     ).records
-    return {
+    citations = _fallback_citations(session, [*entities, *passages])
+    result = {
         "mode": "cypher-contains",
-        "status": "partial" if passages or entities or files else "empty",
+        "status": "partial" if passages or entities else "empty",
         "entities": [
             {
-                "id": row["id"],
-                "labels": row["labels"],
-                "name": row["name"],
+                **row,
                 "score": None,
                 "why": "Cypher CONTAINS over names and paths (hybrid index unavailable)",
-                "citation_ids": [],
             }
-            for row in entities + files
+            for row in entities
         ],
         "passages": [
             {
                 "id": row["id"],
-                "text": (row["text"] or "")[:600],
-                "owner_id": None,
+                "text": row["text"],
+                "owner_id": row["owner_id"],
                 "score": None,
-                "why": "Cypher CONTAINS over indexed chunks",
-                "citation_ids": [],
+                "why": "Cypher CONTAINS over captured passages",
+                "citation_ids": row["citation_ids"],
                 "metadata": {
                     k: row.get(k) for k in ("path", "language", "kind") if row.get(k) is not None
                 },
@@ -241,9 +277,35 @@ def _cypher_text_search(session: SnapshotSession, query: str, options) -> dict:
             for row in passages
         ],
         "relations": [],
-        "citations": [],
-        "diagnostics": {"gaps": ["lexical index unavailable; used Cypher CONTAINS"]},
+        "citations": citations,
+        "diagnostics": {
+            "gaps": ["Hybrid index unavailable; using literal matches in the snapshot."]
+        },
     }
+    return _cite(session, result)
+
+
+def _fallback_citations(session: SnapshotSession, hits: list[dict]) -> list[dict]:
+    # Structural files may have many supports. Bound references per hit before fetching.
+    ids = set()
+    for hit in hits:
+        hit["citation_ids"] = (hit["citation_ids"] or [])[:4]
+        ids.update(hit["citation_ids"])
+    if not ids:
+        return []
+    rows = (
+        session.kb()
+        .cypher(
+            "MATCH (e:Evidence) WHERE e.id IN $ids AND e.source_span IS NOT NULL "
+            "RETURN id(e) AS evidence_id, e.source_span AS span ORDER BY evidence_id",
+            params={"ids": sorted(ids)},
+        )
+        .records
+    )
+    found = {row["evidence_id"] for row in rows}
+    for hit in hits:
+        hit["citation_ids"] = [eid for eid in hit["citation_ids"] if eid in found]
+    return [{**row, "quote": None, "locator": None} for row in rows]
 
 
 def _line_offsets(raw: bytes) -> list[int]:
@@ -275,6 +337,8 @@ def _cite(session: SnapshotSession, result: dict) -> dict:
             raw = _read_blob(session, entry["oid"])
             offsets[path] = (raw, _line_offsets(raw))
         raw, starts = offsets[path]
+        if not 0 <= span["start"] < span["end"] <= len(raw):
+            continue
         start = bisect_right(starts, span["start"])
         end = bisect_right(starts, max(span["start"], span["end"] - 1))
         citation["source"] = _location(session, path, start, end)

@@ -38,6 +38,7 @@ def main() -> None:
     cli = argparse.ArgumentParser(description=__doc__)
     cli.add_argument("--port", type=int, required=True)
     cli.add_argument("--snapshot", type=Path)
+    cli.add_argument("--no-index", action="store_true")
     args = cli.parse_args()
     with TemporaryDirectory(prefix="repo-explorer-e2e-") as temp:
         workspace = args.snapshot
@@ -45,8 +46,8 @@ def main() -> None:
             root = Path(temp)
             repo = make_repo(root / "demo")
             workspace = root / "snapshot"
-            manifest = build(str(repo), workspace, commits=5)
-            if not manifest["index_ready"]:
+            manifest = build(str(repo), workspace, commits=5, hybrid_index=not args.no_index)
+            if not args.no_index and not manifest["index_ready"]:
                 raise RuntimeError("Browser tests require the hybrid index; install the rag extra.")
         with make_server(workspace, port=args.port) as server:
             try:

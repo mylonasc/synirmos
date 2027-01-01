@@ -48,9 +48,11 @@ and verified through exact source citations. Full Python quality gates passed,
 plus 11 app Python tests, four UI tests, four fixture browser workflows and two
 browser workflows on the [pinned tf_gnns demo](../apps/repo_graph_explorer/README.md#real-repository-demo)
 (157 listed files, hybrid index ready). Implementation pushed as `da13fcc`,
-not merged. The CI job uses the offline fixture. Index-free filter/citation
-parity is a separate follow-up ([#261](https://github.com/mylonasc/synirmos/issues/261));
-next, review the app branch and run the CI browser job. This does not change #250.
+not merged. The CI job uses the offline fixture. Index-free literal search
+([#261](https://github.com/mylonasc/synirmos/issues/261)) now filters before
+capping results and opens captured citations without creating an index; 12 app
+tests and five browser workflows passed. Next: round-trip snapshot links and an
+explicit agent handoff export. This does not change #250.
 
 **Integration branch:** `priority-api-simplifications` (planning baseline `9051be9`,
 Synirmos 0.6.1, GestaltDB 0.18.1). Treat target examples as proposals except where

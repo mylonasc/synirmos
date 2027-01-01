@@ -1,3 +1,4 @@
+import { useState } from "react";
 import { useQuery } from "@tanstack/react-query";
 import { ExternalLink, FileCode2, X } from "lucide-react";
 import { api } from "../api";
@@ -34,7 +35,7 @@ export function Inspector({ nodeId, source, onCloseLocation, onOpenNode, onOpenS
       </div>
       <div className="panel-body scroll-body">
         {source && (
-          <SourceReader {...source} onClose={onCloseLocation} />
+          <SourceReader key={JSON.stringify(source)} {...source} onClose={onCloseLocation} />
         )}
         {nodeId && node.isFetching && <p className="status">Reading node detail…</p>}
         {node.error && <p className="status error">{node.error.message}</p>}
@@ -102,9 +103,11 @@ export function Inspector({ nodeId, source, onCloseLocation, onOpenNode, onOpenS
 }
 
 function SourceReader({ location, preview, onClose }: { location: SourceLocation; preview: boolean; onClose: () => void }) {
+  const [start, setStart] = useState(location.start_line);
+  const end = Math.min(location.end_line, start + 199);
   const source = useQuery({
-    queryKey: ["source", location.path, location.start_line, location.end_line, preview],
-    queryFn: ({ signal }) => api.source(location.path, location.start_line, location.end_line, preview, signal),
+    queryKey: ["source", location.path, start, end, preview],
+    queryFn: ({ signal }) => api.source(location.path, start, end, preview, signal),
   });
   const data = source.data;
   const lines = data?.text.split(/\r\n|\n|\r/) ?? [];
@@ -147,6 +150,15 @@ function SourceReader({ location, preview, onClose }: { location: SourceLocation
             </code>
           </pre>
           {data.truncated && <p className="status">Source display capped at 24,000 characters.</p>}
+          {!preview && location.end_line - location.start_line >= 200 && (
+            <div className="pager">
+              <button type="button" disabled={start === location.start_line}
+                onClick={() => setStart(start - 200)}>Previous lines</button>
+              <button type="button" disabled={end === location.end_line}
+                onClick={() => setStart(end + 1)}>Next lines</button>
+              <span>Citation: lines {location.start_line}–{location.end_line}</span>
+            </div>
+          )}
         </>
       )}
     </div>

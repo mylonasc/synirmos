@@ -393,6 +393,7 @@ def build(
     progress: ProgressFn | None = None,
     graph_map_size_bytes: int = DEFAULT_GRAPH_MAP_BYTES,
     map_growth_approver: GrowthApprover | None = None,
+    hybrid_index: bool = True,
 ) -> dict:
     """Build one pinned snapshot: folder structure, symbols, docs, optional Git history.
 
@@ -434,7 +435,7 @@ def build(
         "files": {},
         "revisions": {},
         "gaps": {},
-        "embeddings": "offline-hash-32",
+        "embeddings": None,
         "commits_ingested": 0,
         "graph_map_size_bytes": graph_map_size_bytes,
     }
@@ -471,7 +472,9 @@ def build(
 
     # mkdir is exclusive so a failed build is never mistaken for a ready snapshot.
     workspace.mkdir(parents=True, exist_ok=True)
-    embeddings = HashEmbeddings(dimension=32) if _lancedb_available() else None
+    embeddings = HashEmbeddings(dimension=32) if hybrid_index and _lancedb_available() else None
+    if embeddings is not None:
+        manifest["embeddings"] = "offline-hash-32"
     ontology = Ontology.structural()
     with KnowledgeBase.open(
         workspace / "kb",
@@ -593,7 +596,7 @@ def build(
             # actually used, so persist the effective (possibly grown) reservation.
             manifest["graph_map_size_bytes"] = env.info()["map_size"]
         _emit(progress, "index", detail="syncing the hybrid search index")
-        index = _sync_hybrid_index(kb, at)
+        index = _sync_hybrid_index(kb, at) if hybrid_index else {"index_ready": False}
         manifest.update(index)
         _emit(
             progress,
@@ -603,7 +606,7 @@ def build(
             detail=(
                 "hybrid index ready"
                 if index["index_ready"]
-                else "hybrid index unavailable; lexical + Cypher search only"
+                else "hybrid index unavailable; using Cypher text search"
             ),
         )
         manifest["counts"] = dict(counts)

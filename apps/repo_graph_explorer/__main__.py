@@ -131,6 +131,11 @@ def main(argv: list[str] | None = None) -> int:
     )
     cli.add_argument("--build-only", action="store_true", help="Build the snapshot and exit")
     cli.add_argument(
+        "--no-index",
+        action="store_true",
+        help="Skip the hybrid index; use read-only literal search",
+    )
+    cli.add_argument(
         "--quiet",
         action="store_true",
         help="Print only phase summaries; suppress per-file progress lines",
@@ -174,6 +179,7 @@ def main(argv: list[str] | None = None) -> int:
                 commits=args.commits,
                 clone_depth=args.clone_depth,
                 reuse=args.reuse,
+                hybrid_index=not args.no_index,
                 progress=_make_logger(args.quiet),
                 graph_map_size_bytes=args.graph_map_size,
                 map_growth_approver=_make_approver(args.map_growth),
