@@ -303,6 +303,7 @@ class ContextResult(ContractModel):
         gaps: tuple[CoverageGap, ...] = (),
         candidates: int | None = None,
         read_bytes: int | None = None,
+        output_bytes: int | None = None,
     ) -> Self:
         # Calculate the same wire payload without constructing an unvalidated model.
         records = (*entities, *relationships, *evidence)
@@ -317,7 +318,11 @@ class ContextResult(ContractModel):
             gaps=gaps,
             usage=ReadUsage(
                 results=len(records),
-                output_bytes=_payload_bytes(entities, relationships, evidence),
+                output_bytes=(
+                    _payload_bytes(entities, relationships, evidence)
+                    if output_bytes is None
+                    else output_bytes
+                ),
                 candidates=candidates,
                 read_bytes=read_bytes,
             ),

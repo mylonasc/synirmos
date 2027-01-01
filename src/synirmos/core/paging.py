@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+from dataclasses import dataclass
 from hashlib import sha256
 
 from .context import (
@@ -14,7 +15,13 @@ from .contracts import ArtifactSpec, canonical_json, json_fingerprint
 from .limits import ReadLimitError, ReadUsage
 from .primitives import CoverageGap, CoverageStatus
 
-__all__ = ["page_records", "visible_winners", "with_visible_evidence"]
+__all__ = [
+    "PreparedPages",
+    "page_records",
+    "prepare_pages",
+    "visible_winners",
+    "with_visible_evidence",
+]
 
 _ID_FIELDS = {"entity": "entity_id", "relationship": "relationship_id", "evidence": "evidence_id"}
 
@@ -44,14 +51,14 @@ def with_visible_evidence(entities, relationships, evidence, scope):
     by_id = {
         e.evidence_id: e for e in visible_winners(evidence, scope.includes_evidence, "evidence_id")
     }
-    entities = [e for e in entities if set(e.evidence_ids) <= set(by_id)]
+    entities = [e for e in entities if all(i in by_id for i in e.evidence_ids)]
     entity_ids = {e.entity_id for e in entities}
     relationships = [
         r
         for r in relationships
         if r.source_id in entity_ids
         and r.target_id in entity_ids
-        and set(r.evidence_ids) <= set(by_id)
+        and all(i in by_id for i in r.evidence_ids)
     ]
     needed: set[str] = set()
     for item in (*entities, *relationships):
@@ -70,6 +77,98 @@ def with_visible_evidence(entities, relationships, evidence, scope):
     return entities, relationships, ordered, gaps
 
 
+@dataclass(frozen=True)
+class PreparedPages:
+    """Prepared dependency-closed selection for zero-rediscovery continuation paging."""
+
+    base_request: ContextRequest
+    provider: ArtifactSpec
+    groups: list[list[tuple[str, object]]]
+    sizes: dict[tuple[str, str], int]
+    base: str
+    gaps: tuple[CoverageGap, ...]
+    candidates: int | None
+    read_bytes: int | None
+
+    def page(self, request: ContextRequest) -> ContextResult:
+        offset = _offset(request, self.base, len(self.groups))
+        kept, consumed, output_bytes = _fit_groups(
+            request, self.groups, self.candidates, self.read_bytes, self.sizes, start=offset
+        )
+        next_offset = offset + consumed
+        continuation = f"{self.base}:{next_offset}" if next_offset < len(self.groups) else None
+        return _build_page(
+            request,
+            self.provider,
+            kept,
+            continuation,
+            self.gaps,
+            self.candidates,
+            self.read_bytes,
+            output_bytes,
+        )
+
+
+def prepare_pages(
+    request: ContextRequest,
+    provider: ArtifactSpec,
+    entities,
+    relationships,
+    evidence,
+    candidates: int | None,
+    *,
+    read_bytes: int | None = None,
+    gaps: tuple[CoverageGap, ...] = (),
+) -> PreparedPages:
+    """Prepare dependency-closed groups and canonical-byte sizes once for paged reads."""
+
+    groups = _dependency_groups(entities, relationships, evidence)
+    payloads: dict[tuple[str, str], bytes] = {}
+    for group in groups:
+        for kind, item in group:
+            key = (kind, getattr(item, _ID_FIELDS[kind]))
+            if key not in payloads:
+                payloads[key] = record_canonical_bytes(item)
+    selection = _selection_digest(groups, payloads, gaps)
+    base = _base_fingerprint(request, provider, selection)
+    sizes = {key: len(raw) for key, raw in payloads.items()}
+    return PreparedPages(
+        base_request=request.model_copy(update={"continuation": None}),
+        provider=provider,
+        groups=groups,
+        sizes=sizes,
+        base=base,
+        gaps=gaps,
+        candidates=candidates,
+        read_bytes=read_bytes,
+    )
+
+
+def _build_page(
+    page_request: ContextRequest,
+    provider: ArtifactSpec,
+    kept: list[tuple[str, object]],
+    continuation: str | None,
+    gaps: tuple[CoverageGap, ...],
+    candidates: int | None,
+    read_bytes: int | None,
+    output_bytes: int,
+) -> ContextResult:
+    return ContextResult.from_records(
+        request=page_request,
+        provider=provider,
+        entities=tuple(e for k, e in kept if k == "entity"),
+        relationships=tuple(r for k, r in kept if k == "relationship"),
+        evidence=tuple(e for k, e in kept if k == "evidence"),
+        status="truncated" if continuation or gaps else "complete",
+        continuation=continuation,
+        gaps=gaps,
+        candidates=candidates,
+        read_bytes=read_bytes,
+        output_bytes=output_bytes,
+    )
+
+
 def page_records(
     request: ContextRequest,
     provider: ArtifactSpec,
@@ -83,30 +182,16 @@ def page_records(
 ) -> ContextResult:
     """Page visible records in dependency-closed groups with exact canonical-byte accounting."""
 
-    groups = _dependency_groups(entities, relationships, evidence)
-    payloads: dict[tuple[str, str], bytes] = {}
-    for group in groups:
-        for kind, item in group:
-            key = (kind, getattr(item, _ID_FIELDS[kind]))
-            if key not in payloads:
-                payloads[key] = record_canonical_bytes(item)
-    selection = _selection_digest(groups, payloads, gaps)
-    base = _base_fingerprint(request, provider, selection)
-    offset = _offset(request, base, len(groups))
-    kept, consumed = _fit_groups(request, groups[offset:], candidates, read_bytes, payloads)
-    continuation = f"{base}:{offset + consumed}" if offset + consumed < len(groups) else None
-    return ContextResult.from_records(
-        request=request,
-        provider=provider,
-        entities=tuple(e for k, e in kept if k == "entity"),
-        relationships=tuple(r for k, r in kept if k == "relationship"),
-        evidence=tuple(e for k, e in kept if k == "evidence"),
-        status="truncated" if continuation or gaps else "complete",
-        continuation=continuation,
-        gaps=gaps,
-        candidates=candidates,
+    return prepare_pages(
+        request,
+        provider,
+        entities,
+        relationships,
+        evidence,
+        candidates,
         read_bytes=read_bytes,
-    )
+        gaps=gaps,
+    ).page(request)
 
 
 def _dependency_groups(entities, relationships, evidence):
@@ -164,12 +249,13 @@ def _selection_digest(groups, payloads: dict[tuple[str, str], bytes], gaps) -> s
     return "sha256:" + digest.hexdigest()
 
 
-def _fit_groups(request, groups, candidates, read_bytes, payloads):
+def _fit_groups(request, groups, candidates, read_bytes, payload_sizes, *, start: int = 0):
     kept, count = {}, 0
     sections = {"entities": [0, 0], "evidence": [0, 0], "relationships": [0, 0]}
     section_of = {"entity": "entities", "evidence": "evidence", "relationship": "relationships"}
     limits = request.scope.limits
-    for group in groups:
+    for index in range(start, len(groups)):
+        group = groups[index]
         added: dict[tuple[str, str], tuple[str, object]] = {}
         deltas = {"entities": [0, 0], "evidence": [0, 0], "relationships": [0, 0]}
         for kind, item in group:
@@ -179,7 +265,7 @@ def _fit_groups(request, groups, candidates, read_bytes, payloads):
             added[dedup_key] = (kind, item)
             delta = deltas[section_of[kind]]
             delta[0] += 1
-            delta[1] += len(payloads[dedup_key])
+            delta[1] += payload_sizes[dedup_key]
         trial_sections = {
             name: (sections[name][0] + deltas[name][0], sections[name][1] + deltas[name][1])
             for name in sections
@@ -202,7 +288,7 @@ def _fit_groups(request, groups, candidates, read_bytes, payloads):
         for name, pair in trial_sections.items():
             sections[name][0], sections[name][1] = pair
         count += 1
-    return list(kept.values()), count
+    return list(kept.values()), count, payload_bytes_from(sections)
 
 
 def _base_fingerprint(request: ContextRequest, provider: ArtifactSpec, selection: str) -> str:
