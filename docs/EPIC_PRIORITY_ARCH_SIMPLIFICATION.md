@@ -44,12 +44,17 @@ records the 0.18.1 baseline (627/758 s in `get_commit` on a 120-file replay).
 contains current `main` (`e66b90a`) and uses Synirmos 0.7.4 / GestaltDB 0.18.5.
 The original Explorer branch still uses 0.7.0 / 0.18.1. The pinned
 [`langchain-ollie` replay](../apps/repo_graph_explorer/README.md#langchain-ollie-replay-on-synirmos-074)
-took 101.95 s: 94.58 s for file/history observation ingestion, 5.82 s for the
-index, and 0.41 s for parsing, with original snapshot counts, gaps, and blobs
-unchanged. `--commits 0 --no-index` cut this to 63.90 s. Python 3.13 eliminates
+took 365.69 s on the original stack and 101.95 s on the current stack: 94.58 s
+for file/history observation ingestion, 5.82 s for the index, and 0.41 s for
+parsing, with original snapshot counts, gaps, and blobs unchanged.
+`--commits 0 --no-index` cut this to 63.90 s. Python 3.13 eliminates
 four parser gaps on newer syntax; the version comparison holds Python at 3.11
-for parity. Next: compare the original environment and separate retry-ID
-checks, support reads, and publication in a distinct profiled replay.
+for parity. The separate profiled replay isolated 84.55 s in retry-ID checks,
+38.17 s in support merging and 12.85 s in publication (profiled totals).
+The main residual is the authenticated miss path
+([GestaltDB #627](https://github.com/mylonasc/gestaltdb/issues/627)). Next:
+use this workload as a whole-repo comparison for the native fix and evaluate
+safe fresh-store batching ([#254](https://github.com/mylonasc/synirmos/issues/254)).
 
 **Explorer app follow-up:** synchronized the explorer branch with `main` (0.7.4)
 in a separate worktree. Runnable Cypher projections, paged typed connections,

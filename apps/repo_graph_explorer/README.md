@@ -158,20 +158,46 @@ for subsequent pinned-session and horizon-read optimizations and remaining work.
 
 ### `langchain-ollie` replay on Synirmos 0.7.4
 
-Commit `aee744f99b1e51726f2ec045fd47dd77d06fbf24`; CPython 3.11.14, GestaltDB
-0.18.5, fresh LMDB, and a local Git cache (no network clone). With 20 Git
-commits and the hybrid index enabled, the build took 101.95 s: 61.85 s ingesting
-97 parsed files, 32.73 s ingesting history, 5.82 s indexing, 0.41 s parsing
-source, and 1.14 s for everything else. Git history selection and diffs took
-0.06 s of that remainder. This was one wall-clock run, not a throughput target.
-Counts, graph census, gaps, index readiness, and all captured blob IDs matched
-the original `/tmp/ollie` snapshot. Median file ingest rose from 0.11 s for the
-first 20 files to 1.27 s for the last 20; file sizes and graph shapes also vary.
+Commit `aee744f99b1e51726f2ec045fd47dd77d06fbf24`; CPython 3.11.14, fresh LMDB,
+local Git cache (no network clone), 20 Git commits, and the hybrid index enabled:
+
+| Build stage | Synirmos 0.7.0 / GestaltDB 0.18.1 | Synirmos 0.7.4 / GestaltDB 0.18.5 |
+| --- | ---: | ---: |
+| Ingest 97 parsed files | 212.40 s | 61.85 s |
+| Ingest Git history | 138.13 s | 32.73 s |
+| Build hybrid index | 12.39 s | 5.82 s |
+| Parse source files | 0.45 s | 0.41 s |
+| Everything else | 2.32 s | 1.14 s |
+| **Total** | **365.69 s** | **101.95 s** |
+
+One wall-clock run per stack, not a throughput target or a dependency-only
+comparison. Counts, graph census, gaps, index readiness, and all captured blob
+IDs matched between runs and against the original snapshot. Git selection and
+diffs took 0.06 s on the current stack, included in “everything else.” Median
+file ingest on 0.7.4 rose from 0.11 s for the first 20 files to 1.27 s for the
+last 20; file sizes and graph shapes also vary.
 With `--commits 0 --no-index`, a second run took 63.90 s and kept the same
 captured files, at the cost of history queries and hybrid search.
 One matching run with `GESTALTDB_EXPERIMENTAL_TEMPORAL_CATALOG=1` took 47.67 s
 with the same census, gaps, and blobs. This is an opt-in experiment, not a
 recommendation to change the default.
+
+In a separate `cProfile` replay of the full build (187.8 s with profiler
+overhead), the largest ingestion costs were cumulative times in these paths:
+
+| Path | Profiled time |
+| --- | ---: |
+| Write admission: look up incoming version IDs for retries | 84.55 s |
+| Merge provenance supports for records already present | 38.17 s |
+| Write admission: prefetch destination and endpoint histories | 13.37 s |
+| Publish the temporal versions and current projection | 12.85 s |
+
+Almost all retry-check time was spent validating canonical commit history when
+an incoming version ID wasn't in the derived index (6,903 commit visits across
+117 retry-check batches). These are profiled call-tree totals, not extra wall
+time to add to the table above. For the next improvement, prioritize safe
+negative lookups ([GestaltDB #627](https://github.com/mylonasc/gestaltdb/issues/627))
+and targeted support reads over parser parallelism or faster raw LMDB writes.
 
 The [fixed-size ingestion probe](../../scripts/experiments/ingest_history_probe.py)
 still shows history-dependent work on 0.18.5: one new File took a median of
