@@ -5,11 +5,27 @@ available on PyPI.
 
 ## [Unreleased]
 
+## [0.7.2] - 2027-01-01
+
 ### Performance
 
 - Require GestaltDB 0.18.3 and use its validated metadata-only commit accessor
-  for write admission (#250, #248). The experimental writer catalog remains
-  off by default.
+  for write admission (#250, #248, #252). The experimental writer catalog
+  remains off by default.
+- Avoid copying unused commit payloads in read-side search readiness checks
+  (`current_commit`) and read-side audit metadata lookups (`_audit_intents`),
+  and add an offline botanical ABox hydration probe (#231, #253, #257).
+- Support bounded same-pin ABox indexing across graphs exceeding
+  `LOCAL_RETRIEVAL_READ_LIMITS.max_results` (100,000 records) without raising
+  default caps or recomputing full discovery per page (`PreparedPages` active
+  continuation reuse on `GestaltScopedReader.read()`, streaming SHA-256
+  projection fingerprinting, and `prepare_items()` in `run_incremental_sync`),
+  and remove a quadratic `set(by_id)` rebuild in `with_visible_evidence()`
+  (#255, #256).
+- Resolve targeted `direction="any"` relationships together with their evidence
+  and endpoints in commit-local groups inside `GestaltScopedReader.read()`,
+  cutting 100k exact-index warm hydration median by 34.8% (3,299.93 →
+  2,151.70 ms) and cold commit decodes from 29 to 19 (#231, #257).
 
 ## [0.7.1] - 2026-12-30
 
