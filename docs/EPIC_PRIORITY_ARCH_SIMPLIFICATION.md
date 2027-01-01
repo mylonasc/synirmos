@@ -18,12 +18,16 @@ baseline 0.18.2 → PR on 0.18.2). Unreleased `main` was similar to 0.18.2.
 No API, data or dependency migration for the performance changes. PR #251 also
 prepares 0.7.1; the changelog covers the earlier governance changes on `main`.
 The root and both Studio app locks track the new editable package version.
-The [0.18.3 integration](https://github.com/mylonasc/synirmos/pull/252) is merged.
-[#231](https://github.com/mylonasc/synirmos/issues/231) now has a separate offline
-botanical ABox probe and a candidate fix for unnecessary payload copies in the
-unified search readiness check. The 100k-record hydration target and residual
-destination/endpoint work ([#248](https://github.com/mylonasc/synirmos/issues/248))
-remain open.
+The [0.18.3 integration](https://github.com/mylonasc/synirmos/pull/252),
+read-side readiness copy removal ([#253](https://github.com/mylonasc/synirmos/pull/253)),
+bounded same-pin ABox indexing ([#256](https://github.com/mylonasc/synirmos/pull/256),
+closing [#255](https://github.com/mylonasc/synirmos/issues/255)), and commit-local
+targeted hydration ([#257](https://github.com/mylonasc/synirmos/pull/257)) are
+merged on `main` and packaged in `0.7.2`. Remaining 100k warm-search latency
+([#231](https://github.com/mylonasc/synirmos/issues/231)), write-admission
+horizon overhead ([#248](https://github.com/mylonasc/synirmos/issues/248)), and
+fresh-workspace seeding ([#254](https://github.com/mylonasc/synirmos/issues/254))
+remain open pending upstream GestaltDB work (`#622`, `#627`, `#630`, `#635`, `#636`).
 
 **Integration branch:** `priority-api-simplifications` (planning baseline `9051be9`,
 Synirmos 0.6.1, GestaltDB 0.18.1). Treat target examples as proposals except where

@@ -1966,7 +1966,7 @@ wheels = [
 
 [[package]]
 name = "synirmos"
-version = "0.7.1"
+version = "0.7.2"
 source = { editable = "../../" }
 dependencies = [
     { name = "gestaltdb", extra = ["arrow", "lmdb"] },
