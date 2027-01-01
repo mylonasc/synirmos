@@ -5,8 +5,82 @@ available on PyPI.
 
 ## [Unreleased]
 
+## [0.7.4] - 2027-01-01
+
+### Performance
+
+- Require GestaltDB `0.18.5` (`gestaltdb[lmdb,arrow]>=0.18.5,<0.19`), which
+  skips full-commit decoding of verified assertion-only horizon commits in
+  `open_temporal_view()` on unchanged verifiable MVCC snapshots (#250, #231,
+  #248; `mylonasc/gestaltdb#630`).
+- On the 1,000-specimen botanical ABox hydration probe, warm
+  `open_temporal_view()` drops from `18.97 → 0.23 ms` (82× faster), total
+  version decodes drop from `318 → 118` (exact 1:1 with hydrated audit records,
+  zero wasted decodes), native `copy_payload` drops from `4 → 0`, and unified
+  `search_context` median improves from `120.96 → 114.35 ms`.
+- On the ingestion history probe, `wide-update` drops from `36.70 ms`
+  (`526` decodes) to `29.83 ms` (`270` decodes, -18.7% default; `30.92 ms` /
+  `270` decodes with the opt-in writer catalog).
+
+## [0.7.3] - 2027-01-01
+
+### Performance
+
+- Require GestaltDB `0.18.4` (`gestaltdb[lmdb,arrow]>=0.18.4,<0.19`), picking up
+  targeted single-version snapshot decoding, MVCC sequence-verified view-prefix
+  reuse, and faster detached payload cloning (#250, #231, #248).
+- Batch write-admission destination and relationship-endpoint history lookups via
+  `iter_node_versions_batch` / `iter_edge_versions_batch` in
+  `GestaltGraphWriter` (`_Admission.prefetch_destinations`), reducing wide-update
+  ingestion median by 24.0% (`48.29 → 36.70 ms`, `783 → 526` decodes) and
+  deep-update ingestion median by 29.7% default (`26.35 → 18.52 ms`,
+  `347 → 182` decodes) and 43.9% with the opt-in writer catalog (`18.09 →
+  10.15 ms`, `186 → 21` decodes) (#250, #248, #254).
+- Batch targeted entity, relationship, directed peer, and evidence history
+  lookups via `iter_node_versions_batch` / `iter_edge_versions_batch` in
+  `GestaltScopedReader` and `range_reads`, replacing the 0.7.2 per-id
+  commit-locality workaround and cutting 1,000-specimen warm ABox hydration
+  median by 40.0% (`176.19 → 105.67 ms`, `2,026 → 318` decodes, `118 → 4`
+  payload copies) and unified search by 35.3% (`186.97 → 120.96 ms`) (#231).
+
+## [0.7.2] - 2027-01-01
+
+### Performance
+
+- Require GestaltDB 0.18.3 and use its validated metadata-only commit accessor
+  for write admission (#250, #248, #252). The experimental writer catalog
+  remains off by default.
+- Avoid copying unused commit payloads in read-side search readiness checks
+  (`current_commit`) and read-side audit metadata lookups (`_audit_intents`),
+  and add an offline botanical ABox hydration probe (#231, #253, #257).
+- Support bounded same-pin ABox indexing across graphs exceeding
+  `LOCAL_RETRIEVAL_READ_LIMITS.max_results` (100,000 records) without raising
+  default caps or recomputing full discovery per page (`PreparedPages` active
+  continuation reuse on `GestaltScopedReader.read()`, streaming SHA-256
+  projection fingerprinting, and `prepare_items()` in `run_incremental_sync`),
+  and remove a quadratic `set(by_id)` rebuild in `with_visible_evidence()`
+  (#255, #256).
+- Resolve targeted `direction="any"` relationships together with their evidence
+  and endpoints in commit-local groups inside `GestaltScopedReader.read()`,
+  cutting 100k exact-index warm hydration median by 34.8% (3,299.93 →
+  2,151.70 ms) and cold commit decodes from 29 to 19 (#231, #257).
+
+## [0.7.1] - 2026-12-30
+
+### Performance
+
+- Overlapping observations reuse one pinned temporal view for support merging
+  rather than opening it twice (#249). Read and write audits no longer copy
+  version payloads when they only need validated commit metadata (#248, #231).
+- Added a reproducible [cross-version ingestion probe](docs/READ_PATH_PERFORMANCE.md#ingestion-history-probe-250).
+  On GestaltDB 0.18.2, the measured one-File update after a 128-File seed dropped
+  from 98.32 ms to 65.38 ms. The GestaltDB dependency range is unchanged.
+
 ### Breaking Changes (Governance & Authorization Phase-Out, #241, #239)
 
+- See [the migration guide](docs/MIGRATION.md) before upgrading an existing
+  governed or v1 workspace. These architecture changes landed on `main` after
+  0.7.0 and are included in this release.
 - **Retired hosted governance & authorization stack (#241):** Removed
   `synirmos.governance`, `synirmos.facade` (`Synirmos`, `KnowledgeStore`,
   `KnowledgePublisher`, `OntologyGateway`, `Session`, `TrustedAccess`),

@@ -211,3 +211,41 @@ def test_full_scan_digests_each_stored_projection_exactly_once(world, monkeypatc
     versions = sum(len(commit.versions) for commit in store._db.temporal.iter_temporal_commits())
     assert versions > 1  # the corpus really is multi-version
     assert len(counted) == versions
+
+
+def test_paged_read_reuses_one_native_pass_across_continuations(graph, monkeypatch):
+    store, publish = graph
+    for name in ("a", "b", "c", "d"):
+        publish(write_for(record(name, visibility())))
+    publish(edge_write_for(edge("a", "b", visibility())))
+    scope = grant(store=store, limits=ReadLimits(max_results=3))
+    request = ContextRequest(subject_id="q", scope=scope)
+    with GestaltReadSessionFactory(store).open(scope) as session:
+        reader = session.reader
+        calls: dict[str, list] = {"node": [], "edge": []}
+
+        def counted(kind, original):
+            def view(*logical_ids):
+                calls[kind].append(logical_ids[0] if logical_ids else None)
+                return original(*logical_ids)
+
+            return view
+
+        for name, kind in (("iter_node_versions", "node"), ("iter_edge_versions", "edge")):
+            monkeypatch.setattr(reader._view, name, counted(kind, getattr(reader._view, name)))
+
+        pages = []
+        current = request
+        while True:
+            page = reader.read(current)
+            pages.append(page)
+            if page.continuation is None:
+                break
+            current = request.model_copy(update={"continuation": page.continuation})
+        assert len(pages) > 1
+        assert calls == {"node": [None], "edge": [None]}
+        assert pages[-1].status == "complete" and pages[-1].continuation is None
+        assert reader._active_pages is None
+        # Re-reading any page independently produces identical results.
+        for page in pages:
+            assert reader.read(page.request) == page

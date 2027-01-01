@@ -12,11 +12,9 @@ from uuid import UUID, uuid4
 
 from ..core.context import ContextRequest, KnowledgeQuery, ResultStatus
 from ..core.limits import ReadLimits
-from ..core.temporal import ReadPoint
 from ..embeddings.hybrid import EmbeddingModel
 from ..ontology import Ontology
 from ..processing.ontology.hybrid_index import OntologyHybridIndex, OntologyIndexBuildReport
-from ..retrieval.local import _local_view
 from ..storage.composition import LEGACY_WORKSPACE_MARKER, LOCAL_WORKSPACE_MARKER, open_graph_store
 from ..storage.document import document_profile
 from ..storage.errors import ReadIntegrityError
@@ -214,12 +212,7 @@ class KnowledgeBase:
 
     @contextmanager
     def _read_at(self, instant: datetime, *, limits: ReadLimits | None = None):
-        scope = _local_view(
-            self._graph,
-            ReadPoint(valid_time=instant, info_horizon=instant),
-            limits=limits or ReadLimits(),
-        )
-        with GestaltReadSessionFactory(self._graph).open(scope) as session:
+        with self.read_view(as_of=instant, limits=limits) as session:
             yield session.reader
 
     @staticmethod

@@ -355,7 +355,268 @@ The alternative was an in-memory session-local memo keyed by
   The full-scope path now contains none: every decoded version is
   cross-checked against independently stored commitments exactly once.
 
-## Reproducing
+## Ingestion history probe (#250)
+
+`scripts/experiments/ingest_history_probe.py` times one File observation against
+a temporary LMDB workspace. The cases vary whether the File already exists and
+whether history contains one wide commit or many unrelated commits. Seed time is
+excluded. Each case reports unprofiled wall-clock samples and work counts from a
+separate profiled run. `_get_commit_cached` counts validation/lookup entries,
+including cache hits; it is not a count of distinct commits or disk reads.
+
+### Measured comparison
+
+Median milliseconds across seven fresh stores per case, on the same CPython
+3.11.14 / LMDB environment. Synirmos baseline is `bfe23891`; the PR #251
+implementation is `7ba1df6`. GestaltDB 0.18.2 is the latest published release
+at measurement time; 0.18.3 below is **unreleased** `main` (`3f93950`).
+
+| Synirmos | GestaltDB | Narrow update | Wide new | Wide update | Deep new | Deep update |
+|---|---|---:|---:|---:|---:|---:|
+| Baseline | 0.18.1 | 14.17 | 32.29 | 151.78 | 14.17 | 44.08 |
+| Baseline | 0.18.2 | 13.03 | 19.21 | 98.32 | 13.97 | 36.07 |
+| Baseline | `3f93950` | 12.86 | 19.14 | 96.68 | 14.11 | 35.56 |
+| PR #251 | 0.18.1 | 11.64 | 31.78 | 95.20 | 14.27 | 30.25 |
+| PR #251 | 0.18.2 | 10.81 | 18.98 | 65.38 | 14.03 | 26.23 |
+| PR #251 | `3f93950` | 10.65 | 18.98 | 64.90 | 13.84 | 26.19 |
+
+- **Wide update** (128-File seed): the GestaltDB release alone saves 35%; PR
+  #251 on 0.18.2 saves another 34%, relative to the baseline on 0.18.2. Together
+  they cut latency by 57%. Payload copies go from 2,850 to 528 to 12, and
+  decodes go from 1,815 to 1,815 to 1,299.
+- **Deep update** (32 unrelated two-File commits between fixed one-File seed
+  commits): on 0.18.2, PR #251 brings native view opens from 2 to 1 and commit
+  checks from 119 to 84. The remaining history cost is visible: 26.23 ms versus
+  10.81 ms with no intervening commits. `3f93950` does not materially change these
+  cases. The deep new-ID control still decodes 176 versions without opening a
+  view; retry-ID admission is a separate bottleneck.
+
+These are single-observation measurements, not repository throughput or ABox
+hydration SLO results. No dependency pin was changed.
+
+### Run the probe
+
+Run the probe with the locked dependencies using
+`uv run --locked python scripts/experiments/ingest_history_probe.py --repeats 7`.
+To change only GestaltDB, install its wheel into a temporary overlay, keeping
+all other dependencies and the project lock unchanged:
+
+```bash
+uv sync --locked
+overlay=$(mktemp -d)
+uv pip install --no-deps --target "$overlay" 'gestaltdb==0.18.2'
+PYTHONPATH="$overlay:$PWD/src" .venv/bin/python scripts/experiments/ingest_history_probe.py --repeats 7
+```
+
+Repeat with a new overlay for each GestaltDB version. To compare Synirmos
+revisions, replace `$PWD/src` in `PYTHONPATH` with the `src` directory of the
+revision under test; keep the interpreter, overlay and benchmark script fixed.
+For the unpublished GestaltDB build, install
+`gestaltdb @ git+https://github.com/mylonasc/gestaltdb.git@3f9395033d2fbd1b6bbb3ecb737dbf5977bcbe43`
+instead of the PyPI wheel spec.
+
+### Installed GestaltDB 0.18.3 rebaseline (#250)
+
+The previous comparison predates the final 0.18.3 release. The new lockfile
+installs the published PyPI wheel. Write admission uses its validated
+metadata-only accessor. The experimental LMDB writer catalog stays off by
+default; set `GESTALTDB_EXPERIMENTAL_TEMPORAL_CATALOG=1` before opening the
+workspace to compare it.
+
+Five unprofiled samples per one-File case (CPython 3.11.14, LMDB); work counts
+come from separate profiled runs. The 0.18.1 column uses Synirmos `97c2b30`
+with #251 already merged; the two 0.18.3 columns also include the write-admission
+accessor change. Parentheses show envelope decodes.
+
+| Case | 0.18.1 ms (decodes) | 0.18.3 default ms (decodes) | 0.18.3 opt-in ms (decodes) | 0.18.3 view / strict-miss slots |
+|---|---:|---:|---:|---:|
+| Narrow update | 12.10 (38) | 11.01 (27) | 9.81 (26) | 2 / 2 |
+| Wide new | 32.90 (267) | 21.15 (267) | 20.03 (267) | 0 / 1 |
+| Wide update | 97.64 (1,299) | 48.29 (783) | 45.16 (783) | 1 / 1 |
+| Deep new | 14.73 (176) | 14.85 (176) | 6.47 (12) | 0 / 34 |
+| Deep update | 30.86 (358) | 26.35 (347) | 18.09 (186) | 34 / 34 |
+
+New Files open no support view; overlapping Files open one. On the wide update,
+payload copies fell from 1,818 to 12. The optional catalog removes many repeated
+decodes in the deep case, not the canonical slot visits. Full-commit path calls
+are not a proxy for those visits on 0.18.3.
+
+```bash
+GESTALTDB_EXPERIMENTAL_TEMPORAL_CATALOG=0 uv run --locked python scripts/experiments/ingest_history_probe.py --repeats 5
+GESTALTDB_EXPERIMENTAL_TEMPORAL_CATALOG=1 uv run --locked python scripts/experiments/ingest_history_probe.py --repeats 5
+```
+
+The paired 120-file repository replay used the same published wheel in both
+arms, a fresh LMDB workspace per arm, and matching explorer source (`223db0d`
+with Synirmos `97c2b30` and the metadata-only admission accessor). The fixture
+was the Synirmos checkout at `bfe23891`, with Git history ingestion disabled.
+
+| Instrumented stage | Catalog off | Catalog on |
+|---|---:|---:|
+| Total build | 107.76 s | 70.56 s |
+| Temporal view setup | 17.25 s | 17.50 s |
+| Retry-ID checks | 42.81 s | 3.00 s |
+| Destination histories | 9.27 s | 13.41 s |
+| Commit metadata | 20.02 s | 23.64 s |
+| Native envelope decodes | 1,411,104 | 717,678 |
+
+Stages overlap; do not add them. Graph counts and summary, index readiness,
+gaps, and captured blobs matched. This is one instrumented pair, not a release
+throughput guarantee. The catalog reduces decode work, but retry misses still
+verify the history prefix. Metadata validation and view setup remain material
+costs; this replay does not establish an ABox hydration improvement.
+
+### GestaltDB 0.18.4 batch history and snapshot reads (#250, #248, #231)
+
+Synirmos `0.7.3` requires `gestaltdb>=0.18.4,<0.19` and adopts its transaction-
+and snapshot-scoped batch logical-history APIs (`iter_node_versions_batch`,
+`iter_edge_versions_batch`) across write admission (`_Admission.prefetch_destinations`
+in `gestaltdb_writes.py`), targeted reads (`GestaltScopedReader._node_winners_batch`
+and `_edge_winners_batch` in `readers.py`), and range-read evidence loading
+(`range_reads.py`). Pinned LMDB snapshots also pick up GestaltDB `0.18.4`'s
+targeted single-version decoding (`SnapshotDescriptorCache`), MVCC sequence-verified
+view-prefix reuse, and faster detached payload cloning.
+
+Ingestion history probe (`scripts/experiments/ingest_history_probe.py --repeats 5`,
+CPython 3.11.14, LMDB; parentheses show native version decodes):
+
+| Case | 0.18.3 default ms (decodes) | 0.18.4 default ms (decodes) | 0.18.3 opt-in ms (decodes) | 0.18.4 opt-in ms (decodes) |
+|---|---:|---:|---:|---:|
+| Narrow update | 11.01 (27) | 9.83 (22) | 9.81 (26) | 10.01 (21) |
+| Wide new | 21.15 (267) | 19.20 (267) | 20.03 (267) | 18.21 (267) |
+| Wide update | 48.29 (783) | 36.70 (526) | 45.16 (783) | 36.58 (526) |
+| Deep new | 14.85 (176) | 14.52 (176) | 6.47 (12) | 6.37 (12) |
+| Deep update | 26.35 (347) | 18.52 (182) | 18.09 (186) | 10.15 (21) |
+
+Botanical ABox hydration probe (`abox_hydration_probe.py --repeats 7`, same environment):
+
+| Specimens | Search | 0.18.3 → 0.18.4 (ms) | Native payload copies | Version decodes |
+|---:|---|---:|---:|---:|
+| 100 | ABox only | 87.13 → 84.25 | 110 → 34 | 613 → 280 |
+| 100 | Unified | 102.90 → 97.95 | 110 → 34 | 817 → 280 |
+| 1,000 | ABox only | 176.19 → 105.67 (-40.0%) | 118 → 4 | 2,026 → 318 |
+| 1,000 | Unified | 186.97 → 120.96 (-35.3%) | 118 → 4 | 2,230 → 318 |
+
+### GestaltDB 0.18.5 assertion-only horizon view opens (#250, #231, #248)
+
+Synirmos `0.7.4` requires `gestaltdb>=0.18.5,<0.19`, which skips full-commit
+decoding of verified assertion-only horizon commits in `open_temporal_view()`
+on unchanged verifiable MVCC snapshots (`mylonasc/gestaltdb#630`).
+
+- **Botanical ABox hydration (`abox_hydration_probe.py --repeats 7`, CPython 3.11.14, LMDB):**
+  - `100 specimens`: `open_temporal_view` `19.10 → 0.16 ms`; decodes `280 → 110` (exact 1:1 with hydrated audits); `copy_payload` `34 → 0`.
+  - `1,000 specimens`: `open_temporal_view` `18.97 → 0.23 ms` (82× faster); decodes `318 → 118` (exact 1:1 with hydrated audits); `copy_payload` `4 → 0`; `search_graph` `105.69 ms`, `search_context` `120.96 → 114.35 ms`.
+- **Ingestion history probe (`ingest_history_probe.py --repeats 5`, same environment):**
+  - `wide-update`: default `36.70 ms` (`526` decodes) → **`29.83 ms` (`270` decodes, -18.7%)**; opt-in catalog `36.58 ms` (`526` decodes) → **`30.92 ms` (`270` decodes)**.
+  - `narrow-update` / `deep-update` (opt-in catalog): `21 → 18` decodes (`9.58 ms` / `10.37 ms`).
+
+## Botanical ABox hydration (#231)
+
+```bash
+uv run --locked --extra rag python -m scripts.experiments.abox_hydration_probe --specimens 1000 --repeats 7
+```
+
+The probe reuses the offline L0 botanical fixture (50 specimens per commit,
+with a `DEVELOPS_FROM` chain inside each commit). It builds the TBox and ABox
+indexes once, warms each search, then reports unprofiled medians and separate
+profiled work counts. `search_graph` exercises the ABox path alone;
+`search_context` adds index status and TBox search. Use `--specimens 100` for a
+quicker iteration. These are fixture measurements, not the full Plant Ontology
+and 100k-record SLO workload.
+
+`search_context` checks visibility of the latest commit before searching. That
+check now uses GestaltDB's validated metadata accessor, rather than copying
+every version from the commit and discarding it. This changes neither the
+status check's validation nor pinned hydration. It does not avoid cold commit
+decoding or the copies of versions actually delivered by native history reads
+([GestaltDB #622](https://github.com/mylonasc/gestaltdb/issues/622)).
+
+Paired results against `4230d14` with the published GestaltDB 0.18.3 wheel,
+LMDB, and seven warm samples per search (unprofiled median milliseconds):
+
+| Specimens | Search | Before → after (ms) | Native payload copies | Version decodes |
+|---:|---|---:|---:|---:|
+| 100 | ABox only | 93.44 → 87.13 | 314 → 110 | 613 → 613 |
+| 100 | Unified | 114.44 → 102.90 | 518 → 110 | 817 → 817 |
+| 1,000 | ABox only | 172.23 → 176.19 | 322 → 118 | 2,026 → 2,026 |
+| 1,000 | Unified | 192.30 → 186.97 | 526 → 118 | 2,230 → 2,230 |
+
+Returned entity and relationship counts were unchanged. The copy reduction is
+repeatable work removed, not evidence of a consistent latency improvement at
+1,000 specimens. The remaining decode and targeted winner selection work still
+merits profiling; this slice does not meet the 100k-record SLO.
+
+## Bounded same-pin ABox indexing (#255)
+
+`GraphHybridIndexer` previously demanded a single `COMPLETE` `ContextResult`,
+causing `kb.sync_index()` to fail closed once entities + relationships +
+evidence exceeded `LOCAL_RETRIEVAL_READ_LIMITS.max_results` (100,000).
+`GestaltScopedReader.read()` now retains the prepared dependency-closed paging
+state (`PreparedPages`) across continuations of an active paginated read on the
+same immutable MVCC snapshot (cleared on the final page, on a new read, or on
+close), so bounded multi-page reads perform one pinned discovery pass rather
+than rediscovering per page. `GraphHybridIndexer` follows standard
+`KnowledgeReader.read()` continuations, deduplicates repeated endpoints and
+evidence with version-parity checks, computes a streaming SHA-256 projection
+fingerprint, and keeps fail-closed guards on gaps, loops, or over-limit
+dependency groups. `run_incremental_sync()` uses `prepare_items()` so raw graph
+and evidence records are released before LanceDB build. Removing a quadratic
+`set(by_id)` rebuild inside `with_visible_evidence()` also removed the dominant
+Python overhead on large graphs.
+
+Verification against the saved 100k-domain-record botanical graph (50,100
+entities, 49,900 relationships, 100 passages + evidence, full Plant Ontology,
+published GestaltDB `0.18.3`, default `LOCAL_RETRIEVAL_READ_LIMITS`,
+`HashEmbeddings(dimension=64)`, exact vector search):
+
+| Metric | Value |
+| --- | ---: |
+| Total `sync_local_index` wall time | 106.28 s |
+| `run_incremental_sync` prepare / diff / build | 90.97 s / 0.64 s / 3.85 s |
+| LanceDB build (write + FTS + verify) | 1.81 s |
+| Indexed rows / embed calls | 100,000 / 391 |
+| Sealed index size on disk | 122,962,348 bytes (117.3 MiB) |
+| Process peak RSS (includes 2.9 GiB LMDB mmap) | 3,893.1 MiB |
+| Post-build hybrid query (`top_k=5`, `hops=1`) | `complete` (31 entities, 18 relations, 5 passages, 54 citations) |
+
+Small-cap parity, single-pass discovery, fail-closed guards, crash recovery, and
+incremental delta sync are covered by `tests/test_graph_hybrid.py`,
+`tests/test_one_pass_reads.py`, and `tests/test_incremental_index_sync.py`.
+Warm 100k query latency remains tracked separately under #231.
+
+## Targeted hydration locality at 100k records (#231)
+
+First 100k-domain-record botanical warm-search measurements (50,100 entities,
+49,900 relationships, 100 passages + evidence across 101 ~2,004-version commits,
+full Plant Ontology, published GestaltDB `0.18.3`, `HashEmbeddings(dimension=64)`,
+1-hop hybrid query `"floral meristem specimen 10 develops from inflorescence meristem"`):
+
+- Warm TBox `search_ontology`: **11.62 ms** median; warm LanceDB 100k ANN
+  hybrid entity search: **23.65 ms** median.
+- Unprofiled 100k ABox hydration was previously dominated by commit-cache
+  thrashing inside `GestaltScopedReader.read()`: entities, relationships, and
+  evidence were resolved in three separate passes over sorted IDs, cycling
+  through > 8 commits per pass against GestaltDB's 64 MiB `commit_cache` (~8
+  commits of 2,004 versions each) and re-decoding the same commits up to 3×.
+- Grouping targeted (`direction="any"`) lookups so each relationship resolves
+  its evidence and endpoints (and each entity resolves its evidence) while its
+  commit is MRU in GestaltDB's bounded cache — and routing `_audit_intents()`
+  through `get_temporal_commit_metadata()` — reduces 100k exact-index hydration
+  on the same saved workspace (5 warm samples, uninstrumented median):
+
+| Metric (100k saved graph, exact index) | Baseline (`4230d14`) | Commit-local hydration |
+| --- | ---: | ---: |
+| Total warm pinned search median | 3,942.06 ms | 2,827.79 ms (-28.3%) |
+| Hydration median | 3,299.93 ms | 2,151.70 ms (-34.8%) |
+| Cold commit decodes during hydration (14 unique commits) | 29 (58,116 version decodes) | 19 (38,076 version decodes) |
+
+The remaining ~2.1–2.8 s gap to the `< 50 ms` p50 target lives upstream in
+GestaltDB: (1) `open_temporal_view()` re-hashes all ~202k prefix envelopes per
+query (`mylonasc/gestaltdb#630`, ~0.7–1.0 s), and (2) `get_version_at()` on read
+snapshots decodes all 2,004 versions of every touched commit instead of only
+the targeted version (`mylonasc/gestaltdb#622` / targeted read decode).
+
+## Reproducing the read benchmarks
 
 ```bash
 uv run python scripts/benchmark_reads.py            # rebuild + measured reads, ~3 min

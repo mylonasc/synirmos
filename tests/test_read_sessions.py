@@ -4,6 +4,7 @@ from contextlib import contextmanager
 from dataclasses import replace
 
 import pytest
+from gestaltdb.temporal_engine import TemporalEngine
 
 from synirmos.core.context import ContextRequest
 from synirmos.core.contracts import json_fingerprint
@@ -20,7 +21,7 @@ from synirmos.core.temporal import ReadPoint
 from synirmos.storage.backends.gestaltdb import GestaltGraphStore
 from synirmos.storage.document import document_profile
 from synirmos.storage.errors import ReadIntegrityError
-from synirmos.storage.readers import GestaltReadSessionFactory
+from synirmos.storage.readers import GestaltReadSessionFactory, current_commit
 from tests.test_context import (
     LATER,
     NOW,
@@ -67,6 +68,30 @@ def read(store, scope):
         return session.reader.read(ContextRequest(subject_id="q", scope=scope))
 
 
+def test_current_commit_validates_visibility_without_copying_payloads(graph, monkeypatch):
+    store, publish = graph
+    empty = grant(store=store).snapshot
+    point, profile = empty.point, empty.graph_profile_fingerprint
+    assert current_commit(store, point, profile) == 0
+
+    publish(write_for(record("a", visibility())), write_for(record("b", visibility())))
+    pinned = grant(store=store).snapshot
+    read_metadata = TemporalEngine.get_temporal_commit_metadata
+    commits = []
+
+    def tracked(self, commit_id):
+        commits.append(commit_id)
+        return read_metadata(self, commit_id)
+
+    def unexpected(*args, **kwargs):
+        pytest.fail("index status must not detach commit payloads")
+
+    monkeypatch.setattr(TemporalEngine, "get_temporal_commit_metadata", tracked)
+    monkeypatch.setattr(TemporalEngine, "get_temporal_commit", unexpected)
+    assert current_commit(store, point, profile) == pinned.commit_horizon
+    assert commits == [pinned.commit_horizon]
+
+
 def test_empty_pin_is_explicit_stable_and_replayable_after_first_write(graph):
     store, publish = graph
     scope = grant(store=store)
@@ -100,13 +125,17 @@ def test_audit_cache_is_session_local_and_verifies_each_version(graph, monkeypat
 
     def instrument(reader):
         native = reader._snapshot.temporal
-        original = native.get_temporal_commit
+        original = native.get_temporal_commit_metadata
 
         def counted(commit_id):
             calls.append(commit_id)
             return original(commit_id)
 
-        monkeypatch.setattr(native, "get_temporal_commit", counted)
+        def unexpected(*args, **kwargs):
+            pytest.fail("metadata-only reads should not detach commit payloads")
+
+        monkeypatch.setattr(native, "get_temporal_commit_metadata", counted)
+        monkeypatch.setattr(native, "get_temporal_commit", unexpected)
 
     with GestaltReadSessionFactory(store).open(scope) as session:
         reader = session.reader
@@ -333,3 +362,123 @@ def test_missing_backend_snapshot_support_is_explicit(graph, monkeypatch):
     monkeypatch.setattr(store._db, "current_read_view", unsupported)
     with pytest.raises(UnsupportedReadError, match="cannot pin"):
         grant(store=store)
+
+
+def test_targeted_read_uses_batch_history_lookups_with_full_parity(graph, monkeypatch):
+    from synirmos.core.context import KnowledgeQuery
+    from tests.test_context import edge, edge_write_for
+    from tests.test_context_paging import evidence, publish_evidence
+
+    store, publish = graph
+    for ev_id in ("ev_a", "ev_b", "ev_ab", "ev_c", "ev_d", "ev_cd", "ev_only"):
+        publish_evidence(store, evidence(evidence_id=ev_id, version_id=f"{ev_id}:1"))
+    a = write_for(record("a", visibility())).model_copy(update={"evidence_ids": ("ev_a",)})
+    b = write_for(record("b", visibility())).model_copy(update={"evidence_ids": ("ev_b",)})
+    ab = edge_write_for(
+        edge("a", "b", visibility(), version="v:ab").model_copy(update={"relationship_id": "r_ab"})
+    ).model_copy(update={"evidence_ids": ("ev_ab",)})
+    c = write_for(record("c", visibility())).model_copy(update={"evidence_ids": ("ev_c",)})
+    d = write_for(record("d", visibility())).model_copy(update={"evidence_ids": ("ev_d",)})
+    cd = edge_write_for(
+        edge("c", "d", visibility(), version="v:cd").model_copy(update={"relationship_id": "r_cd"})
+    ).model_copy(update={"evidence_ids": ("ev_cd",)})
+    solo = write_for(record("solo", visibility())).model_copy(update={"evidence_ids": ("ev_only",)})
+    publish(a, b, ab)
+    publish(c, d, cd)
+    publish(solo)
+
+    scope = grant(store=store)
+    full_req = ContextRequest(subject_id="q", scope=scope)
+    targeted_req = ContextRequest(
+        subject_id="q",
+        scope=scope,
+        query=KnowledgeQuery(
+            entity_ids=("a", "b", "c", "d", "solo"),
+            relationship_ids=("r_ab", "r_cd"),
+        ),
+    )
+    with GestaltReadSessionFactory(store).open(scope) as session:
+        reader = session.reader
+        full = reader.read(full_req)
+        node_batches: list[tuple[str, ...]] = []
+        edge_batches: list[tuple[str, ...]] = []
+        orig_node_batch = reader._view.iter_node_versions_batch
+        orig_edge_batch = reader._view.iter_edge_versions_batch
+
+        def track_node_batch(ids, **kwargs):
+            batch = tuple(ids)
+            node_batches.append(batch)
+            return orig_node_batch(batch, **kwargs)
+
+        def track_edge_batch(ids, **kwargs):
+            batch = tuple(ids)
+            edge_batches.append(batch)
+            return orig_edge_batch(batch, **kwargs)
+
+        def unexpected_single(*args, **kwargs):
+            pytest.fail("targeted read must batch logical-history lookups instead of per-id calls")
+
+        monkeypatch.setattr(reader._view, "iter_node_versions_batch", track_node_batch)
+        monkeypatch.setattr(reader._view, "iter_edge_versions_batch", track_edge_batch)
+        monkeypatch.setattr(reader._view, "iter_node_versions", unexpected_single)
+        monkeypatch.setattr(reader._view, "iter_edge_versions", unexpected_single)
+
+        targeted = reader.read(targeted_req)
+
+        # Exact parity with full-scope scan.
+        assert targeted.entities == full.entities
+        assert targeted.relationships == full.relationships
+        assert targeted.evidence == full.evidence
+        assert targeted.status == full.status and targeted.gaps == full.gaps
+
+        # One node batch for entities, one edge batch for relationships, one node batch for evidence.
+        assert node_batches == [
+            ("a", "b", "c", "d", "solo"),
+            ("ev_a", "ev_ab", "ev_b", "ev_c", "ev_cd", "ev_d", "ev_only"),
+        ]
+        assert edge_batches == [("r_ab", "r_cd")]
+
+        # Directed expansion batches missing peers too.
+        node_batches.clear()
+        edge_batches.clear()
+        directed = reader.read(
+            ContextRequest(
+                subject_id="q",
+                scope=scope,
+                query=KnowledgeQuery(
+                    entity_ids=("a",),
+                    relationship_ids=("r_ab",),
+                    direction="out",
+                ),
+            )
+        )
+        assert [e.entity_id for e in directed.entities] == ["a", "b"]
+        assert [r.relationship_id for r in directed.relationships] == ["r_ab"]
+        assert node_batches == [("a",), ("b",), ("ev_a", "ev_ab", "ev_b")]
+        assert edge_batches == [("r_ab",)]
+
+        # Predicate filter skips rejected edges without leaking their evidence.
+        filtered = reader.read(
+            ContextRequest(
+                subject_id="q",
+                scope=scope,
+                query=KnowledgeQuery(
+                    entity_ids=("a", "b"),
+                    relationship_ids=("r_ab",),
+                    predicate_ids=("OTHER_PRED",),
+                ),
+            )
+        )
+        assert filtered.relationships == ()
+        assert {ev.evidence_id for ev in filtered.evidence} == {"ev_a", "ev_b"}
+
+        # Missing endpoint rejects edge without leaking edge evidence.
+        partial_ep = reader.read(
+            ContextRequest(
+                subject_id="q",
+                scope=scope,
+                query=KnowledgeQuery(entity_ids=("a",), relationship_ids=("r_ab",)),
+            )
+        )
+        assert partial_ep.relationships == ()
+        assert {ev.evidence_id for ev in partial_ep.evidence} == {"ev_a"}

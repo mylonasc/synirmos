@@ -4,12 +4,41 @@
 
 ## Execution status and LOC ledger
 
-Explorer ingestion P0 tracker [#250](https://github.com/mylonasc/synirmos/issues/250):
-[one-File trace](../apps/repo_graph_explorer/README.md#ingestion-timing-89)
-verified repeated temporal reads (627/758 s in `get_commit` on a 120-file replay).
-GestaltDB v0.18.2 removed setup copies; a source rerun still showed growing
-view-open cost. Next: benchmark single-session pinning and bounded native view
-setup; implementation and an integrated replay remain pending.
+**Ingestion performance ([#250](https://github.com/mylonasc/synirmos/issues/250)):**
+[#249](https://github.com/mylonasc/synirmos/issues/249) reuses the existing pinned
+session path for local support reads. Tests cover zero/one native opens, cleanup
+on failure, and support replay. The fixed-seed probe dropped from 79 to 44 commit
+reads; a 24-file checkout replay dropped from 39.3 s to 32.6 s, with identical
+file-stage counts. [#248](https://github.com/mylonasc/synirmos/issues/248) and
+[#231](https://github.com/mylonasc/synirmos/issues/231): metadata-only audits no
+longer detach unrelated native versions (2,334 → 1,818 copies in the wide-seed
+probe; 1,299 decodes unchanged). The [cross-version probe](READ_PATH_PERFORMANCE.md#ingestion-history-probe-250)
+measured 151.78 → 98.32 → 65.38 ms on the wide update (baseline 0.18.1 →
+baseline 0.18.2 → PR on 0.18.2). Unreleased `main` was similar to 0.18.2.
+No API, data or dependency migration for the performance changes. PR #251 also
+prepares 0.7.1; the changelog covers the earlier governance changes on `main`.
+The root and both Studio app locks track the new editable package version.
+The [0.18.3 integration](https://github.com/mylonasc/synirmos/pull/252),
+read-side readiness copy removal ([#253](https://github.com/mylonasc/synirmos/pull/253)),
+bounded same-pin ABox indexing ([#256](https://github.com/mylonasc/synirmos/pull/256),
+closing [#255](https://github.com/mylonasc/synirmos/issues/255)), and commit-local
+targeted hydration ([#257](https://github.com/mylonasc/synirmos/pull/257)) shipped
+in `0.7.2`. `0.7.3` adopts GestaltDB `0.18.4` (`iter_node_versions_batch` /
+`iter_edge_versions_batch`, targeted snapshot decoding, and MVCC view-prefix
+reuse) across write admission, targeted reads, and range reads, cutting 1,000-specimen
+warm ABox hydration by 40% (`176.19 → 105.67 ms`, `2,026 → 318` decodes) and
+deep-update ingestion by 30–44%. `0.7.4` adopts GestaltDB `0.18.5`
+(skipping full-commit decode of verified assertion-only horizon commits in
+`open_temporal_view()`), dropping warm view opens from `18.97 → 0.23 ms`,
+cutting 1,000-specimen ABox decodes to `118` (1:1 with hydrated audits, `0`
+payload copies), and cutting `wide-update` ingestion from `36.70 → 29.83 ms`
+(`526 → 270` decodes). Remaining 100k warm-search SLO validation
+([#231](https://github.com/mylonasc/synirmos/issues/231)), write-admission
+horizon tuning ([#248](https://github.com/mylonasc/synirmos/issues/248)), and
+fresh-workspace seeding ([#254](https://github.com/mylonasc/synirmos/issues/254))
+stay tracked under `#250`.
+The explorer's [original one-File trace](../apps/repo_graph_explorer/README.md#ingestion-timing-89)
+records the 0.18.1 baseline (627/758 s in `get_commit` on a 120-file replay).
 
 **Integration branch:** `priority-api-simplifications` (planning baseline `9051be9`,
 Synirmos 0.6.1, GestaltDB 0.18.1). Treat target examples as proposals except where

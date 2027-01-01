@@ -15,6 +15,7 @@ from ..core.contracts import canonical_json, json_fingerprint
 from ..core.graph import ReadView
 from ..core.logging import get_logger, log_stage
 from ..core.ports.knowledge import KnowledgeReader
+from ..embeddings.budgeted import BudgetedEmbeddings
 from ..embeddings.hybrid import (
     ANN_AUTO_THRESHOLD,
     EmbeddingModel,
@@ -27,7 +28,6 @@ from ..embeddings.hybrid import (
 from ..retrieval.graph_hybrid import (
     _PROJECTION,
     GraphHybridIndexer,
-    PreparedGraphIndex,
     _project,
 )
 from .backends.gestaltdb import GestaltGraphStore
@@ -500,9 +500,8 @@ def run_incremental_sync(
             <= scope.snapshot.point.info_horizon.isoformat()
         )
 
-        prepared: PreparedGraphIndex | None = None
-        delta_items: list[IndexItem] | None = None
-        delta_identity: IndexIdentity | None = None
+        new_items: list[IndexItem]
+        target_identity: IndexIdentity
         scanned_rows = len(prev_items)
 
         if can_delta:
@@ -514,20 +513,18 @@ def run_incremental_sync(
 
         if delta_result is not None:
             merged_map, delta_scanned = delta_result
-            delta_items = [merged_map[k] for k in sorted(merged_map)]
+            new_items = [merged_map[k] for k in sorted(merged_map)]
             scanned_rows = delta_scanned
             if vector_search_policy == "auto":
                 resolved_vs: VectorSearch = (
-                    "ann"
-                    if len(delta_items) >= ann_threshold and len(delta_items) >= 2
-                    else "exact"
+                    "ann" if len(new_items) >= ann_threshold and len(new_items) >= 2 else "exact"
                 )
                 if resolved_vs != config.vector_search:
                     config = config.model_copy(update={"vector_search": resolved_vs})
-            delta_identity = IndexIdentity(
+            target_identity = IndexIdentity(
                 scope_fingerprint=scope.fingerprint,
                 projection_fingerprint=json_fingerprint(
-                    [_PROJECTION, "delta-v1", [it.model_dump(mode="json") for it in delta_items]]
+                    [_PROJECTION, "delta-v1", [it.model_dump(mode="json") for it in new_items]]
                 ),
                 dimension=config.dimension,
                 embedding_fingerprint=config.embedding_fingerprint,
@@ -540,7 +537,7 @@ def run_incremental_sync(
                 embedder=embedder,
             )
             owner = HybridVectorGraphStore(graph, index_dir, indexer)
-            new_gen_id = delta_identity.generation_id
+            new_gen_id = target_identity.generation_id
             reason = "delta-commit-sync"
         else:
             indexer = GraphHybridIndexer(
@@ -550,13 +547,13 @@ def run_incremental_sync(
             )
             owner = HybridVectorGraphStore(graph, index_dir, indexer)
             if reader is not None:
-                prepared = indexer.prepare(reader)
+                target_identity, new_items = indexer.prepare_items(reader)
             else:
                 with GestaltReadSessionFactory(graph).open(scope) as session:
-                    prepared = indexer.prepare(session.reader)
+                    target_identity, new_items = indexer.prepare_items(session.reader)
 
             if vector_search_policy == "auto":
-                item_count = len(prepared.projected)
+                item_count = len(new_items)
                 resolved_vs = "ann" if item_count >= ann_threshold and item_count >= 2 else "exact"
                 if resolved_vs != config.vector_search:
                     config = config.model_copy(update={"vector_search": resolved_vs})
@@ -566,13 +563,10 @@ def run_incremental_sync(
                         embedder=embedder,
                     )
                     owner = HybridVectorGraphStore(graph, index_dir, indexer)
-                    updated_identity = prepared.identity.model_copy(
+                    target_identity = target_identity.model_copy(
                         update={"vector_search": resolved_vs, "configuration": config}
                     )
-                    prepared = PreparedGraphIndex(
-                        updated_identity, prepared.projected, prepared.evidence
-                    )
-            new_gen_id = prepared.identity.generation_id
+            new_gen_id = target_identity.generation_id
             reason = prev_reason
         prepare_ms = (perf_counter() - t_prepare) * 1000.0
 
@@ -582,11 +576,6 @@ def run_incremental_sync(
 
         # 3. Classify item-level diff and select reusable vectors (only under matching embedding config).
         t_diff = perf_counter()
-        new_items = (
-            delta_items
-            if delta_items is not None
-            else [item for item, _ in prepared.projected.values()]  # type: ignore[union-attr]
-        )
         precomputed, added_ids, updated_ids, reembedded_ids, deleted_ids = _classify_item_diff(
             new_items, prev_items, prev_vecs
         )
@@ -605,29 +594,19 @@ def run_incremental_sync(
         t_build = perf_counter()
         embed_calls_before = ledger.llm_requests
         if new_path.exists():
-            if delta_identity is not None:
-                LanceDBHybridIndex.open(new_path, delta_identity, embedder)
-            else:
-                assert prepared is not None
-                indexer.open(new_path, prepared, ledger)
+            LanceDBHybridIndex.open(new_path, target_identity, BudgetedEmbeddings(embedder, ledger))
             reused_count = len(new_items)
             embedded_count = 0
             written_rows = 0
             reason = "resumed-existing-generation"
         else:
-            if delta_identity is not None:
-                from ..embeddings.budgeted import BudgetedEmbeddings
-
-                LanceDBHybridIndex.build(
-                    new_path,
-                    delta_identity,
-                    new_items,
-                    BudgetedEmbeddings(embedder, ledger),
-                    precomputed_vectors=precomputed or None,
-                )
-            else:
-                assert prepared is not None
-                indexer.build(new_path, prepared, ledger, precomputed_vectors=precomputed)
+            LanceDBHybridIndex.build(
+                new_path,
+                target_identity,
+                new_items,
+                BudgetedEmbeddings(embedder, ledger),
+                precomputed_vectors=precomputed or None,
+            )
             reused_count = len(precomputed)
             embedded_count = len(new_items) - reused_count
             written_rows = len(new_items)

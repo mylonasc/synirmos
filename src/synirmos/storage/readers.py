@@ -3,7 +3,7 @@
 from __future__ import annotations
 
 from collections import OrderedDict
-from collections.abc import Mapping
+from collections.abc import Mapping, Sequence
 from contextlib import ExitStack, contextmanager
 from datetime import datetime
 from sys import getsizeof
@@ -19,7 +19,7 @@ from ..core.graph import (
 )
 from ..core.limits import ReadCapabilities, UnsupportedReadError
 from ..core.models import ensure_utc
-from ..core.paging import page_records, with_visible_evidence
+from ..core.paging import PreparedPages, prepare_pages, with_visible_evidence
 from ..core.ports.knowledge import ReadSessionClosedError
 from ..core.temporal import ReadPoint
 from .backends.gestaltdb_writes import FORMAT, StoredWrite, _verify_version
@@ -135,7 +135,9 @@ def current_commit(store, point: ReadPoint, graph_profile_fingerprint: str) -> i
                 latest = commit_id
             elif get_meta(temporal.commit_key(commit_id)) is not None:
                 break
-        if latest and temporal.get_temporal_commit(latest) is None:
+        # Verify the commit without detaching versions: status only needs
+        # visibility, not any node or edge payload.
+        if latest and temporal.get_temporal_commit_metadata(latest) is None:
             with _native_view(
                 store, ReadPoint(valid_time=datetime.now(), info_horizon=datetime.now()), None
             ) as (_, view):
@@ -159,6 +161,9 @@ class GestaltScopedReader:
         # pin. The reader owns the MVCC snapshot, so this memo cannot cross a
         # scope, pin or session; it dies (or is cleared) when the session ends.
         self.ontology_policy_memo: dict[str, object] = {}
+        # Single in-flight paginated selection on this immutable MVCC snapshot,
+        # cleared on the final page, on a new non-continuation read, or on close.
+        self._active_pages: PreparedPages | None = None
 
     @property
     def scope(self) -> ReadView:
@@ -173,6 +178,7 @@ class GestaltScopedReader:
         self._audit_cache.clear()
         self._audit_cache_bytes = 0
         self.ontology_policy_memo.clear()
+        self._active_pages = None
 
     def belongs_to(self, store) -> bool:
         """Whether this borrowed reader is bound to the given graph store."""
@@ -206,12 +212,7 @@ class GestaltScopedReader:
             raise ValueError("request scope differs from the pinned session scope")
         self.capabilities.require(request.scope.limits)
 
-    def read(self, request: ContextRequest) -> ContextResult:
-        self._ensure(request)
-        if self._scope.is_empty:
-            if request.continuation is not None:
-                raise ValueError("Continuation offset outside empty selection")
-            return ContextResult.from_records(request=request, provider=READER_ARTIFACT)
+    def _select_records(self, request: ContextRequest):
         evidence_winners = None
         if request.query.entity_ids is None:
             # A full-scope discovery pass selects every node winner in that same
@@ -229,21 +230,42 @@ class GestaltScopedReader:
             entities, relationships = self._collect_relationships(
                 sorted(request.query.relationship_ids), request, entities
             )
-        needed = {i for item in (*entities, *relationships) for i in item.evidence_ids}
+        needed = sorted({i for item in (*entities, *relationships) for i in item.evidence_ids})
         evidence = []
-        for evidence_id in sorted(needed):
-            if evidence_winners is None:
-                item = self._evidence_at_cutoff(evidence_id)
-            else:
+        if evidence_winners is None:
+            evidence_by_id = self._evidence_batch_at_cutoff(needed)
+            evidence = [
+                item
+                for evidence_id in needed
+                if (item := evidence_by_id.get(evidence_id)) is not None
+            ]
+        else:
+            for evidence_id in needed:
                 winner = evidence_winners.get(evidence_id)
                 record = None if winner is None else _materialize(*winner)
                 item = None if record is None else evidence_from_entity(record)
-            if item is not None:
-                evidence.append(item)
-        entities, relationships, evidence, gaps = with_visible_evidence(
-            entities, relationships, evidence, self._scope
-        )
-        return page_records(
+                if item is not None:
+                    evidence.append(item)
+        return with_visible_evidence(entities, relationships, evidence, self._scope)
+
+    def read(self, request: ContextRequest) -> ContextResult:
+        self._ensure(request)
+        if self._scope.is_empty:
+            if request.continuation is not None:
+                raise ValueError("Continuation offset outside empty selection")
+            return ContextResult.from_records(request=request, provider=READER_ARTIFACT)
+        if (
+            request.continuation is not None
+            and self._active_pages is not None
+            and request.model_copy(update={"continuation": None}) == self._active_pages.base_request
+        ):
+            page = self._active_pages.page(request)
+            if page.continuation is None:
+                self._active_pages = None
+            return page
+        self._active_pages = None
+        entities, relationships, evidence, gaps = self._select_records(request)
+        prepared = prepare_pages(
             request,
             READER_ARTIFACT,
             tuple(entities),
@@ -253,6 +275,10 @@ class GestaltScopedReader:
             read_bytes=None,
             gaps=gaps,
         )
+        page = prepared.page(request)
+        if page.continuation is not None:
+            self._active_pages = prepared
+        return page
 
     def _winner_maps(self, versions, *inclusions) -> tuple[dict, ...]:
         """One native pass selecting the winner per logical id under each policy.
@@ -360,9 +386,8 @@ class GestaltScopedReader:
     def _collect_relationships(
         self, edge_ids, request: ContextRequest, entities
     ) -> tuple[list, list]:
-        raw_relationships = [
-            self._edge_winner(edge_id, includes=request.includes)[0] for edge_id in edge_ids
-        ]
+        winners = self._edge_winners_batch(edge_ids, includes=request.includes)
+        raw_relationships = [winners.get(edge_id) for edge_id in edge_ids]
         return self._select_relationships(raw_relationships, request, entities)
 
     def _select_relationships(
@@ -388,6 +413,8 @@ class GestaltScopedReader:
             if query.entity_ids is not None
             else ({request.subject_id} if request.subject_id in entity_map else set())
         )
+        pending: list[tuple[RelationshipRecord, str]] = []
+        missing_peers: list[str] = []
         for record in raw_relationships:
             if record is None or not request.admits_relationship(record):
                 continue
@@ -404,7 +431,15 @@ class GestaltScopedReader:
             if peer_id in entity_map:
                 kept.append(record)
             elif query.entity_ids is not None:
-                peer, _ = self._node_winner(peer_id, includes=request.includes)
+                pending.append((record, peer_id))
+                missing_peers.append(peer_id)
+        if pending:
+            peers = self._node_winners_batch(missing_peers, includes=request.includes)
+            for record, peer_id in pending:
+                if peer_id in entity_map:
+                    kept.append(record)
+                    continue
+                peer = peers.get(peer_id)
                 if (
                     peer is not None
                     and "Evidence" not in peer.labels
@@ -415,9 +450,10 @@ class GestaltScopedReader:
         return sorted(entity_map.values(), key=lambda e: e.entity_id), kept
 
     def _collect_entities(self, node_ids, request) -> list:
+        winners = self._node_winners_batch(node_ids, includes=request.includes)
         kept = []
         for logical_id in node_ids:
-            record, _ = self._node_winner(logical_id, includes=request.includes)
+            record = winners.get(logical_id)
             if record is not None and self._keep_entity(record, request):
                 kept.append(record)
         return kept
@@ -428,9 +464,10 @@ class GestaltScopedReader:
             self._audit_cache.move_to_end(commit_id)
             return cached[0]
         self._audit_misses += 1
-        # Keep only the neutral audit table, detached by the native accessor.
-        commit = self._snapshot.temporal.get_temporal_commit(commit_id)
-        section = None if commit is None else commit.metadata.get("synirmos_graph")
+        # Borrow immutable metadata from the validated commit without detaching
+        # or copying version payloads.
+        metadata = self._snapshot.temporal.get_temporal_commit_metadata(commit_id)
+        section = None if metadata is None else metadata.get("synirmos_graph")
         if not isinstance(section, Mapping) or section.get("format") != FORMAT:
             raise ReadIntegrityError("unsupported/missing neutral graph audit format")
         intents = section.get("intents")
@@ -466,6 +503,39 @@ class GestaltScopedReader:
             raise ReadIntegrityError("native version and neutral audit disagree") from exc
         return audit
 
+    def _winners_batch(self, versions, *, includes=None) -> dict:
+        includes = self._scope.includes if includes is None else includes
+        best: dict[str, tuple[tuple, StoredWrite, str]] = {}
+        for logical_id, version in versions:
+            audit = self._audit(version)
+            write = audit.write
+            if not includes(write.visibility):
+                continue
+            candidate = _winner_key(write.visibility.timing, version)
+            current = best.get(logical_id)
+            if current is None or candidate > current[0]:
+                best[logical_id] = (candidate, audit, version.version_id)
+        return {
+            logical_id: _materialize(audit, version_id)
+            for logical_id, (_, audit, version_id) in best.items()
+        }
+
+    def _node_winners_batch(
+        self, logical_ids: Sequence[str], *, includes=None
+    ) -> dict[str, EntityRecord | None]:
+        unique = tuple(dict.fromkeys(logical_ids))
+        if not unique:
+            return {}
+        return self._winners_batch(self._view.iter_node_versions_batch(unique), includes=includes)
+
+    def _edge_winners_batch(
+        self, edge_ids: Sequence[str], *, includes=None
+    ) -> dict[str, RelationshipRecord | None]:
+        unique = tuple(dict.fromkeys(edge_ids))
+        if not unique:
+            return {}
+        return self._winners_batch(self._view.iter_edge_versions_batch(unique), includes=includes)
+
     def _winner(self, versions, *, includes=None):
         includes = self._scope.includes if includes is None else includes
         winner, key, count = None, None, 0
@@ -483,12 +553,14 @@ class GestaltScopedReader:
     def _node_winner(self, logical_id: str, *, includes=None) -> tuple[EntityRecord | None, int]:
         return self._winner(self._view.iter_node_versions(logical_id), includes=includes)
 
-    def _edge_winner(self, edge_id: str, *, includes=None) -> tuple[RelationshipRecord | None, int]:
-        return self._winner(self._view.iter_edge_versions(edge_id), includes=includes)
-
-    def _evidence_at_cutoff(self, evidence_id: str):
-        record, _ = self._node_winner(evidence_id, includes=self._scope.includes_evidence)
-        return None if record is None else evidence_from_entity(record)
+    def _evidence_batch_at_cutoff(self, evidence_ids: Sequence[str]) -> dict[str, object]:
+        records = self._node_winners_batch(evidence_ids, includes=self._scope.includes_evidence)
+        return {
+            evidence_id: (
+                None if (rec := records.get(evidence_id)) is None else evidence_from_entity(rec)
+            )
+            for evidence_id in evidence_ids
+        }
 
     def changed_ids_since(
         self, prev_commit: int
