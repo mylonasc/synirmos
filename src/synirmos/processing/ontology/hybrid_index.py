@@ -325,7 +325,7 @@ def _project_property_item(prop: OntologyProperty, tbox: TBoxIndex) -> IndexItem
         "relations": [],
         "domains": list(prop.domains),
         "ranges": list(prop.ranges),
-        "datatype": prop.datatype.value if prop.datatype is not None else None,
+        "datatype": prop.datatype.kind if prop.datatype is not None else None,
         "definition": prop.definition,
     }
     return IndexItem(
