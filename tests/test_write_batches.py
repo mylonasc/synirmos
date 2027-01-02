@@ -14,6 +14,36 @@ def world(tmp_path):
     yield from writer_world.__wrapped__(tmp_path)
 
 
+@pytest.mark.parametrize("overflow", [0, 1])
+def test_packed_publication_exact_native_boundary_and_replay(world, overflow):
+    writer = world.writer()
+    rows = (entity("a"), entity("b", properties=Properties({"name": '雪"\\'})))
+    size = writer.encoded_payload_bytes(world.batch(rows))
+    batch = world.batch(rows, limits=WriteLimits(max_payload_bytes=size - overflow))
+    receipt = writer.write_packed(batch)
+    assert len(world.commits()) == 1 + overflow
+    assert writer.write_packed(batch) == receipt
+    assert len(world.commits()) == 1 + overflow
+
+
+def test_packed_preflight_rejects_late_oversize_before_publication(world):
+    writer = world.writer()
+    rows = (entity("a"), entity("b", properties=Properties({"name": "雪" * 2000})))
+    size = writer.encoded_payload_bytes(world.batch(rows[1:]))
+    with pytest.raises(BatchPackingError):
+        writer.write_packed(world.batch(rows, limits=WriteLimits(max_payload_bytes=size - 1)))
+    assert world.commits() == []
+
+
+def test_packed_mixed_retry_only_audits_new_versions(world):
+    writer = world.writer()
+    writer.write(world.batch((entity("a"),)))
+    writer.write_packed(world.batch((entity("a"), entity("b"))))
+    first, second = world.commits()
+    assert len(second.versions) == 1
+    assert second.versions[0].version_id != first.versions[0].version_id
+
+
 def test_packer_uses_one_batch_plus_lookahead_and_keeps_gaps_explicit(world):
     seen = []
     gap = CoverageGap(

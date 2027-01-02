@@ -5,6 +5,13 @@ governance, caller authorization, and the library-owned SQLite job queue from
 Synirmos, making **`KnowledgeBase`** the single supported graph entry point for
 both direct KG workflows and opt-in staged lifecycle workflows.
 
+## Prepared ingestion (#270)
+
+Existing `KnowledgeBase.ingest` calls and stores need no migration. The writer
+now rejects an individually oversized native record before publishing any group
+of that neutral batch. A later transactional error can still leave earlier groups
+committed; replay with the original observation identity and time.
+
 ## Old-to-new call table
 
 | Task | Previous API (retired) | Current API (`synirmos`) |

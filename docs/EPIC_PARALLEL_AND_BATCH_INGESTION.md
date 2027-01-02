@@ -14,7 +14,14 @@ index did not resolve 0.7.6, so use a locally built wheel from unmodified `bda7d
 Run `GESTALTDB_EXPERIMENTAL_TEMPORAL_CATALOG=0 python -m scripts.experiments.seed_probe`
 in the locked rag environment; repeat with `--profile` for counts. The CI seed
 probe is implemented; full seed, overlap and concurrency acceptance remain open.
-Next: compare writer preparation with the same limits and fixture.
+S1 prepared publication implemented on `perf/270-prepare`, pending review. Four
+interleaved runs per arm: median 2.209 → 1.731 s (ranges 2.183–2.236 and
+1.697–1.770), peak RSS ~259 MB in both. Across 4,009 writes stamps fell from
+8,018 to 4,009, entity builds from 24,054 to 8,018 and version ID derivations
+from 42,094 to 8,018 (still twice per record across digest stamping and copy).
+Full check passed: 1,184 tests, 90.38% coverage, examples and wheel smoke.
+Next: full seed parity and S2 observation planning. Prepared groups currently
+live for one bounded neutral batch; each group retains its own transaction.
 
 | Tracker | Expected impact | Evidence to post there |
 | --- | --- | --- |
