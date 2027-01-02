@@ -5,6 +5,8 @@ available on PyPI.
 
 ## [Unreleased]
 
+## [0.7.5] - 2027-01-02
+
 ### Performance
 
 - Require GestaltDB `0.18.7` (`gestaltdb[lmdb,arrow]>=0.18.7,<0.19`) across
