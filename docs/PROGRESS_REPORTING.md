@@ -60,10 +60,12 @@ can emit updates without changing the public API.
   `ingest_many`, `ingest`, or `ingest_text`. When set, Synirmos raises
   `IngestCancelledError` at the next item, passage, or pre-commit boundary,
   emitting a terminal `phase="cancelled"` update with the committed prefix.
-- **Forward compatibility with #270**: in sequential runs, events are strictly
-  ordered per item. Under future bounded parallel preparation (#270), `parsing`
-  and `extracting` events may interleave across distinct `item_index` values
-  while `committing` and `item_completed` remain in input order.
+- **Parallel preparation (`workers > 1`, #270 S3)**: in sequential runs
+  (`workers=1`), events are strictly ordered per item. With `workers > 1`,
+  `parsing` and independent `extracting` events may interleave across distinct
+  `item_index` values while `committing` and `item_completed` remain in input
+  order. `on_progress` invocations are serialized across worker and writer
+  threads without ever holding `KnowledgeBase._write_lock`.
 
 ## Example: repository code + docs ingestion
 

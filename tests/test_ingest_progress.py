@@ -664,3 +664,65 @@ def test_sync_index_and_sync_ontology_index_progress(tmp_path):
         assert fail_tbox[0].phase == "started"
         assert fail_tbox[-1].phase == "failed"
         assert fail_tbox[-1].error == "RuntimeError: embedder down"
+
+
+def test_ingest_many_parallel_workers_progress_ordering_and_lock_hygiene(tmp_path):
+    captures = [
+        _capture("src/a.py", 'class Gateway:\n    """Gateway talks to LedgerDB."""\n'),
+        _capture("assets/skip.bin", b"\x00\x01", media_type="application/octet-stream"),
+        _capture("src/b.py", 'class Worker:\n    """Gateway connects to LedgerDB."""\n'),
+        _capture(
+            "docs/guide.md", "# Guide\n\nGateway uses LedgerDB.\n", media_type="text/markdown"
+        ),
+    ]
+    pipeline = Pipeline(extractor=_simple_extractor, context="structural")
+    events: list[ProgressUpdate] = []
+
+    with KnowledgeBase.open(tmp_path / "kb_par", ontology=_domain_ontology()) as kb:
+        report = kb.ingest_many(
+            captures,
+            workers=2,
+            parallel_callbacks=True,
+            pipeline=pipeline,
+            on_progress=lambda u: (_assert_write_lock_not_held(kb), events.append(u)),
+        )
+        assert report.observations == 3
+        assert report.skipped == 1
+        assert events[0].phase == "started"
+        assert events[-1].phase == "completed"
+        assert events[-1].completed_items == 3
+        assert events[-1].skipped_items == 1
+        assert events[-1].processed_items == 4
+        assert events[-1].entities == report.entities
+
+        # Committing and item_completed stay strictly in input order even with workers=2
+        committed_indices = [e.item_index for e in events if e.phase == "committing"]
+        completed_indices = [e.item_index for e in events if e.phase == "item_completed"]
+        assert committed_indices == [0, 2, 3]
+        assert completed_indices == [0, 2, 3]
+        assert [e.item_index for e in events if e.phase == "skipped"] == [1]
+        assert any(e.phase == "extracting" for e in events)
+
+    # Mid-stream failure in parallel mode reports failing item_index and committed prefix
+    def _flaky(passage, schema, context=None):
+        text = passage.text if hasattr(passage, "text") else str(passage)
+        if "Worker" in text or "connects" in text:
+            raise RuntimeError("parallel boom")
+        return _simple_extractor(passage, schema, context)
+
+    fail_events: list[ProgressUpdate] = []
+    with KnowledgeBase.open(tmp_path / "kb_par_fail", ontology=_domain_ontology()) as kb:
+        with pytest.raises(RuntimeError, match="parallel boom"):
+            kb.ingest_many(
+                captures,
+                workers=2,
+                parallel_callbacks=True,
+                pipeline=Pipeline(extractor=_flaky, context="structural"),
+                on_progress=fail_events.append,
+            )
+        assert fail_events[-1].phase == "failed"
+        assert fail_events[-1].item_index == 2
+        assert fail_events[-1].source_key == "src/b.py"
+        assert fail_events[-1].completed_items == 1
+        assert fail_events[-1].skipped_items == 1
+        assert fail_events[-1].error == "RuntimeError: parallel boom"

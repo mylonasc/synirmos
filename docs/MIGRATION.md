@@ -5,6 +5,33 @@ governance, caller authorization, and the library-owned SQLite job queue from
 Synirmos, making **`KnowledgeBase`** the single supported graph entry point for
 both direct KG workflows and opt-in staged lifecycle workflows.
 
+## Prepared ingestion (#270)
+
+Existing `KnowledgeBase.ingest` calls and stores need no migration. All physical
+groups of an observation now share one LMDB transaction: a late admission or write
+error rolls back that observation. Successful groups remain individually addressable
+in temporal history. Chunked ontology binding and prior observations are separate.
+
+For `ingest` and `ingest_many`, keep `limits` as the aggregate neutral observation
+budget. Optionally tighten individual commit caps with `batch_limits`, e.g.
+`limits=WriteLimits.for_large_document(), batch_limits=WriteLimits(max_records=128)`.
+These are record and serialized payload limits, not process memory limits.
+
+`kb.ingest_many(sources, workers=4)` overlaps built-in parsing. The default
+`workers=1` retains sequential execution. For parallel custom registries, fallback
+parsers or independent pipeline extraction, set `parallel_callbacks=True` only
+when the callbacks and their dependencies tolerate concurrent, speculative calls.
+Graph/hybrid prior selection and extraction always run in order. A failure leaves
+the preceding successful observations committed; later requests may already incur
+provider charges. `cancel_event` stops publication cooperatively and waits for
+running callbacks to return.
+
+Parallel mode reserves `max_in_flight` equal slots (default: worker count) from
+`max_in_flight_bytes` (64 MiB by default). Each slot must fit the captured bytes,
+revision JSON and prepared result JSON. This bounds queued payloads, not parser
+scratch memory or provider allocations. For larger documents reduce the window
+or increase its byte budget.
+
 ## Old-to-new call table
 
 | Task | Previous API (retired) | Current API (`synirmos`) |
