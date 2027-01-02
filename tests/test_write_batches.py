@@ -4,6 +4,7 @@ import pytest
 
 from synirmos.core.graph import Properties, VersionIntent, WriteLimits
 from synirmos.core.models import CoverageGap, CoverageStatus
+from synirmos.storage.backends.gestaltdb_writes import WriteConflictError
 from synirmos.storage.batches import BatchPackingError, iter_write_batches
 from tests.test_graph_writer import entity
 from tests.test_graph_writer import world as writer_world
@@ -35,6 +36,41 @@ def test_packed_preflight_rejects_late_oversize_before_publication(world):
     assert world.commits() == []
 
 
+def test_stream_keeps_valid_prefix_before_oversize(world):
+    first = entity("a")
+    stream = iter_write_batches(
+        [first, entity("b", properties=Properties({"name": "雪" * 2000}))],
+        context=world.context(),
+        limits=WriteLimits(max_payload_bytes=4096),
+    )
+    assert next(stream).entities == (first,)
+    with pytest.raises(BatchPackingError):
+        next(stream)
+
+
+def test_late_projection_failure_aborts_multiple_commits_and_reopens(world, monkeypatch):
+    writer = world.writer()
+    batch = world.batch((entity("a"), entity("b"), entity("c")))
+    publish = writer._publish
+    calls = []
+
+    def fail_after_second(db, rows, metadata, cap):
+        publish(db, rows, metadata, cap)
+        calls.append(len(rows))
+        if len(calls) == 2:
+            raise RuntimeError("interrupted")
+
+    with monkeypatch.context() as patch:
+        patch.setattr(writer, "_publish", fail_after_second)
+        with pytest.raises(RuntimeError, match="interrupted"):
+            writer.write_packed(batch, batch_limits=WriteLimits(max_records=1))
+    assert calls == [1, 1]
+    assert world.commits() == []
+    assert all(world.store._db.get_node(row.entity_id) is None for row in batch.entities)
+    writer.write_packed(batch, batch_limits=WriteLimits(max_records=2))
+    assert [len(commit.versions) for commit in world.commits()] == [2, 1]
+
+
 def test_packed_mixed_retry_only_audits_new_versions(world):
     writer = world.writer()
     writer.write(world.batch((entity("a"),)))
@@ -42,6 +78,21 @@ def test_packed_mixed_retry_only_audits_new_versions(world):
     first, second = world.commits()
     assert len(second.versions) == 1
     assert second.versions[0].version_id != first.versions[0].version_id
+
+
+def test_late_native_conflict_rolls_back_entire_observation(world):
+    writer = world.writer()
+    writer.write(world.batch((entity("b"),)))
+    rows = (entity("a"), entity("b", properties=Properties({"name": "different"})))
+    cap = writer.encoded_payload_bytes(world.batch(rows)) - 1
+    with pytest.raises(WriteConflictError, match="Retry key"):
+        writer.write_packed(world.batch(rows, limits=WriteLimits(max_payload_bytes=cap)))
+    assert len(world.commits()) == 1
+    assert world.store._db.get_node("document:a") is None
+    writer.write_packed(
+        world.batch((entity("a"), entity("b")), limits=WriteLimits(max_payload_bytes=cap))
+    )
+    assert len(world.commits()) == 2
 
 
 def test_packer_uses_one_batch_plus_lookahead_and_keeps_gaps_explicit(world):

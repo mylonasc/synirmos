@@ -426,6 +426,7 @@ def seed_botanical_abox(
     at: datetime,
     batch_size: int = 50,
     limits: WriteLimits | None = None,
+    batch_limits: WriteLimits | None = None,
 ) -> None:
     """Seed the L0 botanical workload with chains local to each observation."""
     if batch_size < 1:
@@ -470,6 +471,7 @@ def seed_botanical_abox(
             out.finish(),
             observed_at=at + timedelta(seconds=batch_idx),
             limits=limits or WriteLimits(max_records=1024),
+            **({"batch_limits": batch_limits} if batch_limits is not None else {}),
         )
 
 
