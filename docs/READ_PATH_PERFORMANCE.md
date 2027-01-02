@@ -541,6 +541,39 @@ to 69.59 s; support merging still took 37.59 s. These are cumulative profile
 times, not additional wall times. The remaining admission work is tracked in
 [#248](https://github.com/mylonasc/synirmos/issues/248).
 
+### Destination-history floor on GestaltDB 0.18.6 (#248)
+
+```bash
+GESTALTDB_EXPERIMENTAL_TEMPORAL_CATALOG=0 uv run --locked python \
+  -m scripts.experiments.write_admission_probe --repeats 7
+```
+
+The probe times one real Synirmos writer batch on a fresh LMDB fixture per
+trial. It excludes source parsing, provenance support merging, and indexing.
+Unprofiled medians (CPython 3.11.14); native version decodes and audit calls
+are from separate profiles:
+
+| Batch under test | Prior commits × records | Median ms | Native version decodes | Audits / commit metadata reads |
+|---|---:|---:|---:|---:|
+| One existing destination | 1 × 1 | 3.43 | 3 | 1 / 1 |
+| One new destination | 1 × 32 | 4.34 | 34 | 0 / 0 |
+| One new destination | 1 × 512 | 22.70 | 514 | 0 / 0 |
+| One existing destination | 1 × 512 | 25.04 | 514 | 1 / 1 |
+| One destination with 16 retained versions | 16 × 1 | 6.60 | 18 | 16 / 16 |
+| Four new edges, two shared endpoints | 1 × 512 | 27.70 | 520 | 2 / 1 |
+| Four new edges, eight distinct endpoints | 1 × 512 | 29.11 | 520 | 8 / 1 |
+
+All cases had zero strict retry-miss visits. For the wide new destination,
+the native writer's horizon resolution accounted for 52.64 of 52.79 profiled
+ms in destination prefetch. The endpoint cases loaded one commit's audit
+metadata in both shapes; more distinct endpoints increased audit calls, not
+the decode count. A separate catalog-on trial preserved the decode and audit
+counts, so it did not remove this floor. The writer-transaction cost is tracked
+in [GestaltDB #641](https://github.com/mylonasc/gestaltdb/issues/641); the probe
+does not justify dropping Synirmos audit or current-projection checks. Deep
+histories have a separate per-version audit cost even when the latest commit is
+narrow.
+
 ## Botanical ABox hydration (#231)
 
 ```bash
