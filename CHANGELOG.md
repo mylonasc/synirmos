@@ -7,6 +7,28 @@ available on PyPI.
 
 ### Performance
 
+- Require GestaltDB `0.18.7` (`gestaltdb[lmdb,arrow]>=0.18.7,<0.19`) across
+  Synirmos and both Studio apps, adopting MVCC-sequence-pinned snapshot
+  descriptor/metadata reuse (`mylonasc/gestaltdb#636`), write-propagated LMDB
+  horizon/prefix verification (`mylonasc/gestaltdb#641`, `#630`), and writer
+  targeted destination/metadata reads. No snapshot migration is required.
+- Avoid rebuilding `StoredWrite.native()` / `entity()` during `_verify_version`
+  for digest-stamped records, add a strict-JSON fast path in `canonical_json`,
+  borrow immutable `MappingProxyType` audit tables directly in
+  `GestaltScopedReader._audit_intents()`, and batch seed-channel hydration in
+  `retrieve_local()` (#231, #248, #250, #254).
+- Measured on published GestaltDB `0.18.7` (CPython 3.11.14, LMDB, catalog off):
+  - Full 100k-domain-record botanical fixture (50,000 specimens, full 1,659-class
+    Plant Ontology, 101 ~2,004-version commits): fresh seeding **1,509.2 →
+    157.32 s** (9.6× faster, `635.6` domain records/s), ABox index build
+    **106.28 → 83.16 s**, warm `search_graph` p50 **1,172.92 → 86.55 ms**
+    (13.5× vs `0.18.5`, 50× vs `0.18.3`), warm `search_context` p50
+    **1,209.33 → 107.20 ms** (11.3× vs `0.18.5`).
+  - `write_admission_probe` (512-version prior commit): `wide-new`
+    **22.79 → 3.67 ms** (514 → 2 decodes), `wide-existing` **25.07 → 3.94 ms**
+    (514 → 3 decodes); `ingest_history_probe` `wide-update` **27.08 → 8.51 ms**
+    (270 → 15 decodes); 1,000-specimen `abox_hydration_probe` `search_graph`
+    **76.33 → 49.29 ms**.
 - Require GestaltDB `0.18.6` across Synirmos and the bundled apps. Its LMDB
   write path avoids repeated retry-ID history scans when index coverage can
   be verified; otherwise it retains canonical verification. No snapshot

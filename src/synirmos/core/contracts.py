@@ -8,6 +8,7 @@ from __future__ import annotations
 
 import hashlib
 import json
+import math
 from typing import Annotated, Literal
 
 from pydantic import ConfigDict, JsonValue, StringConstraints, TypeAdapter, field_validator
@@ -18,6 +19,26 @@ from .primitives import FrozenModel
 NonBlank = Annotated[str, StringConstraints(min_length=1, pattern=r"\S")]
 SHA256 = Annotated[str, StringConstraints(pattern=r"^sha256:[0-9a-f]{64}$")]
 _JSON_VALUE = TypeAdapter(JsonValue)
+_STRICT_JSON_SCALARS = frozenset((type(None), bool, int, str))
+
+
+def _is_strict_json(value: object, depth: int = 0) -> bool:
+    """Fast exact-type check matching ``TypeAdapter(JsonValue).validate_python(..., strict=True)``."""
+    value_type = type(value)
+    if value_type in _STRICT_JSON_SCALARS:
+        return True
+    if value_type is float:
+        return math.isfinite(value)
+    if depth >= 64:
+        return False
+    next_depth = depth + 1
+    if value_type is list:
+        return all(_is_strict_json(item, next_depth) for item in value)
+    if value_type is dict:
+        return all(
+            type(key) is str and _is_strict_json(item, next_depth) for key, item in value.items()
+        )
+    return False
 
 
 class ContractModel(FrozenModel):
@@ -47,6 +68,10 @@ def json_fingerprint(value: JsonValue) -> str:
 def canonical_json(value: JsonValue) -> str:
     """A detached JSON representation, without key/type coercion."""
 
+    if _is_strict_json(value):
+        return json.dumps(
+            value, sort_keys=True, ensure_ascii=True, allow_nan=False, separators=(",", ":")
+        )
     validated = _JSON_VALUE.validate_python(value, strict=True)
     return json.dumps(
         validated, sort_keys=True, ensure_ascii=True, allow_nan=False, separators=(",", ":")

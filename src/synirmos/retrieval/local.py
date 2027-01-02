@@ -989,30 +989,16 @@ def _resolve_pin_entry(
     return entry, config, active_embedder
 
 
-def _seed_chunk_channel(
+def _apply_chunk_channel(
     candidates: ScopedGraphCandidates,
     hydrator: _Hydrator,
     sel: _Selection,
     plan: _QueryPlan,
-    query: str,
+    hits: Sequence[GraphCandidate],
     *,
     mode: SearchMode,
-    top_k: int,
     fanout: int,
-    sql_filter: str | None,
-    metadata_filter,
-    ranking_kwargs: dict[str, Any],
 ) -> None:
-    hits = candidates.search(
-        query,
-        top_k=top_k,
-        mode=mode,
-        kind="chunk",
-        sql_filter=sql_filter,
-        metadata_filter=metadata_filter,
-        **ranking_kwargs,
-    )
-    hydrator.hydrate(hit.record_id for hit in hits)
     chunk_owners: list[str] = []
     for hit in hits:
         rec = hydrator.entities.get(hit.record_id)
@@ -1025,7 +1011,8 @@ def _seed_chunk_channel(
     if sel.chunk_ids or chunk_owners:
         mention_sources = tuple(sorted(set(sel.chunk_ids) | set(chunk_owners)))
         mentions = candidates.outgoing(mention_sources, ("MENTIONS",), fanout=fanout)
-        hydrator.hydrate(chunk_owners, mentions)
+        if chunk_owners or mentions:
+            hydrator.hydrate(chunk_owners, mentions)
         for owner_id in chunk_owners:
             owner_rec = hydrator.entities.get(owner_id)
             if owner_rec is not None and _record_passes_global(owner_rec, hydrator.evidence, plan):
@@ -1042,36 +1029,15 @@ def _seed_chunk_channel(
                 sel.add_entity(link.target_id, "mentioned by passage")
 
 
-def _seed_relation_channel(
-    candidates: ScopedGraphCandidates,
+def _apply_relation_channel(
     hydrator: _Hydrator,
     sel: _Selection,
     plan: _QueryPlan,
-    query: str,
+    hits: Sequence[GraphCandidate],
+    links: Sequence[GraphLink],
     *,
     mode: SearchMode,
-    top_k: int,
-    sql_filter: str | None,
-    metadata_filter,
-    ranking_kwargs: dict[str, Any],
 ) -> None:
-    hits = candidates.search(
-        query,
-        top_k=top_k,
-        mode=mode,
-        kind="relation",
-        sql_filter=combine_sql(sql_filter, _relation_sql(plan.fetch_forward)),
-        metadata_filter=metadata_filter,
-        **ranking_kwargs,
-    )
-    links = []
-    for hit in hits:
-        if not (hit.source_id and hit.target_id and hit.predicate_id):
-            raise IndexedRetrievalError("candidate relation lacks endpoint metadata")
-        links.append(
-            GraphLink(hit.record_id, hit.version_id, hit.source_id, hit.target_id, hit.predicate_id)
-        )
-    hydrator.hydrate(links=links)
     for hit, link in zip(hits, links, strict=True):
         edge = hydrator.edges[link.relationship_id]
         src = hydrator.entities.get(link.source_id)
@@ -1107,22 +1073,22 @@ def _seed_indexed_channels(
     base_cb = combine_callbacks(
         plan.global_filter.residual_callback(), plan.seed_filter.residual_callback()
     )
+    chunk_hits: Sequence[GraphCandidate] = ()
+    entity_hits: Sequence[GraphCandidate] = ()
+    rel_hits: Sequence[GraphCandidate] = ()
+    rel_links: list[GraphLink] = []
     if "chunk" in seed_kinds:
-        _seed_chunk_channel(
-            candidates,
-            hydrator,
-            sel,
-            plan,
+        chunk_hits = candidates.search(
             query,
-            mode=mode,
             top_k=top_k,
-            fanout=fanout,
+            mode=mode,
+            kind="chunk",
             sql_filter=base_sql,
             metadata_filter=base_cb,
-            ranking_kwargs=ranking_kwargs,
+            **ranking_kwargs,
         )
     if "entity" in seed_kinds:
-        hits = candidates.search(
+        entity_hits = candidates.search(
             query,
             top_k=top_k,
             mode=mode,
@@ -1131,25 +1097,39 @@ def _seed_indexed_channels(
             metadata_filter=base_cb,
             **ranking_kwargs,
         )
-        hydrator.hydrate(hit.record_id for hit in hits)
-        for hit in hits:
+    if "relation" in seed_kinds:
+        rel_hits = candidates.search(
+            query,
+            top_k=top_k,
+            mode=mode,
+            kind="relation",
+            sql_filter=combine_sql(base_sql, _relation_sql(plan.fetch_forward)),
+            metadata_filter=base_cb,
+            **ranking_kwargs,
+        )
+        for hit in rel_hits:
+            if not (hit.source_id and hit.target_id and hit.predicate_id):
+                raise IndexedRetrievalError("candidate relation lacks endpoint metadata")
+            rel_links.append(
+                GraphLink(
+                    hit.record_id, hit.version_id, hit.source_id, hit.target_id, hit.predicate_id
+                )
+            )
+    # Hydrate all seed channels in one batched read so overlapping entities,
+    # relation endpoints, and shared evidence passages are decoded once.
+    seed_nodes = [*(hit.record_id for hit in chunk_hits), *(hit.record_id for hit in entity_hits)]
+    if seed_nodes or rel_links:
+        hydrator.hydrate(seed_nodes, rel_links)
+    if "chunk" in seed_kinds:
+        _apply_chunk_channel(candidates, hydrator, sel, plan, chunk_hits, mode=mode, fanout=fanout)
+    if "entity" in seed_kinds:
+        for hit in entity_hits:
             rec = hydrator.entities.get(hit.record_id)
             if rec is None or rec.version_id != hit.version_id or "Chunk" in rec.labels:
                 raise IndexedRetrievalError("candidate entity differs from the pinned graph record")
             sel.add_entity(hit.record_id, _rank_reason(mode, "entity", hit), hit.score)
     if "relation" in seed_kinds:
-        _seed_relation_channel(
-            candidates,
-            hydrator,
-            sel,
-            plan,
-            query,
-            mode=mode,
-            top_k=top_k,
-            sql_filter=base_sql,
-            metadata_filter=base_cb,
-            ranking_kwargs=ranking_kwargs,
-        )
+        _apply_relation_channel(hydrator, sel, plan, rel_hits, rel_links, mode=mode)
 
 
 def _expand_indexed_hops(
