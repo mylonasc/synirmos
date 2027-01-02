@@ -13,7 +13,15 @@ from dataclasses import dataclass, field
 from typing import TYPE_CHECKING, Self
 
 from gestaltdb.graphdb import Edge, GraphDB, Node
-from gestaltdb.versioning import EdgeVersion, EdgeVersionWrite, NodeVersion, NodeVersionWrite
+from gestaltdb.horizons import resolve_horizons_input
+from gestaltdb.versioning import (
+    EdgeVersion,
+    EdgeVersionWrite,
+    NodeVersion,
+    NodeVersionWrite,
+    VersionOperation,
+    normalize_temporal_interval,
+)
 from pydantic import StrictBool
 
 from ...core.contracts import ContractModel, NonBlank, canonical_json, content_digest
@@ -201,19 +209,42 @@ def _projection_matches(audit: StoredWrite, actual: Node | Edge | None) -> bool:
     return content_digest(_entity_json(actual).encode("utf-8")) == authorized
 
 
+_NATIVE_OPERATION = {
+    WriteOperation.ASSERT: VersionOperation.ASSERT,
+    WriteOperation.CORRECT: VersionOperation.CORRECT,
+    WriteOperation.RETRACT: VersionOperation.RETRACT,
+}
+
+
 def _verify_version(audit: StoredWrite, version: Version) -> None:
-    native = audit.native()
+    write = audit.write
+    op = write.intent.operation
     expected_type = NodeVersion if audit.kind == "node" else EdgeVersion
     actual = version.node if isinstance(version, NodeVersion) else version.edge
+    timing = write.visibility.timing
+    expected_valid = normalize_temporal_interval((timing.valid.start, timing.valid.end))
+    expected_horizons = (
+        resolve_horizons_input(horizons=None, knowledge_time=write.visibility.available_at)
+        if audit.knowledge_stamped
+        else {}
+    )
+    expected_supersedes = (
+        None if op == WriteOperation.ASSERT else write.intent.supersedes_version_id
+    )
+    expected_reason = (
+        None
+        if op != WriteOperation.RETRACT or write.intent.review is None
+        else write.intent.review.rationale
+    )
     if (
         not isinstance(version, expected_type)
         or version.version_id != audit.version_id
         or version.logical_id != audit.logical_id
-        or version.operation != native.operation
-        or version.valid != native.valid
-        or version.horizons != (native.horizons or {})
-        or version.supersedes_version_id != native.supersedes_version_id
-        or version.reason != native.reason
+        or version.operation != _NATIVE_OPERATION[op]
+        or version.valid != expected_valid
+        or version.horizons != (expected_horizons or {})
+        or version.supersedes_version_id != expected_supersedes
+        or version.reason != expected_reason
         or not _projection_matches(audit, actual)
     ):
         raise WriteConflictError("Native version and its neutral audit payload disagree")

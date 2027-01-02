@@ -707,3 +707,46 @@ def test_neutral_admission_never_repairs_stale_indexes(world, monkeypatch):
     with pytest.raises(IndexNotReadyError, match="prepare_reads"):
         world.writer().write(world.batch((entity(),)))
     assert db.stale_indexes() == stale
+
+
+def test_verify_version_avoids_native_entity_rebuild_for_stamped_audits(world, monkeypatch):
+    from synirmos.storage.backends import gestaltdb_writes as gw
+
+    world.writer().write(world.batch((entity("a"),)))
+    (version,) = world.store._db.temporal.iter_node_versions("document:a")
+    metadata = world.store._db.temporal.get_temporal_commit_metadata(version.commit_id)
+    assert metadata is not None
+    raw = metadata["synirmos_graph"]["intents"][version.version_id]
+    audit = gw.StoredWrite.model_validate_json(raw)
+    assert audit.entity_digest is not None
+
+    monkeypatch.setattr(
+        gw.StoredWrite,
+        "native",
+        lambda self: pytest.fail(
+            "_verify_version must not rebuild native write for stamped audits"
+        ),
+    )
+    gw._verify_version(audit, version)
+    with pytest.raises(WriteConflictError, match="disagree"):
+        gw._verify_version(audit, version.__class__(**{**version.__dict__, "logical_id": "other"}))
+
+
+def test_canonical_json_fast_path_preserves_strict_validation():
+    from pydantic import ValidationError
+
+    from synirmos.core.contracts import canonical_json
+
+    assert canonical_json({"b": [1, 2.5, True, None, "x"], "a": {}}) == (
+        '{"a":{},"b":[1,2.5,true,null,"x"]}'
+    )
+    for bad in (float("nan"), float("inf")):
+        with pytest.raises(ValueError, match="JSON compliant"):
+            canonical_json(bad)
+    for bad in ((1, 2), {1: "a"}, b"raw"):
+        with pytest.raises(ValidationError):
+            canonical_json(bad)  # type: ignore[arg-type]
+    deep: object = 1
+    for _ in range(70):
+        deep = [deep]
+    assert canonical_json(deep).startswith("[" * 70)  # type: ignore[arg-type]

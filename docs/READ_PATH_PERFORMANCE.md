@@ -647,6 +647,41 @@ query (`mylonasc/gestaltdb#630`, ~0.7–1.0 s), and (2) `get_version_at()` on re
 snapshots decodes all 2,004 versions of every touched commit instead of only
 the targeted version (`mylonasc/gestaltdb#622` / targeted read decode).
 
+## GestaltDB 0.18.7 MVCC descriptor reuse and write-propagated verification (#250)
+
+Published `gestaltdb 0.18.7` (`mylonasc/gestaltdb#642`, `#636`, `#641`, `#630`)
+combined with Synirmos-side read-path reductions (direct `_verify_version`
+checks without `audit.native()`/`entity()` rebuilds on digest-stamped records,
+strict-JSON fast path in `canonical_json`, O(1) borrowed `MappingProxyType`
+audit tables, and batched seed-channel hydration in `retrieve_local()`):
+
+### Full 100k-domain-record botanical benchmark (#231, #254)
+
+50,000 specimens (100,000 domain entities/relationships + 100 passages across
+101 ~2,004-version commits), full 1,659-class Plant Ontology, fresh 4 GiB LMDB,
+`HashEmbeddings(dimension=64)`, CPython 3.11.14, `GESTALTDB_EXPERIMENTAL_TEMPORAL_CATALOG=0`:
+
+| Metric | `0.18.3` baseline | `0.18.5` + `0.7.4` | **`0.18.7` + this PR** |
+| --- | ---: | ---: | ---: |
+| 100k fresh seeding wall time (`#254`) | `1,509.2 s` (`66` rec/s) | — | **`157.32 s`** (`635.6` rec/s, **9.6×**) |
+| LMDB `data.mdb` size / peak RSS | `3,091 MiB` / `3,893 MiB` | — | `2,762 MiB` / `5,768 MiB` (incl. mmap) |
+| TBox / ABox `sync_index` wall time | `— / 106.28 s` | — | **`0.61 s` / `83.16 s`** |
+| Warm `search_graph` p50 (`hops=1`, `30` ent / `15` rel) | `4,327 ms` exact / `2,304 ms` ANN | `1,172.92 ms` / `1,123.41 ms` | **`86.55 ms`** (**50×** vs `0.18.3`) |
+| Warm `search_context` p50 (`hops=1`) | `4,455 ms` exact / `2,617 ms` ANN | `1,209.33 ms` / `1,166.90 ms` | **`107.20 ms`** (**41.6×** vs `0.18.3`) |
+
+### Ingestion and ABox micro-probes (paired `0.18.6` vs `0.18.7` + this PR)
+
+- `ingest_history_probe` (5 unprofiled samples, catalog off): `wide-new`
+  `16.87 → 6.27 ms` (`267 → 6` decodes), `wide-update` `27.08 → 8.51 ms`
+  (`270 → 15` decodes), `deep-update` `9.27 → 7.74 ms` (`19 → 15` decodes),
+  `narrow-update` `9.03 → 7.68 ms` (`19 → 15` decodes).
+- `write_admission_probe` (7 repeats, catalog off, `0.18.6 → 0.18.7`):
+  `wide-new` `22.79 → 3.67 ms` (`514 → 2` decodes, horizon `43.74 → 0.05 ms`),
+  `wide-existing` `25.07 → 3.94 ms` (`514 → 3` decodes, metadata `1.64 → 0.02 ms`),
+  `shared-endpoints` `27.58 → 5.51 ms`, `distinct-endpoints` `28.93 → 6.62 ms`.
+- `abox_hydration_probe` (1,000 specimens, 7 repeats): `search_graph`
+  `76.33 → 49.29 ms` (`hydrate` `5 → 3` calls), `search_context` `81.92 → 56.73 ms`.
+
 ## Reproducing the read benchmarks
 
 ```bash

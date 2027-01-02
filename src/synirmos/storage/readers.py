@@ -7,6 +7,7 @@ from collections.abc import Mapping, Sequence
 from contextlib import ExitStack, contextmanager
 from datetime import datetime
 from sys import getsizeof
+from types import MappingProxyType
 
 from ..core.context import ContextRequest, ContextResult
 from ..core.contracts import ArtifactSpec, json_fingerprint
@@ -473,23 +474,28 @@ class GestaltScopedReader:
         intents = section.get("intents")
         if not isinstance(intents, Mapping):
             raise ReadIntegrityError("missing neutral audit payload")
-        # Bound retained table/string size, not temporary native decoding or RSS.
-        # Unexpected unrelated items do not prevent per-version verification,
-        # but a table with such items is never retained.
-        if all(type(k) is str and type(v) is str for k, v in intents.items()):
+        # Borrow immutable MappingProxyType tables from GestaltDB directly in O(1);
+        # mutable mappings still validate and detach into a bounded copy.
+        if isinstance(intents, MappingProxyType):
+            table: Mapping | None = intents
+            size = getsizeof(intents) + 128 * len(intents)
+        elif all(type(k) is str and type(v) is str for k, v in intents.items()):
             table = dict(intents)
             size = getsizeof(table) + sum(
                 getsizeof(key) + getsizeof(raw) for key, raw in table.items()
             )
-            if size <= _AUDIT_CACHE_MAX_BYTES:
-                while (
-                    len(self._audit_cache) >= _AUDIT_CACHE_MAX_COMMITS
-                    or self._audit_cache_bytes + size > _AUDIT_CACHE_MAX_BYTES
-                ):
-                    _, (_, dropped) = self._audit_cache.popitem(last=False)
-                    self._audit_cache_bytes -= dropped
-                self._audit_cache[commit_id] = (table, size)
-                self._audit_cache_bytes += size
+        else:
+            table = None
+            size = 0
+        if table is not None and size <= _AUDIT_CACHE_MAX_BYTES:
+            while (
+                len(self._audit_cache) >= _AUDIT_CACHE_MAX_COMMITS
+                or self._audit_cache_bytes + size > _AUDIT_CACHE_MAX_BYTES
+            ):
+                _, (_, dropped) = self._audit_cache.popitem(last=False)
+                self._audit_cache_bytes -= dropped
+            self._audit_cache[commit_id] = (table, size)
+            self._audit_cache_bytes += size
         return intents
 
     def _audit(self, version) -> StoredWrite:

@@ -45,6 +45,23 @@ visits fell to zero. This covers the LMDB retry path from GestaltDB #627, not
 the wider #250 acceptance. Next: isolate residual destination history and
 audit costs in #248, then rebaseline the fresh-seed workload in #254.
 
+**GestaltDB 0.18.7 integration & Synirmos hydration tuning ([#250](https://github.com/mylonasc/synirmos/issues/250), [#231](https://github.com/mylonasc/synirmos/issues/231), [#248](https://github.com/mylonasc/synirmos/issues/248), [#254](https://github.com/mylonasc/synirmos/issues/254)):**
+upgraded root and both Studio locks to published `gestaltdb 0.18.7` (MVCC
+snapshot descriptor/metadata reuse `gestaltdb#636`, write-propagated LMDB
+horizon & post-write view verification `gestaltdb#641`/`#630`, and writer
+targeted reads/metadata) and removed Synirmos-side redundant `audit.native()`
+rebuilds, `canonical_json` Pydantic overhead, immutable audit-table copies, and
+per-channel seed hydration passes. On the full 100k-domain-record botanical
+fixture (full 1,659-class Plant Ontology, 101 ~2,004-version commits): fresh
+seeding dropped **1,509.2 → 157.32 s** (9.6× faster, `635.6` records/s), ABox
+index build **106.28 → 83.16 s**, warm `search_graph` **1,172.92 → 86.55 ms**
+(50× vs `0.18.3`), and warm `search_context` **1,209.33 → 107.20 ms** (with
+remaining latency now in Synirmos audit validation + LanceDB rather than
+GestaltDB). `ingest_history_probe` `wide-update` dropped **27.08 → 8.51 ms**
+(`270 → 15` decodes) and `write_admission_probe` `wide-new` dropped
+**22.79 → 3.67 ms** (`514 → 2` decodes). See
+[GestaltDB 0.18.7 measurements](READ_PATH_PERFORMANCE.md#gestaltdb-0187-mvcc-descriptor-reuse-and-write-propagated-verification-250).
+
 **Integration branch:** `priority-api-simplifications` (planning baseline `9051be9`,
 Synirmos 0.6.1, GestaltDB 0.18.1). Treat target examples as proposals except where
 verified below. Keep this table terse (one row per milestone; link PRs/issues for
