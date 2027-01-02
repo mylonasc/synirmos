@@ -5,6 +5,41 @@ available on PyPI.
 
 ## [Unreleased]
 
+### Performance
+
+- Meet the `< 50 ms` p50 warm retrieval SLO at 100,000 domain records (#231) and
+  eliminate quadratic write-batch packing (#254):
+  - Cache verified read-only sealed `LanceDBHybridIndex` table handles in a
+    bounded LRU validated against raw `generation.json` / readiness-tag bytes
+    and `_versions` / `_indices` stat metadata (fail-closed on any tamper or
+    retirement), and build LanceDB BTREE scalar indexes on `col_source_id` and
+    `col_target_id` for ABox generations.
+  - Parallelize independent read-only LanceDB queries along a strict
+    deadlock-free DAG: lexical+vector legs in hybrid search, multi-channel seed
+    queries (`chunk`/`entity`/`relation`), hop-1 outgoing+incoming edge
+    lookups, and TBox candidate search overlapped with ABox `search_graph()`
+    inside `search_context()`.
+  - Verify `commit_horizon` atomically inside `open_candidates_pinned()` (one
+    GestaltDB MVCC snapshot open instead of two) and skip the redundant
+    `index_status()` open in `search_context()` when a pin file is present.
+  - Cache canonical record bytes and schema/scope/artifact fingerprints with
+    automatic invalidation on `ContractModel.model_copy(update=...)`, make
+    `PreparedPages.base` lazy for single-page reads, construct materialized
+    `EntityRecord` / `RelationshipRecord` directly from validated
+    `StoredWrite` fields, and remove generator allocations from
+    `_is_strict_json()`.
+  - Replace O(B²) per-item batch re-serialization in `iter_write_batches()`
+    with exact O(B) incremental neutral and native-encoded byte sizing.
+- Measured on GestaltDB `0.18.7` (CPython 3.11.14, LMDB, catalog off):
+  - Full 100k-domain-record botanical fixture (50,000 specimens, full
+    1,659-class Plant Ontology, 100×500-specimen commits, 4 GiB LMDB):
+    warm `search_graph` p50 **86.55 → 47.47 ms** ANN / **49.87 ms** exact
+    (`p95 53.38 / 56.62 ms`), warm `search_context` p50 **107.20 → 48.84 ms**
+    ANN / **51.37 ms** exact (`p95 53.69 / 52.96 ms`), ABox `sync_index`
+    **83.16 → 65.87 s** exact / **66.53 s** ANN.
+  - 1,000-specimen `abox_hydration_probe` (7 repeats): `search_graph`
+    **49.29 → 33.20 ms**, `search_context` **56.73 → 33.20 ms**.
+
 ## [0.7.5] - 2027-01-02
 
 ### Performance

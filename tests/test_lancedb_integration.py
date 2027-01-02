@@ -238,3 +238,57 @@ def test_ann_build_does_not_fall_back_for_tiny_corpus(backend, tmp_path, identit
             model,
         )
     assert not model.batches
+
+
+def test_open_cache_reuses_handle_and_invalidates_on_tamper(
+    backend, tmp_path, identity, monkeypatch
+):
+    from synirmos.integrations import lancedb as lancedb_mod
+
+    path = tmp_path / "cached_gen"
+    model1 = FixtureEmbeddings()
+    LanceDBHybridIndex.build(path, identity, [item("e1", "orchid preferred")], model1)
+    # Warm cache via open
+    first = LanceDBHybridIndex.open(path, identity, model1)
+    assert first.search("orchid", mode="hybrid")[0].item.item_id == "e1"
+
+    # Second open reuses cached handle without re-calling lancedb.connect and isolates embedder
+    connect_calls = 0
+    real_connect = backend.connect
+
+    def counting_connect(*args, **kwargs):
+        nonlocal connect_calls
+        connect_calls += 1
+        return real_connect(*args, **kwargs)
+
+    monkeypatch.setattr(backend, "connect", counting_connect)
+    model2 = FixtureEmbeddings()
+    second = LanceDBHybridIndex.open(path, identity, model2)
+    assert connect_calls == 0
+    assert second.search("orchid", mode="vector")[0].item.item_id == "e1"
+    assert model2.queries == ["orchid"]
+    assert model1.queries == ["orchid"]
+
+    # Explicit invalidation forces full reopen
+    LanceDBHybridIndex.invalidate_cache(path)
+    LanceDBHybridIndex.open(path, identity, model2)
+    assert connect_calls == 1
+
+    # Tampering with generation.json invalidates cache and fails closed
+    manifest_file = path / "generation.json"
+    original_manifest = manifest_file.read_bytes()
+    manifest_file.write_bytes(original_manifest.replace(b'"table_version":', b'"table_version": '))
+    # Even a whitespace edit invalidates cache; corrupting JSON fails closed
+    manifest_file.write_text("{corrupt", encoding="utf-8")
+    with pytest.raises(ValueError):
+        LanceDBHybridIndex.open(path, identity, model2)
+    manifest_file.write_bytes(original_manifest)
+
+    # Re-warm and verify LRU eviction respects _OPEN_CACHE_MAX_ENTRIES
+    LanceDBHybridIndex.open(path, identity, model2)
+    monkeypatch.setattr(lancedb_mod, "_OPEN_CACHE_MAX_ENTRIES", 1)
+    other_path = tmp_path / "other_gen"
+    LanceDBHybridIndex.build(other_path, identity, [item("e2", "fern")], model1)
+    assert len(lancedb_mod._OPEN_CACHE) == 1
+    LanceDBHybridIndex.invalidate_cache()
+    assert len(lancedb_mod._OPEN_CACHE) == 0

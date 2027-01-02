@@ -62,6 +62,20 @@ GestaltDB). `ingest_history_probe` `wide-update` dropped **27.08 → 8.51 ms**
 **22.79 → 3.67 ms** (`514 → 2` decodes). See
 [GestaltDB 0.18.7 measurements](READ_PATH_PERFORMANCE.md#gestaltdb-0187-mvcc-descriptor-reuse-and-write-propagated-verification-250).
 
+**Warm search `< 50 ms` p50 at 100k & O(B) batch packing ([#231](https://github.com/mylonasc/synirmos/issues/231), [#254](https://github.com/mylonasc/synirmos/issues/254)):**
+added a fail-closed sealed `LanceDBHybridIndex` handle cache + ABox BTREE
+scalar indexes (`col_source_id`/`col_target_id`), deadlock-free parallel
+LanceDB execution (`TBox || ABox`, seed channels, `out || in` hops, `lexical ||
+vector`), atomic single-snapshot commit verification, cache-safe frozen
+`ContractModel` fingerprints/`canonical_bytes` (invalidated on
+`model_copy(update=...)`), lazy `PreparedPages.base`, direct `_materialize()`,
+and O(B) incremental `iter_write_batches()` packing. On the full 100k
+botanical fixture: warm `search_graph` p50 reached **`47.47 ms` ANN /
+`49.87 ms` exact**, warm `search_context` p50 reached **`48.84 ms` ANN /
+`51.37 ms` exact**, ABox `sync_index` dropped **`83.16 → 65.87 s`**, and 1k
+`abox_hydration_probe` dropped **`49.29/56.73 → 33.20/33.20 ms`**. See
+[Warm search `< 50 ms` measurements](READ_PATH_PERFORMANCE.md#warm-search--50-ms-p50-at-100k-records-231).
+
 **Integration branch:** `priority-api-simplifications` (planning baseline `9051be9`,
 Synirmos 0.6.1, GestaltDB 0.18.1). Treat target examples as proposals except where
 verified below. Keep this table terse (one row per milestone; link PRs/issues for

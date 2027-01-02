@@ -583,6 +583,31 @@ class GestaltGraphWriter:
             "run_id": context.run_id,
         }
 
+    def _incremental_encoded_sizer(self, context: WriteContext):
+        """Return ``(base_bytes, record_bytes)`` matching ``encoded_payload_bytes`` exactly."""
+        self._owner._ensure_open("size a neutral batch")
+        base_meta = {
+            "synirmos_graph": {"format": FORMAT, "intents": {}},
+            "run_id": context.run_id,
+        }
+        base_bytes = len(canonical_json(base_meta).encode("utf-8"))
+
+        def record_bytes(write: EntityWrite | RelationshipWrite) -> int:
+            self._owner._ensure_open("size a neutral batch")
+            db = self._owner._db
+            audit = StoredWrite.stamped(context=context, write=write, knowledge_stamped=True)
+            retract = write.intent.operation == WriteOperation.RETRACT
+            entity = audit.entity(tombstone=retract)
+            serialize = db.serialize_node_value if audit.kind == "node" else db.serialize_edge_value
+            intent_bytes = (
+                len(canonical_json(audit.version_id).encode("utf-8"))
+                + 1
+                + len(canonical_json(audit.model_dump_json()).encode("utf-8"))
+            )
+            return intent_bytes + len(serialize(entity)) * (1 if retract else 2)
+
+        return base_bytes, record_bytes
+
     def encoded_payload_bytes(self, batch: GraphWriteBatch) -> int:
         """Exact conservative application-byte admission used by the packer.
 

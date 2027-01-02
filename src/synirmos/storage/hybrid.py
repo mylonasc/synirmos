@@ -257,6 +257,7 @@ class HybridVectorGraphStore:
         generation_id: str,
         ledger: BudgetLedger,
         through_commit: int | None = None,
+        expected_commit: int | None = None,
     ):
         """Pin and open candidate session in a single native temporal view."""
         with (
@@ -265,10 +266,14 @@ class HybridVectorGraphStore:
                 point=point,
                 graph_profile_fingerprint=graph_profile_fingerprint,
                 scope_builder=scope_builder,
-                through_commit=through_commit,
+                through_commit=None if expected_commit is not None else through_commit,
             ) as session,
         ):
             scope = session.scope
+            if expected_commit is not None and scope.snapshot.commit_horizon != expected_commit:
+                raise StaleIndexError(
+                    "Workspace changed since index was built; call kb.sync_index()"
+                )
             path = self._available(generation_id)
             if not path.is_dir():
                 raise StaleIndexError("index generation is missing; build it explicitly")
@@ -362,7 +367,9 @@ class HybridVectorGraphStore:
     def retire(self, generation_id: str) -> None:
         """Trusted administrative operation; fail closed for this ID even after restart."""
         with self._lock:
+            target = self._path(generation_id)
             marker = self._path(generation_id, retired=True)
-            if not self._path(generation_id).is_dir() and not marker.exists():
+            if not target.is_dir() and not marker.exists():
                 raise KeyError(generation_id)
             marker.touch(exist_ok=True)
+            LanceDBHybridIndex.invalidate_cache(target)

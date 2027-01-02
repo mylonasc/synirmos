@@ -5,7 +5,10 @@ from __future__ import annotations
 import json
 import math
 import os
+import threading
+from collections import OrderedDict
 from collections.abc import Sequence
+from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 from tempfile import TemporaryDirectory
 from time import perf_counter
@@ -62,6 +65,49 @@ _KIND_FILTERS = {
     for kind in ("entity", "relation", "chunk", "ontology_class", "ontology_property")
 }
 _LOGGER = get_logger(__name__)
+_OPEN_CACHE_MAX_ENTRIES = 16
+_OPEN_CACHE_LOCK = threading.Lock()
+_OPEN_CACHE: OrderedDict[
+    tuple[str, IndexIdentity, IndexProfile | None, int], tuple[tuple, Any, int]
+] = OrderedDict()
+_LEG_POOL = ThreadPoolExecutor(max_workers=6, thread_name_prefix="synirmos-lance-leg")
+
+
+def _dir_stat_entries(directory: Path, *, recurse_one: bool = False) -> tuple | None:
+    try:
+        entries: list[tuple] = []
+        with os.scandir(directory) as it:
+            for entry in it:
+                st = entry.stat(follow_symlinks=False)
+                if recurse_one and entry.is_dir(follow_symlinks=False):
+                    sub = _dir_stat_entries(Path(entry.path), recurse_one=False)
+                    if sub is None:
+                        return None
+                    entries.append((entry.name, st.st_ino, st.st_mtime_ns, sub))
+                else:
+                    entries.append((entry.name, st.st_ino, st.st_mtime_ns, st.st_size))
+        entries.sort()
+        return tuple(entries)
+    except OSError:
+        return None
+
+
+def _generation_stamp(path: Path) -> tuple | None:
+    """Fail-closed fingerprint of sealed generation metadata and table state."""
+    table_dir = path / f"{_TABLE}.lance"
+    try:
+        manifest_bytes = (path / _MANIFEST).read_bytes()
+        ready_bytes = (table_dir / "_refs" / "tags" / f"{_READY_TAG}.json").read_bytes()
+    except OSError:
+        return None
+    versions = _dir_stat_entries(table_dir / "_versions")
+    if versions is None:
+        return None
+    indices_dir = table_dir / "_indices"
+    indices = _dir_stat_entries(indices_dir, recurse_one=True) if indices_dir.is_dir() else ()
+    if indices is None:
+        return None
+    return (manifest_bytes, ready_bytes, versions, indices)
 
 
 def default_ann_nprobes(row_count: int) -> int:
@@ -422,6 +468,9 @@ class LanceDBHybridIndex(HybridIndex):
                 )
                 if rows:
                     table.create_fts_index("text", use_tantivy=False)
+                    if profile == "abox":
+                        table.create_scalar_index("col_source_id", index_type="BTREE")
+                        table.create_scalar_index("col_target_id", index_type="BTREE")
                 if identity.vector_search == "ann":
                     table.create_index(
                         metric="cosine",
@@ -450,6 +499,7 @@ class LanceDBHybridIndex(HybridIndex):
                 (perf_counter() - started) * 1000.0,
                 manifest.table_version,
             )
+            cls.invalidate_cache(path)
             return cls.open(
                 path,
                 identity,
@@ -457,6 +507,17 @@ class LanceDBHybridIndex(HybridIndex):
                 profile=profile,
                 max_items=effective_max_items,
             )
+
+    @classmethod
+    def invalidate_cache(cls, path: Path | None = None) -> None:
+        """Drop cached read-only table handles (for one path or all paths)."""
+        with _OPEN_CACHE_LOCK:
+            if path is None:
+                _OPEN_CACHE.clear()
+                return
+            prefix = str(path.absolute())
+            for key in [k for k in _OPEN_CACHE if k[0] == prefix]:
+                _OPEN_CACHE.pop(key, None)
 
     @classmethod
     def describe(cls, path: Path) -> LanceDBGeneration:
@@ -473,8 +534,20 @@ class LanceDBHybridIndex(HybridIndex):
         profile: IndexProfile | None = None,
         max_items: int | None = None,
     ) -> Self:
-        lancedb, pa = _dependencies()
         path = path.absolute()
+        effective_max_items = _MAX_ITEMS if max_items is None else max_items
+        cache_key = (str(path), identity, profile, effective_max_items)
+        stamp = _generation_stamp(path)
+        if stamp is not None:
+            with _OPEN_CACHE_LOCK:
+                cached = _OPEN_CACHE.get(cache_key)
+                if cached is not None:
+                    if cached[0] == stamp:
+                        _OPEN_CACHE.move_to_end(cache_key)
+                        return cls(cached[1], identity, embedder, cached[2])
+                    _OPEN_CACHE.pop(cache_key, None)
+
+        lancedb, pa = _dependencies()
         manifest = cls.describe(path)
         if manifest.identity != identity:
             raise ValueError("index identity mismatch; select or build the expected generation")
@@ -483,7 +556,6 @@ class LanceDBHybridIndex(HybridIndex):
                 f"index profile mismatch: expected {profile!r}, found {manifest.profile!r}"
             )
         effective_profile = manifest.profile
-        effective_max_items = _MAX_ITEMS if max_items is None else max_items
         table = lancedb.connect(path).open_table(_TABLE)
         if table.version != manifest.table_version or table.schema != _schema(
             pa, identity.dimension, profile=effective_profile
@@ -513,6 +585,13 @@ class LanceDBHybridIndex(HybridIndex):
                 and stats.num_unindexed_rows == 0
             ):
                 raise ValueError("index is missing complete cosine ANN coverage")
+        verified_stamp = _generation_stamp(path)
+        if verified_stamp is not None:
+            with _OPEN_CACHE_LOCK:
+                _OPEN_CACHE[cache_key] = (verified_stamp, table, count)
+                _OPEN_CACHE.move_to_end(cache_key)
+                while len(_OPEN_CACHE) > _OPEN_CACHE_MAX_ENTRIES:
+                    _OPEN_CACHE.popitem(last=False)
         return cls(table, identity, embedder, count)
 
     def lookup(self, item_id: str) -> IndexItem | None:
@@ -725,10 +804,7 @@ class LanceDBHybridIndex(HybridIndex):
         started = perf_counter()
         with log_stage("indexing.lancedb.search", mode=mode, kind=kind or "all"):
             lexical, vector = [], []
-            if mode != "vector":
-                lexical = self._rank(
-                    self._table.search(MatchQuery(text, "text")), prefilter, limit, "_score"
-                )
+            vector_query = None
             if mode != "lexical":
                 if query_vector is not None:
                     embedding = _normalized(query_vector, self._identity.dimension)
@@ -749,7 +825,25 @@ class LanceDBHybridIndex(HybridIndex):
                     query = query.nprobes(probes)
                 else:
                     query = query.bypass_vector_index()
-                vector = self._rank(query, prefilter, limit, "_distance")
+                vector_query = query
+            if mode == "hybrid" and vector_query is not None:
+                vec_future = _LEG_POOL.submit(
+                    self._rank, vector_query, prefilter, limit, "_distance"
+                )
+                try:
+                    lexical = self._rank(
+                        self._table.search(MatchQuery(text, "text")), prefilter, limit, "_score"
+                    )
+                except BaseException:
+                    vec_future.cancel()
+                    raise
+                vector = vec_future.result()
+            elif mode == "lexical":
+                lexical = self._rank(
+                    self._table.search(MatchQuery(text, "text")), prefilter, limit, "_score"
+                )
+            elif vector_query is not None:
+                vector = self._rank(vector_query, prefilter, limit, "_distance")
             if mode == "hybrid":
                 hits = _fuse(lexical, vector, top_k)
             elif mode == "lexical":

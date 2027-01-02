@@ -682,6 +682,45 @@ audit tables, and batched seed-channel hydration in `retrieve_local()`):
 - `abox_hydration_probe` (1,000 specimens, 7 repeats): `search_graph`
   `76.33 → 49.29 ms` (`hydrate` `5 → 3` calls), `search_context` `81.92 → 56.73 ms`.
 
+## Warm search `< 50 ms` p50 at 100k records (#231)
+
+Following `0.7.5` (where GestaltDB accounted for only ~10–15 ms of the
+`86–107 ms` 100k warm query), profiling showed the remaining latency was
+dominated by LanceDB reopen/sequential query RPCs, unindexed `col_source_id`/
+`col_target_id` endpoint scans, redundant GestaltDB snapshot opens, uncached
+`ExtractionSchema.fingerprint` recomputation inside `expand_to_slice()`,
+and repeated `Properties`/canonical-JSON serialization.
+
+Changes:
+- Bounded fail-closed sealed `LanceDBHybridIndex` handle cache (validated
+  against `generation.json`, `synirmos-ready.json`, `_versions`, and `_indices`;
+  evicted on `retire()` / `build()` / tamper) + ABox BTREE scalar indexes on
+  `col_source_id` and `col_target_id`.
+- Deadlock-free 3-level parallel LanceDB execution (`TBox || ABox` in
+  `search_context`, `chunk || entity || relation` seed channels + `out || in`
+  hop expansion, and `lexical || vector` legs in hybrid search).
+- Single-snapshot atomic `expected_commit` verification in
+  `open_candidates_pinned()`, skipping redundant `index_status()` opens in
+  `search_context()`.
+- Cache-safe `@cached_property` on frozen `ContractModel` fingerprints and
+  `canonical_bytes` (invalidated on `model_copy(update=...)`), lazy
+  `PreparedPages.base`, direct `_materialize()` from validated `StoredWrite`
+  fields, loop-based `_is_strict_json()`, and O(B) incremental
+  `iter_write_batches()` packing (#254).
+
+Paired 100k botanical benchmark (50,000 specimens, 100×500-specimen commits,
+full 1,659-class Plant Ontology, 4 GiB LMDB, `HashEmbeddings(dimension=64)`,
+CPython 3.11.14, GestaltDB `0.18.7`, catalog off, 15 warm repeats):
+
+| Metric | `0.18.3` baseline | `0.7.5` (`0.18.7`) | **This PR (`0.18.7`)** |
+| --- | ---: | ---: | ---: |
+| ABox `sync_index` (exact / ANN) | `106.28 s` / — | `83.16 s` / — | **`65.87 s` / `66.53 s`** |
+| Warm `search_graph` p50 (ANN) | `2,304 ms` | — | **`47.47 ms`** (`p95 53.38 ms`) |
+| Warm `search_context` p50 (ANN) | `2,617 ms` | — | **`48.84 ms`** (`p95 53.69 ms`) |
+| Warm `search_graph` p50 (exact) | `4,327 ms` | `86.55 ms` | **`49.87 ms`** (`p95 56.62 ms`) |
+| Warm `search_context` p50 (exact) | `4,455 ms` | `107.20 ms` | **`51.37 ms`** (`p95 52.96 ms`) |
+| 1k `abox_hydration_probe` (`graph` / `context`) | `176 / 187 ms` | `49.29 / 56.73 ms` | **`33.20 / 33.20 ms`** |
+
 ## Reproducing the read benchmarks
 
 ```bash

@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import json
 from collections.abc import Iterable, Mapping, Sequence
+from concurrent.futures import ThreadPoolExecutor
 from dataclasses import dataclass, field
 from datetime import UTC, datetime
 from pathlib import Path
@@ -937,6 +938,7 @@ def _resolve_pin_entry(
     mode: SearchMode,
     embedder: EmbeddingModel | None,
     ontology_fingerprint: str | None,
+    check_commit: bool = True,
 ) -> tuple[dict[str, Any], IndexerConfig, EmbeddingModel]:
     if mode in ("vector", "hybrid") and embedder is None:
         raise ValueError(
@@ -977,15 +979,16 @@ def _resolve_pin_entry(
     else:
         config = saved_config
         active_embedder = _LexicalOnlyEmbedder()
-    pinned_point = ReadPoint(
-        valid_time=datetime.fromisoformat(entry["valid_time"]),
-        info_horizon=datetime.fromisoformat(entry["info_horizon"]),
-    )
-    if (
-        current_commit(graph, pinned_point, LOCAL_READ_PROFILE_FINGERPRINT)
-        != entry["commit_horizon"]
-    ):
-        raise StaleIndexError("Workspace changed since index was built; call kb.sync_index()")
+    if check_commit:
+        pinned_point = ReadPoint(
+            valid_time=datetime.fromisoformat(entry["valid_time"]),
+            info_horizon=datetime.fromisoformat(entry["info_horizon"]),
+        )
+        if (
+            current_commit(graph, pinned_point, LOCAL_READ_PROFILE_FINGERPRINT)
+            != entry["commit_horizon"]
+        ):
+            raise StaleIndexError("Workspace changed since index was built; call kb.sync_index()")
     return entry, config, active_embedder
 
 
@@ -1056,6 +1059,9 @@ def _apply_relation_channel(
         sel.add_entity(link.target_id, "relation endpoint")
 
 
+_CHANNEL_POOL = ThreadPoolExecutor(max_workers=4, thread_name_prefix="synirmos-channel")
+
+
 def _seed_indexed_channels(
     candidates: ScopedGraphCandidates,
     hydrator: _Hydrator,
@@ -1073,40 +1079,90 @@ def _seed_indexed_channels(
     base_cb = combine_callbacks(
         plan.global_filter.residual_callback(), plan.seed_filter.residual_callback()
     )
-    chunk_hits: Sequence[GraphCandidate] = ()
-    entity_hits: Sequence[GraphCandidate] = ()
-    rel_hits: Sequence[GraphCandidate] = ()
-    rel_links: list[GraphLink] = []
+    channel_specs: list[tuple[ItemKind, str | None]] = []
     if "chunk" in seed_kinds:
-        chunk_hits = candidates.search(
-            query,
-            top_k=top_k,
-            mode=mode,
-            kind="chunk",
-            sql_filter=base_sql,
-            metadata_filter=base_cb,
-            **ranking_kwargs,
-        )
+        channel_specs.append(("chunk", base_sql))
     if "entity" in seed_kinds:
-        entity_hits = candidates.search(
-            query,
-            top_k=top_k,
-            mode=mode,
-            kind="entity",
-            sql_filter=combine_sql(base_sql, plan.entity_type_sql),
-            metadata_filter=base_cb,
-            **ranking_kwargs,
-        )
+        channel_specs.append(("entity", combine_sql(base_sql, plan.entity_type_sql)))
     if "relation" in seed_kinds:
-        rel_hits = candidates.search(
-            query,
-            top_k=top_k,
-            mode=mode,
-            kind="relation",
-            sql_filter=combine_sql(base_sql, _relation_sql(plan.fetch_forward)),
-            metadata_filter=base_cb,
-            **ranking_kwargs,
-        )
+        channel_specs.append(("relation", combine_sql(base_sql, _relation_sql(plan.fetch_forward))))
+
+    channel_hits: dict[ItemKind, Sequence[GraphCandidate]] = {}
+    if len(channel_specs) > 1 and base_cb is None:
+        # Compute any needed query vector once on the caller thread before parallel fan-out.
+        if mode != "lexical" and "query_vector" not in ranking_kwargs:
+            first_kind, first_sql = channel_specs[0]
+            channel_hits[first_kind] = candidates.search(
+                query,
+                top_k=top_k,
+                mode=mode,
+                kind=first_kind,
+                sql_filter=first_sql,
+                metadata_filter=None,
+                **ranking_kwargs,
+            )
+            remaining = channel_specs[1:]
+        else:
+            remaining = channel_specs
+        if len(remaining) > 1:
+            futures = {
+                kind: _CHANNEL_POOL.submit(
+                    candidates.search,
+                    query,
+                    top_k=top_k,
+                    mode=mode,
+                    kind=kind,
+                    sql_filter=sql,
+                    metadata_filter=None,
+                    **ranking_kwargs,
+                )
+                for kind, sql in remaining[1:]
+            }
+            first_kind, first_sql = remaining[0]
+            try:
+                channel_hits[first_kind] = candidates.search(
+                    query,
+                    top_k=top_k,
+                    mode=mode,
+                    kind=first_kind,
+                    sql_filter=first_sql,
+                    metadata_filter=None,
+                    **ranking_kwargs,
+                )
+            except BaseException:
+                for fut in futures.values():
+                    fut.cancel()
+                raise
+            for kind, fut in futures.items():
+                channel_hits[kind] = fut.result()
+        elif remaining:
+            kind, sql = remaining[0]
+            channel_hits[kind] = candidates.search(
+                query,
+                top_k=top_k,
+                mode=mode,
+                kind=kind,
+                sql_filter=sql,
+                metadata_filter=None,
+                **ranking_kwargs,
+            )
+    else:
+        for kind, sql in channel_specs:
+            channel_hits[kind] = candidates.search(
+                query,
+                top_k=top_k,
+                mode=mode,
+                kind=kind,
+                sql_filter=sql,
+                metadata_filter=base_cb,
+                **ranking_kwargs,
+            )
+
+    chunk_hits: Sequence[GraphCandidate] = channel_hits.get("chunk", ())
+    entity_hits: Sequence[GraphCandidate] = channel_hits.get("entity", ())
+    rel_hits: Sequence[GraphCandidate] = channel_hits.get("relation", ())
+    rel_links: list[GraphLink] = []
+    if "relation" in seed_kinds:
         for hit in rel_hits:
             if not (hit.source_id and hit.target_id and hit.predicate_id):
                 raise IndexedRetrievalError("candidate relation lacks endpoint metadata")
@@ -1146,8 +1202,15 @@ def _expand_indexed_hops(
         if not frontier:
             break
         batch = tuple(sorted(frontier)[:fanout])
-        out_links = candidates.outgoing(batch, plan.fetch_forward, fanout=fanout)
-        in_links = candidates.incoming(batch, plan.fetch_reverse, fanout=fanout)
+        in_future = _CHANNEL_POOL.submit(
+            candidates.incoming, batch, plan.fetch_reverse, fanout=fanout
+        )
+        try:
+            out_links = candidates.outgoing(batch, plan.fetch_forward, fanout=fanout)
+        except BaseException:
+            in_future.cancel()
+            raise
+        in_links = in_future.result()
         if not (out_links or in_links):
             break
         hydrator.hydrate(links=(*out_links, *in_links))
@@ -1203,6 +1266,7 @@ def _retrieve_indexed_local(
         mode=mode,
         embedder=embedder,
         ontology_fingerprint=ontology_fingerprint,
+        check_commit=False,
     )
     pinned_point = ReadPoint(
         valid_time=datetime.fromisoformat(entry["valid_time"]),
@@ -1225,7 +1289,7 @@ def _retrieve_indexed_local(
         scope_builder=local_read_view,
         generation_id=entry["generation_id"],
         ledger=ledger,
-        through_commit=entry["commit_horizon"],
+        expected_commit=entry["commit_horizon"],
     ) as candidates:
         hydrator = _Hydrator(candidates.reader)
         sel = _Selection()
