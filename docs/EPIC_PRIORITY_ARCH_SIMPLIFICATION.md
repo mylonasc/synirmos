@@ -12,7 +12,15 @@ eliminated strict retry-miss commit visits in all five cases; deep-new fell from
 14.11 to 5.85 ms, while wide-new was essentially unchanged. Verified 13
 Explorer/Intelligence API tests, eight Explorer browser workflows, both Studio
 suites (26 and 94 tests), and opening an indexed 0.18.5 snapshot on 0.18.6.
-The paired `langchain-ollie` replay and full library gate are in progress.
+The full Python gate, including the installed-wheel smoke test, passed.
+Three matched fresh `langchain-ollie` builds per release reduced median wall
+time from 99.71 to 87.70 s (12.0%) with matching output counts, gaps, source
+bytes, and index readiness. The separate profiled builds went from 6,903 strict
+retry-miss history visits to zero. Destination-history prefetch and audit
+rose from 13.10 to 69.59 profiled seconds and support merging still took 37.59 s.
+Next: isolate destination-history decoding and audit costs under [#248](https://github.com/mylonasc/synirmos/issues/248)
+before changing fresh-store batching. The 0.18.6 integration is on the Explorer
+usability branch, not merged or published as a Synirmos release.
 
 [#249](https://github.com/mylonasc/synirmos/issues/249) reuses the existing pinned
 session path for local support reads. Tests cover zero/one native opens, cleanup
@@ -60,10 +68,9 @@ parsing, with original snapshot counts, gaps, and blobs unchanged.
 four parser gaps on newer syntax; the version comparison holds Python at 3.11
 for parity. The separate profiled replay isolated 84.55 s in retry-ID checks,
 38.17 s in support merging and 12.85 s in publication (profiled totals).
-The main residual is the authenticated miss path
-([GestaltDB #627](https://github.com/mylonasc/gestaltdb/issues/627)). Next:
-use this workload as a whole-repo comparison for the native fix and evaluate
-safe fresh-store batching ([#254](https://github.com/mylonasc/synirmos/issues/254)).
+Those measurements predate the GestaltDB 0.18.6 integration above. Keep using
+this workload to evaluate safe fresh-store batching
+([#254](https://github.com/mylonasc/synirmos/issues/254)).
 
 **Explorer app follow-up:** synchronized the explorer branch with `main` (0.7.4)
 in a separate worktree. Runnable Cypher projections, paged typed connections,

@@ -11,6 +11,9 @@ available on PyPI.
   write path avoids repeated retry-ID history scans when index coverage can
   be verified; otherwise it retains canonical verification. No snapshot
   migration is required ([GestaltDB #627](https://github.com/mylonasc/gestaltdb/issues/627)).
+- In three matched `langchain-ollie` builds per version, median end-to-end
+  ingestion dropped from 99.71 s to 87.70 s; separate profiles recorded
+  6,903 → 0 strict retry-miss history visits (#250).
 
 ## [0.7.4] - 2027-01-01
 

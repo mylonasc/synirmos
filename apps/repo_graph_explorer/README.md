@@ -224,6 +224,31 @@ uv run --locked --extra rag python -m apps.repo_graph_explorer \
 
 ### Compare GestaltDB releases on the same checkout
 
+On the same `langchain-ollie` commit, upgrading only GestaltDB reduced the
+median build time from **99.71 s to 87.70 s (12.0%)**. This comparison used
+three fresh LMDB builds per wheel, CPython 3.11.14, 20 Git commits, the hybrid
+index, and no experimental catalog override. Both arms used the same Synirmos
+source and local bare clone. Graph counts, parser diagnostics, index readiness,
+and captured source bytes matched.
+
+| Stage (median seconds) | 0.18.5 | 0.18.6 |
+| --- | ---: | ---: |
+| File ingestion | 60.56 | 48.85 |
+| Git history ingestion | 32.11 | 30.16 |
+| Hybrid index | 5.65 | 5.56 |
+| Source parsing | 0.42 | 0.34 |
+| **Total** | **99.71** | **87.70** |
+
+Stage medians are independent and need not sum to the median build time.
+
+In separate profiled builds, retry admission went from 6,903 strict history
+visits to zero (82.58 s → 0.14 s in the retry lookup). That does not translate
+directly to wall time savings: destination-history loading and auditing grew
+from 13.10 s to 69.59 s, and provenance support merging still took 37.59 s on
+0.18.6. These are cumulative profile times, not additional wall times. The
+next target is [destination and endpoint admission (#248)](https://github.com/mylonasc/synirmos/issues/248),
+not parsing or index building.
+
 The [stage timing probe](../../scripts/experiments/repo_ingest_probe.py) builds
 a fresh Explorer snapshot and emits JSON. It defaults to 20 Git commits and
 the hybrid index. To compare the current locked dependency with 0.18.5 without
