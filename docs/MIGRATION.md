@@ -32,6 +32,16 @@ revision JSON and prepared result JSON. This bounds queued payloads, not parser
 scratch memory or provider allocations. For larger documents reduce the window
 or increase its byte budget.
 
+Opt into two-pass corpus ingestion with `kb.ingest_many(sources, pipeline=..., strategy="corpus")`
+(requires `pipeline.context` in `{"none", "structural"}` and workspace embeddings).
+Pass one gives extracted mentions revision- and passage-scoped identities so
+homonyms survive without name-based merging, while explicit `source_id` values
+still merge deterministically. Pass two pins the post-publication commit, syncs
+the ABox index once, and returns suggestion-only `report.corpus_links` plus a
+compact `report.corpus_manifest` (retry pass two after transient index/linking
+errors via `kb.link_corpus(err.manifest)` without re-running extraction).
+See [examples/onto_kg/corpus_linking.py](../examples/onto_kg/corpus_linking.py).
+
 ## Old-to-new call table
 
 | Task | Previous API (retired) | Current API (`synirmos`) |

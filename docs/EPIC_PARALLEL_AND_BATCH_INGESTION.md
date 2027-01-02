@@ -188,13 +188,19 @@ and rollback checks. Measure before changing native contracts.
 
 ### S5 — Optional corpus strategy, separate quality decision
 
-Parallel extraction against no graph prior or a fixed, scoped initial snapshot
-changes what documents can see. Require explicit opt-in and record the strategy,
-snapshot and exposure. Publish in order, synchronize the ABox index, then generate
-cross-document link suggestions from a pinned generation. Apply existing review
-and resolution rules; refresh affected indexes after accepted changes. No automatic
-merges based on names. Compare link precision/recall, missed evidence, order
-sensitivity, provider cost and total query-ready time against incremental mode.
+Implemented as opt-in `strategy="corpus"` on `KnowledgeBase.ingest_many(...)`
+plus standalone retryable `KnowledgeBase.link_corpus(manifest, ...)` in
+`workspace/corpus.py`. Preflight rejects `graph`/`hybrid` extraction contexts
+and missing embedding/workspace prerequisites before consuming inputs. Pass one
+scopes extracted mentions by `(revision_id, passage_id, local_key)` (preserving
+explicit `source_id` support merging) and builds a compact `CorpusManifest`.
+Pass two synchronizes and verifies a pinned ABox index barrier at the exact
+post-publication commit horizon, restricts candidates to other revisions in the
+corpus (excluding self-matches and same-document evidence by default), reuses
+`extraction/prior_context.py::suggest_links`, and emits suggestion-only
+`CorpusLinkSuggestion` records with resolution-time pins and evidence on both
+sides. No automatic merges occur. Offline example:
+`examples/onto_kg/corpus_linking.py`; tests: `tests/test_corpus_linking.py`.
 
 ## Completion gate
 

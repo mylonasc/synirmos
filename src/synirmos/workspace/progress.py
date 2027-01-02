@@ -25,6 +25,7 @@ ProgressOperation = Literal[
     "replace_text",
     "sync_index",
     "sync_ontology_index",
+    "link_corpus",
 ]
 
 ProgressPhase = Literal[
@@ -37,6 +38,7 @@ ProgressPhase = Literal[
     "preparing",
     "embedding",
     "indexing",
+    "linking",
     "completed",
     "cancelled",
     "failed",
