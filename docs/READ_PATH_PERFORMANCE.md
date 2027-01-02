@@ -510,6 +510,37 @@ on unchanged verifiable MVCC snapshots (`mylonasc/gestaltdb#630`).
   - `wide-update`: default `36.70 ms` (`526` decodes) → **`29.83 ms` (`270` decodes, -18.7%)**; opt-in catalog `36.58 ms` (`526` decodes) → **`30.92 ms` (`270` decodes)**.
   - `narrow-update` / `deep-update` (opt-in catalog): `21 → 18` decodes (`9.58 ms` / `10.37 ms`).
 
+### GestaltDB 0.18.6 LMDB retry admission (#250)
+
+[GestaltDB 0.18.6](https://github.com/mylonasc/gestaltdb/releases/tag/v0.18.6)
+skips repeated history scans for new version IDs when it can verify that the
+LMDB version index covers the requested history. No store migration or catalog
+opt-in is needed. This write optimization does not apply to PyRex writes.
+
+Same Synirmos source, CPython 3.11.14, fresh LMDB seeds, five unprofiled trials
+per case from `ingest_history_probe.py`; counters from separate profiled runs:
+
+| One-File case | Median ms, 0.18.5 → 0.18.6 | Strict miss commit visits | Version decodes |
+|---|---:|---:|---:|
+| Narrow update | 9.50 → 10.05 | 2 → 0 | 19 → 19 |
+| Wide new | 17.64 → 17.39 | 1 → 0 | 267 → 267 |
+| Wide update | 27.93 → 28.77 | 1 → 0 | 270 → 270 |
+| Deep new | 14.11 → 5.85 | 34 → 0 | 176 → 12 |
+| Deep update | 17.10 → 10.03 | 34 → 0 | 179 → 19 |
+
+The fix removes the repeated retry miss visits, not every history read. Wide
+seeds still incur other decoding costs, and their timings barely changed.
+
+The [paired Explorer replay](https://github.com/mylonasc/synirmos/blob/d663dee03ccfe5c5a551a792df0a8cd7eec73be8/apps/repo_graph_explorer/README.md#compare-gestaltdb-releases-on-the-same-checkout)
+held Synirmos and the `langchain-ollie` commit fixed. On three fresh LMDB builds
+per wheel, median total time moved from 99.71 s to 87.70 s (−12.0%), with 20 Git
+commits, the hybrid index, and matching counts, parser gaps, and captured bytes.
+In separate profiles, retry-ID lookup fell from 82.58 s to 0.14 s (6,903 → 0
+strict history visits). Destination-history loading and audits rose from 13.10 s
+to 69.59 s; support merging still took 37.59 s. These are cumulative profile
+times, not additional wall times. The remaining admission work is tracked in
+[#248](https://github.com/mylonasc/synirmos/issues/248).
+
 ## Botanical ABox hydration (#231)
 
 ```bash
