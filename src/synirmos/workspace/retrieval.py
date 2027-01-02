@@ -4,7 +4,8 @@ from __future__ import annotations
 
 from collections.abc import Iterable, Mapping
 from datetime import datetime
-from typing import TYPE_CHECKING, Any
+from time import perf_counter
+from typing import TYPE_CHECKING, Any, cast
 
 from ..embeddings.hybrid import EmbeddingModel, ItemKind
 from ..ontology import Ontology
@@ -31,6 +32,13 @@ from ..storage.index_sync import (
     PruneReport,
     VectorSearchPolicy,
 )
+from .progress import (
+    ProgressCallback,
+    ProgressPhase,
+    ProgressUpdate,
+    emit_progress,
+    validate_progress_callback,
+)
 
 if TYPE_CHECKING:
     from .kb import KnowledgeBase
@@ -45,8 +53,10 @@ def sync_ontology_index(
     ann_threshold: int = ANN_AUTO_THRESHOLD,
     include_retired: bool = False,
     force_rebuild: bool = False,
+    on_progress: ProgressCallback | None = None,
 ) -> OntologyIndexBuildReport:
     """Build or reuse a standalone hybrid index for the workspace ontology."""
+    validate_progress_callback(on_progress)
     target_ontology = kb._ontology if ontology is None else ontology
     if target_ontology is None:
         raise ValueError(
@@ -59,20 +69,90 @@ def sync_ontology_index(
             "sync_ontology_index() requires an embedding model configured on KnowledgeBase "
             "or passed via embeddings="
         )
-    with kb._sync_lock:
-        index, report = OntologyHybridIndex.sync(
-            kb._ontology_index_dir,
-            target_ontology,
-            embeddings=active_embedder,
-            vector_search=vector_search,
-            ann_threshold=ann_threshold,
-            include_retired=include_retired,
-            force_rebuild=force_rebuild,
+    if on_progress is None:
+        with kb._sync_lock:
+            index, report = OntologyHybridIndex.sync(
+                kb._ontology_index_dir,
+                target_ontology,
+                embeddings=active_embedder,
+                vector_search=vector_search,
+                ann_threshold=ann_threshold,
+                include_retired=include_retired,
+                force_rebuild=force_rebuild,
+            )
+            if target_ontology is kb._ontology:
+                kb._ontology_index_cache = index
+            kb._last_ontology_sync = report
+            return report
+
+    t_start = perf_counter()
+    emit_progress(
+        on_progress,
+        ProgressUpdate(
+            operation="sync_ontology_index",
+            phase="started",
+            message="Starting ontology index sync",
+        ),
+    )
+
+    def _on_stage(stage: str, done: int, total: int | None, message: str) -> None:
+        emit_progress(
+            on_progress,
+            ProgressUpdate(
+                operation="sync_ontology_index",
+                phase=cast(ProgressPhase, stage),
+                completed_items=done,
+                processed_items=done,
+                total_items=total,
+                elapsed_ms=(perf_counter() - t_start) * 1000.0,
+                message=message,
+            ),
         )
-        if target_ontology is kb._ontology:
-            kb._ontology_index_cache = index
-        kb._last_ontology_sync = report
-        return report
+
+    try:
+        with kb._sync_lock:
+            index, report = OntologyHybridIndex.sync(
+                kb._ontology_index_dir,
+                target_ontology,
+                embeddings=active_embedder,
+                vector_search=vector_search,
+                ann_threshold=ann_threshold,
+                include_retired=include_retired,
+                force_rebuild=force_rebuild,
+                on_stage=_on_stage,
+            )
+            if target_ontology is kb._ontology:
+                kb._ontology_index_cache = index
+            kb._last_ontology_sync = report
+    except Exception as exc:
+        emit_progress(
+            on_progress,
+            ProgressUpdate(
+                operation="sync_ontology_index",
+                phase="failed",
+                elapsed_ms=(perf_counter() - t_start) * 1000.0,
+                message=f"Failed: {exc}",
+                error=f"{type(exc).__name__}: {exc}",
+            ),
+        )
+        raise
+    emit_progress(
+        on_progress,
+        ProgressUpdate(
+            operation="sync_ontology_index",
+            phase="completed",
+            completed_items=report.total_terms,
+            processed_items=report.total_terms,
+            total_items=report.total_terms,
+            elapsed_ms=(perf_counter() - t_start) * 1000.0,
+            message=(
+                f"Reused ontology index ({report.total_terms} term(s))"
+                if report.reused
+                else f"Built ontology index ({report.total_terms} term(s))"
+            ),
+        ),
+    )
+    return report
 
 
 def ontology_index(
@@ -194,25 +274,100 @@ def sync_index(
     prune_retired: bool = False,
     vector_search: VectorSearchPolicy = "exact",
     ann_threshold: int = ANN_AUTO_THRESHOLD,
+    on_progress: ProgressCallback | None = None,
 ) -> str:
     """Incrementally sync or rebuild a sealed LanceDB generation; returns generation_id."""
-    with kb._sync_lock:
-        report = sync_local_index(
-            kb._graph,
-            kb._index_dir,
-            embedder=kb._embeddings,
-            ontology_fingerprint=None if kb._ontology is None else kb._ontology.fingerprint,
-            as_of=as_of,
-            valid_time=valid_time,
-            info_horizon=info_horizon,
-            force_rebuild=force_rebuild,
-            retire_previous=retire_previous,
-            prune_retired=prune_retired,
-            vector_search=vector_search,
-            ann_threshold=ann_threshold,
+    validate_progress_callback(on_progress)
+    if on_progress is None:
+        with kb._sync_lock:
+            report = sync_local_index(
+                kb._graph,
+                kb._index_dir,
+                embedder=kb._embeddings,
+                ontology_fingerprint=None if kb._ontology is None else kb._ontology.fingerprint,
+                as_of=as_of,
+                valid_time=valid_time,
+                info_horizon=info_horizon,
+                force_rebuild=force_rebuild,
+                retire_previous=retire_previous,
+                prune_retired=prune_retired,
+                vector_search=vector_search,
+                ann_threshold=ann_threshold,
+            )
+            kb._last_sync = report
+            return report.generation_id
+
+    t_start = perf_counter()
+    emit_progress(
+        on_progress,
+        ProgressUpdate(
+            operation="sync_index",
+            phase="started",
+            message="Starting index sync",
+        ),
+    )
+
+    def _on_stage(stage: str, done: int, total: int | None, message: str) -> None:
+        emit_progress(
+            on_progress,
+            ProgressUpdate(
+                operation="sync_index",
+                phase=cast(ProgressPhase, stage),
+                completed_items=done,
+                processed_items=done,
+                total_items=total,
+                elapsed_ms=(perf_counter() - t_start) * 1000.0,
+                message=message,
+            ),
         )
-        kb._last_sync = report
-        return report.generation_id
+
+    try:
+        with kb._sync_lock:
+            report = sync_local_index(
+                kb._graph,
+                kb._index_dir,
+                embedder=kb._embeddings,
+                ontology_fingerprint=None if kb._ontology is None else kb._ontology.fingerprint,
+                as_of=as_of,
+                valid_time=valid_time,
+                info_horizon=info_horizon,
+                force_rebuild=force_rebuild,
+                retire_previous=retire_previous,
+                prune_retired=prune_retired,
+                vector_search=vector_search,
+                ann_threshold=ann_threshold,
+                on_stage=_on_stage,
+            )
+            kb._last_sync = report
+    except Exception as exc:
+        emit_progress(
+            on_progress,
+            ProgressUpdate(
+                operation="sync_index",
+                phase="failed",
+                elapsed_ms=(perf_counter() - t_start) * 1000.0,
+                message=f"Failed: {exc}",
+                error=f"{type(exc).__name__}: {exc}",
+            ),
+        )
+        raise
+    emit_progress(
+        on_progress,
+        ProgressUpdate(
+            operation="sync_index",
+            phase="completed",
+            completed_items=report.written_rows,
+            processed_items=report.written_rows,
+            total_items=report.written_rows,
+            elapsed_ms=(perf_counter() - t_start) * 1000.0,
+            message=(
+                f"Index sync {report.mode} "
+                f"({report.written_rows} written, {report.embedded_items} embedded, "
+                f"{report.reused_vectors} reused)"
+            ),
+        ),
+    )
+    return report.generation_id
 
 
 def retrieve(

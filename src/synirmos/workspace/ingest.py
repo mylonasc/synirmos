@@ -2,7 +2,8 @@
 
 from __future__ import annotations
 
-from collections.abc import Callable, Iterable, Mapping, Sequence
+from collections.abc import Callable, Iterable, Mapping, Sequence, Sized
+from dataclasses import dataclass
 from datetime import UTC, datetime
 from pathlib import Path
 from threading import Event
@@ -59,6 +60,14 @@ from .models import (
     Observation,
     StructureReport,
     WithdrawalReport,
+)
+from .progress import (
+    ProgressCallback,
+    ProgressPhase,
+    ProgressUpdate,
+    emit_progress,
+    validate_cancel_event,
+    validate_progress_callback,
 )
 
 if TYPE_CHECKING:
@@ -173,6 +182,140 @@ def _ontology_binding(
     return fingerprint, definition_writes(active._release, visibility)
 
 
+def _check_cancelled(cancel_event: Event | None, message: str) -> None:
+    if cancel_event is not None and cancel_event.is_set():
+        raise IngestCancelledError(message)
+
+
+def _parser_label(
+    parser: Callable[..., Any] | None,
+    parser_artifact: ArtifactSpec | None,
+    batch: Enrichment | None = None,
+) -> str | None:
+    if batch is not None and batch.parser_artifact is not None:
+        return batch.parser_artifact.implementation
+    if parser_artifact is not None:
+        return parser_artifact.implementation
+    if parser is not None:
+        return getattr(parser, "__name__", None) or type(parser).__name__
+    return None
+
+
+@dataclass
+class _StreamProgress:
+    """Mutable per-run accumulator emitting immutable ProgressUpdate snapshots."""
+
+    on_progress: ProgressCallback
+    total_items: int | None
+    t_start: float
+    observations: int = 0
+    skipped: int = 0
+    entities: int = 0
+    relationships: int = 0
+    passages: int = 0
+    new_s: int = 0
+    supported_s: int = 0
+    recorded_s: int = 0
+    diagnostics_count: int = 0
+    rejected_count: int = 0
+    item_index: int | None = None
+    source_key: str | None = None
+    revision_id: str | None = None
+    media_type: str | None = None
+    parser_name: str | None = None
+    language: str | None = None
+    completed_passages: int | None = None
+    total_passages: int | None = None
+
+    def set_item(
+        self,
+        index: int,
+        source: CapturedDocument,
+        *,
+        parser_name: str | None = None,
+        language: str | None = None,
+    ) -> None:
+        self.item_index = index
+        self.source_key = source.revision.document.key.native_key
+        self.revision_id = source.revision.revision_id
+        self.media_type = source.revision.media_type
+        self.parser_name = parser_name
+        self.language = language
+        self.completed_passages = None
+        self.total_passages = None
+
+    def clear_item(self) -> None:
+        self.item_index = None
+        self.source_key = None
+        self.revision_id = None
+        self.media_type = None
+        self.parser_name = None
+        self.language = None
+        self.completed_passages = None
+        self.total_passages = None
+
+    def emit(
+        self,
+        phase: ProgressPhase,
+        *,
+        message: str = "",
+        error: str | None = None,
+        item_elapsed_ms: float | None = None,
+    ) -> None:
+        emit_progress(
+            self.on_progress,
+            ProgressUpdate(
+                operation="ingest_many",
+                phase=phase,
+                item_index=self.item_index,
+                source_key=self.source_key,
+                revision_id=self.revision_id,
+                media_type=self.media_type,
+                parser_name=self.parser_name,
+                language=self.language,
+                completed_items=self.observations,
+                skipped_items=self.skipped,
+                processed_items=self.observations + self.skipped,
+                total_items=self.total_items,
+                completed_passages=self.completed_passages,
+                total_passages=self.total_passages,
+                entities=self.entities,
+                relationships=self.relationships,
+                passages=self.passages,
+                supports=SupportStats(
+                    new=self.new_s,
+                    supported=self.supported_s,
+                    recorded=self.recorded_s,
+                ),
+                diagnostics_count=self.diagnostics_count,
+                rejected_count=self.rejected_count,
+                elapsed_ms=(perf_counter() - self.t_start) * 1000.0,
+                item_elapsed_ms=item_elapsed_ms,
+                message=message,
+                error=error,
+            ),
+        )
+
+    def on_extract_start(self, total_passages: int) -> None:
+        self.completed_passages = 0
+        self.total_passages = total_passages
+        self.emit(
+            "extracting",
+            message=f"Extracting 0/{total_passages} passage(s) for {self.source_key}",
+        )
+
+    def on_passage_done(self, done: int, total_passages: int, _from_cache: bool) -> None:
+        self.completed_passages = done
+        self.total_passages = total_passages
+        self.emit(
+            "extracting",
+            message=f"Extracted {done}/{total_passages} passage(s) for {self.source_key}",
+        )
+
+    def on_commit_start(self) -> None:
+        self.emit("committing", message=f"Committing {self.source_key}")
+
+
 def ingest(
     self: KnowledgeBase,
     source: _Source | Enrichment,
@@ -186,6 +329,8 @@ def ingest(
     pipeline: Pipeline | None = None,
     metadata: Mapping[str, Any] | None = None,
     limits: WriteLimits | None = None,
+    on_progress: ProgressCallback | None = None,
+    cancel_event: Event | None = None,
 ) -> StructureReport:
     """Persist one observation, parsing once or reusing a pre-parsed contribution.
 
@@ -195,6 +340,8 @@ def ingest(
     supports accumulate; its merge becomes visible from now, never before.
     The isolated local view stores proposed records only.
     """
+    validate_progress_callback(on_progress)
+    validate_cancel_event(cancel_event)
     t_start = perf_counter()
     parse_ms = 0.0
     if isinstance(source, Enrichment):
@@ -202,32 +349,159 @@ def ingest(
             value is not None for value in (parser, source_instance, revision_id, parser_artifact)
         ):
             raise ValueError("An enrichment already supplies parser output and source identity")
-        batch = source
     else:
         if parser is None or capture is not None:
             raise ValueError("Supply a parser for an input, or capture= for a pre-parsed batch")
         if isinstance(source, CapturedDocument):
             capture = source
-        t_parse = perf_counter()
-        batch = parse_enriched(
-            source,
-            parser,
-            source_instance=source_instance,
-            revision_id=revision_id,
-            parser_artifact=parser_artifact,
+
+    if on_progress is None:
+        _check_cancelled(cancel_event, "Ingestion cancelled before parsing")
+        if isinstance(source, Enrichment):
+            batch = source
+        else:
+            assert parser is not None
+            t_parse = perf_counter()
+            batch = parse_enriched(
+                source,
+                parser,
+                source_instance=source_instance,
+                revision_id=revision_id,
+                parser_artifact=parser_artifact,
+            )
+            parse_ms = (perf_counter() - t_parse) * 1000.0
+        return ingest_enrichment(
+            self,
+            batch,
+            capture=capture,
+            observed_at=observed_at,
+            pipeline=pipeline,
+            metadata=metadata,
+            limits=limits,
+            parse_ms=parse_ms,
+            t_start=t_start,
+            cancel_event=cancel_event,
         )
-        parse_ms = (perf_counter() - t_parse) * 1000.0
-    return ingest_enrichment(
-        self,
-        batch,
-        capture=capture,
-        observed_at=observed_at,
-        pipeline=pipeline,
-        metadata=metadata,
-        limits=limits,
-        parse_ms=parse_ms,
-        t_start=t_start,
+
+    source_key = capture.revision.document.key.native_key if capture is not None else None
+    active_rev_id = (
+        source.revision_id
+        if isinstance(source, Enrichment)
+        else (capture.revision.revision_id if capture is not None else revision_id)
     )
+    media_type = capture.revision.media_type if capture is not None else None
+    parser_name = _parser_label(
+        parser,
+        parser_artifact,
+        source if isinstance(source, Enrichment) else None,
+    )
+    completed_passages: int | None = None
+    total_passages: int | None = None
+
+    def _emit_single(
+        phase: ProgressPhase,
+        *,
+        completed_items: int = 0,
+        report: StructureReport | None = None,
+        item_elapsed_ms: float | None = None,
+        message: str = "",
+        error: str | None = None,
+    ) -> None:
+        emit_progress(
+            on_progress,
+            ProgressUpdate(
+                operation="ingest",
+                phase=phase,
+                item_index=0,
+                source_key=source_key,
+                revision_id=active_rev_id,
+                media_type=media_type,
+                parser_name=parser_name,
+                completed_items=completed_items,
+                processed_items=completed_items,
+                total_items=1,
+                completed_passages=completed_passages,
+                total_passages=total_passages,
+                entities=0 if report is None else report.entities,
+                relationships=0 if report is None else report.relationships,
+                passages=0 if report is None else report.passages,
+                supports=SupportStats() if report is None else report.supports,
+                diagnostics_count=0 if report is None else len(report.diagnostics),
+                rejected_count=0 if report is None else len(report.rejected),
+                elapsed_ms=(perf_counter() - t_start) * 1000.0,
+                item_elapsed_ms=item_elapsed_ms,
+                message=message,
+                error=error,
+            ),
+        )
+
+    def _on_extract_start(total_p: int) -> None:
+        nonlocal completed_passages, total_passages
+        completed_passages = 0
+        total_passages = total_p
+        _emit_single("extracting", message=f"Extracting 0/{total_p} passage(s)")
+
+    def _on_passage_done(done: int, total_p: int, _from_cache: bool) -> None:
+        nonlocal completed_passages, total_passages
+        completed_passages = done
+        total_passages = total_p
+        _emit_single("extracting", message=f"Extracted {done}/{total_p} passage(s)")
+
+    def _on_commit_start() -> None:
+        _emit_single("committing", message=f"Committing {source_key or active_rev_id or 'batch'}")
+
+    _emit_single("started", message=f"Starting ingest for {source_key or active_rev_id or 'input'}")
+    try:
+        _check_cancelled(cancel_event, "Ingestion cancelled before parsing")
+        if isinstance(source, Enrichment):
+            batch = source
+        else:
+            assert parser is not None
+            _emit_single("parsing", message=f"Parsing {source_key or active_rev_id or 'input'}")
+            t_parse = perf_counter()
+            batch = parse_enriched(
+                source,
+                parser,
+                source_instance=source_instance,
+                revision_id=revision_id,
+                parser_artifact=parser_artifact,
+            )
+            parse_ms = (perf_counter() - t_parse) * 1000.0
+            active_rev_id = batch.revision_id
+            parser_name = _parser_label(parser, parser_artifact, batch)
+        report = ingest_enrichment(
+            self,
+            batch,
+            capture=capture,
+            observed_at=observed_at,
+            pipeline=pipeline,
+            metadata=metadata,
+            limits=limits,
+            parse_ms=parse_ms,
+            t_start=t_start,
+            cancel_event=cancel_event,
+            on_extract_start=_on_extract_start,
+            on_passage_done=_on_passage_done,
+            on_commit_start=_on_commit_start,
+        )
+        elapsed_ms = (perf_counter() - t_start) * 1000.0
+        _emit_single(
+            "completed",
+            completed_items=1,
+            report=report,
+            item_elapsed_ms=elapsed_ms,
+            message=(
+                f"Ingested {source_key or report.revision_id} "
+                f"({report.entities} entities, {report.relationships} relations)"
+            ),
+        )
+        return report
+    except IngestCancelledError as exc:
+        _emit_single("cancelled", message=str(exc), error=str(exc))
+        raise
+    except Exception as exc:
+        _emit_single("failed", message=f"Failed: {exc}", error=f"{type(exc).__name__}: {exc}")
+        raise
 
 
 def ingest_enrichment(
@@ -244,6 +518,7 @@ def ingest_enrichment(
     load_passage: Callable[[int, str], CachedPassageExtraction | None] | None = None,
     save_passage: Callable[[int, str, CachedPassageExtraction], None] | None = None,
     cancel_event: Event | None = None,
+    on_extract_start: Callable[[int], None] | None = None,
     on_passage_done: Callable[[int, int, bool], None] | None = None,
     on_commit_start: Callable[[], None] | None = None,
 ) -> StructureReport:
@@ -320,6 +595,9 @@ def ingest_enrichment(
                 prior_provider = _prior
 
             t_pipe = perf_counter()
+            if on_extract_start is not None and pipeline.extractor is not None and batch.passages:
+                _check_cancelled(cancel_event, "Ingestion cancelled before extraction")
+                on_extract_start(len(batch.passages))
             run = enrich_with_pipeline(
                 batch,
                 capture=capture,
@@ -468,15 +746,27 @@ def ingest_many(
     metadata: Mapping[str, Any] | None = None,
     max_observations: int = 1024,
     limits: WriteLimits | None = None,
+    total: int | None = None,
+    on_progress: ProgressCallback | None = None,
+    cancel_event: Event | None = None,
 ) -> IngestManyReport:
     """Ingest a bounded stream of captured documents via a language-agnostic registry.
 
     Each matched document commits atomically as its own observation, so large
     multi-language repositories stay within per-transaction limits without
     buffering a whole-corpus Python graph.
+
+    Pass ``on_progress`` to receive structured :class:`ProgressUpdate` snapshots
+    (never invoked while holding ``KnowledgeBase._write_lock``). When ``total``
+    is omitted, ``total_items`` is inferred automatically if ``sources`` is
+    :class:`collections.abc.Sized`, and ``None`` for streaming iterators.
     """
     if type(max_observations) is not int or max_observations < 1:
         raise ValueError("max_observations must be a positive integer")
+    if total is not None and (type(total) is not int or total < 0):
+        raise ValueError("total must be a non-negative integer")
+    validate_progress_callback(on_progress)
+    validate_cancel_event(cancel_event)
     active = registry if registry is not None else ParserRegistry.default()
     observations = entities = relationships = passages = skipped = 0
     new_s = supported_s = recorded_s = 0
@@ -486,50 +776,160 @@ def ingest_many(
     exposure_fps: list[str] = []
     effective_context = "none"
     t_start = perf_counter()
-    with log_stage("kb.ingest_many", max_observations=max_observations):
-        for source in sources:
-            if not isinstance(source, CapturedDocument):
-                raise TypeError("ingest_many expects CapturedDocument items")
-            batch = active.parse(source, fallback=fallback)
-            if batch is None:
-                skipped += 1
-                continue
-            if observations >= max_observations:
-                raise ValueError("Source stream exceeds max_observations")
-            report = self.ingest(
-                batch, capture=source, pipeline=pipeline, metadata=metadata, limits=limits
-            )
-            observations += 1
-            entities += report.entities
-            relationships += report.relationships
-            passages += report.passages
-            new_s += report.supports.new
-            supported_s += report.supports.supported
-            recorded_s += report.supports.recorded
-            effective_context = report.effective_context
-            if report.exposure_fingerprint is not None:
-                exposure_fps.append(report.exposure_fingerprint)
-            links.extend(report.link_candidates)
-            for code in report.diagnostics:
-                if code not in diagnostics:
-                    diagnostics.append(code)
-            rejected.extend(report.rejected)
-        elapsed_ms = (perf_counter() - t_start) * 1000.0
-        _LOGGER.info(
-            "Ingested %d observations (skipped=%d) in %.1fms: entities=%d relations=%d "
-            "passages=%d supports(new=%d,supported=%d,recorded=%d) diagnostics=%d rejected=%d",
-            observations,
-            skipped,
-            elapsed_ms,
-            entities,
-            relationships,
-            passages,
-            new_s,
-            supported_s,
-            recorded_s,
-            len(diagnostics),
-            len(rejected),
+    tracker: _StreamProgress | None = None
+    if on_progress is not None:
+        inferred_total = (
+            total if total is not None else (len(sources) if isinstance(sources, Sized) else None)
         )
+        tracker = _StreamProgress(
+            on_progress=on_progress,
+            total_items=inferred_total,
+            t_start=t_start,
+        )
+        tracker.emit(
+            "started",
+            message=(
+                f"Starting ingestion of {inferred_total} source(s)"
+                if inferred_total is not None
+                else "Starting streaming ingestion"
+            ),
+        )
+    with log_stage("kb.ingest_many", max_observations=max_observations):
+        try:
+            for item_idx, source in enumerate(sources):
+                if tracker is not None:
+                    tracker.item_index = item_idx
+                _check_cancelled(cancel_event, f"Ingestion cancelled before source item {item_idx}")
+                if not isinstance(source, CapturedDocument):
+                    raise TypeError("ingest_many expects CapturedDocument items")
+                if tracker is None:
+                    batch = active.parse(source, fallback=fallback)
+                    if batch is None:
+                        skipped += 1
+                        continue
+                    if observations >= max_observations:
+                        raise ValueError("Source stream exceeds max_observations")
+                    report = ingest_enrichment(
+                        self,
+                        batch,
+                        capture=source,
+                        pipeline=pipeline,
+                        metadata=metadata,
+                        limits=limits,
+                        cancel_event=cancel_event,
+                    )
+                else:
+                    item_start = perf_counter()
+                    matched = active.resolve(source)
+                    parser_fn = matched.parser if matched is not None else fallback
+                    parser_name = (
+                        matched.name
+                        if matched is not None
+                        else ("fallback" if fallback is not None else None)
+                    )
+                    language = matched.language if matched is not None else None
+                    tracker.set_item(item_idx, source, parser_name=parser_name, language=language)
+                    if parser_fn is None:
+                        skipped += 1
+                        tracker.skipped = skipped
+                        tracker.emit(
+                            "skipped",
+                            item_elapsed_ms=(perf_counter() - item_start) * 1000.0,
+                            message=f"Skipped unsupported source {tracker.source_key}",
+                        )
+                        tracker.clear_item()
+                        continue
+                    if observations >= max_observations:
+                        raise ValueError("Source stream exceeds max_observations")
+                    tracker.emit("parsing", message=f"Parsing {tracker.source_key}")
+                    t_parse = perf_counter()
+                    batch = parse_enriched(source, parser_fn)
+                    parse_ms = (perf_counter() - t_parse) * 1000.0
+                    report = ingest_enrichment(
+                        self,
+                        batch,
+                        capture=source,
+                        pipeline=pipeline,
+                        metadata=metadata,
+                        limits=limits,
+                        parse_ms=parse_ms,
+                        t_start=item_start,
+                        cancel_event=cancel_event,
+                        on_extract_start=tracker.on_extract_start,
+                        on_passage_done=tracker.on_passage_done,
+                        on_commit_start=tracker.on_commit_start,
+                    )
+                observations += 1
+                entities += report.entities
+                relationships += report.relationships
+                passages += report.passages
+                new_s += report.supports.new
+                supported_s += report.supports.supported
+                recorded_s += report.supports.recorded
+                effective_context = report.effective_context
+                if report.exposure_fingerprint is not None:
+                    exposure_fps.append(report.exposure_fingerprint)
+                links.extend(report.link_candidates)
+                for code in report.diagnostics:
+                    if code not in diagnostics:
+                        diagnostics.append(code)
+                rejected.extend(report.rejected)
+                if tracker is not None:
+                    tracker.observations = observations
+                    tracker.entities = entities
+                    tracker.relationships = relationships
+                    tracker.passages = passages
+                    tracker.new_s = new_s
+                    tracker.supported_s = supported_s
+                    tracker.recorded_s = recorded_s
+                    tracker.diagnostics_count = len(diagnostics)
+                    tracker.rejected_count = len(rejected)
+                    tracker.emit(
+                        "item_completed",
+                        item_elapsed_ms=(perf_counter() - item_start) * 1000.0,
+                        message=(
+                            f"Ingested {tracker.source_key} "
+                            f"({report.entities} entities, {report.relationships} relations)"
+                        ),
+                    )
+                    tracker.clear_item()
+            elapsed_ms = (perf_counter() - t_start) * 1000.0
+            if tracker is not None:
+                tracker.clear_item()
+                tracker.emit(
+                    "completed",
+                    message=(
+                        f"Ingested {observations} observation(s) "
+                        f"(skipped={skipped}) in {elapsed_ms:.1f}ms"
+                    ),
+                )
+            _LOGGER.info(
+                "Ingested %d observations (skipped=%d) in %.1fms: entities=%d relations=%d "
+                "passages=%d supports(new=%d,supported=%d,recorded=%d) diagnostics=%d rejected=%d",
+                observations,
+                skipped,
+                elapsed_ms,
+                entities,
+                relationships,
+                passages,
+                new_s,
+                supported_s,
+                recorded_s,
+                len(diagnostics),
+                len(rejected),
+            )
+        except IngestCancelledError as exc:
+            if tracker is not None:
+                tracker.emit("cancelled", message=str(exc), error=str(exc))
+            raise
+        except Exception as exc:
+            if tracker is not None:
+                tracker.emit(
+                    "failed",
+                    message=f"Failed: {exc}",
+                    error=f"{type(exc).__name__}: {exc}",
+                )
+            raise
     return IngestManyReport(
         observations=observations,
         entities=entities,

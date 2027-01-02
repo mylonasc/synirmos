@@ -401,6 +401,7 @@ def run_incremental_sync(
     reader: KnowledgeReader | None = None,
     pins_for_prune: dict[str, Any] | None = None,
     publish_hook: Callable[[dict[str, Any]], None] | None = None,
+    on_stage: Callable[[str, int, int | None, str], None] | None = None,
 ) -> tuple[dict[str, Any], SyncReport]:
     """Build or incrementally refresh a sealed LanceDB generation and publish atomically.
 
@@ -479,6 +480,8 @@ def run_incremental_sync(
 
         # 2. Load previous sealed generation (for delta sync + vector reuse).
         t_prepare = perf_counter()
+        if on_stage is not None:
+            on_stage("preparing", 0, None, "Scanning graph records for index sync")
         if force_rebuild:
             prev_items, prev_vecs, prev_reason = {}, {}, "forced-full-rebuild"
         else:
@@ -589,6 +592,16 @@ def run_incremental_sync(
             else "full-rebuild"
         )
         diff_ms = (perf_counter() - t_diff) * 1000.0
+        if on_stage is not None:
+            on_stage(
+                "preparing",
+                len(new_items),
+                len(new_items),
+                (
+                    f"Prepared {len(new_items)} index item(s) "
+                    f"({len(reembedded_ids)} to embed, {len(precomputed)} reused)"
+                ),
+            )
 
         # 4. Stage & publish sealed generation (resume cleanly if already staged on disk before crash!).
         t_build = perf_counter()
@@ -606,6 +619,7 @@ def run_incremental_sync(
                 new_items,
                 BudgetedEmbeddings(embedder, ledger),
                 precomputed_vectors=precomputed or None,
+                on_stage=on_stage,
             )
             reused_count = len(precomputed)
             embedded_count = len(new_items) - reused_count

@@ -21,6 +21,10 @@ repo_demo build "$demo/repo" "$snapshot" --ref HEAD
 ```
 
 The build prints the resolved SHA, coverage gaps, and node/edge/passage counts.
+Pass `--progress` to stream structured per-file and index-sync progress lines to
+`stderr` while keeping `stdout` valid JSON (in Python, pass `on_progress=` to
+`build(...)`, `kb.ingest_many(...)`, `kb.ingest(...)`, or `kb.sync_index(...)`;
+see [progress reporting](../../docs/PROGRESS_REPORTING.md)).
 The verified `main` snapshot was [`86e3c0db`](https://github.com/mylonasc/tf_gnns/commit/86e3c0db83fa290d25169817423b9fd308ba058c):
 90 selected files and 632 passages, with no selected-file gaps. Newer commits
 may move the lines or change the graph. Keep the clone to render citations and

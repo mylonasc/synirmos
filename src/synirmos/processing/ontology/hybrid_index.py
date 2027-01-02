@@ -9,7 +9,7 @@ from __future__ import annotations
 import json
 import re
 import shutil
-from collections.abc import Iterable, Mapping, Sequence
+from collections.abc import Callable, Iterable, Mapping, Sequence
 from concurrent.futures import ThreadPoolExecutor
 from dataclasses import dataclass
 from pathlib import Path
@@ -597,12 +597,15 @@ class OntologyHybridIndex:
         force_rebuild: bool = False,
         max_items: int | None = None,
         max_payload_bytes: int | None = None,
+        on_stage: Callable[[str, int, int | None, str], None] | None = None,
     ) -> tuple[Self, OntologyIndexBuildReport]:
         """Build or reuse a content-addressed ontology hybrid index under ``directory``.
 
         Reuses an existing matching generation with **0 embedding calls**.
         """
         started = perf_counter()
+        if on_stage is not None:
+            on_stage("preparing", 0, None, "Projecting ontology terms for index sync")
         root = Path(directory)
         items, class_count, property_count = project_ontology_items(
             ontology, include_retired=include_retired
@@ -660,6 +663,13 @@ class OntologyHybridIndex:
             terms=len(items),
             vector_search=identity.vector_search,
         ):
+            if on_stage is not None:
+                on_stage(
+                    "preparing",
+                    len(items),
+                    len(items),
+                    f"Projected {len(items)} ontology term(s)",
+                )
             backend = LanceDBHybridIndex.build(
                 gen_path,
                 identity,
@@ -668,6 +678,7 @@ class OntologyHybridIndex:
                 profile="tbox",
                 max_items=max_items,
                 max_payload_bytes=max_payload_bytes,
+                on_stage=on_stage,
             )
             _write_current_manifest(
                 current_file,
