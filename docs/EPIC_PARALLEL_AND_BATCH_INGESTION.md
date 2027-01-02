@@ -9,11 +9,12 @@ stores. An empty projection cannot prove an empty history.
 
 ## Execution status and ownership
 
-**Active: S0, establish the release baseline.** [PR #268](https://github.com/mylonasc/synirmos/pull/268)
-merged at `506b00e` (still declaring 0.7.5). It adds linear incremental packing
-for supported sizers and retrieval improvements. Short diagnostics below used its
-head `3ca6750`. Next: pin the 0.7.6 wheel when published, verify it includes #268,
-and run the benchmark matrix. S1–S5 are proposals; no release speedup is assumed.
+**Active: S0/S1 (#254).** Release source `0863398` includes #268. The package
+index did not resolve 0.7.6, so use a locally built wheel from unmodified `bda7df8`.
+Run `GESTALTDB_EXPERIMENTAL_TEMPORAL_CATALOG=0 python -m scripts.experiments.seed_probe`
+in the locked rag environment; repeat with `--profile` for counts. The CI seed
+probe is implemented; full seed, overlap and concurrency acceptance remain open.
+Next: compare writer preparation with the same limits and fixture.
 
 | Tracker | Expected impact | Evidence to post there |
 | --- | --- | --- |
