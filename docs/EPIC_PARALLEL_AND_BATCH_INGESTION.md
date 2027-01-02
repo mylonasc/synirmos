@@ -9,7 +9,7 @@ stores. An empty projection cannot prove an empty history.
 
 ## Execution status and ownership
 
-**Active: S3 (#270), stacked on #274.** Release source `0863398` includes #268. The package
+**Active: S4 (#248), stacked on #275.** Release source `0863398` includes #268. The package
 index did not resolve 0.7.6, so use a locally built wheel from unmodified `bda7df8`.
 Run `GESTALTDB_EXPERIMENTAL_TEMPORAL_CATALOG=0 python -m scripts.experiments.seed_probe`
 in the locked rag environment; repeat with `--profile` for counts. The CI seed
@@ -36,8 +36,11 @@ blocked-first backpressure, failure prefixes, independent extraction overlap and
 graph-prior ordering. `python -m scripts.experiments.parallel_ingest_probe` (16
 documents, 25 ms simulated requests, three interleaved runs) measured 530/277/160/146
 ms median for 1/2/4/8 workers. With shared facts and a 100 ms first request:
-763/445/389/387 ms. Reports, request counts and Note counts matched. Next: S4
-admission profiling (#248); full-scale seed parity remains with #254.
+763/445/389/387 ms. Reports, request counts and Note counts matched. S4 reran
+#265 on `6ee0447` / GestaltDB 0.18.7 (catalog off, seven samples). Shared vs
+distinct endpoints required 2 vs 8 audits, one metadata read each; wide-new vs
+wide-existing took 3.64 vs 3.71 ms. Next: compare repeated support reads at a
+single pin. Full-scale seed parity remains with #254.
 
 | Tracker | Expected impact | Evidence to post there |
 | --- | --- | --- |
