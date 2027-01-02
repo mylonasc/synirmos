@@ -9,7 +9,7 @@ stores. An empty projection cannot prove an empty history.
 
 ## Execution status and ownership
 
-**Active: S4 (#248), stacked on #275.** Release source `0863398` includes #268. The package
+**Active: S4 (#248), based on merged #275.** Release source `0863398` includes #268. The package
 index did not resolve 0.7.6, so use a locally built wheel from unmodified `bda7df8`.
 Run `GESTALTDB_EXPERIMENTAL_TEMPORAL_CATALOG=0 python -m scripts.experiments.seed_probe`
 in the locked rag environment; repeat with `--profile` for counts. The CI seed
@@ -39,8 +39,10 @@ ms median for 1/2/4/8 workers. With shared facts and a 100 ms first request:
 763/445/389/387 ms. Reports, request counts and Note counts matched. S4 reran
 #265 on `6ee0447` / GestaltDB 0.18.7 (catalog off, seven samples). Shared vs
 distinct endpoints required 2 vs 8 audits, one metadata read each; wide-new vs
-wide-existing took 3.64 vs 3.71 ms. Next: compare repeated support reads at a
-single pin. Full-scale seed parity remains with #254.
+wide-existing took 3.64 vs 3.71 ms. S4 now reuses endpoints within the same
+support read (results below). Local full check after syncing `c959874`: 1,198 tests,
+90.41% coverage, examples and wheel smoke passed. Next: S5 quality decision; full seed parity remains
+with #254.
 
 | Tracker | Expected impact | Evidence to post there |
 | --- | --- | --- |
@@ -178,11 +180,18 @@ captured inputs → numbered work → independent parse/extract workers
 
 ### S4 — Verify residual admission work before changing it
 
-Compare `existing_current_ids`, `storage/local_supports.py::merge_supports` and
-`_Admission.prefetch_destinations`. A scoped as-of support view and authenticated
-destination history answer different questions. Share transaction-local data only
-where pins, scope, temporal selection and validation are equivalent. Otherwise
-record why reuse is unsafe in #248. Never infer absence from current rows.
+Run `GESTALTDB_EXPERIMENTAL_TEMPORAL_CATALOG=0 python -m scripts.experiments.support_overlap_probe`.
+On 64 relationships after four observations, complete support pages fell from
+three to one. Shared endpoints: 1,552 → 1,032 reader audits and 462 → 397 ms;
+disjoint endpoints: 2,560 → 1,536 and 728 → 602 ms (three-run medians).
+Writer audits stayed at 516/768 respectively. The #250 repository replay was
+effectively flat (47.53 → 47.38 s, three runs, matching census/blobs/readiness).
+
+Only reuse entities actually returned on complete endpoint pages of this pinned
+reader. `existing_current_ids` is a projection hint, and support winners depend
+on scope, availability, valid time and evidence. Neither can replace the writer's
+later transaction, which authenticates all retained versions and checks the
+projection. Keep endpoint dependencies on every edge page.
 
 Separately profile GestaltDB `temporal_writes.py::commit_direct`: decoding for
 temporal indexes and reading back the published commit both materialize versions.
