@@ -9,11 +9,19 @@ stores. An empty projection cannot prove an empty history.
 
 ## Execution status and ownership
 
-**Active: S0, establish the release baseline.** [PR #268](https://github.com/mylonasc/synirmos/pull/268)
-merged at `506b00e` (still declaring 0.7.5). It adds linear incremental packing
-for supported sizers and retrieval improvements. Short diagnostics below used its
-head `3ca6750`. Next: pin the 0.7.6 wheel when published, verify it includes #268,
-and run the benchmark matrix. S1–S5 are proposals; no release speedup is assumed.
+**Active: S0/S1 (#254).** Release source `0863398` includes #268. The package
+index did not resolve 0.7.6, so use a locally built wheel from unmodified `bda7df8`.
+Run `GESTALTDB_EXPERIMENTAL_TEMPORAL_CATALOG=0 python -m scripts.experiments.seed_probe`
+in the locked rag environment; repeat with `--profile` for counts. The CI seed
+probe is implemented; full seed, overlap and concurrency acceptance remain open.
+S1 prepared publication implemented on `perf/270-prepare`, pending review. Four
+interleaved runs per arm: median 2.209 → 1.731 s (ranges 2.183–2.236 and
+1.697–1.770), peak RSS ~259 MB in both. Across 4,009 writes stamps fell from
+8,018 to 4,009, entity builds from 24,054 to 8,018 and version ID derivations
+from 42,094 to 8,018 (still twice per record across digest stamping and copy).
+Full check passed: 1,184 tests, 90.38% coverage, examples and wheel smoke.
+Next: full seed parity and S2 observation planning. Prepared groups currently
+live for one bounded neutral batch; each group retains its own transaction.
 
 | Tracker | Expected impact | Evidence to post there |
 | --- | --- | --- |

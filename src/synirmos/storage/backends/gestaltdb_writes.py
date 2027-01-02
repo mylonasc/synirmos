@@ -10,6 +10,7 @@ from __future__ import annotations
 import uuid
 from collections.abc import Iterable, Mapping
 from dataclasses import dataclass, field
+from functools import cached_property
 from typing import TYPE_CHECKING, Self
 
 from gestaltdb.graphdb import Edge, GraphDB, Node
@@ -36,6 +37,7 @@ from ...core.graph import (
     WriteOperation,
 )
 from ...core.ports.graph import WriteReceipt
+from ..batches import BatchPackingError
 from ..errors import GraphError, IndexNotReadyError
 from ..profiles import require_capabilities, validate_record
 
@@ -110,7 +112,7 @@ class StoredWrite(ContractModel):
             else self.write.relationship_id
         )
 
-    @property
+    @cached_property
     def version_id(self) -> str:
         return native_version_id(self.write.intent.version_key)
 
@@ -143,6 +145,9 @@ class StoredWrite(ContractModel):
         )
 
     def native(self) -> NodeVersionWrite | EdgeVersionWrite:
+        return self._native(None)
+
+    def _native(self, projection: Node | Edge | None) -> NodeVersionWrite | EdgeVersionWrite:
         write = self.write
         timing = write.visibility.timing
         valid = (timing.valid.start, timing.valid.end)
@@ -157,7 +162,7 @@ class StoredWrite(ContractModel):
                 reason=None if write.intent.review is None else write.intent.review.rationale,
                 knowledge_time=knowledge_time,
             )
-        entity = self.entity()
+        entity = self.entity() if projection is None else projection
         if write.intent.operation == WriteOperation.CORRECT:
             return factory.correction(
                 entity,
@@ -358,6 +363,33 @@ class _Admission:
             else:
                 self.prefetch_destinations(edge_ids=(logical_id,))
         return self.destinations[key]
+
+
+@dataclass(frozen=True, slots=True)
+class _PreparedWrite:
+    """Owned by one writer call. Never cache mutable native entities on an audit."""
+
+    audit: StoredWrite
+    projection: Node | Edge
+    audit_json: str
+    payload_bytes: int
+
+    @classmethod
+    def prepare(cls, db: GraphDB, audit: StoredWrite) -> Self:
+        retract = audit.write.intent.operation == WriteOperation.RETRACT
+        entity = audit.entity(tombstone=retract)
+        serialize = db.serialize_node_value if audit.kind == "node" else db.serialize_edge_value
+        return cls(
+            audit, entity, audit.model_dump_json(), len(serialize(entity)) * (1 if retract else 2)
+        )
+
+    def encoded_bytes(self) -> int:
+        return (
+            self.payload_bytes
+            + len(canonical_json(self.audit.version_id).encode())
+            + 1
+            + len(canonical_json(self.audit_json).encode())
+        )
 
 
 class GestaltGraphWriter:
@@ -564,21 +596,11 @@ class GestaltGraphWriter:
                     raise WriteConflictError("Relationship endpoint is missing or retracted")
 
     @staticmethod
-    def _encoded_bytes(db: GraphDB, fresh: list[StoredWrite], metadata: dict) -> int:
-        payload_bytes = len(canonical_json(metadata).encode("utf-8"))
-        for audit in fresh:
-            retract = audit.write.intent.operation == WriteOperation.RETRACT
-            entity = audit.entity(tombstone=retract)
-            serialize = db.serialize_node_value if audit.kind == "node" else db.serialize_edge_value
-            # History and current payload copies, except payload-free retractions.
-            payload_bytes += len(serialize(entity)) * (1 if retract else 2)
-        return payload_bytes
-
-    def _metadata(self, writes: list[StoredWrite], context: WriteContext) -> dict:
+    def _metadata(writes: Iterable[_PreparedWrite], context: WriteContext) -> dict:
         return {
             "synirmos_graph": {
                 "format": FORMAT,
-                "intents": {a.version_id: a.model_dump_json() for a in writes},
+                "intents": {row.audit.version_id: row.audit_json for row in writes},
             },
             "run_id": context.run_id,
         }
@@ -586,25 +608,14 @@ class GestaltGraphWriter:
     def _incremental_encoded_sizer(self, context: WriteContext):
         """Return ``(base_bytes, record_bytes)`` matching ``encoded_payload_bytes`` exactly."""
         self._owner._ensure_open("size a neutral batch")
-        base_meta = {
-            "synirmos_graph": {"format": FORMAT, "intents": {}},
-            "run_id": context.run_id,
-        }
+        base_meta = self._metadata((), context)
         base_bytes = len(canonical_json(base_meta).encode("utf-8"))
 
         def record_bytes(write: EntityWrite | RelationshipWrite) -> int:
             self._owner._ensure_open("size a neutral batch")
             db = self._owner._db
             audit = StoredWrite.stamped(context=context, write=write, knowledge_stamped=True)
-            retract = write.intent.operation == WriteOperation.RETRACT
-            entity = audit.entity(tombstone=retract)
-            serialize = db.serialize_node_value if audit.kind == "node" else db.serialize_edge_value
-            intent_bytes = (
-                len(canonical_json(audit.version_id).encode("utf-8"))
-                + 1
-                + len(canonical_json(audit.model_dump_json()).encode("utf-8"))
-            )
-            return intent_bytes + len(serialize(entity)) * (1 if retract else 2)
+            return _PreparedWrite.prepare(db, audit).encoded_bytes()
 
         return base_bytes, record_bytes
 
@@ -615,27 +626,31 @@ class GestaltGraphWriter:
         Native envelope/index amplification remains outside this serialization cap.
         """
         self._owner._ensure_open("size a neutral batch")
-        writes = [
-            StoredWrite.stamped(context=batch.context, write=w, knowledge_stamped=True)
-            for w in (*batch.entities, *batch.relationships)
-        ]
-        return self._encoded_bytes(self._owner._db, writes, self._metadata(writes, batch.context))
+        base, size = self._incremental_encoded_sizer(batch.context)
+        rows = (*batch.entities, *batch.relationships)
+        return base + sum(map(size, rows)) + max(0, len(rows) - 1)
 
     @staticmethod
-    def _publish(db: GraphDB, fresh: list[StoredWrite], metadata: dict, byte_limit: int) -> None:
-        if GestaltGraphWriter._encoded_bytes(db, fresh, metadata) > byte_limit:
+    def _publish(db: GraphDB, fresh: list[_PreparedWrite], metadata: dict, byte_limit: int) -> None:
+        if (
+            len(canonical_json(metadata).encode()) + sum(row.payload_bytes for row in fresh)
+            > byte_limit
+        ):
             raise WriteLimitError("Encoded native payload/metadata exceeds max_payload_bytes")
-        db.temporal.commit_versions([audit.native() for audit in fresh], metadata=metadata)
-        for audit in fresh:
+        db.temporal.commit_versions(
+            [row.audit._native(row.projection) for row in fresh], metadata=metadata
+        )
+        for row in fresh:
+            audit = row.audit
             retract = audit.write.intent.operation == WriteOperation.RETRACT
             if audit.kind == "node":
                 # Native node deletion cascades to incident edges. A label-free
                 # tombstone avoids modifying unrelated/out-of-grant assertions.
-                db.put_node(audit.entity(tombstone=retract))
+                db.put_node(row.projection)
             elif retract:
                 db.delete_edge(audit.logical_id)
             else:
-                db.put_edge(audit.entity())
+                db.put_edge(row.projection)
 
     def _check_indexes(self, db: GraphDB) -> None:
         if db.stale_indexes():
@@ -651,24 +666,46 @@ class GestaltGraphWriter:
                 )
 
     def write(self, batch: GraphWriteBatch) -> WriteReceipt:
+        return self._write(batch, pack=False)
+
+    def write_packed(self, batch: GraphWriteBatch) -> WriteReceipt:
+        """Preflight native size, then publish one transaction per fitting group."""
+        return self._write(batch, pack=True)
+
+    def _write(self, batch: GraphWriteBatch, *, pack: bool) -> WriteReceipt:
         # Revalidate copies too: model_copy()/construct() are not trusted admission.
         batch = GraphWriteBatch.model_validate(batch.model_dump(mode="json"))
         writes = self._validate(batch)
-        if writes:
-            with self._owner._db.transaction() as db:
-                self._check_indexes(db)
-                admission = _Admission(db, self.history_limits)
-                fresh = self._fresh(writes, admission)
-                self._endpoints(fresh, admission)
-                if fresh:
-                    metadata = self._metadata(fresh, batch.context)
-                    self._publish(
-                        db,
-                        fresh,
-                        metadata,
-                        min(self.limits.max_payload_bytes, batch.limits.max_payload_bytes),
-                    )
+        cap = min(self.limits.max_payload_bytes, batch.limits.max_payload_bytes)
+        groups: list[list[_PreparedWrite]] = [[]]
+        base = len(canonical_json(self._metadata((), batch.context)).encode())
+        used = base
+        for audit in writes:
+            row = _PreparedWrite.prepare(self._owner._db, audit)
+            if pack:
+                size = row.encoded_bytes()
+                if base + size > cap:
+                    raise BatchPackingError("Single record exceeds encoded payload limit")
+                if used + bool(groups[-1]) + size > cap:
+                    groups.append([])
+                    used = base
+                used += bool(groups[-1]) + size
+            groups[-1].append(row)
+        for group in groups:
+            if group:
+                self._commit(group, batch.context, cap)
         return WriteReceipt(
             operation_id=batch.context.operation_id,
             version_keys=tuple(a.write.intent.version_key for a in writes),
         )
+
+    def _commit(self, rows: list[_PreparedWrite], context: WriteContext, cap: int) -> None:
+        with self._owner._db.transaction() as db:
+            self._check_indexes(db)
+            admission = _Admission(db, self.history_limits)
+            fresh = self._fresh(tuple(row.audit for row in rows), admission)
+            self._endpoints(fresh, admission)
+            if fresh:
+                ids = {audit.version_id for audit in fresh}
+                selected = [row for row in rows if row.audit.version_id in ids]
+                self._publish(db, selected, self._metadata(selected, context), cap)

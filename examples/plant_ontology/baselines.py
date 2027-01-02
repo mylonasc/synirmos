@@ -419,9 +419,18 @@ def benchmark_extractor_scaling(
     return rows
 
 
-def seed_botanical_abox(kb: KnowledgeBase, count: int, *, at: datetime) -> None:
-    """Seed the L0 botanical workload in 50-specimen batches with chained edges."""
-    for batch_idx, start in enumerate(range(0, count, 50)):
+def seed_botanical_abox(
+    kb: KnowledgeBase,
+    count: int,
+    *,
+    at: datetime,
+    batch_size: int = 50,
+    limits: WriteLimits | None = None,
+) -> None:
+    """Seed the L0 botanical workload with chains local to each observation."""
+    if batch_size < 1:
+        raise ValueError("batch_size must be positive")
+    for batch_idx, start in enumerate(range(0, count, batch_size)):
         out = Enricher("plant:corpus", f"rev:seed:{batch_idx}")
         owner = out.entity(
             "Section",
@@ -430,7 +439,7 @@ def seed_botanical_abox(kb: KnowledgeBase, count: int, *, at: datetime) -> None:
             metadata={"project": "Arabidopsis", "heading": f"Batch {batch_idx}"},
         )
         previous = None
-        for i in range(start, min(count, start + 50)):
+        for i in range(start, min(count, start + batch_size)):
             uid = out.entity(
                 "Po0009046",
                 key=f"organ:{i}",
@@ -460,7 +469,7 @@ def seed_botanical_abox(kb: KnowledgeBase, count: int, *, at: datetime) -> None:
         kb.ingest(
             out.finish(),
             observed_at=at + timedelta(seconds=batch_idx),
-            limits=WriteLimits(max_records=1024),
+            limits=limits or WriteLimits(max_records=1024),
         )
 
 

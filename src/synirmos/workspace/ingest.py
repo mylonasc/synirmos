@@ -401,17 +401,7 @@ def ingest_enrichment(
             written_records = len(writes.entities) + len(writes.relationships)
             if writes.entities or writes.relationships:
                 writer = self._graph.writer(profile=profile, limits=effective_limits)
-                if writer.encoded_payload_bytes(writes) <= effective_limits.max_payload_bytes:
-                    writer.write(writes)
-                else:
-                    for sub_batch in iter_write_batches(
-                        (*writes.entities, *writes.relationships),
-                        context=writes.context,
-                        limits=effective_limits,
-                        payload_size=writer.encoded_payload_bytes,
-                    ):
-                        if isinstance(sub_batch, GraphWriteBatch):
-                            writer.write(sub_batch)
+                writer.write_packed(writes)
                 self._graph.prepare_reads()
             if ontology_fingerprint is not None:
                 prev_bound = self._bound_ontologies.get(ontology_fingerprint)
@@ -471,9 +461,8 @@ def ingest_many(
 ) -> IngestManyReport:
     """Ingest a bounded stream of captured documents via a language-agnostic registry.
 
-    Each matched document commits atomically as its own observation, so large
-    multi-language repositories stay within per-transaction limits without
-    buffering a whole-corpus Python graph.
+    Each matched document is a separate observation. Native byte limits may
+    require multiple atomic groups; replay the observation after a late failure.
     """
     if type(max_observations) is not int or max_observations < 1:
         raise ValueError("max_observations must be a positive integer")
