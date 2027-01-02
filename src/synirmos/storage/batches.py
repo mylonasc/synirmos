@@ -14,6 +14,57 @@ class BatchPackingError(ValueError):
     """One complete record cannot fit the selected publication budget."""
 
 
+class BatchBudget:
+    """Exact incremental framing for neutral arrays and the native intents object."""
+
+    def __init__(
+        self,
+        context: WriteContext,
+        limits: WriteLimits,
+        encoded_base: int,
+        *,
+        neutral_checked: bool = False,
+    ):
+        self.limits = limits
+        self.encoded_base = encoded_base
+        # A subset of a validated observation already fits its original neutral cap.
+        self.neutral_base = (
+            0
+            if neutral_checked
+            else len(GraphWriteBatch(context=context, limits=limits).model_dump_json().encode())
+        )
+        self.reset()
+
+    def reset(self) -> None:
+        self.nodes = self.edges = 0
+        self.neutral = self.neutral_base
+        self.encoded = self.encoded_base
+
+    def append(self, item: EntityWrite | RelationshipWrite, encoded: int) -> bool:
+        """Consume the record, starting a new group if necessary. Return True on split."""
+        node = isinstance(item, EntityWrite)
+        wire = len(item.model_dump_json().encode()) if self.neutral_base else 0
+        count = self.nodes + self.edges
+        neutral_delta = wire + bool(self.nodes if node else self.edges) if self.neutral_base else 0
+        encoded_delta = encoded + bool(count) if self.encoded_base else 0
+        cap = self.limits.max_payload_bytes
+        split = (
+            count >= self.limits.max_records
+            or self.neutral + neutral_delta > cap
+            or self.encoded + encoded_delta > cap
+        )
+        if split:
+            if self.neutral_base + wire > cap or self.encoded_base + encoded > cap:
+                raise BatchPackingError("A complete mapping record exceeds the publication budget")
+            self.reset()
+            neutral_delta, encoded_delta = wire, encoded
+        self.neutral += neutral_delta
+        self.encoded += encoded_delta
+        self.nodes += node
+        self.edges += not node
+        return split
+
+
 def iter_write_batches(
     items: Iterable[MappingItem],
     *,
@@ -45,9 +96,6 @@ def iter_write_batches(
             incremental_sizer = factory(context)
 
     if payload_size is None or incremental_sizer is not None:
-        empty_neutral_bytes = len(
-            GraphWriteBatch(context=context, limits=limits).model_dump_json().encode("utf-8")
-        )
         encoded_base, record_encoded = (
             incremental_sizer if incremental_sizer is not None else (0, None)
         )
@@ -55,8 +103,7 @@ def iter_write_batches(
         relationships: list[RelationshipWrite] = []
         seen_destinations: set[tuple[str, str]] = set()
         seen_keys: set[str] = set()
-        neutral_bytes = empty_neutral_bytes
-        encoded_bytes = encoded_base
+        budget = BatchBudget(context, limits, encoded_base)
 
         def _flush() -> GraphWriteBatch:
             batch = GraphWriteBatch(
@@ -80,37 +127,19 @@ def iter_write_batches(
             is_entity = isinstance(item, EntityWrite)
             dest = ("node", item.entity_id) if is_entity else ("edge", item.relationship_id)
             key = item.intent.version_key
-            item_neutral = len(item.model_dump_json().encode("utf-8"))
             item_encoded = 0 if record_encoded is None else record_encoded(item)
-
-            count = len(entities) + len(relationships)
-            neutral_delta = item_neutral + (1 if (entities if is_entity else relationships) else 0)
-            encoded_delta = item_encoded + (1 if count > 0 else 0)
-            fits = (
-                count + 1 <= limits.max_records
-                and dest not in seen_destinations
-                and key not in seen_keys
-                and neutral_bytes + neutral_delta <= limits.max_payload_bytes
-                and (
-                    record_encoded is None
-                    or encoded_bytes + encoded_delta <= limits.max_payload_bytes
-                )
-            )
-            if not fits:
-                if count > 0:
+            if dest in seen_destinations or key in seen_keys:
+                yield _flush()
+                budget.reset()
+            try:
+                split = budget.append(item, item_encoded)
+            except BatchPackingError:
+                # Preserve the streaming packer's already-valid prefix.
+                if entities or relationships:
                     yield _flush()
-                if empty_neutral_bytes + item_neutral > limits.max_payload_bytes or (
-                    record_encoded is not None
-                    and encoded_base + item_encoded > limits.max_payload_bytes
-                ):
-                    raise BatchPackingError(
-                        "A complete mapping record exceeds the publication budget"
-                    )
-                neutral_bytes = empty_neutral_bytes + item_neutral
-                encoded_bytes = encoded_base + item_encoded
-            else:
-                neutral_bytes += neutral_delta
-                encoded_bytes += encoded_delta
+                raise
+            if split:
+                yield _flush()
             if is_entity:
                 entities.append(item)
             else:

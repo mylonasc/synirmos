@@ -12,6 +12,11 @@ groups of an observation now share one LMDB transaction: a late admission or wri
 error rolls back that observation. Successful groups remain individually addressable
 in temporal history. Chunked ontology binding and prior observations are separate.
 
+For `ingest` and `ingest_many`, keep `limits` as the aggregate neutral observation
+budget. Optionally tighten individual commit caps with `batch_limits`, e.g.
+`limits=WriteLimits.for_large_document(), batch_limits=WriteLimits(max_records=128)`.
+These are record and serialized payload limits, not process memory limits.
+
 ## Old-to-new call table
 
 | Task | Previous API (retired) | Current API (`synirmos`) |

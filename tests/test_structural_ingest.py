@@ -6,6 +6,7 @@ import pytest
 from synirmos import KnowledgeBase
 from synirmos.core.contracts import SourceKey
 from synirmos.core.documents import TextDocument
+from synirmos.core.graph import WriteLimits
 from synirmos.core.temporal import RevisionTiming, ValidInterval
 from synirmos.enrichment import parse_enriched
 from synirmos.parsing.python import enrich_python
@@ -15,6 +16,22 @@ from synirmos.storage.backends.gestaltdb_writes import WriteConflictError
 from synirmos.storage.local_supports import SupportStats
 
 AT = datetime(2026, 1, 1, tzinfo=UTC)
+
+
+def test_one_observation_with_small_commits_replays_with_different_grouping(tmp_path):
+    paths = ["docs/guide.md", "docs/reference.md"]
+    parsed = parse_enriched(paths, enrich_paths, source_instance="repo", revision_id="wide")
+    with KnowledgeBase.open(tmp_path) as kb:
+        report = kb.ingest(parsed, observed_at=AT, batch_limits=WriteLimits(max_records=1))
+        commits = list(kb._graph._db.temporal.iter_temporal_commits())
+        assert len(commits) > 1 and all(len(commit.versions) == 1 for commit in commits)
+        assert kb.cypher("MATCH (n:EnrichmentObservation) RETURN count(n) AS n").records == [
+            {"n": 1}
+        ]
+    with KnowledgeBase.open(tmp_path) as kb:
+        replay = kb.ingest(parsed, observed_at=AT)
+        assert replay.supports.recorded == report.supports.new
+        assert len(list(kb._graph._db.temporal.iter_temporal_commits())) == len(commits)
 
 
 def test_captured_python_persists_once_with_owned_quote_and_native_relationship(tmp_path):

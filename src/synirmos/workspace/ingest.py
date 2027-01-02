@@ -186,6 +186,7 @@ def ingest(
     pipeline: Pipeline | None = None,
     metadata: Mapping[str, Any] | None = None,
     limits: WriteLimits | None = None,
+    batch_limits: WriteLimits | None = None,
 ) -> StructureReport:
     """Persist one observation, parsing once or reusing a pre-parsed contribution.
 
@@ -193,7 +194,8 @@ def ingest(
     their capture timestamp explicitly so retries cannot change knowledge time.
     A fact another observation already recorded keeps one current version whose
     supports accumulate; its merge becomes visible from now, never before.
-    The isolated local view stores proposed records only.
+    ``limits`` bounds the whole neutral observation. ``batch_limits`` may
+    tighten each temporal commit without splitting the observation transaction.
     """
     t_start = perf_counter()
     parse_ms = 0.0
@@ -225,6 +227,7 @@ def ingest(
         pipeline=pipeline,
         metadata=metadata,
         limits=limits,
+        batch_limits=batch_limits,
         parse_ms=parse_ms,
         t_start=t_start,
     )
@@ -239,6 +242,7 @@ def ingest_enrichment(
     pipeline: Pipeline | None = None,
     metadata: Mapping[str, Any] | None = None,
     limits: WriteLimits | None = None,
+    batch_limits: WriteLimits | None = None,
     parse_ms: float = 0.0,
     t_start: float | None = None,
     load_passage: Callable[[int, str], CachedPassageExtraction | None] | None = None,
@@ -401,7 +405,7 @@ def ingest_enrichment(
             written_records = len(writes.entities) + len(writes.relationships)
             if writes.entities or writes.relationships:
                 writer = self._graph.writer(profile=profile, limits=effective_limits)
-                writer.write_packed(writes)
+                writer.write_packed(writes, batch_limits=batch_limits)
                 self._graph.prepare_reads()
             if ontology_fingerprint is not None:
                 prev_bound = self._bound_ontologies.get(ontology_fingerprint)
@@ -458,6 +462,7 @@ def ingest_many(
     metadata: Mapping[str, Any] | None = None,
     max_observations: int = 1024,
     limits: WriteLimits | None = None,
+    batch_limits: WriteLimits | None = None,
 ) -> IngestManyReport:
     """Ingest a bounded stream of captured documents via a language-agnostic registry.
 
@@ -486,7 +491,12 @@ def ingest_many(
             if observations >= max_observations:
                 raise ValueError("Source stream exceeds max_observations")
             report = self.ingest(
-                batch, capture=source, pipeline=pipeline, metadata=metadata, limits=limits
+                batch,
+                capture=source,
+                pipeline=pipeline,
+                metadata=metadata,
+                limits=limits,
+                batch_limits=batch_limits,
             )
             observations += 1
             entities += report.entities

@@ -8,7 +8,7 @@ native commit metadata. No parallel temporal engine or idempotence database.
 from __future__ import annotations
 
 import uuid
-from collections.abc import Iterable, Mapping
+from collections.abc import Iterable, Iterator, Mapping
 from dataclasses import dataclass, field
 from functools import cached_property
 from typing import TYPE_CHECKING, Self
@@ -37,7 +37,7 @@ from ...core.graph import (
     WriteOperation,
 )
 from ...core.ports.graph import WriteReceipt
-from ..batches import BatchPackingError
+from ..batches import BatchBudget
 from ..errors import GraphError, IndexNotReadyError
 from ..profiles import require_capabilities, validate_record
 
@@ -668,38 +668,61 @@ class GestaltGraphWriter:
     def write(self, batch: GraphWriteBatch) -> WriteReceipt:
         return self._write(batch, pack=False)
 
-    def write_packed(self, batch: GraphWriteBatch) -> WriteReceipt:
+    def write_packed(
+        self, batch: GraphWriteBatch, *, batch_limits: WriteLimits | None = None
+    ) -> WriteReceipt:
         """Publish bounded temporal commits in one all-or-nothing LMDB transaction."""
-        return self._write(batch, pack=True)
+        return self._write(batch, pack=True, batch_limits=batch_limits)
 
-    def _write(self, batch: GraphWriteBatch, *, pack: bool) -> WriteReceipt:
+    def _write(
+        self, batch: GraphWriteBatch, *, pack: bool, batch_limits: WriteLimits | None = None
+    ) -> WriteReceipt:
         # Revalidate copies too: model_copy()/construct() are not trusted admission.
         batch = GraphWriteBatch.model_validate(batch.model_dump(mode="json"))
         writes = self._validate(batch)
         cap = min(self.limits.max_payload_bytes, batch.limits.max_payload_bytes)
-        groups: list[list[_PreparedWrite]] = [[]]
-        base = len(canonical_json(self._metadata((), batch.context)).encode())
-        used = base
-        for audit in writes:
-            row = _PreparedWrite.prepare(self._owner._db, audit)
-            if pack:
-                size = row.encoded_bytes()
-                if base + size > cap:
-                    raise BatchPackingError("Single record exceeds encoded payload limit")
-                if used + bool(groups[-1]) + size > cap:
-                    groups.append([])
-                    used = base
-                used += bool(groups[-1]) + size
-            groups[-1].append(row)
+        budget = None
+        if pack:
+            requested = (
+                batch.limits
+                if batch_limits is None
+                else WriteLimits.model_validate(batch_limits.model_dump())
+            )
+            cap = min(cap, requested.max_payload_bytes)
+            physical = WriteLimits(
+                max_records=min(requested.max_records, batch.limits.max_records),
+                max_payload_bytes=cap,
+            )
+            base = len(canonical_json(self._metadata((), batch.context)).encode())
+            budget = BatchBudget(
+                batch.context, physical, base, neutral_checked=cap == batch.limits.max_payload_bytes
+            )
         if writes:
+            groups = self._groups(writes, budget)
+            first = next(groups)  # Prepare the common single group outside the transaction.
             with self._owner._db.transaction() as db:
                 self._check_indexes(db)
+                self._commit(db, first, batch.context, cap)
+                del first
                 for group in groups:
                     self._commit(db, group, batch.context, cap)
         return WriteReceipt(
             operation_id=batch.context.operation_id,
             version_keys=tuple(a.write.intent.version_key for a in writes),
         )
+
+    def _groups(
+        self, writes: tuple[StoredWrite, ...], budget: BatchBudget | None
+    ) -> Iterator[list[_PreparedWrite]]:
+        group = []
+        for audit in writes:
+            row = _PreparedWrite.prepare(self._owner._db, audit)
+            if budget is not None and budget.append(audit.write, row.encoded_bytes()):
+                yield group
+                group = []
+            group.append(row)
+        if group:
+            yield group
 
     def _commit(
         self, db: GraphDB, rows: list[_PreparedWrite], context: WriteContext, cap: int

@@ -36,6 +36,41 @@ def test_packed_preflight_rejects_late_oversize_before_publication(world):
     assert world.commits() == []
 
 
+def test_stream_keeps_valid_prefix_before_oversize(world):
+    first = entity("a")
+    stream = iter_write_batches(
+        [first, entity("b", properties=Properties({"name": "雪" * 2000}))],
+        context=world.context(),
+        limits=WriteLimits(max_payload_bytes=4096),
+    )
+    assert next(stream).entities == (first,)
+    with pytest.raises(BatchPackingError):
+        next(stream)
+
+
+def test_late_projection_failure_aborts_multiple_commits_and_reopens(world, monkeypatch):
+    writer = world.writer()
+    batch = world.batch((entity("a"), entity("b"), entity("c")))
+    publish = writer._publish
+    calls = []
+
+    def fail_after_second(db, rows, metadata, cap):
+        publish(db, rows, metadata, cap)
+        calls.append(len(rows))
+        if len(calls) == 2:
+            raise RuntimeError("interrupted")
+
+    with monkeypatch.context() as patch:
+        patch.setattr(writer, "_publish", fail_after_second)
+        with pytest.raises(RuntimeError, match="interrupted"):
+            writer.write_packed(batch, batch_limits=WriteLimits(max_records=1))
+    assert calls == [1, 1]
+    assert world.commits() == []
+    assert all(world.store._db.get_node(row.entity_id) is None for row in batch.entities)
+    writer.write_packed(batch, batch_limits=WriteLimits(max_records=2))
+    assert [len(commit.versions) for commit in world.commits()] == [2, 1]
+
+
 def test_packed_mixed_retry_only_audits_new_versions(world):
     writer = world.writer()
     writer.write(world.batch((entity("a"),)))

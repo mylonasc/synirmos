@@ -1,4 +1,4 @@
-"""Offline S0/S1 probe: python -m scripts.experiments.seed_probe [--profile]."""
+"""Offline probe: python -m scripts.experiments.seed_probe [--group-records 256] [--profile]."""
 
 import argparse
 import cProfile
@@ -20,7 +20,18 @@ from synirmos.core.graph import WriteLimits
 from synirmos.embeddings.hash import HashEmbeddings
 
 
-def run(profile: bool) -> dict:
+def peak_rss_bytes() -> int:
+    # Linux ru_maxrss can include the launcher's high-water mark across exec.
+    if platform.system() == "Linux":
+        for line in Path("/proc/self/status").read_text().splitlines():
+            if line.startswith("VmHWM:"):
+                return int(line.split()[1]) * 1024
+    return resource.getrusage(resource.RUSAGE_SELF).ru_maxrss * (
+        1 if platform.system() == "Darwin" else 1024
+    )
+
+
+def run(profile: bool, group_records: int | None = None) -> dict:
     profiler = cProfile.Profile() if profile else None
     with (
         TemporaryDirectory() as tmp,
@@ -39,6 +50,9 @@ def run(profile: bool) -> dict:
             at=datetime(2026, 6, 1, tzinfo=UTC),
             batch_size=500,
             limits=WriteLimits(max_records=4096, max_payload_bytes=32 << 20),
+            batch_limits=WriteLimits(max_records=group_records, max_payload_bytes=32 << 20)
+            if group_records is not None
+            else None,
         )
         if profiler:
             profiler.disable()
@@ -50,10 +64,11 @@ def run(profile: bool) -> dict:
             "gestaltdb": version("gestaltdb"),
             "catalog": os.getenv("GESTALTDB_EXPERIMENTAL_TEMPORAL_CATALOG"),
             "fixture": "ci-2x500",
+            "group_records": group_records,
+            "temporal_commits": kb._graph._db.temporal.sequence()[0],
             "seed_s": elapsed,
             "domain_per_s": 2000 / elapsed,
-            "peak_rss_bytes": resource.getrusage(resource.RUSAGE_SELF).ru_maxrss
-            * (1 if platform.system() == "Darwin" else 1024),
+            "peak_rss_bytes": peak_rss_bytes(),
             "data_bytes": sum(p.stat().st_size for p in Path(tmp).rglob("data.mdb")),
         }
         if profiler:
@@ -71,4 +86,8 @@ if __name__ == "__main__":
     parser.add_argument(
         "--profile", action="store_true", help="Count calls separately from timing runs"
     )
-    print(json.dumps(run(parser.parse_args().profile), indent=2))
+    parser.add_argument(
+        "--group-records", type=int, help="Physical cap; keep both observations identical"
+    )
+    args = parser.parse_args()
+    print(json.dumps(run(args.profile, args.group_records), indent=2))
