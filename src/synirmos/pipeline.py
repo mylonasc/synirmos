@@ -9,7 +9,7 @@ from time import perf_counter
 from typing import Any, Literal
 
 from .core.context import ExposureSet
-from .core.contracts import canonical_json, json_fingerprint
+from .core.contracts import canonical_json, contract_id, json_fingerprint
 from .core.documents import SourceSpan
 from .core.extraction import ExtractionLimits
 from .core.logging import get_logger, log_stage
@@ -378,6 +378,11 @@ def _merge_agent_link_suggestions(
             suggestions[prev_idx] = alink
 
 
+def corpus_mention_key(revision_id: str, passage_id: str, local_key: str) -> str:
+    """Return a deterministic, revision- and passage-scoped entity key for corpus mode."""
+    return contract_id("corpus-mention", revision_id, passage_id, local_key)
+
+
 def enrich_with_pipeline(
     batch: Enrichment,
     *,
@@ -390,6 +395,7 @@ def enrich_with_pipeline(
     save_passage: Callable[[int, str, CachedPassageExtraction], None] | None = None,
     cancel_event: Event | None = None,
     on_passage_done: Callable[[int, int, bool], None] | None = None,
+    scope_mentions_by_revision: bool = False,
 ) -> PipelineRun:
     """Run ``pipeline.extractor`` over already-emitted passages without re-parsing."""
     if pipeline.extractor is None or not batch.passages:
@@ -612,13 +618,31 @@ def enrich_with_pipeline(
 
             local_to_uid: dict[str, str] = {}
             for item in result.entities:
+                mention_scoped = (
+                    scope_mentions_by_revision
+                    and item.local_key not in reused_keys
+                    and not item.source_id
+                )
                 skey = reused_keys.get(item.local_key) or (
                     item.source_id
                     if item.source_id
-                    else semantic_entity_key(item.class_id, item.name)
+                    else (
+                        corpus_mention_key(batch.revision_id, passage.id, item.local_key)
+                        if mention_scoped
+                        else semantic_entity_key(item.class_id, item.name)
+                    )
                 )
                 uid = declared_semantic.get(skey)
                 if uid is None:
+                    extra_meta: dict[str, Any] = {}
+                    if scope_mentions_by_revision:
+                        extra_meta = {
+                            "mention_scope": "corpus",
+                            "mention_revision_id": batch.revision_id,
+                            "mention_source_instance": batch.source_instance,
+                            "mention_passage_id": passage.id,
+                            "mention_local_key": item.local_key,
+                        }
                     uid = out.entity(
                         item.label,
                         key=skey,
@@ -627,6 +651,7 @@ def enrich_with_pipeline(
                             "name": item.name,
                             "ontology_class": item.class_id,
                             "origin": "extracted",
+                            **extra_meta,
                             **dict(item.attributes),
                         },
                     )

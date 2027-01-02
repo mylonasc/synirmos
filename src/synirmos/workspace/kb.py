@@ -21,6 +21,7 @@ from ..storage.errors import ReadIntegrityError
 from ..storage.index_sync import SyncReport
 from ..storage.mappings.document import DocumentMapper
 from ..storage.readers import GestaltReadSessionFactory
+from . import corpus as _corpus
 from . import documents as _documents
 from . import ingest as _ingest
 from . import lifecycle as _lifecycle
@@ -228,6 +229,7 @@ class KnowledgeBase:
     ingest = _ingest.ingest
     _ingest_enrichment = _ingest.ingest_enrichment
     ingest_many = _ingest.ingest_many
+    link_corpus = _corpus.link_corpus
     observation = _ingest.read_observation
     withdraw_observation = _ingest.withdraw_observation
     ingest_batches_async = _ingest.ingest_batches_async

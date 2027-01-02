@@ -4,12 +4,16 @@ from __future__ import annotations
 
 from dataclasses import dataclass
 from datetime import datetime
+from typing import TYPE_CHECKING
 
 from ..core.contracts import ArtifactSpec
 from ..core.graph import ApprovalStatus
 from ..extraction.prior_context import LinkSuggestion
 from ..ontology import Ontology
 from ..storage.local_supports import SupportStats, WithdrawalStats
+
+if TYPE_CHECKING:
+    from .corpus import CorpusLinkReport, CorpusManifest, IngestStrategy
 
 
 @dataclass(frozen=True)
@@ -67,6 +71,9 @@ class IngestManyReport:
     exposure_fingerprint: str | None = None
     link_candidates: tuple[LinkSuggestion, ...] = ()
     index_ready: bool = False
+    strategy: IngestStrategy = "incremental"
+    corpus_manifest: CorpusManifest | None = None
+    corpus_links: CorpusLinkReport | None = None
 
 
 @dataclass(frozen=True)

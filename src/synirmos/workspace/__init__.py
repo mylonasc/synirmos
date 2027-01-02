@@ -1,5 +1,14 @@
 """Modular local workspace package: KnowledgeBase coordinator and report models."""
 
+from .corpus import (
+    CorpusLinkCandidate,
+    CorpusLinkingError,
+    CorpusLinkReport,
+    CorpusLinkSuggestion,
+    CorpusManifest,
+    CorpusObservationEntry,
+    IngestStrategy,
+)
 from .kb import KnowledgeBase
 from .models import (
     IngestManyReport,
@@ -17,8 +26,15 @@ from .progress import (
 )
 
 __all__ = [
+    "CorpusLinkCandidate",
+    "CorpusLinkReport",
+    "CorpusLinkSuggestion",
+    "CorpusLinkingError",
+    "CorpusManifest",
+    "CorpusObservationEntry",
     "IngestManyReport",
     "IngestReport",
+    "IngestStrategy",
     "KnowledgeBase",
     "LocalDocument",
     "Observation",

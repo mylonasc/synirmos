@@ -57,6 +57,17 @@ from ..storage.mappings.local_ontology import (
     definition_writes,
     read_definition,
 )
+from .corpus import (
+    CorpusLinkReport,
+    CorpusLinkSuggestion,
+    CorpusManifest,
+    CorpusObservationEntry,
+    IngestStrategy,
+    build_corpus_manifest,
+    corpus_linker_fingerprint,
+    link_corpus,
+    validate_corpus_preflight,
+)
 from .models import (
     IngestManyReport,
     Observation,
@@ -564,6 +575,7 @@ def ingest_enrichment(
     on_passage_done: Callable[[int, int, bool], None] | None = None,
     on_commit_start: Callable[[], None] | None = None,
     _prepared_run: PipelineRun | None = None,
+    _scope_mentions_by_revision: bool = False,
 ) -> StructureReport:
     t_start = perf_counter() if t_start is None else t_start
     if capture is not None:
@@ -650,6 +662,7 @@ def ingest_enrichment(
                 save_passage=save_passage,
                 cancel_event=cancel_event,
                 on_passage_done=on_passage_done,
+                scope_mentions_by_revision=_scope_mentions_by_revision,
             )
             pipeline_ms = (perf_counter() - t_pipe) * 1000.0
         if run is not None:
@@ -839,6 +852,7 @@ def _prepare_stream_item(
     pipeline: Pipeline | None,
     metadata: Mapping[str, Any] | None,
     tracker: _StreamProgress | None,
+    scope_mentions_by_revision: bool = False,
 ):
     if tracker is None:
         batch = active.parse(source, fallback=fallback)
@@ -853,6 +867,7 @@ def _prepare_stream_item(
             pipeline=pipeline,
             observation_metadata=metadata,
             cancel_event=stop,
+            scope_mentions_by_revision=scope_mentions_by_revision,
         )
     meta = _resolve_item_meta(tracker, idx, source, active, fallback)
     matched = active.resolve(source)
@@ -877,6 +892,7 @@ def _prepare_stream_item(
         observation_metadata=metadata,
         cancel_event=stop,
         on_passage_done=on_passage_done,
+        scope_mentions_by_revision=scope_mentions_by_revision,
     )
 
 
@@ -898,6 +914,15 @@ def ingest_many(
     batch_limits: WriteLimits | None = None,
     total: int | None = None,
     on_progress: ProgressCallback | None = None,
+    strategy: IngestStrategy = "incremental",
+    corpus_top_k: int = 5,
+    corpus_hops: int = 1,
+    corpus_page_size: int = 64,
+    corpus_max_suggestions: int | None = None,
+    corpus_candidate_threshold: float = 0.70,
+    corpus_ambiguity_margin: float = 0.15,
+    allow_same_source_revisions: bool = False,
+    corpus_sink: Callable[[CorpusLinkSuggestion], None] | None = None,
 ) -> IngestManyReport:
     """Ingest a bounded stream of captured documents via a language-agnostic registry.
 
@@ -909,11 +934,19 @@ def ingest_many(
     fallback and extractors safe to invoke speculatively. Graph and hybrid
     extraction always runs in publication order on the calling thread.
 
+    Pass ``strategy="corpus"`` to opt into two-pass corpus ingestion: pass one
+    extracts mentions with revision- and passage-scoped identities independently
+    (requiring ``pipeline.context`` in ``{"none", "structural"}``), then pass two
+    pins the post-publication graph boundary, synchronizes the ABox index once,
+    and produces suggestion-only cross-document link proposals without merging.
+
     Pass ``on_progress`` to receive structured :class:`ProgressUpdate` snapshots
     (never invoked while holding ``KnowledgeBase._write_lock``). When ``total``
     is omitted, ``total_items`` is inferred automatically if ``sources`` is
     :class:`collections.abc.Sized`, and ``None`` for streaming iterators.
     """
+    if strategy not in {"incremental", "corpus"}:
+        raise ValueError("strategy must be 'incremental' or 'corpus'")
     _validate_ingest_many_options(
         max_observations=max_observations,
         total=total,
@@ -927,6 +960,19 @@ def ingest_many(
         fallback=fallback,
         pipeline=pipeline,
     )
+    corpus_mode = strategy == "corpus"
+    if corpus_mode:
+        validate_corpus_preflight(
+            self,
+            pipeline=pipeline,
+            top_k=corpus_top_k,
+            hops=corpus_hops,
+            page_size=corpus_page_size,
+            candidate_threshold=corpus_candidate_threshold,
+            ambiguity_margin=corpus_ambiguity_margin,
+            allow_same_source_revisions=allow_same_source_revisions,
+            sink=corpus_sink,
+        )
     active = registry if registry is not None else ParserRegistry.default()
     extract_ahead = (
         workers != 1
@@ -981,6 +1027,7 @@ def ingest_many(
             pipeline=pipeline,
             metadata=metadata,
             tracker=tracker,
+            scope_mentions_by_revision=corpus_mode,
         )
 
     observations = entities = relationships = passages = skipped = 0
@@ -989,6 +1036,7 @@ def ingest_many(
     rejected: list[str] = []
     links: list[LinkSuggestion] = []
     exposure_fps: list[str] = []
+    corpus_entries: list[CorpusObservationEntry] = []
     effective_context = "none"
     next_item_idx = 0
     with log_stage("kb.ingest_many", max_observations=max_observations):
@@ -1028,6 +1076,7 @@ def ingest_many(
                         self,
                         result.enrichment if isinstance(result, PipelineRun) else result,
                         _prepared_run=result if isinstance(result, PipelineRun) else None,
+                        _scope_mentions_by_revision=corpus_mode,
                         cancel_event=cancel_event,
                         capture=source,
                         pipeline=pipeline,
@@ -1049,6 +1098,19 @@ def ingest_many(
                     if report.exposure_fingerprint is not None:
                         exposure_fps.append(report.exposure_fingerprint)
                     links.extend(report.link_candidates)
+                    if corpus_mode:
+                        rev = source.revision
+                        si = rev.document.key.source_instance
+                        corpus_entries.append(
+                            CorpusObservationEntry(
+                                source_instance=si,
+                                source_key=rev.document.key.native_key,
+                                revision_id=rev.revision_id,
+                                observation_id=observation_id(si, rev.revision_id),
+                                observed_at=rev.timing.observed_at.isoformat(),
+                                exposure_fingerprint=report.exposure_fingerprint,
+                            )
+                        )
                     for code in report.diagnostics:
                         if code not in diagnostics:
                             diagnostics.append(code)
@@ -1121,6 +1183,44 @@ def ingest_many(
                     error=f"{type(exc).__name__}: {exc}",
                 )
             raise
+
+    corpus_manifest: CorpusManifest | None = None
+    corpus_links: CorpusLinkReport | None = None
+    if corpus_mode:
+        active_ontology = (
+            pipeline.ontology
+            if pipeline is not None and pipeline.ontology is not None
+            else self._ontology
+        )
+        linker_fp = corpus_linker_fingerprint(
+            top_k=corpus_top_k,
+            hops=corpus_hops,
+            candidate_threshold=corpus_candidate_threshold,
+            ambiguity_margin=corpus_ambiguity_margin,
+            allow_same_source_revisions=allow_same_source_revisions,
+        )
+        corpus_manifest = build_corpus_manifest(
+            self,
+            corpus_entries,
+            skipped=skipped,
+            ontology_fingerprint=None if active_ontology is None else active_ontology.fingerprint,
+            linker_fingerprint=linker_fp,
+        )
+        corpus_links = link_corpus(
+            self,
+            corpus_manifest,
+            top_k=corpus_top_k,
+            hops=corpus_hops,
+            page_size=corpus_page_size,
+            max_suggestions=corpus_max_suggestions,
+            candidate_threshold=corpus_candidate_threshold,
+            ambiguity_margin=corpus_ambiguity_margin,
+            allow_same_source_revisions=allow_same_source_revisions,
+            sink=corpus_sink,
+            on_progress=on_progress,
+            cancel_event=cancel_event,
+        )
+
     return IngestManyReport(
         observations=observations,
         entities=entities,
@@ -1134,6 +1234,9 @@ def ingest_many(
         exposure_fingerprint=json_fingerprint(exposure_fps) if exposure_fps else None,
         link_candidates=tuple(links),
         index_ready=self.index_ready,
+        strategy=strategy,
+        corpus_manifest=corpus_manifest,
+        corpus_links=corpus_links,
     )
 
 

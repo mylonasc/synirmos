@@ -65,6 +65,13 @@ if TYPE_CHECKING:
         UnifiedContextResult,
     )
     from .workspace import (
+        CorpusLinkCandidate,
+        CorpusLinkingError,
+        CorpusLinkReport,
+        CorpusLinkSuggestion,
+        CorpusManifest,
+        CorpusObservationEntry,
+        IngestStrategy,
         KnowledgeBase,
         ProgressCallback,
         ProgressOperation,
@@ -78,6 +85,12 @@ __all__ = [
     "AgenticLoopReport",
     "Budgets",
     "ContentSettings",
+    "CorpusLinkCandidate",
+    "CorpusLinkReport",
+    "CorpusLinkSuggestion",
+    "CorpusLinkingError",
+    "CorpusManifest",
+    "CorpusObservationEntry",
     "CoverageGap",
     "CoverageStatus",
     "EventKind",
@@ -91,6 +104,7 @@ __all__ = [
     "IngestEvent",
     "IngestHandle",
     "IngestProgress",
+    "IngestStrategy",
     "KnowledgeBase",
     "KnowledgeSearchService",
     "LOG_LEVEL_ENV",
@@ -150,6 +164,16 @@ def __getattr__(name: str):
         return import_module(".workspace", __name__).KnowledgeBase
     if name in {"ProgressCallback", "ProgressOperation", "ProgressPhase", "ProgressUpdate"}:
         return getattr(import_module(".workspace.progress", __name__), name)
+    if name in {
+        "CorpusLinkCandidate",
+        "CorpusLinkReport",
+        "CorpusLinkSuggestion",
+        "CorpusLinkingError",
+        "CorpusManifest",
+        "CorpusObservationEntry",
+        "IngestStrategy",
+    }:
+        return getattr(import_module(".workspace.corpus", __name__), name)
     if name == "Pipeline":
         return import_module(".pipeline", __name__).Pipeline
     if name == "IngestCancelledError":

@@ -5,6 +5,61 @@ available on PyPI.
 
 ## [Unreleased]
 
+## [0.8.0] - 2027-01-02
+
+### Added
+
+- **Structured synchronous progress reporting (#273, #278):**
+  - Added immutable, JSON-serializable `ProgressUpdate` (with `.to_dict()` and
+    `.fraction`), `ProgressOperation`, `ProgressPhase`, and `ProgressCallback`
+    (lazily exported from `synirmos`).
+  - Added optional `on_progress=` (and cooperative `cancel_event=`) across
+    `KnowledgeBase.ingest_many(..., total=...)`, `ingest(...)`,
+    `ingest_text(...)`, `replace_text(...)`, `sync_index(...)`,
+    `sync_ontology_index(...)`, and `link_corpus(...)`, with automatic `Sized`
+    detection, zero overhead when omitted, and a guarantee that callbacks are
+    never invoked while holding `KnowledgeBase._write_lock`.
+  - Added `on_progress=` and CLI `--progress` streaming to `stderr` in
+    `examples/onto_kg/repo_demo.py`, plus `docs/PROGRESS_REPORTING.md`.
+- **Bounded parallel document preparation & atomic temporal grouping (#270 S2/S3, #274, #275):**
+  - Added optional `batch_limits=` on `KnowledgeBase.ingest(...)` and
+    `ingest_many(...)` to bound per-commit temporal groups while sharing one
+    atomic LMDB transaction per observation.
+  - Added bounded parallel preparation (`workers`, `max_in_flight`,
+    `max_in_flight_bytes`, `parallel_callbacks`, `cancel_event`) on
+    `KnowledgeBase.ingest_many(...)` with ordered publication, preserving
+    sequential semantics by default and keeping graph/hybrid prior context
+    strictly ordered.
+- **Opt-in two-pass corpus ingestion and cross-document linking (#270 S5, #279):**
+  - Added `strategy="corpus"` on `KnowledgeBase.ingest_many(...)` and retryable
+    `KnowledgeBase.link_corpus(manifest, ...)` with revision- and
+    passage-scoped mention identities, compact `CorpusManifest`, pinned ABox
+    index barrier with drift detection, suggestion-only `CorpusLinkSuggestion`
+    output (zero automatic merges), and offline example
+    `examples/onto_kg/corpus_linking.py`.
+
+### Performance
+
+- **Prepare-once observation writes & support endpoint reuse (#270 S1/S4, #248, #254, #265, #272, #277):**
+  - Moved native write preparation, preflight oversize rejection, and group
+    publication into `GestaltGraphWriter.write_packed(...)` to prepare each
+    record once per write (`seed_probe` 2×500 median `2.209 → 1.731 s`;
+    stamps `8,018 → 4,009`, entity builds `24,054 → 8,018`, version ID
+    derivations `42,094 → 8,018`).
+  - Reused authenticated endpoint rows across edge pages during pinned support
+    resolution in `storage/local_supports.py`, reducing reader audits by
+    33–40% on overlap workloads (`support_overlap_probe`).
+  - Added offline diagnostic probes under `scripts/experiments/`
+    (`write_admission_probe.py`, `seed_probe.py`, `parallel_ingest_probe.py`,
+    `support_overlap_probe.py`).
+
+### Fixed
+
+- Fixed `_project_property_item()` in
+  `synirmos.processing.ontology.hybrid_index` to read `DatatypeProperty.kind`
+  instead of `.value`, unblocking `sync_ontology_index()` on ontologies with
+  datatype attributes such as `Ontology.structural()` (#276).
+
 ## [0.7.6] - 2027-01-02
 
 ### Performance
