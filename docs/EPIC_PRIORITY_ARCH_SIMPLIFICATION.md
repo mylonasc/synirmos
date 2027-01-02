@@ -38,6 +38,13 @@ horizon tuning ([#248](https://github.com/mylonasc/synirmos/issues/248)), and
 fresh-workspace seeding ([#254](https://github.com/mylonasc/synirmos/issues/254))
 stay tracked under `#250`.
 
+**GestaltDB 0.18.6 integration:** the root and both Studio locks use 0.18.6.
+The [paired repository replay](READ_PATH_PERFORMANCE.md#gestaltdb-0186-lmdb-retry-admission-250)
+dropped from 99.71 s to 87.70 s (median of three) and strict retry-miss history
+visits fell to zero. This covers the LMDB retry path from GestaltDB #627, not
+the wider #250 acceptance. Next: isolate residual destination history and
+audit costs in #248, then rebaseline the fresh-seed workload in #254.
+
 **Integration branch:** `priority-api-simplifications` (planning baseline `9051be9`,
 Synirmos 0.6.1, GestaltDB 0.18.1). Treat target examples as proposals except where
 verified below. Keep this table terse (one row per milestone; link PRs/issues for
