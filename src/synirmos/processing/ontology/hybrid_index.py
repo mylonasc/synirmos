@@ -10,6 +10,7 @@ import json
 import re
 import shutil
 from collections.abc import Iterable, Mapping, Sequence
+from concurrent.futures import ThreadPoolExecutor
 from dataclasses import dataclass
 from pathlib import Path
 from time import perf_counter
@@ -39,6 +40,7 @@ from .vocabulary import OntologySlice, natural_phrase_label, slice_release
 OntologyLike = Any
 
 _LOGGER = get_logger(__name__)
+_TBOX_LEG_POOL = ThreadPoolExecutor(max_workers=2, thread_name_prefix="synirmos-tbox-leg")
 _CURRENT_MANIFEST = "current.json"
 _MAX_SQL_IN_IDS = 256
 _TBOX_RRF_K = 4
@@ -892,24 +894,50 @@ class OntologyHybridIndex:
         item_kind: ItemKind | None = kind
         if mode == "hybrid":
             eff_k = min(1000, max(20, 2 * top_k)) if candidate_k is None else candidate_k
-            lex_hits = self._backend.search(
-                query,
-                top_k=eff_k,
-                mode="lexical",
-                kind=item_kind,
-                metadata_filter=callback,
-                sql_filter=sql_filter,
-            )
-            vec_hits = self._backend.search(
-                query,
-                top_k=eff_k,
-                mode="vector",
-                kind=item_kind,
-                metadata_filter=callback,
-                sql_filter=sql_filter,
-                nprobes=nprobes,
-                query_vector=query_vector,
-            )
+            if callback is None:
+                vec_future = _TBOX_LEG_POOL.submit(
+                    self._backend.search,
+                    query,
+                    top_k=eff_k,
+                    mode="vector",
+                    kind=item_kind,
+                    metadata_filter=None,
+                    sql_filter=sql_filter,
+                    nprobes=nprobes,
+                    query_vector=query_vector,
+                )
+                try:
+                    lex_hits = self._backend.search(
+                        query,
+                        top_k=eff_k,
+                        mode="lexical",
+                        kind=item_kind,
+                        metadata_filter=None,
+                        sql_filter=sql_filter,
+                    )
+                except BaseException:
+                    vec_future.cancel()
+                    raise
+                vec_hits = vec_future.result()
+            else:
+                lex_hits = self._backend.search(
+                    query,
+                    top_k=eff_k,
+                    mode="lexical",
+                    kind=item_kind,
+                    metadata_filter=callback,
+                    sql_filter=sql_filter,
+                )
+                vec_hits = self._backend.search(
+                    query,
+                    top_k=eff_k,
+                    mode="vector",
+                    kind=item_kind,
+                    metadata_filter=callback,
+                    sql_filter=sql_filter,
+                    nprobes=nprobes,
+                    query_vector=query_vector,
+                )
             hits = _fuse_tbox_hits(lex_hits, vec_hits, top_k=top_k, query=query)
         else:
             raw_hits = self._backend.search(

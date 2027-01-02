@@ -57,11 +57,39 @@ def _winner_key(timing, version) -> tuple:
     )
 
 
+_ENTITY_RECORD_FIELDS = frozenset(EntityRecord.model_fields)
+_RELATIONSHIP_RECORD_FIELDS = frozenset(RelationshipRecord.model_fields)
+
+
 def _materialize(audit: StoredWrite, version_id: str):
-    if audit.write.intent.operation == WriteOperation.RETRACT:
+    write = audit.write
+    if write.intent.operation == WriteOperation.RETRACT:
         return None
-    model = EntityRecord if audit.kind == "node" else RelationshipRecord
-    return model(**audit.write.model_dump(exclude={"intent"}), version_id=version_id)
+    if type(version_id) is not str or not version_id.strip():
+        raise ValueError("version_id must be a nonblank string")
+    if audit.kind == "node":
+        return EntityRecord.model_construct(
+            _fields_set=set(_ENTITY_RECORD_FIELDS),
+            schema_version=1,
+            entity_id=write.entity_id,
+            labels=write.labels,
+            properties=write.properties,
+            visibility=write.visibility,
+            evidence_ids=write.evidence_ids,
+            version_id=version_id,
+        )
+    return RelationshipRecord.model_construct(
+        _fields_set=set(_RELATIONSHIP_RECORD_FIELDS),
+        schema_version=1,
+        relationship_id=write.relationship_id,
+        predicate_id=write.predicate_id,
+        source_id=write.source_id,
+        target_id=write.target_id,
+        properties=write.properties,
+        visibility=write.visibility,
+        evidence_ids=write.evidence_ids,
+        version_id=version_id,
+    )
 
 
 @contextmanager

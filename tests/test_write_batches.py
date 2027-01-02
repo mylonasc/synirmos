@@ -104,3 +104,55 @@ def test_model_copied_invalid_context_is_not_hidden_by_packing(world):
     invalid = world.context().model_copy(update={"operation_id": None})
     with pytest.raises(ValueError):
         list(iter_write_batches((entity(),), context=invalid))
+
+
+def test_incremental_native_sizer_matches_encoded_payload_bytes_and_custom_callback(world):
+    from synirmos.core.graph import RelationshipWrite, WriteOperation
+
+    writer = world.writer()
+    ctx = world.context()
+    e1 = entity("n1", properties=Properties({"name": "first", "tags": ["a", "b"]}))
+    e2 = entity("n2", properties=Properties({"name": "second"}))
+    rel = RelationshipWrite(
+        relationship_id="r1",
+        predicate_id="LINKED",
+        source_id=e1.entity_id,
+        target_id=e2.entity_id,
+        properties=Properties({"weight": 1}),
+        visibility=e1.visibility,
+        intent=VersionIntent(version_key="r1:v1"),
+    )
+    retract = entity(
+        "n3",
+        intent=VersionIntent(version_key="n3:retract", operation=WriteOperation.RETRACT),
+    )
+    records = [e1, e2, rel, retract]
+
+    # Exact byte equality between incremental sizer and full encoded_payload_bytes
+    base, per_record = writer._incremental_encoded_sizer(ctx)
+    running = base
+    for idx, rec in enumerate(records):
+        running += per_record(rec) + (1 if idx > 0 else 0)
+        partial = world.batch(
+            tuple(r for r in records[: idx + 1] if not isinstance(r, RelationshipWrite)),
+            tuple(r for r in records[: idx + 1] if isinstance(r, RelationshipWrite)),
+        )
+        assert running == writer.encoded_payload_bytes(partial)
+
+    # Identical batch boundaries vs opaque custom payload_size callable
+    one_size = writer.encoded_payload_bytes(world.batch((e1,)))
+    limits = WriteLimits(max_payload_bytes=one_size * 2)
+    fast = list(
+        iter_write_batches(
+            records, context=ctx, limits=limits, payload_size=writer.encoded_payload_bytes
+        )
+    )
+    opaque = list(
+        iter_write_batches(
+            records,
+            context=ctx,
+            limits=limits,
+            payload_size=lambda b: writer.encoded_payload_bytes(b),
+        )
+    )
+    assert fast == opaque

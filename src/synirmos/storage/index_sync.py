@@ -695,12 +695,15 @@ def run_incremental_sync(
 
 def retire_local_generation(index_dir: Path, generation_id: str) -> None:
     """Logically retire a local generation (durable .retired marker; files preserved)."""
+    from ..integrations.lancedb import LanceDBHybridIndex
+
     key = generation_id.removeprefix("sha256:")
     target = index_dir / key
     marker = index_dir / f"{key}.retired"
     if not target.is_dir() and not marker.exists():
         raise KeyError(generation_id)
     marker.touch(exist_ok=True)
+    LanceDBHybridIndex.invalidate_cache(target)
 
 
 def prune_retired_generations(index_dir: Path, pins: dict[str, Any]) -> PruneReport:

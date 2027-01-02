@@ -352,3 +352,42 @@ def test_incremental_payload_accounting_matches_canonical_result_bytes():
         prefix = entities[:count]
         accumulated = dict(empty, entities=(count, sum(map(record_payload_bytes, prefix))))
         assert payload_bytes_from(accumulated) == _payload_bytes(prefix, (), ())
+
+
+def test_lazy_prepared_pages_base_and_model_copy_cache_invalidation(monkeypatch):
+    from synirmos.core import paging as paging_mod
+    from synirmos.core.contracts import ArtifactSpec, json_fingerprint
+
+    provider = ArtifactSpec(
+        implementation="test:provider",
+        implementation_version="1",
+        config_fingerprint=json_fingerprint("cfg"),
+    )
+    ent = record("a", visibility())
+    digest_calls = 0
+    orig_digest = paging_mod._selection_digest
+
+    def counting_digest(*args, **kwargs):
+        nonlocal digest_calls
+        digest_calls += 1
+        return orig_digest(*args, **kwargs)
+
+    monkeypatch.setattr(paging_mod, "_selection_digest", counting_digest)
+    req = request()
+    prepared = paging_mod.prepare_pages(req, provider, (ent,), (), (), None)
+    page = prepared.page(req)
+    assert page.status == "complete" and page.continuation is None
+    assert digest_calls == 0
+
+    # Accessing .base computes selection digest lazily and caches it.
+    base = prepared.base
+    assert digest_calls == 1
+    assert prepared.base == base and digest_calls == 1
+
+    # model_copy(update=...) invalidates cached canonical_bytes and fingerprint.
+    orig_bytes = ent.canonical_bytes
+    updated = ent.model_copy(update={"version_id": "v2"})
+    assert updated.canonical_bytes != orig_bytes
+    orig_fp = provider.fingerprint
+    updated_provider = provider.model_copy(update={"implementation_version": "2"})
+    assert updated_provider.fingerprint != orig_fp

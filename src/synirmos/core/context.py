@@ -15,6 +15,7 @@ from .contracts import (
     ContractModel,
     NonBlank,
     canonical_json,
+    content_digest,
     json_fingerprint,
 )
 from .documents import SourceSpan
@@ -119,6 +120,10 @@ class EvidenceRecord(ContractModel):
     properties: Properties = Field(default_factory=lambda: Properties({}))
     span: SourceSpan | None = None
 
+    @cached_property
+    def canonical_bytes(self) -> bytes:
+        return canonical_json(self.model_dump(mode="json")).encode("utf-8")
+
 
 _PAYLOAD_SECTION_KEYS = ("entities", "evidence", "relationships")  # canonical sort order
 
@@ -126,11 +131,12 @@ _PAYLOAD_SECTION_KEYS = ("entities", "evidence", "relationships")  # canonical s
 def record_canonical_bytes(item: EntityRecord | RelationshipRecord | EvidenceRecord) -> bytes:
     """One record's canonical JSON form as UTF-8 bytes.
 
-    Selection digests and usage accounting both consume this single serialization,
-    so one read path never dumps the same delivered record more than once.
+    Selection digests and usage accounting both consume this single cached
+    serialization on each frozen record, so one read path never dumps the same
+    delivered record more than once.
     """
 
-    return canonical_json(item.model_dump(mode="json")).encode("utf-8")
+    return item.canonical_bytes
 
 
 def record_payload_bytes(item: EntityRecord | RelationshipRecord | EvidenceRecord) -> int:
@@ -340,7 +346,7 @@ class ContextResult(ContractModel):
                 RecordReference(
                     record_id=getattr(item, id_field),
                     version_id=item.version_id,
-                    payload_fingerprint=json_fingerprint(item.model_dump(mode="json")),
+                    payload_fingerprint=content_digest(record_canonical_bytes(item)),
                 )
                 for item in items
             )

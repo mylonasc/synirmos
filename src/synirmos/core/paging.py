@@ -85,13 +85,32 @@ class PreparedPages:
     provider: ArtifactSpec
     groups: list[list[tuple[str, object]]]
     sizes: dict[tuple[str, str], int]
-    base: str
     gaps: tuple[CoverageGap, ...]
     candidates: int | None
     read_bytes: int | None
+    _payloads: dict[tuple[str, str], bytes] | None = None
+    _base_value: str | None = None
+
+    @property
+    def base(self) -> str:
+        if self._base_value is None:
+            payloads = self._payloads
+            if payloads is None:
+                payloads = {}
+                for group in self.groups:
+                    for kind, item in group:
+                        key = (kind, getattr(item, _ID_FIELDS[kind]))
+                        if key not in payloads:
+                            payloads[key] = record_canonical_bytes(item)
+            selection = _selection_digest(self.groups, payloads, self.gaps)
+            computed = _base_fingerprint(self.base_request, self.provider, selection)
+            object.__setattr__(self, "_base_value", computed)
+        return self._base_value
 
     def page(self, request: ContextRequest) -> ContextResult:
-        offset = _offset(request, self.base, len(self.groups))
+        offset = (
+            0 if request.continuation is None else _offset(request, self.base, len(self.groups))
+        )
         kept, consumed, output_bytes = _fit_groups(
             request, self.groups, self.candidates, self.read_bytes, self.sizes, start=offset
         )
@@ -129,18 +148,16 @@ def prepare_pages(
             key = (kind, getattr(item, _ID_FIELDS[kind]))
             if key not in payloads:
                 payloads[key] = record_canonical_bytes(item)
-    selection = _selection_digest(groups, payloads, gaps)
-    base = _base_fingerprint(request, provider, selection)
     sizes = {key: len(raw) for key, raw in payloads.items()}
     return PreparedPages(
         base_request=request.model_copy(update={"continuation": None}),
         provider=provider,
         groups=groups,
         sizes=sizes,
-        base=base,
         gaps=gaps,
         candidates=candidates,
         read_bytes=read_bytes,
+        _payloads=payloads,
     )
 
 

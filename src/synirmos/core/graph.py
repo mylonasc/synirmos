@@ -5,6 +5,7 @@ from __future__ import annotations
 import json
 from datetime import datetime
 from enum import StrEnum
+from functools import cached_property
 from typing import Annotated, Self
 
 from pydantic import (
@@ -47,6 +48,8 @@ class Properties(RootModel[_PropertyJSON]):
     @field_validator("root", mode="before")
     @classmethod
     def object_json(cls, value: object) -> str:
+        if isinstance(value, Properties):
+            return value.root
         if not isinstance(value, dict):
             raise ValueError("properties must be a JSON object")
         return canonical_json(value)
@@ -111,7 +114,7 @@ class ReadView(ContractModel):
     snapshot: SnapshotPin
     limits: ReadLimits = Field(default_factory=ReadLimits)
 
-    @property
+    @cached_property
     def fingerprint(self) -> str:
         return json_fingerprint(self.model_dump(mode="json"))
 
@@ -211,9 +214,17 @@ class RelationshipValue(ContractModel):
 class EntityRecord(EntityValue):
     version_id: NonBlank
 
+    @cached_property
+    def canonical_bytes(self) -> bytes:
+        return canonical_json(self.model_dump(mode="json")).encode("utf-8")
+
 
 class RelationshipRecord(RelationshipValue):
     version_id: NonBlank
+
+    @cached_property
+    def canonical_bytes(self) -> bytes:
+        return canonical_json(self.model_dump(mode="json")).encode("utf-8")
 
 
 class WriteOperation(StrEnum):
@@ -311,7 +322,7 @@ class GraphProfile(ContractModel):
     ) -> tuple[IndexRequirement, ...]:
         return tuple(sorted(set(values), key=lambda item: (item.entity_kind, item.property_name)))
 
-    @property
+    @cached_property
     def fingerprint(self) -> str:
         return json_fingerprint(self.model_dump(mode="json"))
 

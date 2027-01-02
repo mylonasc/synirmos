@@ -9,7 +9,9 @@ from __future__ import annotations
 import hashlib
 import json
 import math
-from typing import Annotated, Literal
+from collections.abc import Mapping
+from functools import cached_property
+from typing import Annotated, Any, Literal, Self
 
 from pydantic import ConfigDict, JsonValue, StringConstraints, TypeAdapter, field_validator
 
@@ -33,11 +35,15 @@ def _is_strict_json(value: object, depth: int = 0) -> bool:
         return False
     next_depth = depth + 1
     if value_type is list:
-        return all(_is_strict_json(item, next_depth) for item in value)
+        for item in value:
+            if not _is_strict_json(item, next_depth):
+                return False
+        return True
     if value_type is dict:
-        return all(
-            type(key) is str and _is_strict_json(item, next_depth) for key, item in value.items()
-        )
+        for key, item in value.items():
+            if type(key) is not str or not _is_strict_json(item, next_depth):
+                return False
+        return True
     return False
 
 
@@ -53,6 +59,15 @@ class ContractModel(FrozenModel):
         if type(value) is not int:
             raise ValueError("schema_version must be an integer version, not a coerced value")
         return value
+
+    def model_copy(self, *, update: Mapping[str, Any] | None = None, deep: bool = False) -> Self:
+        copied = super().model_copy(update=update, deep=deep)
+        if update:
+            fields = type(self).model_fields
+            for key in tuple(copied.__dict__):
+                if key not in fields:
+                    copied.__dict__.pop(key, None)
+        return copied
 
 
 def content_digest(content: bytes) -> str:
@@ -108,6 +123,6 @@ class ArtifactSpec(ContractModel):
     implementation_version: NonBlank
     config_fingerprint: SHA256
 
-    @property
+    @cached_property
     def fingerprint(self) -> str:
         return json_fingerprint(self.model_dump(mode="json"))

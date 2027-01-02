@@ -8,6 +8,7 @@ ABox (commit-pinned & scoped) indexes strictly separated.
 from __future__ import annotations
 
 from collections.abc import Iterable, Mapping, Sequence
+from concurrent.futures import ThreadPoolExecutor
 from dataclasses import dataclass
 from datetime import datetime
 from time import perf_counter
@@ -30,6 +31,7 @@ OntologyLike = Any
 KnowledgeBaseLike = Any
 
 _LOGGER = get_logger(__name__)
+_TBOX_POOL = ThreadPoolExecutor(max_workers=2, thread_name_prefix="synirmos-tbox")
 
 
 @dataclass(frozen=True)
@@ -445,54 +447,106 @@ class KnowledgeSearchService:
                 shared_vector = self._embeddings.embed_query(query)
                 query_embed_calls = 1
 
-            # 1. Scoped ABox search (with TBox subclass expansion on entity_types)
-            graph_context: RetrievalContext | None = None
-            abox_class_seeds: list[str] = []
-            if has_abox and self._kb is not None:
-                status = self._kb.index_status(
-                    as_of=as_of, valid_time=valid_time, info_horizon=info_horizon
-                )
-                if status.graph_commit > 0 or status.ready:
-                    graph_context = self.search_graph(
-                        query,
-                        mode=mode,
-                        top_k=top_k_graph,
-                        hops=hops,
-                        fanout=fanout,
-                        max_tokens=max_tokens,
-                        entity_types=entity_types,
-                        include_subclasses=include_subclasses,
-                        filters=filters,
-                        relations=relations,
-                        reasoning=reasoning,
-                        as_of=as_of,
-                        valid_time=valid_time,
-                        info_horizon=info_horizon,
-                        query_vector=shared_vector,
-                    )
-                    if cross_seed:
-                        for ent in graph_context.entities:
-                            cid = _entity_ontology_class(ent.properties, ent.labels)
-                            if cid and cid not in abox_class_seeds:
-                                abox_class_seeds.append(cid)
-
-            # 2. TBox search + cross-seeded TBox graph expansion
-            ontology_hits: tuple[OntologySearchHit, ...] = ()
-            ontology_slice: OntologySlice | None = None
-            tbox_receipt: TBoxExposureReceipt | None = None
-            if has_tbox:
-                ontology_hits, ontology_slice, tbox_receipt = self.search_ontology(
+            # Start independent TBox candidate search concurrently with ABox search
+            # (cross-seeded TBox slice expansion runs after ABox returns).
+            tbox_index = self._require_ontology_index() if has_tbox else None
+            tbox_future = None
+            if tbox_index is not None and has_abox and self._kb is not None:
+                tbox_future = _TBOX_POOL.submit(
+                    tbox_index.search,
                     query,
                     top_k=top_k_ontology,
                     mode=mode,
                     branch=branch,
                     subset=subset,
                     namespace=namespace,
-                    expand_hops=ontology_hops,
-                    max_classes=max_classes,
-                    max_predicates=max_predicates,
-                    extra_seed_ids=abox_class_seeds if cross_seed else (),
                     query_vector=shared_vector,
+                )
+
+            # 1. Scoped ABox search (with TBox subclass expansion on entity_types)
+            graph_context: RetrievalContext | None = None
+            abox_class_seeds: list[str] = []
+            try:
+                if has_abox and self._kb is not None:
+                    should_search_graph = False
+                    if (self._kb._index_dir / "pins.json").is_file():
+                        should_search_graph = True
+                    else:
+                        status = self._kb.index_status(
+                            as_of=as_of, valid_time=valid_time, info_horizon=info_horizon
+                        )
+                        should_search_graph = status.graph_commit > 0 or status.ready
+                    if should_search_graph:
+                        graph_context = self.search_graph(
+                            query,
+                            mode=mode,
+                            top_k=top_k_graph,
+                            hops=hops,
+                            fanout=fanout,
+                            max_tokens=max_tokens,
+                            entity_types=entity_types,
+                            include_subclasses=include_subclasses,
+                            filters=filters,
+                            relations=relations,
+                            reasoning=reasoning,
+                            as_of=as_of,
+                            valid_time=valid_time,
+                            info_horizon=info_horizon,
+                            query_vector=shared_vector,
+                        )
+                        if cross_seed:
+                            for ent in graph_context.entities:
+                                cid = _entity_ontology_class(ent.properties, ent.labels)
+                                if cid and cid not in abox_class_seeds:
+                                    abox_class_seeds.append(cid)
+            except BaseException:
+                if tbox_future is not None:
+                    tbox_future.cancel()
+                raise
+
+            # 2. TBox search + cross-seeded TBox graph expansion
+            ontology_hits: tuple[OntologySearchHit, ...] = ()
+            ontology_slice: OntologySlice | None = None
+            tbox_receipt: TBoxExposureReceipt | None = None
+            if tbox_index is not None:
+                ontology_hits = (
+                    tbox_future.result()
+                    if tbox_future is not None
+                    else tbox_index.search(
+                        query,
+                        top_k=top_k_ontology,
+                        mode=mode,
+                        branch=branch,
+                        subset=subset,
+                        namespace=namespace,
+                        query_vector=shared_vector,
+                    )
+                )
+                extra_seeds = abox_class_seeds if cross_seed else ()
+                term_ids: set[str] = {h.term_id for h in ontology_hits}
+                external_ids: set[str] = {h.external_id for h in ontology_hits if h.external_id}
+                if ontology_hops > 0 or extra_seeds:
+                    seeds: list[OntologySearchHit | str] = list(ontology_hits)
+                    seeds.extend(extra_seeds)
+                    ontology_slice = tbox_index.expand_to_slice(
+                        seeds,
+                        max_classes=max_classes,
+                        max_predicates=max_predicates,
+                        hops=max(0, ontology_hops),
+                        include_ancestors=True,
+                        include_children=False,
+                    )
+                    for cls in ontology_slice.vocabulary.classes:
+                        term_ids.add(cls.class_id)
+                        if cls.external_id:
+                            external_ids.add(cls.external_id)
+                    for prop in ontology_slice.vocabulary.properties:
+                        term_ids.add(prop.property_id)
+                tbox_receipt = TBoxExposureReceipt.from_terms(
+                    ontology_fingerprint=tbox_index.ontology.fingerprint,
+                    generation_id=tbox_index.generation_id,
+                    term_ids=term_ids,
+                    external_ids=external_ids,
                 )
 
             abox_fp: str | None = None

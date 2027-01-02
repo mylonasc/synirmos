@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import json
+from functools import cached_property
 from typing import Annotated, Literal
 
 from pydantic import ConfigDict, Field, RootModel, WithJsonSchema, field_validator, model_serializer
@@ -111,7 +112,7 @@ class ExtractionSchema(ContractModel):
                 raise ValueError(f"attribute {key!r} is not declared for {owner!r}")
             allowed[key].check_value(value)
 
-    @property
+    @cached_property
     def fingerprint(self) -> str:
         return json_fingerprint(self.model_dump(mode="json"))
 
