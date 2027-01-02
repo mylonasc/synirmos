@@ -30,9 +30,14 @@ runs per arm, `--group-records 256` changed 2 → 16 temporal commits, median se
 1.736 → 1.875 s and median Linux peak RSS 260 → 231 MB. Keep grouping opt-in.
 S2 pushed in #274. Full local check passed on retry after a timeout: 1,188 tests,
 90.39% coverage, examples and wheel smoke. The multilingual replay suite also
-passed with four-record groups. S3 ordered preparation implemented locally: 16
-focused tests passed including blocked-first backpressure, failure prefixes,
-independent extraction overlap and graph-prior ordering. Next: scaling and full gate.
+passed with four-record groups. S3 ordered preparation pushed for review. Full gate
+passed: 1,196 tests, 90.41% coverage, examples and wheel smoke. Tests cover
+blocked-first backpressure, failure prefixes, independent extraction overlap and
+graph-prior ordering. `python -m scripts.experiments.parallel_ingest_probe` (16
+documents, 25 ms simulated requests, three interleaved runs) measured 530/277/160/146
+ms median for 1/2/4/8 workers. With shared facts and a 100 ms first request:
+763/445/389/387 ms. Reports, request counts and Note counts matched. Next: S4
+admission profiling (#248); full-scale seed parity remains with #254.
 
 | Tracker | Expected impact | Evidence to post there |
 | --- | --- | --- |
