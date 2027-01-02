@@ -9,7 +9,7 @@ stores. An empty projection cannot prove an empty history.
 
 ## Execution status and ownership
 
-**Active: S0/S1 (#254).** Release source `0863398` includes #268. The package
+**Active: S2 (#254), stacked on #272.** Release source `0863398` includes #268. The package
 index did not resolve 0.7.6, so use a locally built wheel from unmodified `bda7df8`.
 Run `GESTALTDB_EXPERIMENTAL_TEMPORAL_CATALOG=0 python -m scripts.experiments.seed_probe`
 in the locked rag environment; repeat with `--profile` for counts. The CI seed
@@ -20,8 +20,10 @@ interleaved runs per arm: median 2.209 → 1.731 s (ranges 2.183–2.236 and
 8,018 to 4,009, entity builds from 24,054 to 8,018 and version ID derivations
 from 42,094 to 8,018 (still twice per record across digest stamping and copy).
 Full check passed: 1,184 tests, 90.38% coverage, examples and wheel smoke.
-Next: full seed parity and S2 observation planning. Prepared groups currently
-live for one bounded neutral batch; each group retains its own transaction.
+S2: multiple temporal commits now share one LMDB transaction. A late retry conflict
+rolled back the preceding group's history and projection; replay succeeded (21
+packing/resume tests). After success, historical commit IDs still denote individual
+groups. Next: separate aggregate observation bounds from physical group limits.
 
 | Tracker | Expected impact | Evidence to post there |
 | --- | --- | --- |

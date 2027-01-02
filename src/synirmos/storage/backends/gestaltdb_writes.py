@@ -669,7 +669,7 @@ class GestaltGraphWriter:
         return self._write(batch, pack=False)
 
     def write_packed(self, batch: GraphWriteBatch) -> WriteReceipt:
-        """Preflight native size, then publish one transaction per fitting group."""
+        """Publish bounded temporal commits in one all-or-nothing LMDB transaction."""
         return self._write(batch, pack=True)
 
     def _write(self, batch: GraphWriteBatch, *, pack: bool) -> WriteReceipt:
@@ -691,21 +691,23 @@ class GestaltGraphWriter:
                     used = base
                 used += bool(groups[-1]) + size
             groups[-1].append(row)
-        for group in groups:
-            if group:
-                self._commit(group, batch.context, cap)
+        if writes:
+            with self._owner._db.transaction() as db:
+                self._check_indexes(db)
+                for group in groups:
+                    self._commit(db, group, batch.context, cap)
         return WriteReceipt(
             operation_id=batch.context.operation_id,
             version_keys=tuple(a.write.intent.version_key for a in writes),
         )
 
-    def _commit(self, rows: list[_PreparedWrite], context: WriteContext, cap: int) -> None:
-        with self._owner._db.transaction() as db:
-            self._check_indexes(db)
-            admission = _Admission(db, self.history_limits)
-            fresh = self._fresh(tuple(row.audit for row in rows), admission)
-            self._endpoints(fresh, admission)
-            if fresh:
-                ids = {audit.version_id for audit in fresh}
-                selected = [row for row in rows if row.audit.version_id in ids]
-                self._publish(db, selected, self._metadata(selected, context), cap)
+    def _commit(
+        self, db: GraphDB, rows: list[_PreparedWrite], context: WriteContext, cap: int
+    ) -> None:
+        admission = _Admission(db, self.history_limits)
+        fresh = self._fresh(tuple(row.audit for row in rows), admission)
+        self._endpoints(fresh, admission)
+        if fresh:
+            ids = {audit.version_id for audit in fresh}
+            selected = [row for row in rows if row.audit.version_id in ids]
+            self._publish(db, selected, self._metadata(selected, context), cap)

@@ -4,6 +4,7 @@ import pytest
 
 from synirmos.core.graph import Properties, VersionIntent, WriteLimits
 from synirmos.core.models import CoverageGap, CoverageStatus
+from synirmos.storage.backends.gestaltdb_writes import WriteConflictError
 from synirmos.storage.batches import BatchPackingError, iter_write_batches
 from tests.test_graph_writer import entity
 from tests.test_graph_writer import world as writer_world
@@ -42,6 +43,21 @@ def test_packed_mixed_retry_only_audits_new_versions(world):
     first, second = world.commits()
     assert len(second.versions) == 1
     assert second.versions[0].version_id != first.versions[0].version_id
+
+
+def test_late_native_conflict_rolls_back_entire_observation(world):
+    writer = world.writer()
+    writer.write(world.batch((entity("b"),)))
+    rows = (entity("a"), entity("b", properties=Properties({"name": "different"})))
+    cap = writer.encoded_payload_bytes(world.batch(rows)) - 1
+    with pytest.raises(WriteConflictError, match="Retry key"):
+        writer.write_packed(world.batch(rows, limits=WriteLimits(max_payload_bytes=cap)))
+    assert len(world.commits()) == 1
+    assert world.store._db.get_node("document:a") is None
+    writer.write_packed(
+        world.batch((entity("a"), entity("b")), limits=WriteLimits(max_payload_bytes=cap))
+    )
+    assert len(world.commits()) == 2
 
 
 def test_packer_uses_one_batch_plus_lookahead_and_keeps_gaps_explicit(world):

@@ -7,10 +7,10 @@ both direct KG workflows and opt-in staged lifecycle workflows.
 
 ## Prepared ingestion (#270)
 
-Existing `KnowledgeBase.ingest` calls and stores need no migration. The writer
-now rejects an individually oversized native record before publishing any group
-of that neutral batch. A later transactional error can still leave earlier groups
-committed; replay with the original observation identity and time.
+Existing `KnowledgeBase.ingest` calls and stores need no migration. All physical
+groups of an observation now share one LMDB transaction: a late admission or write
+error rolls back that observation. Successful groups remain individually addressable
+in temporal history. Chunked ontology binding and prior observations are separate.
 
 ## Old-to-new call table
 

@@ -461,8 +461,8 @@ def ingest_many(
 ) -> IngestManyReport:
     """Ingest a bounded stream of captured documents via a language-agnostic registry.
 
-    Each matched document is a separate observation. Native byte limits may
-    require multiple atomic groups; replay the observation after a late failure.
+    Each matched document is a separate observation. Its physical groups share
+    one transaction; earlier observations survive a later document failure.
     """
     if type(max_observations) is not int or max_observations < 1:
         raise ValueError("max_observations must be a positive integer")
