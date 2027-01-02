@@ -7,6 +7,9 @@ both direct KG workflows and opt-in staged lifecycle workflows.
 
 ## Prepared ingestion (#270)
 
+S4 reuses authenticated endpoints during support merging and withdrawal. Existing
+workspaces need no data migration or index rebuild.
+
 Existing `KnowledgeBase.ingest` calls and stores need no migration. All physical
 groups of an observation now share one LMDB transaction: a late admission or write
 error rolls back that observation. Successful groups remain individually addressable

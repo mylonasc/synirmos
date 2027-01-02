@@ -39,6 +39,38 @@ def _ingest(kb, revision_id, *, at, payload=None):
     )
 
 
+def test_pinned_support_reads_reuse_endpoints_and_keep_isolated_nodes(tmp_path, monkeypatch):
+    def facts(payload, out):
+        _facts(payload, out)
+        out.entity("Service", key="isolated", evidence=f"loc:alone-{payload}")
+
+    pages = []
+    original = readers.GestaltScopedReader.read
+
+    def trace(reader, request):
+        if request.subject_id == "supports:maintenance":
+            pages.append((set(request.query.entity_ids), set(request.query.relationship_ids)))
+        return original(reader, request)
+
+    monkeypatch.setattr(readers.GestaltScopedReader, "read", trace)
+    at = _anchor()
+    with KnowledgeBase.open(tmp_path) as kb:
+
+        def observe(revision):
+            return kb.ingest(
+                revision, parser=facts, source_instance="repo", revision_id=revision, observed_at=at
+            )
+
+        observe("first")
+        assert observe("second").supports.supported == 4
+        assert len(pages) == 2
+        (endpoints, edges), (isolated, empty) = pages
+        assert len(edges) == 1 and len(endpoints) == 2
+        assert not empty and len(isolated) == 1 and isolated.isdisjoint(endpoints)
+        assert observe("second").supports.recorded == 4
+        assert pages[:2] == pages[2:]
+
+
 def _rows(kb, at, *, nodes=(), edges=()):
     with kb._read_at(at, limits=ReadLimits(max_results=512, max_output_bytes=8 << 20)) as reader:
         return reader.read(

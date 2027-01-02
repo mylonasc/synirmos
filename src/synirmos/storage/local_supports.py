@@ -88,15 +88,16 @@ def current_rows(reader, node_ids: Sequence[str], edges: dict[str, Sequence[str]
         )
         if result.status is not ResultStatus.COMPLETE or result.gaps or result.continuation:
             raise ReadIntegrityError("Could not read the current supports for this change")
-        if any(record.entity_id not in set(nodes) for record in result.entities) or any(
-            record.relationship_id not in set(edge_ids) for record in result.relationships
+        requested_nodes, requested_edges = set(nodes), set(edge_ids)
+        if any(record.entity_id not in requested_nodes for record in result.entities) or any(
+            record.relationship_id not in requested_edges for record in result.relationships
         ):
             raise ReadIntegrityError("Support read returned an unexpected record")
         entities.update({record.entity_id: record for record in result.entities})
         relationships.update({record.relationship_id: record for record in result.relationships})
 
-    for nodes in _chunks(node_ids):
-        read_page(nodes, ())
+    # A complete edge page already authenticates its endpoints and their evidence
+    # at this pin. Still include both endpoints on every page that needs them.
     ordered = sorted(edges)
     for start in range(0, len(ordered), _PAGE):
         page = ordered[start : start + _PAGE]
@@ -104,6 +105,8 @@ def current_rows(reader, node_ids: Sequence[str], edges: dict[str, Sequence[str]
         for edge_id in page:
             endpoints.update(edges[edge_id])
         read_page(tuple(sorted(endpoints)), page)
+    for nodes in _chunks([nid for nid in node_ids if nid not in entities]):
+        read_page(nodes, ())
     return Rows(entities, relationships)
 
 
