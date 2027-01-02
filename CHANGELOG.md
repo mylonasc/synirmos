@@ -5,6 +5,8 @@ available on PyPI.
 
 ## [Unreleased]
 
+## [0.7.6] - 2027-01-02
+
 ### Performance
 
 - Meet the `< 50 ms` p50 warm retrieval SLO at 100,000 domain records (#231) and
