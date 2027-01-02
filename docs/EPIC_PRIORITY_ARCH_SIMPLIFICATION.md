@@ -5,6 +5,15 @@
 ## Execution status and LOC ledger
 
 **Ingestion performance ([#250](https://github.com/mylonasc/synirmos/issues/250)):**
+GestaltDB 0.18.6 ships the LMDB retry-ID improvement for
+[GestaltDB #627](https://github.com/mylonasc/gestaltdb/issues/627). The shared
+dependency floor and root and Studio locks are updated. The one-File probe
+eliminated strict retry-miss commit visits in all five cases; deep-new fell from
+14.11 to 5.85 ms, while wide-new was essentially unchanged. Verified 13
+Explorer/Intelligence API tests, eight Explorer browser workflows, both Studio
+suites (26 and 94 tests), and opening an indexed 0.18.5 snapshot on 0.18.6.
+The paired `langchain-ollie` replay and full library gate are in progress.
+
 [#249](https://github.com/mylonasc/synirmos/issues/249) reuses the existing pinned
 session path for local support reads. Tests cover zero/one native opens, cleanup
 on failure, and support replay. The fixed-seed probe dropped from 79 to 44 commit

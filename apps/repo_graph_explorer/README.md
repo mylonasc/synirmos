@@ -192,12 +192,11 @@ overhead), the largest ingestion costs were cumulative times in these paths:
 | Write admission: prefetch destination and endpoint histories | 13.37 s |
 | Publish the temporal versions and current projection | 12.85 s |
 
-Almost all retry-check time was spent validating canonical commit history when
-an incoming version ID wasn't in the derived index (6,903 commit visits across
-117 retry-check batches). These are profiled call-tree totals, not extra wall
-time to add to the table above. For the next improvement, prioritize safe
-negative lookups ([GestaltDB #627](https://github.com/mylonasc/gestaltdb/issues/627))
-and targeted support reads over parser parallelism or faster raw LMDB writes.
+Almost all retry-check time on 0.18.5 was spent validating canonical commit
+history when an incoming version ID wasn't in the derived index (6,903 commit
+visits across 117 retry-check batches). These are profiled call-tree totals,
+not extra wall time to add to the table above. GestaltDB 0.18.6 addresses that
+path on LMDB ([#627](https://github.com/mylonasc/gestaltdb/issues/627)).
 
 The [fixed-size ingestion probe](../../scripts/experiments/ingest_history_probe.py)
 still shows history-dependent work on 0.18.5: one new File took a median of
@@ -222,6 +221,29 @@ uv run --locked --extra rag python -m apps.repo_graph_explorer \
   "$source" --ref aee744f99b1e51726f2ec045fd47dd77d06fbf24 \
   --workspace "$output" --commits 0 --no-index --build-only
 ```
+
+### Compare GestaltDB releases on the same checkout
+
+The [stage timing probe](../../scripts/experiments/repo_ingest_probe.py) builds
+a fresh Explorer snapshot and emits JSON. It defaults to 20 Git commits and
+the hybrid index. To compare the current locked dependency with 0.18.5 without
+changing the environment, install the old wheel into a temporary overlay and
+use it only for the baseline process:
+
+```bash
+source=/path/to/langchain-ollie
+ref=aee744f99b1e51726f2ec045fd47dd77d06fbf24
+root=$(mktemp -d)
+uv sync --locked --extra rag --python 3.11
+uv pip install --no-deps --target "$root/native-0185" 'gestaltdb==0.18.5'
+PYTHONPATH="$root/native-0185" .venv/bin/python -m scripts.experiments.repo_ingest_probe \
+  "$source" "$root/before" --ref "$ref"
+.venv/bin/python -m scripts.experiments.repo_ingest_probe \
+  "$source" "$root/after" --ref "$ref"
+```
+
+Use fresh output directories for each trial and `--profile /path/to/result.prof`
+in separate runs for call-tree timings; profiling changes wall time.
 
 ## Develop and test
 

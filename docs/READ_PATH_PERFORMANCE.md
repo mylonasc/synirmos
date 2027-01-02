@@ -510,6 +510,27 @@ on unchanged verifiable MVCC snapshots (`mylonasc/gestaltdb#630`).
   - `wide-update`: default `36.70 ms` (`526` decodes) → **`29.83 ms` (`270` decodes, -18.7%)**; opt-in catalog `36.58 ms` (`526` decodes) → **`30.92 ms` (`270` decodes)**.
   - `narrow-update` / `deep-update` (opt-in catalog): `21 → 18` decodes (`9.58 ms` / `10.37 ms`).
 
+### GestaltDB 0.18.6 LMDB retry admission (#250)
+
+[GestaltDB 0.18.6](https://github.com/mylonasc/gestaltdb/releases/tag/v0.18.6)
+skips repeated history scans for new version IDs when it can verify that the
+LMDB version index covers the requested history. No store migration or catalog
+opt-in is needed. This write optimization does not apply to PyRex writes.
+
+Same Synirmos source, CPython 3.11.14, fresh LMDB seeds, five unprofiled trials
+per case from `ingest_history_probe.py`; counters from separate profiled runs:
+
+| One-File case | Median ms, 0.18.5 → 0.18.6 | Strict miss commit visits | Version decodes |
+|---|---:|---:|---:|
+| Narrow update | 9.50 → 10.05 | 2 → 0 | 19 → 19 |
+| Wide new | 17.64 → 17.39 | 1 → 0 | 267 → 267 |
+| Wide update | 27.93 → 28.77 | 1 → 0 | 270 → 270 |
+| Deep new | 14.11 → 5.85 | 34 → 0 | 176 → 12 |
+| Deep update | 17.10 → 10.03 | 34 → 0 | 179 → 19 |
+
+The fix removes the repeated retry miss visits, not every history read. Wide
+seeds still incur other decoding costs, and their timings barely changed.
+
 ## Botanical ABox hydration (#231)
 
 ```bash
