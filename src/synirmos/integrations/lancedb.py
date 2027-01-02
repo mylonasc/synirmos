@@ -7,7 +7,7 @@ import math
 import os
 import threading
 from collections import OrderedDict
-from collections.abc import Sequence
+from collections.abc import Callable, Sequence
 from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 from tempfile import TemporaryDirectory
@@ -232,6 +232,7 @@ def _write_vectors(
     schema: pa.Schema,
     pa_mod: pa,
     precomputed_vectors: dict[str, Sequence[float]] | None = None,
+    on_embed_progress: Callable[[int, int], None] | None = None,
 ) -> tuple[int, int]:
     """Write rows reusing matching precomputed vectors; embed only missing items.
 
@@ -249,6 +250,10 @@ def _write_vectors(
     for offset in range(0, len(reused_rows), _WRITE_CHUNK_SIZE):
         chunk = reused_rows[offset : offset + _WRITE_CHUNK_SIZE]
         table.add(pa_mod.Table.from_pylist(chunk, schema=schema))
+    total_rows = len(rows)
+    completed = len(reused_rows)
+    if on_embed_progress is not None and total_rows:
+        on_embed_progress(completed, total_rows)
     pending_add: list[dict] = []
     for offset in range(0, len(missing_rows), _EMBED_BATCH_SIZE):
         batch = missing_rows[offset : offset + _EMBED_BATCH_SIZE]
@@ -258,6 +263,9 @@ def _write_vectors(
         pending_add.extend(
             dict(row, vector=_normalized(vec, dim)) for row, vec in zip(batch, vectors, strict=True)
         )
+        completed += len(batch)
+        if on_embed_progress is not None:
+            on_embed_progress(completed, total_rows)
         if len(pending_add) >= _WRITE_CHUNK_SIZE:
             table.add(pa_mod.Table.from_pylist(pending_add, schema=schema))
             pending_add.clear()
@@ -420,6 +428,7 @@ class LanceDBHybridIndex(HybridIndex):
         profile: IndexProfile = "abox",
         max_items: int | None = None,
         max_payload_bytes: int | None = None,
+        on_stage: Callable[[str, int, int | None, str], None] | None = None,
     ) -> Self:
         lancedb, pa = _dependencies()
         path = path.absolute()
@@ -465,7 +474,26 @@ class LanceDBHybridIndex(HybridIndex):
                     schema=schema,
                     pa_mod=pa,
                     precomputed_vectors=precomputed_vectors,
+                    on_embed_progress=(
+                        (
+                            lambda done, total: on_stage(
+                                "embedding",
+                                done,
+                                total,
+                                f"Embedded {done}/{total} index item(s)",
+                            )
+                        )
+                        if on_stage is not None
+                        else None
+                    ),
                 )
+                if on_stage is not None:
+                    on_stage(
+                        "indexing",
+                        len(rows),
+                        len(rows),
+                        f"Building search indexes for {len(rows)} item(s)",
+                    )
                 if rows:
                     table.create_fts_index("text", use_tantivy=False)
                     if profile == "abox":

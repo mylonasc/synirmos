@@ -17,13 +17,13 @@ _WIRE = TypeAdapter(Prepared)
 
 def ordered_preparation(
     sources: Iterable[CapturedDocument],
-    prepare: Callable[[CapturedDocument, Event], Prepared],
+    prepare: Callable[[int, CapturedDocument, Event], Prepared],
     *,
     workers: int,
     max_in_flight: int | None,
     max_in_flight_bytes: int,
     cancel_event: Event | None,
-) -> Iterator[tuple[CapturedDocument, Prepared]]:
+) -> Iterator[tuple[int, CapturedDocument, Prepared]]:
     """Reserve one equal slot before each pull, including blocked completions."""
     window = workers if max_in_flight is None else max_in_flight
     for name, value in (
@@ -40,25 +40,31 @@ def ordered_preparation(
             raise IngestCancelledError("Document ingestion cancelled")
 
     check_cancelled()
+    iterator = iter(sources)
     if workers == 1:
-        for source in sources:
+        idx = 0
+        while True:
             check_cancelled()
-            yield source, prepare(source, stop)
-        return
+            try:
+                source = next(iterator)
+            except StopIteration:
+                return
+            yield idx, source, prepare(idx, source, stop)
+            idx += 1
 
     slot = max_in_flight_bytes // window
 
-    def work(source: CapturedDocument, size: int) -> Prepared:
+    def work(idx: int, source: CapturedDocument, size: int) -> Prepared:
         check_cancelled()
-        result = prepare(source, stop)
+        result = prepare(idx, source, stop)
         if size + len(_WIRE.dump_json(result)) > slot:
             raise ValueError("Prepared document exceeds max_in_flight_bytes per slot")
         return result
 
-    iterator = iter(sources)
-    pending: deque[tuple[CapturedDocument, Future[Prepared]]] = deque()
+    pending: deque[tuple[int, CapturedDocument, Future[Prepared]]] = deque()
     error = None
     exhausted = False
+    submitted = 0
     pool = ThreadPoolExecutor(
         max_workers=min(workers, window), thread_name_prefix="synirmos-prepare"
     )
@@ -79,20 +85,22 @@ def ordered_preparation(
                     error = exc
                     exhausted = True
                 else:
-                    pending.append((source, pool.submit(work, source, size)))
+                    idx = submitted
+                    submitted += 1
+                    pending.append((idx, source, pool.submit(work, idx, source, size)))
             if not pending:
                 if error is not None:
                     raise error
                 return
-            source, future = pending.popleft()
+            idx, source, future = pending.popleft()
             if cancel_event is not None:
                 while not future.done():
                     check_cancelled()
                     wait((future,), timeout=0.05)
             result = future.result()
             check_cancelled()
-            yield source, result
-            del source, future, result
+            yield idx, source, result
+            del idx, source, future, result
     finally:
         stop.set()
         pool.shutdown(wait=True, cancel_futures=True)

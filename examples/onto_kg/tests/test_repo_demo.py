@@ -8,8 +8,14 @@ import pytest
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[3]))
 
-from examples.onto_kg.repo_demo import build, read_lines, related, search  # noqa: E402
-from synirmos import KnowledgeBase  # noqa: E402
+from examples.onto_kg.repo_demo import (  # noqa: E402
+    _stderr_progress,
+    build,
+    read_lines,
+    related,
+    search,
+)
+from synirmos import KnowledgeBase, ProgressUpdate  # noqa: E402
 
 pytest.importorskip("lancedb")
 
@@ -107,3 +113,25 @@ def test_failed_build_is_not_a_ready_snapshot(tmp_path, monkeypatch):
         build(repo, workspace, url=URL)
     with pytest.raises(ValueError, match="Not a ready snapshot"):
         search(workspace, "NewWidget")
+
+
+def test_repo_build_reports_structured_progress(tmp_path, capsys):
+    repo, old, _, _ = _repo(tmp_path)
+    workspace = tmp_path / "progress"
+    events: list[ProgressUpdate] = []
+
+    def _on_progress(update: ProgressUpdate) -> None:
+        events.append(update)
+        _stderr_progress(update)
+
+    summary = build(repo, workspace, ref=old, url=URL, on_progress=_on_progress)
+    assert summary["counts"]["python"] == 2
+    ingest_done = [e for e in events if e.operation == "ingest" and e.phase == "completed"]
+    assert {e.source_key for e in ingest_done} == {MODULE, "widgets/removed.py", DOCS, "README.md"}
+    sync_phases = [e.phase for e in events if e.operation == "sync_index"]
+    assert sync_phases[0] == "started"
+    assert sync_phases[-1] == "completed"
+    captured = capsys.readouterr()
+    assert captured.out == ""
+    assert "ingest:completed" in captured.err
+    assert "sync_index:completed" in captured.err

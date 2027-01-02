@@ -64,7 +64,13 @@ if TYPE_CHECKING:
         TBoxExposureReceipt,
         UnifiedContextResult,
     )
-    from .workspace import KnowledgeBase
+    from .workspace import (
+        KnowledgeBase,
+        ProgressCallback,
+        ProgressOperation,
+        ProgressPhase,
+        ProgressUpdate,
+    )
 
 __all__ = [
     "AgenticLoopExtractor",
@@ -98,6 +104,10 @@ __all__ = [
     "OntologyTermCard",
     "OrchestrationSettings",
     "Pipeline",
+    "ProgressCallback",
+    "ProgressOperation",
+    "ProgressPhase",
+    "ProgressUpdate",
     "RepositorySpec",
     "ResumableIngestReport",
     "RetrievalContext",
@@ -138,6 +148,8 @@ def __getattr__(name: str):
         return getattr(import_module(".processing.ontology.hybrid_index", __name__), name)
     if name == "KnowledgeBase":
         return import_module(".workspace", __name__).KnowledgeBase
+    if name in {"ProgressCallback", "ProgressOperation", "ProgressPhase", "ProgressUpdate"}:
+        return getattr(import_module(".workspace.progress", __name__), name)
     if name == "Pipeline":
         return import_module(".pipeline", __name__).Pipeline
     if name == "IngestCancelledError":

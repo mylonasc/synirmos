@@ -3,6 +3,7 @@
 import argparse
 import json
 import re
+import sys
 from bisect import bisect_right
 from collections import Counter
 from dataclasses import replace
@@ -13,7 +14,7 @@ from urllib.parse import quote
 
 import pygit2
 
-from synirmos import KnowledgeBase, Ontology
+from synirmos import KnowledgeBase, Ontology, ProgressCallback, ProgressUpdate
 from synirmos.core.contracts import SourceKey
 from synirmos.core.documents import ContentReference, TextDocument
 from synirmos.core.graph import Properties, WriteLimits
@@ -86,6 +87,7 @@ def build(
     max_files: int = 500,
     embedding_model: str | None = None,
     embedding_dimensions: int | None = None,
+    on_progress: ProgressCallback | None = None,
 ) -> dict:
     """Capture a tree, not its diff or the working directory. Publish readiness last."""
     if not re.fullmatch(r"https://github\.com/[\w.-]+/[\w.-]+", url):
@@ -191,6 +193,7 @@ def build(
                 capture=capture,
                 metadata={"repository": source, **facets},
                 limits=WriteLimits.for_large_document(max_records=12000),
+                on_progress=on_progress,
             )
             if result.diagnostics:
                 manifest["gaps"][path] = list(result.diagnostics)
@@ -201,7 +204,7 @@ def build(
             counts["passages"] += result.passages
         cutoff = datetime.now(UTC)
         manifest["indexed_at"] = cutoff.isoformat()
-        manifest["generation"] = kb.sync_index(as_of=cutoff)
+        manifest["generation"] = kb.sync_index(as_of=cutoff, on_progress=on_progress)
         if not kb.index_status(as_of=cutoff).ready:
             raise ValueError("Snapshot index is not ready")
         manifest["graph_commit"] = kb.index_status().graph_commit
@@ -366,6 +369,29 @@ def related(
     return _cite(manifest, result.to_dict())
 
 
+def _stderr_progress(update: ProgressUpdate) -> None:
+    """Render compact progress lines on stderr so stdout remains valid JSON."""
+    if update.operation == "ingest" and update.phase != "completed":
+        return
+    if update.operation == "sync_index" and update.phase not in {
+        "started",
+        "embedding",
+        "indexing",
+        "completed",
+    }:
+        return
+    counter = (
+        f" {update.processed_items}/{update.total_items}" if update.total_items is not None else ""
+    )
+    target = f" {update.source_key}" if update.source_key else ""
+    print(
+        f"[{update.elapsed_ms / 1000.0:6.1f}s] {update.operation}:{update.phase}"
+        f"{counter}{target} — {update.message}",
+        file=sys.stderr,
+        flush=True,
+    )
+
+
 def main() -> None:
     cli = argparse.ArgumentParser(description=__doc__)
     commands = cli.add_subparsers(dest="command", required=True)
@@ -379,6 +405,11 @@ def main() -> None:
         "--embedding-model", help="OpenAI-compatible embedding model; omit for offline hash vectors"
     )
     ingest.add_argument("--embedding-dimensions", type=int)
+    ingest.add_argument(
+        "--progress",
+        action="store_true",
+        help="Stream build and index progress lines to stderr while keeping JSON on stdout",
+    )
     query = commands.add_parser("search", help="Find symbols and passages")
     query.add_argument("workspace", type=Path)
     query.add_argument("query")
@@ -408,6 +439,7 @@ def main() -> None:
                 max_files=args.max_files,
                 embedding_model=args.embedding_model,
                 embedding_dimensions=args.embedding_dimensions,
+                on_progress=_stderr_progress if args.progress else None,
             )
         elif args.command == "search":
             result = search(

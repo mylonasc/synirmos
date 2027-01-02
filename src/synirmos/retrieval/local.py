@@ -3,7 +3,7 @@
 from __future__ import annotations
 
 import json
-from collections.abc import Iterable, Mapping, Sequence
+from collections.abc import Callable, Iterable, Mapping, Sequence
 from concurrent.futures import ThreadPoolExecutor
 from dataclasses import dataclass, field
 from datetime import UTC, datetime
@@ -462,6 +462,7 @@ def sync_local_index(
     prune_retired: bool = False,
     vector_search: VectorSearchPolicy = "exact",
     ann_threshold: int = ANN_AUTO_THRESHOLD,
+    on_stage: Callable[[str, int, int | None, str], None] | None = None,
 ) -> SyncReport:
     """Incrementally synchronize or rebuild a sealed LanceDB generation for the requested pin."""
     if embedder is None:
@@ -614,6 +615,7 @@ def sync_local_index(
             reader=session.reader,
             pins_for_prune=pins,
             publish_hook=_publish,
+            on_stage=on_stage,
         )
     if not local_pin.is_historical and report.mode == "noop":
         _clear_pending(index_dir)

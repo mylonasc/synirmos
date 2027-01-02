@@ -9,6 +9,12 @@ from .models import (
     StructureReport,
     WithdrawalReport,
 )
+from .progress import (
+    ProgressCallback,
+    ProgressOperation,
+    ProgressPhase,
+    ProgressUpdate,
+)
 
 __all__ = [
     "IngestManyReport",
@@ -16,6 +22,10 @@ __all__ = [
     "KnowledgeBase",
     "LocalDocument",
     "Observation",
+    "ProgressCallback",
+    "ProgressOperation",
+    "ProgressPhase",
+    "ProgressUpdate",
     "StructureReport",
     "WithdrawalReport",
 ]
