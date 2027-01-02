@@ -38,12 +38,17 @@ horizon tuning ([#248](https://github.com/mylonasc/synirmos/issues/248)), and
 fresh-workspace seeding ([#254](https://github.com/mylonasc/synirmos/issues/254))
 stay tracked under `#250`.
 
-**GestaltDB 0.18.6 integration:** the root and both Studio locks use 0.18.6.
+**GestaltDB 0.18.6 integration:** [PR #264](https://github.com/mylonasc/synirmos/pull/264)
+merged after all five checks passed. The root and both Studio locks use 0.18.6.
 The [paired repository replay](READ_PATH_PERFORMANCE.md#gestaltdb-0186-lmdb-retry-admission-250)
 dropped from 99.71 s to 87.70 s (median of three) and strict retry-miss history
 visits fell to zero. This covers the LMDB retry path from GestaltDB #627, not
-the wider #250 acceptance. Next: isolate residual destination history and
-audit costs in #248, then rebaseline the fresh-seed workload in #254.
+the wider #250 acceptance. The [#248 writer-only probe](READ_PATH_PERFORMANCE.md#destination-history-floor-on-gestaltdb-0186-248)
+isolated the wide-prior-commit cost in native writer horizon resolution, even
+with zero destination audits and retry-miss visits. The repro passed alongside
+41 writer conformance tests; no writer validation changed. Next: follow
+[GestaltDB #641](https://github.com/mylonasc/gestaltdb/issues/641), then rerun the
+paired repository and #254 fresh-seed workloads when a native fix is available.
 
 **GestaltDB 0.18.7 integration & Synirmos hydration tuning ([#250](https://github.com/mylonasc/synirmos/issues/250), [#231](https://github.com/mylonasc/synirmos/issues/231), [#248](https://github.com/mylonasc/synirmos/issues/248), [#254](https://github.com/mylonasc/synirmos/issues/254)):**
 upgraded root and both Studio locks to published `gestaltdb 0.18.7` (MVCC
