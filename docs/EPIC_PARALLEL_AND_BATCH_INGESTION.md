@@ -9,7 +9,7 @@ stores. An empty projection cannot prove an empty history.
 
 ## Execution status and ownership
 
-**Active: S2 (#254), stacked on #272.** Release source `0863398` includes #268. The package
+**Active: S3 (#270), stacked on #274.** Release source `0863398` includes #268. The package
 index did not resolve 0.7.6, so use a locally built wheel from unmodified `bda7df8`.
 Run `GESTALTDB_EXPERIMENTAL_TEMPORAL_CATALOG=0 python -m scripts.experiments.seed_probe`
 in the locked rag environment; repeat with `--profile` for counts. The CI seed
@@ -30,7 +30,14 @@ runs per arm, `--group-records 256` changed 2 → 16 temporal commits, median se
 1.736 → 1.875 s and median Linux peak RSS 260 → 231 MB. Keep grouping opt-in.
 S2 pushed in #274. Full local check passed on retry after a timeout: 1,188 tests,
 90.39% coverage, examples and wheel smoke. The multilingual replay suite also
-passed with four-record groups. Next: S3 ordered scheduling and full-seed parity.
+passed with four-record groups. S3 ordered preparation pushed for review. Full gate
+passed: 1,196 tests, 90.41% coverage, examples and wheel smoke. Tests cover
+blocked-first backpressure, failure prefixes, independent extraction overlap and
+graph-prior ordering. `python -m scripts.experiments.parallel_ingest_probe` (16
+documents, 25 ms simulated requests, three interleaved runs) measured 530/277/160/146
+ms median for 1/2/4/8 workers. With shared facts and a 100 ms first request:
+763/445/389/387 ms. Reports, request counts and Note counts matched. Next: S4
+admission profiling (#248); full-scale seed parity remains with #254.
 
 | Tracker | Expected impact | Evidence to post there |
 | --- | --- | --- |
@@ -141,8 +148,8 @@ This preserves refusal of oversized inputs and duplicate checks across all group
 
 ### S3 — Bounded parallel preparation, ordered writer
 
-Keep `KnowledgeBase.ingest_many()` sequential by default. Proposed options:
-`workers`, `max_in_flight` and a byte budget. Share the implementation with
+Keep `KnowledgeBase.ingest_many()` sequential by default. Options:
+`workers`, `max_in_flight` and `max_in_flight_bytes`. Share the implementation with
 single-document ingestion. Bound queued, running and completed-but-blocked work.
 
 ```text

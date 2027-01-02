@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 from collections.abc import Callable, Iterable, Mapping, Sequence
+from contextlib import closing
 from datetime import UTC, datetime
 from pathlib import Path
 from threading import Event
@@ -28,6 +29,7 @@ from ..pipeline import (
     CachedPassageExtraction,
     IngestCancelledError,
     Pipeline,
+    PipelineRun,
     enrich_with_pipeline,
 )
 from ..resumable import (
@@ -60,6 +62,7 @@ from .models import (
     StructureReport,
     WithdrawalReport,
 )
+from .preparation import ordered_preparation
 
 if TYPE_CHECKING:
     from ..integrations.docling.client import DoclingServeClient
@@ -233,6 +236,13 @@ def ingest(
     )
 
 
+def _check_timing(timing: RevisionTiming) -> None:
+    if timing.observed_at > datetime.now(UTC):
+        raise ValueError("An observation cannot come from the future")
+    if timing.info_horizon != timing.observed_at:
+        raise ValueError("Local ingestion does not authenticate earlier source availability")
+
+
 def ingest_enrichment(
     self: KnowledgeBase,
     batch: Enrichment,
@@ -250,6 +260,7 @@ def ingest_enrichment(
     cancel_event: Event | None = None,
     on_passage_done: Callable[[int, int, bool], None] | None = None,
     on_commit_start: Callable[[], None] | None = None,
+    _prepared_run: PipelineRun | None = None,
 ) -> StructureReport:
     t_start = perf_counter() if t_start is None else t_start
     if capture is not None:
@@ -269,10 +280,7 @@ def ingest_enrichment(
         timing = RevisionTiming(
             valid=ValidInterval(start=instant), observed_at=instant, info_horizon=instant
         )
-    if timing.observed_at > datetime.now(UTC):
-        raise ValueError("An observation cannot come from the future")
-    if timing.info_horizon != timing.observed_at:
-        raise ValueError("Local ingestion does not authenticate earlier source availability")
+    _check_timing(timing)
     visibility = Visibility(
         source_instance=self._source,
         collection_ids=self._collection_ids,
@@ -292,7 +300,8 @@ def ingest_enrichment(
         exposure_fingerprint: str | None = None
         link_candidates: tuple[LinkSuggestion, ...] = ()
         pipeline_ms = 0.0
-        if pipeline is not None:
+        run = _prepared_run
+        if pipeline is not None and run is None:
             prior_provider = None
             if pipeline.context in {"graph", "hybrid"}:
                 strategy = pipeline.context
@@ -337,6 +346,7 @@ def ingest_enrichment(
                 on_passage_done=on_passage_done,
             )
             pipeline_ms = (perf_counter() - t_pipe) * 1000.0
+        if run is not None:
             batch = run.enrichment
             rejected = run.rejected
             effective_context = run.effective_context
@@ -461,6 +471,11 @@ def ingest_many(
     pipeline: Pipeline | None = None,
     metadata: Mapping[str, Any] | None = None,
     max_observations: int = 1024,
+    workers: int = 1,
+    max_in_flight: int | None = None,
+    max_in_flight_bytes: int = 64 << 20,
+    parallel_callbacks: bool = False,
+    cancel_event: Event | None = None,
     limits: WriteLimits | None = None,
     batch_limits: WriteLimits | None = None,
 ) -> IngestManyReport:
@@ -468,10 +483,62 @@ def ingest_many(
 
     Each matched document is a separate observation. Its physical groups share
     one transaction; earlier observations survive a later document failure.
+
+    With workers > 1, reserve equal byte slots for max_in_flight documents
+    (default: workers). Set parallel_callbacks only for thread-safe parsers,
+    fallback and extractors safe to invoke speculatively. Graph and hybrid
+    extraction always runs in publication order on the calling thread.
     """
     if type(max_observations) is not int or max_observations < 1:
         raise ValueError("max_observations must be a positive integer")
     active = registry if registry is not None else ParserRegistry.default()
+    if type(parallel_callbacks) is not bool:
+        raise TypeError("parallel_callbacks must be a boolean")
+    if workers != 1 and not parallel_callbacks and (registry is not None or fallback is not None):
+        raise ValueError("Custom parallel parsers require parallel_callbacks=True")
+    if pipeline is not None and not isinstance(pipeline, Pipeline):
+        raise TypeError("pipeline must be a Pipeline instance")
+    extract_ahead = (
+        workers != 1
+        and parallel_callbacks
+        and pipeline is not None
+        and pipeline.context in {"none", "structural"}
+    )
+    ontology = self._ontology
+
+    def admitted():
+        matched = 0
+        for source in sources:
+            if not isinstance(source, CapturedDocument):
+                raise TypeError("ingest_many expects CapturedDocument items")
+            if fallback is not None or active.resolve(source) is not None:
+                matched += 1
+                if matched > max_observations:
+                    raise ValueError("Source stream exceeds max_observations")
+            yield source
+
+    def prepare(source: CapturedDocument, stop: Event):
+        batch = active.parse(source, fallback=fallback)
+        if batch is None or not extract_ahead:
+            return batch
+        _check_timing(source.revision.timing)
+        return enrich_with_pipeline(
+            batch,
+            capture=source,
+            ontology=ontology,
+            pipeline=pipeline,
+            observation_metadata=metadata,
+            cancel_event=stop,
+        )
+
+    prepared = ordered_preparation(
+        admitted(),
+        prepare,
+        workers=workers,
+        max_in_flight=max_in_flight,
+        max_in_flight_bytes=max_in_flight_bytes,
+        cancel_event=cancel_event,
+    )
     observations = entities = relationships = passages = skipped = 0
     new_s = supported_s = recorded_s = 0
     diagnostics: list[str] = []
@@ -480,18 +547,16 @@ def ingest_many(
     exposure_fps: list[str] = []
     effective_context = "none"
     t_start = perf_counter()
-    with log_stage("kb.ingest_many", max_observations=max_observations):
-        for source in sources:
-            if not isinstance(source, CapturedDocument):
-                raise TypeError("ingest_many expects CapturedDocument items")
-            batch = active.parse(source, fallback=fallback)
-            if batch is None:
+    with log_stage("kb.ingest_many", max_observations=max_observations), closing(prepared):
+        for source, result in prepared:
+            if result is None:
                 skipped += 1
                 continue
-            if observations >= max_observations:
-                raise ValueError("Source stream exceeds max_observations")
-            report = self.ingest(
-                batch,
+            report = ingest_enrichment(
+                self,
+                result.enrichment if isinstance(result, PipelineRun) else result,
+                _prepared_run=result if isinstance(result, PipelineRun) else None,
+                cancel_event=cancel_event,
                 capture=source,
                 pipeline=pipeline,
                 metadata=metadata,
