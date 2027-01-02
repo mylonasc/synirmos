@@ -489,3 +489,31 @@ def test_plant_ontology_60_query_hybrid_benchmark(tmp_path: Path, po_slice: Onto
     # Hybrid beats BM25-only on paraphrased queries and Vector-only on exact MRR
     assert metrics["hybrid"]["para_recall"] > metrics["lexical"]["para_recall"]
     assert metrics["hybrid"]["exact_mrr"] > metrics["vector"]["exact_mrr"]
+
+
+def test_datatype_properties_project_and_sync_in_ontology_hybrid_index(tmp_path: Path) -> None:
+    """Ontologies with DatatypeProperty attributes (like Ontology.structural()) index cleanly."""
+    ontology = Ontology.structural()
+    items, class_count, property_count = project_ontology_items(ontology)
+    assert class_count > 0
+    assert property_count > 0
+    datatype_values = {
+        item.metadata["datatype"]
+        for item in items
+        if item.kind == "ontology_property" and item.metadata["datatype"] is not None
+    }
+    assert {"string", "integer", "boolean"} <= datatype_values
+    assert any(
+        item.kind == "ontology_property" and item.metadata["datatype"] is None for item in items
+    )
+
+    with KnowledgeBase.open(
+        tmp_path / "kb_structural",
+        ontology=ontology,
+        embeddings=HashEmbeddings(dimension=32),
+    ) as kb:
+        report = kb.sync_ontology_index()
+        assert report.reused is False
+        assert report.total_terms == len(items)
+        hits, _, _ = kb.search_ontology("language", kind="ontology_property", top_k=5)
+        assert hits
